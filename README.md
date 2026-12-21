@@ -8,7 +8,7 @@
 
 ## 先跑一次
 
-1. 准备 [Node.js](https://nodejs.org/) 22.12 或更高版本，推荐使用 24 LTS。到 [Releases](https://github.com/Riro-deddo/Concentus/releases/latest) 下载 `Concentus-0.5.1.zip`，解压到本机。GitHub 自动生成的 Source code 压缩包需要自行构建。升级前请先停止旧版服务。
+1. 准备 [Node.js](https://nodejs.org/) 22.12 或更高版本，推荐使用 24 LTS。到 [Releases](https://github.com/Riro-deddo/Concentus/releases/latest) 下载 `Concentus-0.5.2.zip`，解压到本机。GitHub 自动生成的 Source code 压缩包需要自行构建。升级前请先停止旧版服务。
 2. Windows 双击 `start.cmd`，macOS 或 Linux 在解压目录运行 `node server/index.mjs --open`。默认地址为 <http://127.0.0.1:43121>，保留终端窗口，按 Ctrl+C 停止。
 3. 打开「模型连接」，从模型库选择模型，或在「网页版」「API」「账号」「客户端」连接后点「选用」。也可以点「离线演练」，回到任务页点「开始演练」，用本地示例试跑，不调用模型。
 4. 在「新建任务」输入内容或添加 UTF-8 文本文件，勾选参与模型后按 Ctrl+Enter 或点击「开始执行」。确认接收内容的服务和执行顺序。网页版需要手动发送和回填。结果可复制或导出为 Markdown。
@@ -32,6 +32,8 @@
 打开「模型连接 → 模型库」。在「全部模型」按名称、厂商或 ID 搜索，或用「我的模型」查看已有连接。「智能榜」按综合智能指数列出前 30 款。没有评分时默认显示全部模型。「停用提醒」列出已下架或未来 30 天内到期的 OpenRouter 版本。模型从 OpenRouter 下架后，原厂直连可能仍然可用。
 
 选择调用渠道，勾选一款开始单模型任务，或选 2 至 6 款并行对比或接力。已有登录的 Codex、Claude Code 等可以在对应模型行选用。也可以开启「统一用 OpenRouter」，配置 [OpenRouter 密钥](https://openrouter.ai/settings/keys) 调用多个厂商的模型。使用这条渠道时，任务会经 OpenRouter 转发，费用和数据处理规则由相应平台决定。
+
+「厂商」列显示模型发布方的图标。比如通过 OpenRouter 调用 DeepSeek 时，左侧显示 DeepSeek，右侧「调用渠道」显示 OpenRouter。新增版本、免费版本和账号发现的模型会按发布方 ID 或模型系列自动匹配本地图标。暂时没有对应图标时显示名称缩写。图标仅供识别，发送前请核对调用渠道和模型 ID。
 
 ### 每日更新
 
@@ -156,6 +158,7 @@ npm start
 - [客户端适配](server/providers.mjs) 负责探测、登录和受限调用。提示文本通过标准输入或本机 HTTP 请求传递。
 - [连接管理](server/connections.mjs) 负责内存中的密钥和会话。[厂商清单](shared/cloud.json) 记录固定的 HTTPS 接口、密钥入口、模型 ID 和文档链接。
 - [目录同步](server/catalog.mjs) 负责定时更新与本地缓存。[账号发现](server/discovery.mjs) 查询服务商可见模型。[选模策略](shared/policy.mjs) 只在任务确认前应用。
+- [图标匹配](shared/publisher.mjs) 根据发布方、别名和模型系列识别品牌。[构建时](vite.config.mjs) 自动收录 Lobe Icons 和 `src/publishers` 下的本地图标。新增厂商可以按发布方 ID 保存 SVG、PNG 或 WebP，单色图标用 `-mono.svg` 结尾，补充来源声明再构建。无需逐条维护模型版本。
 - [HTTP 服务](server/http.mjs) 校验请求来源，使用 NDJSON 按步骤返回状态与完整答案。
 - [测试](test) 使用临时子进程、模拟客户端和本地回环接口，无需真实账号，不消耗模型额度。真实服务可用性仍需用各自的账号验证。
 

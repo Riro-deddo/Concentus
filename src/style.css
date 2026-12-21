@@ -143,7 +143,7 @@ small {
   --good: #70d89e;
   --red: #ff8e88;
 }
-.dark :is(.logo.codex, .logo.openai, .logo.xai, .logo.ollama, .logo.openwebui, .bottom img) {
+.dark :is(.logo.codex, .logo.openai, .logo.xai, .logo.ollama, .logo.openwebui, .logo.mono, .bottom img) {
   filter: invert(1);
 }
 .dark .logo.moonshot {
@@ -507,6 +507,35 @@ input::placeholder {
   height: var(--logo, 1.6em);
   object-fit: contain;
   flex-shrink: 0;
+}
+.logo.publisher:not(.mono) {
+  border-radius: 18%;
+}
+.dark
+  .logo.publisher:is(
+    [data-publisher='aws'],
+    [data-publisher='reflection'],
+    [data-publisher='scaledown'],
+    [data-publisher='gryphe'],
+    [data-publisher='zhipu'],
+    [data-publisher='baidu'],
+    [data-publisher='tencent'],
+    [data-publisher='qwen'],
+    [data-publisher='fireworks']
+  ) {
+  background: white;
+  padding: 0.12em;
+}
+.logo.initials {
+  display: grid;
+  place-items: center;
+  background: var(--select);
+  color: var(--blue);
+  border-radius: 28%;
+}
+.logo.initials b {
+  font-size: calc(var(--logo, 1.6em) * 0.45);
+  line-height: 1;
 }
 .pick strong {
   transform: translateY(-0.62em);

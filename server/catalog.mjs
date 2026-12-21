@@ -140,6 +140,7 @@ function localState(file, now) {
       intelligence_index_version: Number(a.version),
       data: a.models.map((m) => ({
         slug: m.slug,
+        model_creator: { name: m.creator },
         name: m.name + (m.effort ? ' (' + m.effort + ')' : ''),
         evaluations: { artificial_analysis_intelligence_index: m.score },
       })),

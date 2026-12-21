@@ -274,11 +274,6 @@ export function rankedModel({ provider, model }: Step) {
 export function modelName(step: Step) {
   return rankedModel(step)?.name || step.model || sources[step.provider].name
 }
-export function modelLogo(step: Step) {
-  const provider = rankedModel(step)?.provider as Provider | undefined
-  if (provider === 'openrouter') return 'meta'
-  return provider || step.provider
-}
 export function display(step: Step) {
   return sources[step.provider].name + (step.model ? ' · ' + step.model : '')
 }

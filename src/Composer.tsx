@@ -22,7 +22,6 @@ import {
   modes,
   rankedModel,
   modelName,
-  modelLogo,
   slot,
   sources,
   type Client,
@@ -30,7 +29,8 @@ import {
   type Provider,
   type Slot,
 } from './data'
-import { Logo, Modal } from './ui'
+import { Modal } from './ui'
+import { ModelLogo } from './ModelLogo'
 import { policyLabels } from './catalog'
 import { ModeIcon, Preview } from './Preview'
 
@@ -345,7 +345,7 @@ export function Composer({ draft, patch, clients, start, connect, busy, notify }
                   aria-pressed={checked}
                   onClick={() => toggle(s.id)}
                 >
-                  <Logo id={modelLogo(s)} />
+                  <ModelLogo model={s} />
                   <strong title={display(s)}>{ranked?.name || sources[s.provider].name}</strong>
                   <i className="box">{checked && <Check />}</i>
                 </button>

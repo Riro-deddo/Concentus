@@ -8,6 +8,7 @@ export type Item = {
   effort: string
   score: number | null
   provider: Provider | null
+  creator?: string
   model: string
   router: string
   canonical: string

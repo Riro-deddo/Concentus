@@ -28,6 +28,7 @@ const routerFeed = (count = 64) => ({ data: Array.from({ length: count }, (_, i)
 const rating = (i) => ({
   slug: 'sample-' + i,
   name: 'Sample ' + i + ' (Max)',
+  model_creator: { name: 'Example Labs', slug: 'example-labs' },
   evaluations: { artificial_analysis_intelligence_index: 90 - i },
 })
 function aaFeed(page, version = 5.1) {
@@ -195,6 +196,7 @@ test('AA pagination uses the credential only at the fixed endpoint; session keys
   assert.equal(view.items.filter((m) => m.rank).length, 40)
   assert.equal(view.items[0].score, 90)
   assert.equal(view.items[0].effort, 'Max')
+  assert.equal(view.items[0].creator, 'example-labs')
   assert.equal(view.items[0].router, 'example/sample-0')
   assert.ok(!JSON.stringify(view).includes(key))
   assert.ok(!(await readFile(f.file, 'utf8')).includes(key))
@@ -207,6 +209,7 @@ test('AA pagination uses the credential only at the fixed endpoint; session keys
   await restored.start()
   assert.equal(restored.snapshot().keyType, 'env')
   assert.equal(restored.snapshot().version, '5.1')
+  assert.equal(restored.snapshot().items[0].creator, 'example-labs')
   assert.equal(f.calls.length, 3)
   await restored.action({ action: 'clearKey' })
   assert.equal(restored.snapshot().keyType, null)

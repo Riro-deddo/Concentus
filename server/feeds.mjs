@@ -95,7 +95,8 @@ export function parseAnalysis(json) {
     const effort = title.match(level)?.[1] ?? ''
     const name = effort ? title.slice(0, -effort.length - 3).trim() : title
     if (name && (!models.has(slug) || value > models.get(slug).score)) {
-      models.set(slug, { name, slug, score: value, effort })
+      const creator = label(item.model_creator?.slug) || label(item.model_creator?.name)
+      models.set(slug, { name, slug, score: value, effort, ...(creator && { creator }) })
     }
   }
   if (!models.size) throw Error('未获取到有效的智能指数。')

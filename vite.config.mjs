@@ -1,0 +1,79 @@
+import { readdirSync, readFileSync } from 'node:fs'
+import { defineConfig } from 'vite'
+
+// Some upstream SVG titles name another product or omit the publisher's casing.
+const names = new Map(
+  Object.entries({
+    aws: 'Amazon',
+    xai: 'xAI',
+    microsoft: 'Microsoft',
+    upstage: 'Upstage',
+    xiaomimimo: 'Xiaomi',
+    ling: 'inclusionAI',
+    zhipu: '智谱 · Z.ai',
+    stepfun: 'StepFun',
+    minimax: 'MiniMax',
+    thinkingmachines: 'Thinking Machines',
+    nexagi: 'Nex AGI',
+    kt: 'KT',
+    ricursiveai: 'ricursiveAI',
+    radixark: 'RadixArk',
+    prismml: 'PrismML',
+    particleai: 'Particle AI',
+    tngtech: 'TNG Technology',
+    sao10k: 'Sao10K',
+    thedrummer: 'TheDrummer',
+    nvidia: 'NVIDIA',
+    inferencenet: 'Inference.net',
+    scaledown: 'ScaleDown',
+    juice: 'MagicPath',
+  }),
+)
+
+// Build a local, fixed lookup table. User and catalog strings never become asset URLs.
+function publisherIcons() {
+  const entries = new Map()
+  const lobe = '@lobehub/icons-static-svg/icons/'
+  for (const file of readdirSync('node_modules/' + lobe)) {
+    const match = /^([a-z0-9]+)(-color)?\.svg$/.exec(file)
+    if (!match) continue
+    const key = match[1]
+    if (!match[2] && entries.has(key)) continue
+    const svg = readFileSync('node_modules/' + lobe + file, 'utf8')
+    const name = svg.match(/<title>([^<]+)<\/title>/)?.[1] || key
+    entries.set(key, { name, mono: !match[2], path: lobe + file + '?no-inline' })
+  }
+  for (const file of readdirSync('src/publishers')) {
+    const match = /^([a-z0-9-]+?)(-mono)?\.(svg|png|webp)$/.exec(file)
+    if (!match) continue
+    const name = match[1].replace(/-/g, ' ').replace(/\b[a-z]/g, (c) => c.toUpperCase())
+    entries.set(match[1].replace(/-/g, ''), {
+      name,
+      mono: !!match[2],
+      path: '/src/publishers/' + file + (match[3] === 'svg' ? '?no-inline' : '?inline'),
+    })
+  }
+  entries.set('subq', { name: 'Subquadratic', mono: false, path: '/src/subq.svg' })
+  return [...entries]
+}
+
+export default defineConfig({
+  plugins: [
+    {
+      name: 'publisher-icons',
+      resolveId(id) {
+        if (id === 'virtual:publisher-icons') return '\0' + id
+      },
+      load(id) {
+        if (id !== '\0virtual:publisher-icons') return
+        const icons = publisherIcons()
+        const imports = icons.map(([, icon], i) => 'import u' + i + ' from ' + JSON.stringify(icon.path))
+        const rows = icons.map(
+          ([key, { name, mono }], i) =>
+            `[${JSON.stringify(key)}, { name: ${JSON.stringify(names.get(key) ?? name)}, mono: ${mono}, src: u${i} }]`,
+        )
+        return imports.join('\n') + '\nexport default new Map([' + rows.join(',') + '])'
+      },
+    },
+  ],
+})

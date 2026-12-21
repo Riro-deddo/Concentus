@@ -21,7 +21,6 @@ import {
   isWeb,
   labels,
   rankedModel,
-  modelLogo,
   sources,
   stateNames,
   statuses,
@@ -32,6 +31,7 @@ import {
   type Run,
 } from './data'
 import { Logo, Modal } from './ui'
+import { ModelLogo } from './ModelLogo'
 import { Accounts } from './Accounts'
 import { Leaderboard } from './Leaderboard'
 import type { Catalog } from './catalog'
@@ -420,7 +420,7 @@ export function Results({
             <article key={i}>
               <div className="line">
                 <div className="name">
-                  <Logo id={modelLogo(s)} />
+                  <ModelLogo model={s} />
                   <h3>
                     {run.mode === 'relay' && i + 1 + '. '}
                     {display(s)}

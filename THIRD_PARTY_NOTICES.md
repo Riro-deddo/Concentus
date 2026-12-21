@@ -109,3 +109,27 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## 模型发布方图标
+
+`src/publishers` 中的标识用于识别发布方，随应用本地加载。以下链接指向对应的 OpenRouter 发布方页面或 Hugging Face 公开资料页。部分发布方使用自己的网站图标或公开头像。图标、头像和商标的权利归各自权利人所有，不适用本项目的代码许可。
+
+- [elorian](https://openrouter.ai/elorian)
+- [gryphe](https://huggingface.co/Gryphe)
+- [inference-net](https://openrouter.ai/inference-net)
+- [juice](https://openrouter.ai/juice)
+- [kt](https://openrouter.ai/kt)
+- [motif-technologies](https://openrouter.ai/motif-technologies)
+- [nex-agi](https://openrouter.ai/nex-agi)
+- [particle-ai](https://openrouter.ai/particle-ai)
+- [prime-intellect](https://openrouter.ai/prime-intellect)
+- [prism-ml](https://openrouter.ai/prism-ml)
+- [radixark](https://openrouter.ai/radixark)
+- [recursive](https://openrouter.ai/recursive)
+- [ricursiveai](https://openrouter.ai/ricursiveai)
+- [sao10k](https://huggingface.co/Sao10K)
+- [scaledown](https://openrouter.ai/scaledown)
+- [thedrummer](https://openrouter.ai/thedrummer)
+- [thinkingmachines](https://openrouter.ai/thinkingmachines)
+- [tngtech](https://huggingface.co/tngtech)
+- [writer](https://openrouter.ai/writer)

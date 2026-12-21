@@ -22,7 +22,7 @@ import {
   type Mode,
 } from './data'
 import { builtins, withAccounts, shortDate, inactive, type Catalog, type Item } from './catalog'
-import { Logo } from './ui'
+import { ModelLogo } from './ModelLogo'
 import { AuthForm } from './Accounts'
 import { CatalogControls } from './CatalogControls'
 
@@ -37,10 +37,6 @@ type Props = {
   useRanked: (steps: Step[], mode: Mode) => void
   catalog?: Catalog
   change: (c: Catalog) => void
-}
-function logo(m: Item): Provider {
-  if (m.provider !== 'openrouter') return m.provider ?? 'openrouter'
-  return m.router.startsWith('meta/') ? 'meta' : 'openrouter'
 }
 const price = (value: number | null) => (value == null ? '—' : '$' + Number(value.toPrecision(4)))
 const units = (n: number | null) =>
@@ -280,7 +276,7 @@ export function Leaderboard(p: Props) {
       </small>
       <div className="rank-list">
         <div className="rank-grid rank-header" aria-hidden="true">
-          <span>{isRank ? '排名' : '来源'}</span>
+          <span>{isRank ? '排名' : '厂商'}</span>
           <span>模型</span>
           <span>智能指数</span>
           <span>调用渠道</span>
@@ -314,11 +310,11 @@ export function Leaderboard(p: Props) {
                 <span className="rank-no">{String(rank).padStart(2, '0')}</span>
               ) : (
                 <div className="lib-logo">
-                  <Logo id={logo(m)} />
+                  <ModelLogo model={m} />
                 </div>
               )}
               <div className="rank-model">
-                {isRank && <Logo id={logo(m)} />}
+                {isRank && <ModelLogo model={m} />}
                 <div>
                   <a href={url} {...linkProps} title={step.model || name}>
                     {name}
@@ -451,7 +447,7 @@ export function Leaderboard(p: Props) {
                 title={i + 1 + '. ' + m.name + ' · ' + sources[m.step.provider].name}
                 onClick={() => toggle(m)}
               >
-                <Logo id={logo(m)} />
+                <ModelLogo model={m} />
                 <X />
               </button>
             ))}

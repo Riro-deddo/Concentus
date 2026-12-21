@@ -1,6 +1,6 @@
 import { ChartNoAxesColumn, FileCheck2, FileText } from 'lucide-react'
-import { display, modelLogo, modelName, type Mode, type Slot } from './data'
-import { Logo } from './ui'
+import { display, modelName, type Mode, type Slot } from './data'
+import { ModelLogo } from './ModelLogo'
 
 export function ModeIcon({ mode }: { mode: Mode }) {
   return (
@@ -56,7 +56,7 @@ export function Preview({ mode, steps }: { mode: Mode; steps: Slot[] }) {
               <div className="link" key={s.id}>
                 <Wire count={1} />
                 <div className="node model" title={display(s)}>
-                  <Logo id={modelLogo(s)} />
+                  <ModelLogo model={s} />
                   <span>
                     {i + 1}. {modelName(s)}
                   </span>
@@ -70,7 +70,7 @@ export function Preview({ mode, steps }: { mode: Mode; steps: Slot[] }) {
                 {steps.map((s) => (
                   <div className="lane" key={s.id}>
                     <div className="node model" title={display(s)}>
-                      <Logo id={modelLogo(s)} />
+                      <ModelLogo model={s} />
                       <span>{modelName(s)}</span>
                     </div>
                   </div>
