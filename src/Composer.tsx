@@ -1,26 +1,11 @@
-import { useRef, useState } from 'react'
-import {
-  ArrowDown,
-  ArrowUp,
-  ChartNoAxesColumn,
-  Check,
-  ChevronDown,
-  CornerDownLeft,
-  Paperclip,
-  Play,
-  Plus,
-  Trash2,
-} from 'lucide-react'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { ArrowUp, ChevronDown, Plus, Trash2 } from 'lucide-react'
 import {
   available,
   display,
-  fallback,
   fromList,
   isCloud,
   isWeb,
-  labels,
-  modes,
-  rankedModel,
   modelName,
   slot,
   sources,
@@ -32,9 +17,19 @@ import {
 import { Modal } from './ui'
 import { ModelLogo } from './ModelLogo'
 import { policyLabels } from './catalog'
-import { ModeIcon, Preview } from './Preview'
+import { ModeSelect, ModelPicker, Roles } from './TaskControls'
 
-export type Draft = { prompt: string; mode: Mode; slots: Slot[]; selected: string[]; demo: boolean }
+export type Draft = {
+  prompt: string
+  mode: Mode
+  slots: Slot[]
+  selected: string[]
+  demo: boolean
+  compare?: boolean
+  lead?: string
+  reviewer?: string
+  tokenLimit?: number
+}
 type Props = {
   draft: Draft
   patch: (data: Partial<Draft>) => void
@@ -42,12 +37,8 @@ type Props = {
   start: () => void
   connect: (provider?: Provider) => void
   busy: boolean
+  outdated: boolean
   notify: (msg: string) => void
-}
-const captions = {
-  single: '使用单个模型独立完成任务',
-  parallel: '多个模型并行执行并对比结果',
-  relay: '多个模型按顺序协作完成任务',
 }
 
 function Editor({
@@ -192,7 +183,9 @@ function Editor({
           disabled={!valid || !budgetOk || (policy === 'latest' && !model.trim())}
           onClick={() =>
             save({
-              ...(original ? { ...original, provider, model: model.trim() } : slot(provider, model.trim())),
+              ...(original
+                ? { ...original, detected: false, provider, model: model.trim() }
+                : slot(provider, model.trim())),
               policy,
               budget: policy === 'value' ? Number(budget) : undefined,
             })
@@ -205,38 +198,35 @@ function Editor({
   )
 }
 
-export function Composer({ draft, patch, clients, start, connect, busy, notify }: Props) {
+export function Composer({ draft, patch, clients, start, connect, busy, notify, outdated }: Props) {
   const { prompt, mode, slots, selected, demo } = draft
   const steps = selected.map((id) => slots.find((s) => s.id === id)!)
   const [editing, edit] = useState<string | null>(null)
+  const [choosing, choose] = useState(false)
   const file = useRef<HTMLInputElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
-  function changeMode(next: Mode) {
-    let ids = selected.slice()
-    if (next === 'single') ids = ids.slice(0, 1)
-    else if (mode === 'single')
-      ids.push(
-        ...slots
-          .filter(
-            (s) =>
-              !ids.includes(s.id) &&
-              (demo || (!isWeb(s.provider) && available(clients.find((c) => c.id === s.provider)))),
-          )
-          .slice(0, 2 - ids.length)
-          .map((s) => s.id),
-      )
-    patch({ mode: next, selected: ids })
+
+  useLayoutEffect(() => {
+    const field = input.current!
+    field.style.height = 'auto'
+    field.style.height = field.scrollHeight + 'px'
+  }, [prompt])
+
+  function changeMode(key: Mode | 'compare') {
+    const next = key === 'compare' ? 'parallel' : key
+    const ids = selected.slice(0, next === 'single' ? 1 : 6)
+    const count = next === 'single' ? 1 : 2
+    for (const s of slots) {
+      if (ids.length >= count) break
+      if (!ids.includes(s.id) && (demo || available(clients.find((c) => c.id === s.provider)))) ids.push(s.id)
+    }
+    patch({ mode: next, selected: ids, compare: key === 'compare' })
   }
   function toggle(id: string) {
     if (mode === 'single') return patch({ selected: [id] })
     if (selected.includes(id)) return patch({ selected: selected.filter((s) => s !== id) })
     if (selected.length >= 6) return notify('一次最多选择 6 个模型。')
     patch({ selected: [...selected, id] })
-  }
-  function move(i: number, shift: number) {
-    const ids = [...selected]
-    ids.splice(i + shift, 0, ids.splice(i, 1)[0])
-    patch({ selected: ids })
   }
   async function attach(f: File) {
     if (f.size > 48000) return notify('文件过大，请选取所需段落。')
@@ -251,26 +241,47 @@ export function Composer({ draft, patch, clients, start, connect, busy, notify }
       notify('请添加非空的 UTF-8 文本文件。')
     }
   }
+
+  const action = busy ? '执行中' : demo ? '开始演练' : '开始执行'
   return (
-    <>
-      <div className="line">
-        <h1>新建任务</h1>
-        {demo && (
-          <button className="tag" onClick={() => patch({ demo: false })}>
-            离线演练 · 退出
-          </button>
-        )}
-      </div>
+    <div className="task-home">
+      <h1>今天想完成什么？</h1>
+      {demo && (
+        <button className="tag" onClick={() => patch({ demo: false })}>
+          离线演练 · 退出
+        </button>
+      )}
+      {outdated && (
+        <p className="error" role="alert">
+          本机服务仍是旧版，请重新运行新版 start.cmd 以启用协作与接力。
+        </p>
+      )}
       <div className="composer">
         <textarea
           aria-label="任务描述"
-          placeholder="输入任务描述，或从左侧选择模板…"
+          placeholder="输入任务，或添加文件…"
+          rows={1}
           value={prompt}
           maxLength={12000}
           ref={input}
           onChange={(e) => patch({ prompt: e.target.value })}
+          onKeyDown={(e) => {
+            if (
+              e.key !== 'Enter' ||
+              e.nativeEvent.isComposing ||
+              e.keyCode === 229 ||
+              e.shiftKey ||
+              e.ctrlKey ||
+              e.metaKey ||
+              e.altKey
+            )
+              return
+            if (window.matchMedia('(pointer: coarse)').matches) return
+            e.preventDefault()
+            start()
+          }}
         />
-        <div className="line">
+        <div className="compose-tools">
           <input
             type="file"
             accept=".txt,.md,.csv,.json,.log,.yaml,.yml,.ts,.py,.js,.html,text/*"
@@ -282,134 +293,59 @@ export function Composer({ draft, patch, clients, start, connect, busy, notify }
               e.target.value = ''
             }}
           />
-          <button onClick={() => file.current?.click()}>
-            <Paperclip />
-            添加文本文件
+          <button
+            className="attach-text"
+            aria-label="添加文本文件"
+            title="添加文本文件"
+            onClick={() => file.current?.click()}
+          >
+            <Plus />
           </button>
-          <span className="muted">{prompt.length} / 12000</span>
+          <ModeSelect draft={draft} change={changeMode} />
+          <button
+            className="select-models"
+            aria-label={'选择参与模型，已选 ' + steps.length + ' 个'}
+            title={steps.map(display).join(' ／ ') || '选择参与模型'}
+            onClick={() => choose(true)}
+          >
+            <span className="mini-logos">
+              {steps.slice(0, 2).map((s) => (
+                <ModelLogo key={s.id} model={s} />
+              ))}
+            </span>
+            <span>
+              {steps.length === 1 && mode === 'single'
+                ? modelName(steps[0])
+                : steps.length
+                  ? steps.length + ' 个模型'
+                  : '选择模型'}
+            </span>
+            <ChevronDown className="down" />
+          </button>
+          {prompt.length >= 10800 && <small className="near-cap">{prompt.length} / 12000</small>}
+          <button
+            className="send-task"
+            aria-label={action}
+            title={action + ' · Enter 发送，Shift+Enter 换行'}
+            disabled={busy || !clients.length}
+            onClick={start}
+          >
+            <ArrowUp />
+          </button>
         </div>
       </div>
-      <section>
-        <h2>执行模式</h2>
-        <div className="choices">
-          {modes.map((key) => (
-            <button key={key} className="choice" aria-pressed={mode === key} onClick={() => changeMode(key)}>
-              <ModeIcon mode={key} />
-              <span>
-                <strong>{labels[key]}</strong>
-                <small>{captions[key]}</small>
-              </span>
-              {mode === key && (
-                <i className="tick">
-                  <Check />
-                </i>
-              )}
-            </button>
-          ))}
-        </div>
-      </section>
-      <section>
-        <div className="line">
-          <h2>
-            参与模型 <span>已选 {steps.length}</span>
-          </h2>
-          <div className="model-links">
-            <button className="text" onClick={() => connect()}>
-              <ChartNoAxesColumn />
-              Top 30
-            </button>
-            <button className="text" disabled={!clients.length} onClick={() => edit('new')}>
-              <Plus />
-              添加模型
-            </button>
-          </div>
-        </div>
-        <div className="choices slots">
-          {slots.map((s) => {
-            const checked = selected.includes(s.id)
-            const client = clients.find((c) => c.id === s.provider)
-            const ranked = rankedModel(s)
-            const label = ranked
-              ? sources[s.provider].name + (!available(client) ? ' · 待连接' : '')
-              : isWeb(s.provider)
-                ? s.provider === 'museManual'
-                  ? '在 Muse Code 发送'
-                  : '在官网发送'
-                : s.model ||
-                  (available(client) || demo ? '默认模型' : client?.status === 'login' ? '待登录' : '未连接')
-            return (
-              <div className={'slot' + (checked ? ' checked' : '')} key={s.id}>
-                <button
-                  className="pick"
-                  aria-label={'选择 ' + display(s)}
-                  aria-pressed={checked}
-                  onClick={() => toggle(s.id)}
-                >
-                  <ModelLogo model={s} />
-                  <strong title={display(s)}>{ranked?.name || sources[s.provider].name}</strong>
-                  <i className="box">{checked && <Check />}</i>
-                </button>
-                <button
-                  className="config"
-                  onClick={() => edit(s.id)}
-                  aria-label={'设置 ' + display(s)}
-                  title={label}
-                >
-                  <span>{s.policy && s.policy !== 'fixed' ? policyLabels[s.policy] : label}</span>
-                  <ChevronDown />
-                </button>
-              </div>
-            )
-          })}
-          {!slots.length && (
-            <p className="muted">{clients.length ? '点击“添加模型”选择客户端。' : '正在检测本机客户端…'}</p>
-          )}
-        </div>
-      </section>
-      {mode === 'relay' && steps.length > 0 && (
-        <section className="roles">
-          <h2>接力顺序与要求</h2>
-          {steps.map((s, i) => (
-            <div key={s.id} className="step">
-              <b title={display(s)}>
-                {i + 1}. {modelName(s)}
-              </b>
-              <textarea
-                rows={1}
-                maxLength={1000}
-                aria-label={'第 ' + (i + 1) + ' 步要求'}
-                value={s.instruction}
-                placeholder={fallback(i, steps.length)}
-                onChange={(e) =>
-                  patch({ slots: slots.map((t) => (t === s ? { ...s, instruction: e.target.value } : t)) })
-                }
-              />
-              <button aria-label="上移" className="icon" disabled={!i} onClick={() => move(i, -1)}>
-                <ArrowUp />
-              </button>
-              <button
-                aria-label="下移"
-                className="icon"
-                disabled={i === steps.length - 1}
-                onClick={() => move(i, 1)}
-              >
-                <ArrowDown />
-              </button>
-            </div>
-          ))}
-          <small>每一步都会收到原始任务、本步要求和上一棒的答案。留空将使用灰色提示中的要求。</small>
-        </section>
+      <Roles draft={draft} patch={patch} steps={steps} choose={() => choose(true)} />
+      {choosing && !editing && (
+        <ModelPicker
+          draft={draft}
+          clients={clients}
+          toggle={toggle}
+          patch={patch}
+          edit={edit}
+          close={() => choose(false)}
+          connect={() => connect()}
+        />
       )}
-      <Preview mode={mode} steps={steps} />
-      <div className="actions run">
-        <kbd>
-          Ctrl <CornerDownLeft />
-        </kbd>
-        <button className="primary" disabled={busy || !clients.length} onClick={start}>
-          <Play fill="currentColor" />
-          {busy ? '执行中' : demo ? '开始演练' : '开始执行'}
-        </button>
-      </div>
       {editing && (
         <Editor
           clients={clients}
@@ -432,6 +368,6 @@ export function Composer({ draft, patch, clients, start, connect, busy, notify }
           }}
         />
       )}
-    </>
+    </div>
   )
 }

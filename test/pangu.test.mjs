@@ -90,6 +90,26 @@ test('Pangu uses project-scoped IAM login and sends only the session to the pinn
   })
 })
 
+test('Pangu relay caps generation, keeps partial text and rejects token echoes', async () => {
+  const partial = (content) =>
+    Response.json({
+      choices: [{ finish_reason: 'length', message: { content } }],
+      usage: { completion_tokens: 512 },
+    })
+  const { pangu, calls } = mock(auth(), partial('片段'), partial(secret))
+  await pangu.connect(account)
+  const relay = { ...task, tokenLimit: 512 }
+  assert.deepEqual(await pangu.invoke(relay), {
+    text: '片段',
+    limited: true,
+    limitApplied: true,
+    outputTokens: 512,
+  })
+  assert.equal(JSON.parse(calls.at(-1).body).max_tokens, 512)
+  await assert.rejects(pangu.invoke(relay), /文本/)
+  await pangu.disconnect()
+})
+
 test('Pangu grants require an exact deployment success and end on denial or session replacement', async () => {
   const { pangu } = mock(
     auth(),

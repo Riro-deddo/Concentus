@@ -1,4 +1,5 @@
 import { ConnectionError } from './errors.mjs'
+import { apiAnswer } from './protocols.mjs'
 
 const region = 'cn-southwest-2'
 const iam = 'https://iam.cn-southwest-2.myhuaweicloud.com/v3/auth/tokens'
@@ -164,7 +165,7 @@ export function createPangu({ fetchImpl = globalThis.fetch } = {}) {
     }
   }
 
-  async function invoke({ model, prompt, signal }) {
+  async function invoke({ model, prompt, signal, tokenLimit }) {
     const active = current()
     if (!active) throw new PanguError('请先登录华为云盘古。')
     if (model !== active.model) throw new PanguError('请选择当前会话绑定的盘古部署 ID。')
@@ -173,25 +174,21 @@ export function createPangu({ fetchImpl = globalThis.fetch } = {}) {
     const url = studio + active.projectId + '/deployments/' + active.model + '/chat/completions'
     const { data } = await post(
       url,
-      { messages: [{ role: 'user', content: prompt }], stream: false },
+      {
+        messages: [{ role: 'user', content: prompt }],
+        stream: false,
+        ...(tokenLimit && { max_tokens: tokenLimit }),
+      },
       signal ? AbortSignal.any([signal, active.controller.signal]) : active.controller.signal,
       active,
     )
-    const choice = data?.choices?.[0]
-    const text = choice?.message?.content
-    if (data?.error || data?.error_code) active.verified = false
-    if (choice?.finish_reason === 'length') throw new PanguError('盘古回复被截断，请缩短任务后重试。')
-    if (
-      data?.error ||
-      data?.error_code ||
-      choice?.finish_reason === 'content_filter' ||
-      typeof text !== 'string' ||
-      !text.trim() ||
-      text.includes(active.token)
-    )
+    if (data?.error || data?.error_code) {
+      active.verified = false
       throw new PanguError('盘古未返回有效文本，请检查模型和任务内容。')
-    if (current() === active) active.verified = true
-    return text.trim()
+    }
+    const answer = apiAnswer('pangu', data, active.token, tokenLimit)
+    if (current() === active && (!tokenLimit || answer.text.trim())) active.verified = true
+    return answer
   }
 
   return { info, connect, disconnect, invoke }

@@ -1,15 +1,14 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 import {
-  ArrowUpRight,
-  CircleHelp,
-  Clock,
+  BookOpen,
+  FileText,
+  History,
   Layers,
   Lightbulb,
-  List,
+  Menu,
   Moon,
-  Pencil,
-  Plug,
-  Plus,
+  SquarePen,
+  Plug2,
   Sun,
   X,
 } from 'lucide-react'
@@ -52,7 +51,7 @@ export function Modal({ title, close, children }: { title: string; close: () => 
   )
 }
 
-const templateIcons = [Lightbulb, Layers, Pencil]
+const templateIcons = [Lightbulb, Layers, FileText]
 type ShellProps = {
   view: View
   dark: boolean
@@ -77,9 +76,9 @@ export function Shell(p: ShellProps) {
         <nav>
           {(
             [
-              ['compose', Plus],
-              ['history', Clock],
-              ['connect', Plug],
+              ['compose', SquarePen],
+              ['history', History],
+              ['connect', Plug2],
             ] as const
           ).map(([key, Icon]) => (
             <button key={key} className={key === p.view ? 'active' : ''} onClick={() => p.nav(key)}>
@@ -108,35 +107,32 @@ export function Shell(p: ShellProps) {
         </nav>
         <div className="bottom">
           <button onClick={() => p.nav('guide')}>
-            <CircleHelp />
+            <BookOpen />
             使用指南
           </button>
           <a href="https://github.com/Riro-deddo" target="_blank" rel="noreferrer">
             <img alt="" src={github} />
             Riro-deddo
-            <ArrowUpRight size={17} />
           </a>
         </div>
       </aside>
       <div className="body">
         <header>
           <button aria-label="切换侧栏" className="icon" onClick={p.toggleMenu}>
-            <List />
+            <Menu />
           </button>
-          <span className="divider" />
-          <span className="crumb">工作台</span>
-          <span className="slash">/</span>
           <b>{pages[p.view]}</b>
           <span className="service">
             <i className={p.online ? 'on' : ''} />
             {p.online === undefined ? '正在连接' : p.online ? '本地服务已连接' : '服务连接中断'}
           </span>
-          <span className="divider" />
           <button className="icon" aria-label={p.dark ? '浅色模式' : '深色模式'} onClick={p.toggle}>
             {p.dark ? <Sun /> : <Moon />}
           </button>
         </header>
-        <main key={p.view}>{p.children}</main>
+        <main key={p.view} className={'page-' + p.view}>
+          {p.children}
+        </main>
       </div>
     </div>
   )

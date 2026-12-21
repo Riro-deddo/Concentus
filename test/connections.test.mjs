@@ -238,6 +238,47 @@ test('maps upstream errors without exposing responses, partial text or credentia
   }
 })
 
+test('relay carries the visible fragment through an empty context failure and stops on completion', async () => {
+  const responses = [
+    Response.json({
+      choices: [{ finish_reason: 'length', message: { content: 'Hello ', reasoning_content: 'private' } }],
+      usage: { completion_tokens: 512 },
+    }),
+    Response.json({ error: { code: 'context_length_exceeded', message: 'private' } }, { status: 400 }),
+    Response.json({
+      stop_reason: 'end_turn',
+      content: [{ type: 'text', text: 'world!' }],
+      usage: { output_tokens: 2 },
+    }),
+  ]
+  const service = mock(() => responses.shift())
+  const providers = ['qwen', 'openai', 'anthropic', 'deepseek']
+  for (const id of providers) await service.connect(credentials(id))
+  const events = []
+  await execute(validate({ mode: 'relay', prompt, steps: providers.map(step), tokenLimit: 512 }), {
+    invoke: service.invoke,
+    emit: (event) => events.push(event),
+    signal: new AbortController().signal,
+  })
+  assert.equal(service.calls.length, 3)
+  assert.deepEqual(
+    service.calls.map((call) => call.url),
+    providers.slice(0, 3).map((id) => endpoints[id]),
+  )
+  const bodies = service.calls.map((call) => JSON.parse(call.body))
+  assert.equal(bodies[0].max_tokens, 512)
+  assert.equal(bodies[1].max_output_tokens, 512)
+  assert.equal(bodies[2].max_tokens, 512)
+  assert.match(bodies[2].messages[0].content, /Hello /)
+  assert.doesNotMatch(JSON.stringify({ bodies, events }), /private|test-secret/)
+  assert.deepEqual((await service.info('openai')).verifiedModels, [])
+  assert.equal(events.find((e) => e.index === 0 && e.status === 'done').outputTokens, 512)
+  const final = events.find((e) => e.final)
+  assert.equal(final.output, 'Hello world!')
+  assert.equal(final.outputTokens, 2)
+  assert.equal(events.at(-1).status, 'skipped')
+})
+
 test('a delayed 401 from a replaced key does not revoke its replacement', async () => {
   const pending = Promise.withResolvers()
   const service = mock(({ headers }) =>
@@ -251,6 +292,106 @@ test('a delayed 401 from a replaced key does not revoke its replacement', async 
   assert.equal((await service.info('qwen')).status, 'configured')
   assert.equal(await service.invoke(task), 'ok')
   assert.equal(service.calls[1].headers.Authorization, 'Bearer test-secret-qwen')
+})
+
+test('a relay caps each API request and hands off only explicitly length-limited visible text', async () => {
+  const tokenLimit = 512
+  const text = '已写到此 '
+  for (const provider of Object.keys(endpoints)) {
+    const field =
+      provider === 'openai'
+        ? 'max_output_tokens'
+        : provider === 'bedrock'
+          ? 'max_completion_tokens'
+          : 'max_tokens'
+    let payload = {
+      choices: [{ finish_reason: 'length', message: { content: text, reasoning_content: 'private' } }],
+      usage: { completion_tokens: 501 },
+    }
+    if (provider === 'openai')
+      payload = {
+        status: 'incomplete',
+        incomplete_details: { reason: 'max_output_tokens' },
+        output: [
+          {
+            type: 'message',
+            role: 'assistant',
+            phase: 'commentary',
+            content: [{ type: 'output_text', text: 'private' }],
+          },
+          {
+            type: 'message',
+            role: 'assistant',
+            status: 'incomplete',
+            content: [{ type: 'output_text', text }],
+          },
+        ],
+        usage: { output_tokens: 501 },
+      }
+    if (provider === 'anthropic')
+      payload = {
+        stop_reason: 'max_tokens',
+        content: [
+          { type: 'thinking', thinking: 'private' },
+          { type: 'text', text },
+        ],
+        usage: { output_tokens: 501 },
+      }
+    const service = mock(() => Response.json(payload))
+    await service.connect(credentials(provider))
+    const ask = { ...step(provider), prompt }
+    assert.deepEqual(await service.invoke({ ...ask, tokenLimit }), {
+      text,
+      limited: true,
+      limitApplied: true,
+      outputTokens: 501,
+    })
+    assert.equal(JSON.parse(service.calls[0].body)[field], tokenLimit)
+    await assert.rejects(service.invoke(ask), /截断/)
+    assert.equal(service.calls.length, 2)
+  }
+})
+
+test('relay distinguishes token exhaustion from errors, filtering, secrets and a completed turn', async () => {
+  const ask = { ...task, tokenLimit: 512 }
+  const key = credentials(ask.provider)
+  const responses = [
+    Response.json({
+      choices: [{ message: { content: '完成' }, finish_reason: 'stop' }],
+      usage: { completion_tokens: 512 },
+    }),
+    Response.json({
+      choices: [{ message: { content: null, reasoning_content: key.apiKey }, finish_reason: 'length' }],
+      usage: { completion_tokens: key.apiKey },
+    }),
+    Response.json({ error: { code: 'context_length_exceeded', message: key.apiKey } }, { status: 400 }),
+    reply(key.apiKey, 'length'),
+    reply('blocked', 'content_filter'),
+    Response.json({
+      choices: [{ message: { content: 'restricted', refusal: true }, finish_reason: 'length' }],
+    }),
+    reply('blocked', 'error'),
+    reply('blocked', 'tool_calls'),
+    Response.json({ error: { code: 'context_length_exceeded' } }, { status: 429 }),
+    Response.json({ error: { message: 'context_length_exceeded' } }, { status: 400 }),
+  ]
+  const service = mock(() => responses.shift())
+  await service.connect(key)
+  assert.deepEqual(await service.invoke(ask), {
+    text: '完成',
+    limited: false,
+    limitApplied: true,
+    outputTokens: 512,
+  })
+  assert.deepEqual(await service.invoke(ask), { text: '', limited: true, limitApplied: true })
+  assert.deepEqual(await service.invoke(ask), { text: '', limited: true, limitApplied: false })
+  for (const reason of [/文本/, /拒绝/, /拒绝/, /未完成/, /未完成/, /频繁/, /模型 ID/]) {
+    await assert.rejects(service.invoke(ask), (error) => {
+      assert.match(error.message, reason)
+      assert.doesNotMatch(error.message, /test-secret|restricted|blocked/)
+      return true
+    })
+  }
 })
 
 test('parallel and relay execution keep keys separate and pass only the intended text', async () => {

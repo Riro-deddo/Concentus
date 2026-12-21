@@ -5,6 +5,8 @@ const isWeb = (step) => Object.hasOwn(web, step.provider)
 
 export async function runMixed(spec, signal, update, stream, handoff) {
   signal.throwIfAborted()
+  // A single stream keeps the plan and all concurrent reports in the same run.
+  if (spec.team || spec.tokenLimit) return stream(spec, signal, update, handoff)
   if (!spec.steps.some(isWeb)) return stream(spec, signal, update)
   if (spec.demo) {
     // The server rehearses locally; it never needs a web account or model ID.

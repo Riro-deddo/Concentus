@@ -2,6 +2,7 @@ import { createHmac } from 'node:crypto'
 import { request } from 'node:http'
 import { Readable } from 'node:stream'
 import { ConnectionError } from './errors.mjs'
+import { apiAnswer } from './protocols.mjs'
 
 const modelId = /^[a-z0-9][a-z0-9_.:/-]{0,127}(?:\[1m\])?$/i
 const maxAge = 15 * 60_000
@@ -253,23 +254,26 @@ export function createWebUI({
     }
   }
 
-  async function invoke({ model, prompt, signal }) {
+  async function invoke({ model, prompt, signal, tokenLimit }) {
     const active = current()
     if (!active) throw new WebUIError('请先登录本机 Open WebUI。')
     if (!active.models.includes(model)) throw new WebUIError('请选择 Open WebUI 列表中的可用模型。')
     const data = await call('/api/chat/completions', {
       token: active.token,
-      payload: { model, messages: [{ role: 'user', content: prompt }], stream: false },
+      payload: {
+        model,
+        messages: [{ role: 'user', content: prompt }],
+        stream: false,
+        ...(tokenLimit && { max_tokens: tokenLimit }),
+      },
       signal: signal ? AbortSignal.any([signal, active.controller.signal]) : active.controller.signal,
       timeout: 300_000,
       limit: 1024 * 1024,
     })
-    const text = data?.choices?.[0]?.message?.content
     if (data?.error) active.denied.add(model)
-    if (data?.error || typeof text !== 'string' || !text.trim() || text.includes(active.token))
-      throw new WebUIError('Open WebUI 未返回有效文本。')
-    active.denied.delete(model)
-    return text.trim()
+    const answer = apiAnswer('openwebui', data, active.token, tokenLimit)
+    if (!tokenLimit || answer.text.trim()) active.denied.delete(model)
+    return answer
   }
 
   return { info, connect, disconnect, invoke, refreshModels }

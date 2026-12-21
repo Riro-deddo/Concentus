@@ -15,6 +15,9 @@ import {
   category,
   initialSlots,
   readHistory,
+  runRows,
+  reconcileSlots,
+  routeAvailable,
   saveHistory,
   slot,
   sources,
@@ -38,6 +41,7 @@ import './views.css'
 import './web.css'
 import './leaderboard.css'
 import './catalog.css'
+import './composer.css'
 
 const initial: Draft = { prompt: '', mode: 'parallel', slots: [], selected: [], demo: false }
 const narrow = () => window.matchMedia('(max-width: 850px)').matches
@@ -69,6 +73,7 @@ function App() {
   const scan = useRef(0)
   const scanning = useRef(false)
   const [watching, setWatching] = useState(false)
+  const [workflows, setWorkflows] = useState(false)
   const notify = useCallback((msg: string) => {
     setMessage(msg)
     clearTimeout(timer.current)
@@ -97,6 +102,7 @@ function App() {
         if (ticket !== scan.current) return
         revision.current = data.revision
         setWatching(!!data.revision)
+        setWorkflows(data.workflows === true)
         const list = [...data.clients, ...webClients]
         setClients(list)
         setCatalog(data.catalog)
@@ -108,24 +114,18 @@ function App() {
               ? '已刷新，部分账号清单暂时不可用。'
               : '已刷新客户端和模型列表。',
           )
-        if (!seeded.current) {
+        const first = !seeded.current
+        seeded.current = true
+        setDraft((d) => {
+          if (!first || d.slots.length) return { ...d, slots: reconcileSlots(d.slots, d.selected, list) }
           const slots = initialSlots(list)
-          setDraft((d) => ({
+          return {
             ...d,
             slots,
+            mode: slots.length === 1 ? 'single' : d.mode,
             selected: slots.slice(0, d.mode === 'single' ? 1 : 2).map((s) => s.id),
-          }))
-          seeded.current = true
-        } else {
-          setDraft((d) => ({
-            ...d,
-            slots: d.slots.map((s) =>
-              fromList(s.provider) && !s.model
-                ? { ...s, model: data.clients.find((c: Client) => c.id === s.provider)?.models[0] || '' }
-                : s,
-            ),
-          }))
-        }
+          }
+        })
       } catch {
         if (ticket !== scan.current) return
         setOnline(false)
@@ -214,18 +214,19 @@ function App() {
     const c = clients.find((item) => item.id === provider)!
     const existing = draft.slots.find(
       (s) =>
-        s.provider === provider &&
-        (!fromList(provider) || c.models.includes(s.model)) &&
-        (!isCloud(provider) || s.model === c.models[0]),
+        s.provider === provider && routeAvailable(s, c) && (!isCloud(provider) || s.model === c.models[0]),
     )
-    const s = existing || slot(provider, c.models[0])
+    const s = existing || slot(provider, c.verifiedModels?.[0] || c.models[0])
     const selected = draft.selected.filter((id) => {
       const current = draft.slots.find((t) => t.id === id)
       return (
         id !== s.id &&
         current &&
         !isWeb(current.provider) &&
-        available(clients.find((c) => c.id === current.provider))
+        routeAvailable(
+          current,
+          clients.find((c) => c.id === current.provider),
+        )
       )
     })
     const ids = draft.mode === 'single' || isWeb(provider) ? [s.id] : [...selected.slice(0, 5), s.id]
@@ -238,7 +239,7 @@ function App() {
     nav('compose')
     notify('已选择 ' + sources[provider].name)
   }
-  function useRanked(steps: Step[], mode: Mode) {
+  function useRanked(steps: Step[], mode: Mode, compare = false) {
     const group = steps.map(
       ({ provider, model }) =>
         draft.slots.find(
@@ -247,6 +248,9 @@ function App() {
     )
     patch({
       mode,
+      compare,
+      lead: undefined,
+      reviewer: undefined,
       demo: false,
       slots: [...group, ...draft.slots.filter((s) => !group.includes(s))],
       selected: group.map((s) => s.id),
@@ -257,9 +261,12 @@ function App() {
     useRanked(
       webIds.map((provider) => ({ provider, model: '', instruction: '' })),
       mode,
+      true,
     )
     notify(
-      mode === 'parallel' ? '已选择三个网页版，分别回填即可对比。' : '已安排三棒，可调整顺序和每步要求。',
+      mode === 'parallel'
+        ? '已选择三个网页版，分别回填即可对比。'
+        : '已安排三棒，回填未完成的交接内容后继续。',
     )
   }
   function demo() {
@@ -271,7 +278,7 @@ function App() {
       demo: true,
       slots,
       selected: ids.length >= count ? ids : slots.slice(0, count).map((s) => s.id),
-      prompt: draft.prompt || '为周末读书会拟三个有趣的主题。',
+      prompt: draft.prompt || '为周末读书会拟一个主题和讨论问题。',
     })
     setReview(null)
     nav('compose')
@@ -284,15 +291,27 @@ function App() {
       if (!selected.includes(s.id) && (draft.demo || available(clients.find((c) => c.id === s.provider))))
         selected.push(s.id)
     }
-    const slots = draft.slots.map((s) => ({ ...s, instruction: t.roles[selected.indexOf(s.id)] || '' }))
     const existing = templates.find((t) => draft.prompt.startsWith(t.text))
     const text = existing ? draft.prompt.slice(existing.text.length).trimStart() : draft.prompt
-    patch({ mode: t.mode, prompt: t.text + (text ? '\n' + text : ''), slots, selected })
+    patch({ mode: t.mode, compare: false, prompt: t.text + (text ? '\n' + text : ''), selected })
     nav('compose')
   }
   function edit(run: Run) {
     const slots = run.steps.map((s) => slot(s.provider, s.model, s.instruction))
-    patch({ prompt: run.prompt, mode: run.mode, demo: run.demo, slots, selected: slots.map((s) => s.id) })
+    const selected = slots.map((s) => s.id)
+    patch({
+      prompt: run.prompt,
+      mode: run.mode,
+      demo: run.demo,
+      slots: reconcileSlots(slots, selected, clients),
+      selected,
+      compare: run.mode === 'parallel' && !run.team,
+      lead: run.team && slots[run.team.lead].id,
+      reviewer: run.team && run.team.reviewer !== run.team.lead ? slots[run.team.reviewer].id : undefined,
+      tokenLimit: run.tokenLimit,
+    })
+    if (run.mode === 'relay' && !run.tokenLimit)
+      notify('已切换到按 Token 预算续写，旧版分步要求只在历史中保留。')
     nav('compose')
   }
   function save(runs: Run[]) {
@@ -313,7 +332,7 @@ function App() {
       ...spec,
       time: Date.now(),
       id: crypto.randomUUID(),
-      results: spec.steps.map(() => ({ status: 'waiting' })),
+      results: runRows(spec).map(() => ({ status: 'waiting' })),
     }
     setCurrent(null)
     setActive(task)
@@ -337,7 +356,7 @@ function App() {
           signal.removeEventListener('abort', abort)
           resolve(value)
         })
-        update(index, { status: 'handoff', webPrompt })
+        update(index, { ...task.results[index], status: 'handoff', webPrompt })
       })
     }
     try {
@@ -353,6 +372,7 @@ function App() {
         ),
       }
     } finally {
+      cancel.abort()
       controller.current = null
       pendingReplies.current.clear()
       setReplies({})
@@ -394,15 +414,23 @@ function App() {
     } catch (e) {
       return notify((e as Error).message)
     }
-    if (notes.length && new Set(selected.map((s) => s.provider + '|' + s.model)).size < selected.length)
+    if (new Set(selected.map((s) => s.provider + '|' + s.model)).size < selected.length)
       notes.push('有多个步骤选中了同一模型，将分别调用并计费。')
     setReviewNote(notes)
     const spec: Spec = {
       mode: draft.mode,
       demo: draft.demo,
       prompt: draft.prompt.trim(),
-      steps: selected,
+      steps: selected.map((s) => ({ ...s, instruction: '' })),
     }
+    if (spec.mode === 'parallel' && !draft.compare) {
+      const lead = Math.max(0, draft.selected.indexOf(draft.lead ?? ''))
+      const reviewer = draft.selected.indexOf(draft.reviewer ?? '')
+      spec.team = { lead, reviewer: reviewer < 0 ? lead : reviewer }
+    }
+    if (spec.mode === 'relay') spec.tokenLimit = draft.tokenLimit ?? 4096
+    if ((spec.team || spec.tokenLimit) && !workflows)
+      return notify('本机服务需要更新，请重新运行新版 start.cmd。')
     if (spec.demo) void run(spec)
     else setReview(spec)
   }
@@ -426,12 +454,13 @@ function App() {
   const missing =
     review?.steps.filter((s) => {
       const c = clients.find((c) => c.id === s.provider)
-      return !available(c) || (fromList(s.provider) && !c?.models.includes(s.model))
+      return !routeAvailable(s, c)
     }) || []
   const result = active || current
   const only = review?.steps.filter((s) => !missing.includes(s)) || []
-  const manualCount = review?.steps.filter((s) => isWeb(s.provider)).length ?? 0
-  const autoCount = (review?.steps.length ?? 0) - manualCount
+  const calls = review ? runRows(review) : []
+  const manualCount = calls.filter((s) => isWeb(s.provider)).length
+  const autoCount = calls.length - manualCount
   function newTask() {
     if (view === 'results' || view === 'history') {
       patch({ prompt: '', demo: false, slots: draft.slots.map((s) => ({ ...s, instruction: '' })) })
@@ -462,6 +491,7 @@ function App() {
           connect={connect}
           busy={!!active}
           notify={notify}
+          outdated={!!online && !workflows}
         />
       )}
       {view === 'connect' && (
@@ -524,7 +554,8 @@ function App() {
                   onClick={() => {
                     const id = draft.selected[review.steps.indexOf(only[0])]
                     patch({ mode: 'single', selected: [id] })
-                    setReview({ ...review, mode: 'single', steps: only })
+                    setReviewNote([])
+                    setReview({ prompt: review.prompt, demo: false, mode: 'single', steps: only })
                   }}
                 >
                   仅用 {display(only[0])} 执行
@@ -541,26 +572,46 @@ function App() {
             </>
           ) : (
             <>
+              {review.team && (
+                <div className="run-plan">
+                  <span>主模型分工</span>
+                  <b>{display(review.steps[review.team.lead])}</b>
+                  <span>并行执行</span>
+                  <b>{review.steps.map(display).join('、')}</b>
+                  <span>检验与汇总</span>
+                  <b>{display(review.steps[review.team.reviewer])}</b>
+                </div>
+              )}
+              {review.tokenLimit && (
+                <p>
+                  每棒输出预算 {review.tokenLimit}{' '}
+                  Token。任务完成即停止。支持限额的接口会设置输出上限，其他客户端和网页依靠模型主动交接，可能超过预算。
+                </p>
+              )}
               {manualCount > 0 && (
                 <p>
+                  {review.tokenLimit && '最多 '}
                   {manualCount}{' '}
                   {review.steps.some((s) => s.provider === 'museManual')
                     ? '个步骤需在官网或 Muse Code 手动发送并回填。'
                     : '个网页步骤由你在官网发送，再将回复粘贴回来。工作台不会读取网页登录信息或自动发送。'}
                 </p>
               )}
-              {autoCount > 0 && <p>将发起 {autoCount} 次自动调用，可能消耗账号额度或产生 API 费用。</p>}
+              {autoCount > 0 && <p>最多发起 {autoCount} 次自动调用，可能消耗账号额度或产生 API 费用。</p>}
               {reviewNote.map((text) => (
                 <small key={text}>{text}</small>
               ))}
               {review.steps.some((s) => s.provider === 'openrouter') && (
                 <p>OpenRouter 会把任务转发给模型服务商。单价上限用于筛选，实际费用取决于用量和供应商。</p>
               )}
-              <p className="summary">
-                {review.steps.map(display).join(review.mode === 'relay' ? ' → ' : ' ／ ')}
-              </p>
+              {!review.team && (
+                <p className="summary">
+                  {review.steps.map(display).join(review.mode === 'relay' ? ' → ' : ' ／ ')}
+                </p>
+              )}
               <p>
-                每个模型都会收到任务全文。{review.mode === 'relay' && '接力还会将上一棒的输出发给下一棒。'}
+                执行时会发送任务全文。{review.mode === 'relay' && '后续模型还会收到已有正文和交接进度。'}
+                {review.team && '主模型也参与并行。分工会发给各参与者，检验模型会收到分工和各方报告。'}
                 {review.steps.some(
                   (s) => !isWeb(s.provider) && s.provider !== 'ollama' && s.provider !== 'openwebui',
                 ) && '云端模型将收到所选内容。'}

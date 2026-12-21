@@ -6,6 +6,7 @@ import { promisify } from 'node:util'
 import { loginTarget, spawnLogin } from './login-terminal.mjs'
 import { parseCodexModels } from './codex-models.mjs'
 import { parseAgyModels } from '../shared/agy-models.mjs'
+import { relayResult } from './protocols.mjs'
 
 const windows = process.platform === 'win32'
 const system32 = join(process.env.SystemRoot || 'C:\\Windows', 'System32')
@@ -381,12 +382,47 @@ export async function openLogin(provider) {
   }
 }
 
-async function askCli(id, model, prompt, signal) {
+// Codex reports usage after a turn, and has no per-call output cap. Its
+// event stream also includes progress, tool results and reasoning: none of
+// those are suitable handoff data, even when a turn runs out of context.
+function codexTurn(output, code) {
+  let text = ''
+  for (const line of output.split('\n')) {
+    if (!line.trim()) continue
+    const { type, item, usage, error } = JSON.parse(line)
+    if (type === 'turn.failed') {
+      const message = error?.message
+      if (
+        (code === 1 || code === 0) &&
+        typeof message === 'string' &&
+        (message.startsWith("Codex ran out of room in the model's context window.") ||
+          message === 'Incomplete response returned, reason: max_output_tokens')
+      )
+        return relayResult('', true, undefined, false)
+      break
+    }
+    if (
+      type === 'item.completed' &&
+      item?.type === 'agent_message' &&
+      (item.phase == null || item.phase === 'final_answer') &&
+      typeof item.text === 'string'
+    )
+      text = item.text
+    if (type === 'turn.completed' && code === 0 && text.trim())
+      return relayResult(text, false, usage?.output_tokens, false)
+  }
+  throw new ProviderError('Codex 未完成任务，请检查客户端版本、登录状态、模型和额度。')
+}
+
+async function askCli(id, model, prompt, signal, tokenLimit) {
   const { args, name } = clients[id]
   const command = await locate(id)
   if (!command) throw new ProviderError('未找到 ' + name + '，请安装后刷新连接。')
   const argv = model ? [...args, '--model', model] : [...args]
-  if (id === 'codex') argv.push('-')
+  if (id === 'codex') {
+    if (tokenLimit) argv.push('--json')
+    argv.push('-')
+  }
   let input = prompt
   if (id === 'agy') input = JSON.stringify({ event: 'user', message: { content: prompt } }) + '\n'
   const { code, output } = await inTempDir(async (cwd) => {
@@ -420,39 +456,50 @@ async function askCli(id, model, prompt, signal) {
     }
     return run(command, argv, input, cwd, signal)
   })
+  if (id === 'codex' && tokenLimit) return codexTurn(output, code)
   if (code !== 0) {
     throw new ProviderError(name + ' 运行失败，请在「模型连接」检查登录状态，并核对版本、模型和额度。')
   }
-  if (id === 'gemini') return JSON.parse(output).response
+  function finish(text, limited = false) {
+    if (typeof text !== 'string' || (!limited && !text.trim())) throw new ProviderError('模型没有返回文本。')
+    return tokenLimit ? relayResult(text, limited, undefined, false) : text.trim()
+  }
+  if (id === 'gemini') return finish(JSON.parse(output).response)
   if (id === 'qwencli') {
     const events = JSON.parse(output)
     const result = Array.isArray(events) && events.at(-1)
+    const limited = !!tokenLimit && result?.terminal_reason === 'max_tokens'
     if (
       result?.type !== 'result' ||
       result.subtype !== 'success' ||
       result.is_error !== false ||
-      result.terminal_reason !== 'completed'
+      (!limited && result.terminal_reason !== 'completed')
     )
       throw new ProviderError('Qwen Code 未完成任务，请缩短任务或改为无需调用工具的请求。')
-    return result.result
+    return finish(result.result, limited)
   }
   if (id === 'agy') {
     for (const line of output.split('\n')) {
       const event = JSON.parse(line)
-      if (event.event === 'result' && event.result?.status === 'SUCCESS') return event.result.response
+      if (event.event === 'result' && event.result?.status === 'SUCCESS') return finish(event.result.response)
     }
     throw new ProviderError('Antigravity 未完成任务，请检查模型与账户额度。')
   }
-  return output
+  return finish(output)
 }
 
-export async function invoke({ provider, model = '', prompt, signal = AbortSignal.timeout(300_000) }) {
+export async function invoke({
+  provider,
+  model = '',
+  prompt,
+  signal = AbortSignal.timeout(300_000),
+  tokenLimit,
+}) {
   signal.throwIfAborted()
   if (typeof model !== 'string' || (model && !modelName.test(model)))
     throw new ProviderError('模型名称无效。')
   if (typeof prompt !== 'string' || !prompt.trim()) throw new ProviderError('请输入任务内容。')
   try {
-    let text
     if (provider === 'ollama') {
       if (!model || !(await localModels(signal)).includes(model)) {
         throw new ProviderError('请选择 Ollama 中已下载的本地模型。')
@@ -461,13 +508,20 @@ export async function invoke({ provider, model = '', prompt, signal = AbortSigna
         model,
         messages: [{ role: 'user', content: prompt }],
         stream: false,
+        ...(tokenLimit && { options: { num_predict: tokenLimit } }),
       })
-      text = data.message?.content
-    } else if (typeof provider === 'string' && Object.hasOwn(clients, provider)) {
-      text = await askCli(provider, model, prompt, signal)
-    } else throw new ProviderError('不支持该模型来源。')
-    if (typeof text !== 'string' || !text.trim()) throw new ProviderError('模型没有返回文本。')
-    return text.trim()
+      if (data.error || data.done === false || data.done_reason === 'content_filter')
+        throw new ProviderError('Ollama 未完成任务，请检查模型与本地服务。')
+      const text = data.message?.content ?? ''
+      const limited = data.done_reason === 'length'
+      if (limited && !tokenLimit) throw new ProviderError('Ollama 回复被截断，请缩短任务后重试。')
+      if (typeof text !== 'string' || (!limited && !text.trim()))
+        throw new ProviderError('模型没有返回文本。')
+      return tokenLimit ? relayResult(text, limited, data.eval_count) : text.trim()
+    }
+    if (typeof provider === 'string' && Object.hasOwn(clients, provider))
+      return await askCli(provider, model, prompt, signal, tokenLimit)
+    throw new ProviderError('不支持该模型来源。')
   } catch (error) {
     signal.throwIfAborted()
     if (error instanceof ProviderError) throw error

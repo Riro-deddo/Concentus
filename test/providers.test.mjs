@@ -262,6 +262,50 @@ test('refuses unknown programs and unsafe model arguments before spawning', asyn
   assert.equal(calls.length, 0)
 })
 
+test('Codex relay reads completed usage and the final message without leaking private events', async (t) => {
+  const calls = await fakeClients(
+    t,
+    `
+    const input = require('node:fs').readFileSync(0, 'utf8')
+    console.error('secret')
+    const emit = (event) => console.log(JSON.stringify(event))
+    const item = (type, phase, text = 'secret') => emit({ type: 'item.completed', item: { type, phase, text } })
+    emit({ type: 'turn.started' })
+    item('reasoning')
+    item('agent_message', 'commentary')
+    if (input === 'done') {
+      item('agent_message', 'final_answer', '可见的正文')
+      emit({ type: 'turn.completed', usage: { output_tokens: 712, reasoning_output_tokens: 28 } })
+    } else if (input === 'unfinished') emit({ type: 'turn.completed' })
+    else {
+      emit({
+        type: 'turn.failed',
+        error: { message: input === 'limit'
+          ? "Codex ran out of room in the model's context window. Start a new thread."
+          : "content_filter or quota error, secret" },
+      })
+      process.exitCode = 1
+    }
+  `,
+  )
+  const ask = (prompt) => invoke({ provider: 'codex', model: 'example', tokenLimit: 512, prompt })
+  assert.deepEqual(await ask('done'), {
+    text: '可见的正文',
+    limited: false,
+    limitApplied: false,
+    outputTokens: 712,
+  })
+  const { args, options } = calls[0]
+  assert.equal(options.shell, false)
+  assert.deepEqual(args.slice(-2), ['--json', '-'])
+  for (const flag of ['--ephemeral', '--ignore-user-config', 'read-only', '--no-subagents', 'shell_tool'])
+    assert.ok(args.includes(flag))
+  assert.deepEqual(await ask('limit'), { text: '', limited: true, limitApplied: false })
+  for (const prompt of ['unfinished', 'blocked'])
+    await assert.rejects(ask(prompt), (err) => /未完成/.test(err.message) && !/secret/.test(err.message))
+  assert.equal(calls.length, 4)
+})
+
 test('Gemini receives literal file mentions without triggering client-side expansion', async (t) => {
   await fakeClients(
     t,
@@ -328,6 +372,13 @@ test('Qwen Code with no tool budget support never receives a task', async (t) =>
   assert.deepEqual(calls[0].args, ['--help'])
 })
 
+test('Qwen Code relay treats a successful max_tokens result as limited, with no hard cap', async (t) => {
+  await fakeClients(t, qwenProgram)
+  const ask = (prompt) => invoke({ provider: 'qwencli', tokenLimit: 512, prompt })
+  assert.deepEqual(await ask('cut'), { text: 'cut', limited: true, limitApplied: false })
+  await assert.rejects(ask('error'), /未完成/)
+})
+
 test('non-zero CLI errors discard stderr and partial output, stdout has a hard bound', async (t) => {
   await fakeClients(
     t,
@@ -368,4 +419,28 @@ test('Ollama accepts only discovered local models, disables redirects and return
   await assert.rejects(ask('other'), /本地模型/)
   assert.equal(await ask('demo:8b'), '答案')
   assert.equal(posts, 1)
+})
+
+test('Ollama sends num_predict and reports actual eval_count and explicit stop reason independently', async (t) => {
+  const model = 'demo:8b'
+  let reason = 'length'
+  const limits = []
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url.endsWith('/tags')) return Response.json({ models: [{ name: model }] })
+    limits.push(JSON.parse(options.body).options?.num_predict)
+    return Response.json({
+      message: { content: '片段', thinking: 'private' },
+      done: true,
+      done_reason: reason,
+      eval_count: 512,
+    })
+  })
+  const ask = (tokenLimit) => invoke({ provider: 'ollama', model, tokenLimit, prompt: '请续写' })
+  assert.deepEqual(await ask(512), { text: '片段', limited: true, limitApplied: true, outputTokens: 512 })
+  await assert.rejects(ask(), /截断/)
+  reason = 'stop'
+  assert.deepEqual(await ask(512), { text: '片段', limited: false, limitApplied: true, outputTokens: 512 })
+  reason = 'content_filter'
+  await assert.rejects(ask(512), /未完成/)
+  assert.deepEqual(limits, [512, undefined, 512, 512])
 })

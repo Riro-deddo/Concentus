@@ -1,7 +1,7 @@
 import catalog from '../shared/cloud.json' with { type: 'json' }
 import routes from '../shared/routes.json' with { type: 'json' }
 import { canDiscover, refreshAccount } from './discovery.mjs'
-import { requestParts, answerText } from './protocols.mjs'
+import { requestParts, apiAnswer, relayResult } from './protocols.mjs'
 import * as providers from './providers.mjs'
 import { createWebUI } from './openwebui.mjs'
 import { createPangu } from './pangu.mjs'
@@ -18,11 +18,7 @@ const apiErrors = {
   429: '请求过于频繁或额度已用完，请在服务商控制台查看。',
 }
 
-async function readAnswer(response, key, provider) {
-  if (!response.ok) {
-    await response.body?.cancel().catch(() => {})
-    throw Error(apiErrors[response.status] || '模型服务请求失败，状态码 ' + response.status + '。')
-  }
+async function readJson(response) {
   const chunks = []
   let size = 0
   try {
@@ -35,20 +31,23 @@ async function readAnswer(response, key, provider) {
     throw Error('读取模型回复时连接中断。')
   }
   if (size > 1024 * 1024) throw Error('模型回复超过 1 MiB，请缩短任务。')
-  let data
   try {
-    data = JSON.parse(Buffer.concat(chunks).toString())
+    return JSON.parse(Buffer.concat(chunks).toString())
   } catch {
     throw Error('模型服务返回了无效的数据。')
   }
-  const choice = data?.choices?.[0]
-  if (data?.error || data?.base_resp?.status_code || choice?.finish_reason === 'content_filter')
-    throw Error('服务商拒绝了请求，请检查权限、额度和任务内容。')
-  if (choice?.finish_reason === 'length') throw Error('模型回复被截断，请缩短任务后重试。')
-  const answer = answerText(provider, data)
-  if (typeof answer !== 'string' || !answer.trim() || answer.includes(key))
-    throw Error('服务商未返回可用的文本，请检查模型 ID 和调用权限。')
-  return answer.trim()
+}
+
+async function readAnswer(response, key, provider, tokenLimit) {
+  if (!response.ok) {
+    if (tokenLimit && response.status === 400) {
+      // Never infer token exhaustion from free-form error text, rate or billing limits.
+      const data = await readJson(response).catch(() => null)
+      if (data?.error?.code === 'context_length_exceeded') return relayResult('', true, undefined, false)
+    } else await response.body?.cancel().catch(() => {})
+    throw Error(apiErrors[response.status] || '模型服务请求失败，状态码 ' + response.status + '。')
+  }
+  return apiAnswer(provider, await readJson(response), key, tokenLimit)
 }
 
 // Each local service owns a separate set of credentials. No provider accepts a client-supplied URL.
@@ -164,15 +163,15 @@ export function createConnections({
     return info(provider)
   }
   async function invoke(step) {
-    const { provider, model, prompt, signal } = step
+    const { provider, model, prompt, signal, tokenLimit } = step
     const account = accounts.get(provider)
-    if (account) return account.invoke({ model, prompt, signal })
+    if (account) return account.invoke({ model, prompt, signal, ...(tokenLimit && { tokenLimit }) })
     if (!Object.hasOwn(catalog, provider)) return native.invoke(step)
     const session = sessions.get(provider)
     if (!session) throw Error('请先到「模型连接」配置 API Key。')
     let response
     try {
-      const { headers, body } = requestParts(provider, model, prompt, session.key)
+      const { headers, body } = requestParts(provider, model, prompt, session.key, tokenLimit)
       response = await fetchImpl(catalog[provider].endpoint, {
         method: 'POST',
         redirect: 'error',
@@ -187,7 +186,7 @@ export function createConnections({
     if (response.status === 401 && sessions.get(provider) === session) forget(provider)
     let answer
     try {
-      answer = await readAnswer(response, session.key, provider)
+      answer = await readAnswer(response, session.key, provider, tokenLimit)
     } catch (error) {
       if ([400, 403, 404].includes(response.status) || response.ok) {
         session.confirmed.delete(model)
@@ -195,6 +194,7 @@ export function createConnections({
       }
       throw error
     }
+    if (tokenLimit && !answer.text.trim()) return answer
     session.verified = true
     if (typeof model === 'string' && validModel.test(model) && !model.includes(session.key)) {
       session.confirmed.add(model)

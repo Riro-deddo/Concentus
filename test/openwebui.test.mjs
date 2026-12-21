@@ -77,6 +77,26 @@ test('WebUI uses a fixed loopback server, exposes only public model IDs and sign
   })
 })
 
+test('WebUI sends a token budget and isolates length-limited output from secret echoes', async () => {
+  const partial = (content) => ({
+    choices: [{ finish_reason: 'length', message: { content } }],
+    usage: { completion_tokens: 512 },
+  })
+  const { webui, calls } = mock(login, models, partial('片段'), partial(login.token), partial('片段'))
+  await webui.connect(account)
+  const relay = { ...task, tokenLimit: 512 }
+  assert.deepEqual(await webui.invoke(relay), {
+    text: '片段',
+    limited: true,
+    limitApplied: true,
+    outputTokens: 512,
+  })
+  assert.equal(JSON.parse(calls.at(-1).body).max_tokens, 512)
+  await assert.rejects(webui.invoke(relay), /有效文本/)
+  await assert.rejects(webui.invoke(task), /截断/)
+  await webui.disconnect()
+})
+
 test('WebUI refresh shares one request, respects the interval, and only sends the active token', async (t) => {
   let now = Date.now()
   t.mock.method(Date, 'now', () => now)

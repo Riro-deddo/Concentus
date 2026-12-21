@@ -251,6 +251,126 @@ test('login tells the user when to return to the server terminal', async (t) => 
   assert.deepEqual(await json(response), { ok: true, terminal: true })
 })
 
+test('workflow validates the plan before dispatch and refuses mismatched modes', async (t) => {
+  const invoke = t.mock.fn()
+  const post = await localApi(t, { invoke })
+  const steps = [{ provider: 'codex' }, { provider: 'agy' }]
+  const team = { lead: 0, reviewer: 1 }
+  for (const malformed of [
+    { mode: 'parallel', team: { lead: 0, reviewer: 2 } },
+    { mode: 'parallel', team: { lead: '0', reviewer: 1 } },
+    { mode: 'parallel', team, tokenLimit: 1024 },
+    { mode: 'relay', team },
+    { mode: 'relay', tokenLimit: -1 },
+    { mode: 'relay', tokenLimit: 50000 },
+    { mode: 'relay' },
+  ]) {
+    const res = await post({ ...task, steps, ...malformed }, {}, '/api/workflow')
+    assert.equal(res.statusCode, 400)
+    res.resume()
+  }
+  assert.equal(invoke.mock.callCount(), 0)
+})
+
+test('web replies belong to one stage only and reach the intended reviewer', { timeout: 6000 }, async (t) => {
+  const prompts = []
+  const post = await localApi(t, {
+    invoke: async ({ prompt }) => {
+      prompts.push(prompt)
+      return prompts.length === 1 ? '模型报告' : '检验完毕'
+    },
+  })
+  const res = await post(
+    {
+      ...task,
+      mode: 'parallel',
+      team: { lead: 0, reviewer: 1 },
+      steps: [{ provider: 'moonshotWeb' }, { provider: 'codex' }],
+    },
+    {},
+    '/api/workflow',
+  )
+  assert.equal(res.statusCode, 200)
+  const events = []
+  for await (const line of createInterface({ input: res })) {
+    const event = JSON.parse(line)
+    events.push(event)
+    if (event.status !== 'handoff') continue
+    assert.ok(event.ticket)
+    const reply = (output, headers = {}) => post({ ticket: event.ticket, output }, headers, '/api/reply')
+    const denied = await reply('替换', { origin: 'https://foreign.invalid' })
+    assert.equal(denied.statusCode, 403)
+    denied.resume()
+    const bad = await reply(' ')
+    assert.equal(bad.statusCode, 400)
+    bad.resume()
+    const output =
+      event.index === 0
+        ? JSON.stringify({
+            tasks: [
+              { id: 1, task: '找例子' },
+              { id: 2, task: '写短诗' },
+            ],
+          })
+        : '网页报告'
+    const ok = await reply(output)
+    assert.equal(ok.statusCode, 200)
+    ok.resume()
+    const replay = await reply(output)
+    assert.equal(replay.statusCode, 409)
+    replay.resume()
+  }
+  assert.deepEqual(
+    events.filter((e) => e.ticket).map((e) => e.index),
+    [0, 1],
+  )
+  assert.match(prompts[0], /写短诗/)
+  assert.match(prompts[1], /网页报告/)
+  assert.match(prompts[1], /模型报告/)
+  assert.equal(events.at(-2).output, '检验完毕')
+  assert.equal(events.at(-2).final, true)
+  assert.equal(events.at(-1).finished, true)
+})
+
+test(
+  'a finished short answer skips every reserve, and cancelled manual waits release the server',
+  { timeout: 6000 },
+  async (t) => {
+    const invoke = t.mock.fn(async ({ tokenLimit }) => ({
+      text: '完成',
+      outputTokens: 2,
+      limitApplied: tokenLimit === 512,
+    }))
+    const post = await localApi(t, { invoke })
+    const run = (first) =>
+      post(
+        { ...task, mode: 'relay', tokenLimit: 512, steps: [{ provider: first }, { provider: 'agy' }] },
+        {},
+        '/api/workflow',
+      )
+    const waiting = await run('deepseekWeb')
+    const lines = createInterface({ input: waiting })[Symbol.asyncIterator]()
+    await lines.next()
+    const { ticket } = JSON.parse((await lines.next()).value)
+    assert.ok(ticket)
+    waiting.destroy()
+    await once(waiting, 'close')
+    const stale = await post({ ticket, output: '迟到的答复' }, {}, '/api/reply')
+    assert.equal(stale.statusCode, 409)
+    stale.resume()
+    const completed = await run('codex')
+    const states = (await text(completed))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+    assert.equal(states[1].final, true)
+    assert.equal(states[1].outputTokens, 2)
+    assert.equal(states[1].limitApplied, true)
+    assert.equal(states[2].status, 'skipped')
+    assert.equal(invoke.mock.callCount(), 1)
+  },
+)
+
 test('login rejects foreign origins and limits repeated launches', async (t) => {
   const openLogin = t.mock.fn()
   const post = await localApi(t, { openLogin })

@@ -184,15 +184,30 @@ export type Mode = 'single' | 'parallel' | 'relay'
 export type Step = { provider: Provider; model: string; instruction: string }
 export type Slot = Step & {
   id: string
+  detected?: boolean
   policy?: 'fixed' | 'latest' | 'smart' | 'value' | 'domestic'
   budget?: number
 }
-export type Spec = { mode: Mode; prompt: string; steps: Step[]; demo: boolean; handoff?: boolean }
+export type Spec = {
+  mode: Mode
+  prompt: string
+  steps: Step[]
+  demo: boolean
+  handoff?: boolean
+  team?: { lead: number; reviewer: number }
+  tokenLimit?: number
+}
 export type Result = {
   status: 'waiting' | 'running' | 'done' | 'error' | 'skipped' | 'stopped' | 'handoff'
   webPrompt?: string
   output?: string
   error?: string
+  assignment?: string
+  note?: string
+  outputTokens?: number
+  limitApplied?: boolean
+  continued?: boolean
+  final?: boolean
 }
 export type Run = Spec & { id: string; time: number; results: Result[] }
 export type View = 'compose' | 'history' | 'connect' | 'results' | 'guide'
@@ -204,25 +219,29 @@ export const pages = {
   guide: '使用指南',
 }
 export const labels = { single: '单模型', parallel: '并行对比', relay: '模型接力' }
-export const modes = Object.keys(labels) as Mode[]
+export function runRows({ team, steps }: Spec): Step[] {
+  return team ? [steps[team.lead], ...steps, steps[team.reviewer]] : steps
+}
+export function runTitle(spec: Spec) {
+  if (spec.team) return '并行协作'
+  if (spec.mode === 'relay' && !spec.tokenLimit) return '分步改写（旧版）'
+  return labels[spec.mode]
+}
 export const templates = [
   {
     label: '灵感发散',
     mode: 'parallel',
     text: '请围绕以下主题提出 5 个不同方向的创意。每个创意用一句话说明亮点，再给出一个可以立即动手的验证步骤。\n\n主题：',
-    roles: [],
   },
   {
     label: '交叉审阅',
-    mode: 'relay',
+    mode: 'parallel',
     text: '请审阅以下方案，区分已知事实和待验证的假设，给出能落地的修改建议。\n\n方案：',
-    roles: ['找出最重要的风险，逐条给出理由。', '独立复核上一棒的判断，指出遗漏并按优先级给出修改清单。'],
   },
   {
-    label: '写作接力',
+    label: '长文续写',
     mode: 'relay',
-    text: '请根据以下素材写一篇简洁、自然的中文短文。不编造数字或来源。\n\n素材：',
-    roles: ['梳理素材，提炼主题并写出初稿。', '对照素材校对事实、精简重复内容，直接输出定稿。'],
+    text: '请根据以下素材续写长文，沿用原文的口吻和结构，从已有内容的结尾继续。不要重复已有段落或编造来源。\n\n素材：',
   },
 ] as const
 export const statuses = {
@@ -257,11 +276,32 @@ export function available(client?: Client) {
   )
 }
 export function initialSlots(clients: Client[]) {
-  const sorted = [...clients].sort((a, b) => Number(!!available(b)) - Number(!!available(a)))
-  const preferred = new Set<Provider>(sorted.filter((c) => !isWeb(c.id) && available(c)).map((c) => c.id))
-  if (!preferred.size) for (const client of clients) if (isWeb(client.id)) preferred.add(client.id)
-  for (const id of ['codex', 'agy', 'claude'] as const) preferred.add(id)
-  return [...preferred].slice(0, 3).map((id) => slot(id, clients.find((c) => c.id === id)?.models[0]))
+  if (!clients.length) return [slot('codex'), slot('agy')]
+  const ready = clients
+    .filter((c) => !isWeb(c.id) && available(c))
+    .sort((a, b) => Number(b.status === 'ready') - Number(a.status === 'ready'))
+  const all = ready.flatMap((c) => {
+    const ids = c.verifiedModels?.length ? c.verifiedModels : [c.models[0] || '']
+    return ids.map((model) => ({ ...slot(c.id, model), detected: true }))
+  })
+  if (all.length) return all
+  return clients.filter((c) => isWeb(c.id) && c.id !== 'museManual').map((c) => slot(c.id))
+}
+export function reconcileSlots(slots: Slot[], selected: string[], clients: Client[]) {
+  const key = (s: Step) => s.provider + '|' + s.model
+  const fresh = initialSlots(clients)
+  const candidates = new Map(fresh.map((s) => [key(s), s]))
+  const kept = slots.filter((s) => !s.detected || selected.includes(s.id) || candidates.has(key(s)))
+  for (const s of kept) if (!s.policy || s.policy === 'fixed') candidates.delete(key(s))
+  return [...kept, ...candidates.values()]
+}
+
+export function routeAvailable(s: Step, c?: Client) {
+  if (!c || !available(c)) return false
+  if (fromList(s.provider)) return c.models.includes(s.model)
+  if (!s.model || isWeb(s.provider) || c.verifiedModels?.includes(s.model)) return true
+  if (c.accountModels && !c.discoveryError) return c.accountModels.includes(s.model)
+  return !((s.provider === 'codex' || s.provider === 'agy') && c.verifiedModels?.length)
 }
 export function rankedModel({ provider, model }: Step) {
   if (!model) return
@@ -301,20 +341,31 @@ export async function stream(
   spec: Spec,
   signal: AbortSignal,
   update: (index: number, result: Result) => void,
+  handoff?: (index: number, prompt: string) => Promise<string | null>,
 ) {
-  const response = await api('run', spec, signal)
+  // An older server must reject the new route instead of silently running independent calls.
+  const response = await api(spec.team || spec.tokenLimit ? 'workflow' : 'run', spec, signal)
   const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader()
+  let replyError: unknown
   let buffer = ''
   while (true) {
     const { done, value } = await reader.read()
-    if (done) throw Error('服务连接已中断。')
+    if (done) throw replyError ?? Error('服务连接已中断。')
     buffer += value
     const lines = buffer.split('\n')
     buffer = lines.pop()!
     for (const line of lines) {
-      const { finished, index, ...result } = JSON.parse(line)
+      const { finished, index, ticket, ...result } = JSON.parse(line)
       if (finished) return
-      update(index, result)
+      if (ticket && handoff && result.status === 'handoff') {
+        // Do not block delivery of sibling reports while a web reply is being entered.
+        void handoff(index, result.webPrompt)
+          .then((output) => api('reply', { ticket, output }, signal))
+          .catch((error) => {
+            replyError = error
+            void reader.cancel().catch(() => {})
+          })
+      } else update(index, result)
     }
   }
 }
@@ -335,19 +386,40 @@ export function saveHistory(runs: Run[]) {
   return kept
 }
 export function exportRun(run: Run) {
-  const items = run.steps.map((s, i) => {
+  const items = runRows(run).map((s, i) => {
     const r = run.results[i]
-    const role = run.mode === 'relay' ? (s.instruction || fallback(i, run.steps.length)) + '\n\n' : ''
-    return '## ' + (i + 1) + '. ' + display(s) + '\n\n' + role + (r.output || r.error || stateNames[r.status])
+    const stage = run.team
+      ? i === 0
+        ? '主模型分工'
+        : i === run.results.length - 1
+          ? '检验与汇总'
+          : '子任务 ' + i
+      : '第 ' + (i + 1) + ' 步'
+    const role = run.mode === 'relay' && !run.tokenLimit ? s.instruction || fallback(i, run.steps.length) : ''
+    return [
+      '## ' + stage + ' · ' + display(s),
+      role,
+      r.assignment,
+      r.note,
+      r.outputTokens !== undefined && '输出 Token 数 ' + r.outputTokens,
+      r.final && '### 最终答复',
+      r.output,
+      r.error,
+      !r.output && !r.error && stateNames[r.status],
+    ]
+      .filter(Boolean)
+      .join('\n\n')
   })
   const md =
     '# ' +
     brand +
     ' · ' +
-    labels[run.mode] +
+    runTitle(run) +
     (run.demo ? ' · 离线演练' : '') +
     '\n\n' +
-    [run.prompt, ...items].join('\n\n')
+    [run.prompt, run.tokenLimit && '每棒输出预算 ' + run.tokenLimit + ' Token', ...items]
+      .filter(Boolean)
+      .join('\n\n')
   const a = document.createElement('a')
   a.href = URL.createObjectURL(new Blob([md], { type: 'text/markdown;charset=utf-8' }))
   a.download = brand + '-' + run.time + '.md'

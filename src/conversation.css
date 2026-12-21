@@ -1,0 +1,227 @@
+.task-guide.guide,
+.task-history,
+.conversation {
+  max-width: 780px;
+  margin: 0 auto;
+  padding-bottom: 3em;
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+.task-guide h1,
+.task-history h1 {
+  font-size: 1.6em;
+}
+.task-guide p {
+  line-height: 1.9;
+}
+.task-guide b {
+  color: var(--ink);
+}
+.task-history .history-item small {
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.conversation.compare {
+  max-width: none;
+}
+.conversation-bar {
+  flex-wrap: wrap;
+}
+.conversation-bar h1 {
+  font-size: 1.28em;
+  font-weight: 600;
+}
+.conversation-bar .tools {
+  gap: 0.3em;
+  color: var(--sub);
+}
+.conversation-bar button {
+  min-height: 36px;
+  font-size: 14px;
+  border-radius: 10px;
+  gap: 6px;
+  padding-inline: 9px;
+}
+.conversation-bar button:hover:not(:disabled) {
+  background: var(--tint);
+  color: var(--ink);
+}
+.conversation-bar .danger:hover:not(:disabled) {
+  background: #ef5a5715;
+  color: var(--red);
+}
+.conversation-state {
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.6;
+}
+.conversation .user-message {
+  width: fit-content;
+  max-width: min(82%, 620px);
+  margin: 1.75em 0 1.5em auto;
+  padding: 0.75em 1.15em;
+  border-radius: 22px;
+  background: #f3f3f3;
+  font-size: 1em;
+  line-height: 1.75;
+}
+.dark .conversation .user-message {
+  background: var(--line);
+}
+.user-message summary span {
+  display: block;
+  max-width: 100%;
+  font-size: 0.94em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.user-message[open] summary span {
+  display: none;
+}
+.user-message pre {
+  max-height: 42vh;
+  margin-bottom: 0;
+  overflow: auto;
+}
+.conversation .exchange {
+  padding: 0;
+  font-size: inherit;
+  background: none;
+}
+.exchange > summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.3em 0.55em;
+  min-height: 42px;
+  border-radius: 9px;
+  color: var(--sub);
+  padding: 8px 10px;
+  margin-inline: -10px;
+  list-style: none;
+}
+.exchange > summary::-webkit-details-marker {
+  display: none;
+}
+.exchange > summary:hover {
+  background: var(--tint);
+}
+.exchange > summary b {
+  font-size: 0.93em;
+  font-weight: 600;
+}
+.exchange > summary svg {
+  width: 16px;
+  height: 16px;
+  transition: transform 0.18s;
+}
+.exchange[open] > summary svg {
+  transform: rotate(90deg);
+}
+.exchange-log {
+  --logo: 22px;
+  position: relative;
+  margin: 0.5em 0 1.25em;
+  font-size: 0.94em;
+}
+.exchange-log .turn {
+  position: relative;
+  padding: 0.62em 0 0.95em 36px;
+}
+.exchange-log .turn:not(:last-child)::before {
+  position: absolute;
+  content: '';
+  top: calc(0.62em + var(--logo) + 7px);
+  bottom: -3px;
+  left: 11px;
+  border-left: 1px solid var(--line);
+}
+.exchange-log .turn .logo {
+  position: absolute;
+  left: 0;
+}
+.turn .turn-head {
+  min-height: 24px;
+}
+.turn .turn-head h3 {
+  font-size: 1em;
+  font-weight: 600;
+}
+.turn-role {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.25em 0.85em;
+  margin: 0.4em 0 0;
+  color: var(--muted);
+}
+.turn-role b {
+  font-size: 0.89em;
+  font-weight: 500;
+}
+.turn-note,
+.turn-assignment {
+  font-size: 0.94em;
+  color: var(--sub);
+  white-space: pre-wrap;
+  margin: 0.6em 0;
+  line-height: 1.65;
+}
+.turn-assignment {
+  border-left: 3px solid var(--border);
+  padding-left: 0.75em;
+}
+.turn-note b {
+  display: block;
+  color: var(--ink);
+  font-weight: 600;
+  margin-bottom: 0.22em;
+}
+.turn .turn-text {
+  font-size: 1em;
+  line-height: 1.8;
+  margin: 0.8em 0 0.25em;
+}
+.exchange-log .turn-text {
+  max-height: 24em;
+  overflow: auto;
+}
+.turn .copy {
+  min-height: 32px;
+  font-size: 13px;
+}
+.plain-results .turn,
+.conversation .final-answer {
+  padding-top: 1.3em;
+}
+.plain-results .turn + .turn {
+  margin-top: 1.25em;
+  border-top: 1px solid var(--line);
+}
+@media (max-width: 680px) {
+  .task-guide.guide,
+  .task-history,
+  .conversation {
+    font-size: 15px;
+  }
+  .conversation-bar button {
+    font-size: 13px;
+    padding-inline: 6px;
+  }
+  .conversation .user-message {
+    max-width: 92%;
+  }
+  .exchange > summary small {
+    width: 100%;
+    padding-left: 24px;
+  }
+  .exchange-log .turn {
+    padding-left: 31px;
+  }
+  .exchange-log .turn .handoff {
+    margin-left: -18px;
+  }
+}

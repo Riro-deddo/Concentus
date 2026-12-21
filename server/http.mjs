@@ -1,5 +1,5 @@
 import { createServer } from 'node:http'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { execute, validate } from './engine.mjs'
 import { createConnections } from './connections.mjs'
@@ -16,7 +16,12 @@ async function readBody(req) {
   const chunks = []
   for await (const chunk of req) {
     size += chunk.length
-    if (size > (req.url === '/api/run' ? maxRelayBytes : maxBytes)) throw Error('请求太大。')
+    // A 1 MiB reply of control characters may occupy six times that in JSON.
+    if (
+      size >
+      (req.url === '/api/reply' ? 6 * 1024 * 1024 + 1024 : req.url === '/api/run' ? maxRelayBytes : maxBytes)
+    )
+      throw Error('请求太大。')
     chunks.push(chunk)
   }
   let data
@@ -25,12 +30,13 @@ async function readBody(req) {
   } catch {
     throw Error('请求内容无效。')
   }
-  if (size > maxBytes && data?.handoff !== true) throw Error('请求太大。')
+  if (size > maxBytes && req.url !== '/api/reply' && data?.handoff !== true) throw Error('请求太大。')
   return data
 }
 
 export function createApp(clients = createConnections(), library) {
   const attempts = new Map()
+  const pending = new Map()
   let busy = false,
     probing,
     forcing,
@@ -51,6 +57,7 @@ export function createApp(clients = createConnections(), library) {
   }
   const state = (data) => ({
     ...data,
+    workflows: true,
     canLogin: !!loginTarget(),
     ...(library && { catalog: library.snapshot() }),
   })
@@ -102,6 +109,8 @@ export function createApp(clients = createConnections(), library) {
       method !== 'POST' ||
       ![
         '/api/run',
+        '/api/workflow',
+        '/api/reply',
         '/api/login',
         '/api/clients/refresh',
         '/api/connect',
@@ -116,9 +125,25 @@ export function createApp(clients = createConnections(), library) {
     let body, spec
     try {
       body = await readBody(req)
-      if (url === '/api/run') spec = validate(body)
+      if (url === '/api/run' || url === '/api/workflow') {
+        spec = validate(body)
+        if (url === '/api/workflow' && !spec.team && !spec.tokenLimit) throw Error('请选择协作方式。')
+      }
     } catch (error) {
       return json(400, { error: error.message })
+    }
+    if (url === '/api/reply') {
+      const { ticket, output } = body ?? {}
+      if (
+        output !== null &&
+        (typeof output !== 'string' || !output.trim() || Buffer.byteLength(output) > 1024 * 1024)
+      )
+        return json(400, { error: '请提交非空且不超过 1 MiB 的回复。' })
+      const accept = pending.get(ticket)
+      if (!accept) return json(409, { error: '此步骤已结束。' })
+      pending.delete(ticket)
+      accept(output)
+      return json(200, { ok: true })
     }
     if (url === '/api/clients/refresh') {
       if (typeof body?.accounts !== 'boolean' || Object.keys(body).length !== 1)
@@ -178,15 +203,33 @@ export function createApp(clients = createConnections(), library) {
     const controller = new AbortController()
     const cancel = () => controller.abort()
     const emit = (event) => res.write(JSON.stringify(event) + '\n')
+    // Only the browser that received this one-use ticket may complete a manual step.
+    const manual = async (index, webPrompt) => {
+      const { signal } = controller
+      signal.throwIfAborted()
+      const ticket = randomUUID()
+      const { promise, resolve, reject } = Promise.withResolvers()
+      const abort = () => reject(signal.reason)
+      signal.addEventListener('abort', abort, { once: true })
+      pending.set(ticket, resolve)
+      try {
+        emit({ index, status: 'handoff', webPrompt, ticket })
+        return await promise
+      } finally {
+        pending.delete(ticket)
+        signal.removeEventListener('abort', abort)
+      }
+    }
     res.on('close', cancel)
     server.once('shutdown', cancel)
     res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8' })
     try {
-      await execute(spec, { invoke: clients.invoke, signal: controller.signal, emit })
+      await execute(spec, { invoke: clients.invoke, signal: controller.signal, emit, manual })
       res.end('{"finished":true}\n')
     } catch {
       if (!res.destroyed) res.destroy()
     } finally {
+      controller.abort()
       server.off('shutdown', cancel)
       busy = false
     }

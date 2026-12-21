@@ -22,7 +22,7 @@ import {
   web,
   webIds,
   type Web,
-  type Step,
+  type Run,
   type Client,
   type Provider,
 } from './data'
@@ -105,7 +105,7 @@ export function WebAccounts(p: Props) {
         <ol>
           <li>选用网页版，在任务页填写要求，确认执行。</li>
           <li>点击「复制任务并打开官网」，在官网粘贴并发送。</li>
-          <li>把回答贴回和声，核对后提交。接力时会自动准备下一棒。</li>
+          <li>将完整回答贴回和声，核对后提交。接力时请保留模型给出的交接说明，任务完成后会自动停止。</li>
         </ol>
         <small className="session-note">
           <ShieldCheck />
@@ -145,10 +145,43 @@ export type Replies = {
   setDraft: (index: number, value: string) => void
   submit: (index: number, value: string | null) => void
 }
-type ReplyProps = Replies & { provider: Web; prompt: string; index: number; next?: Step }
+type ReplyProps = Replies & { provider: Web; prompt: string; index: number; run: Run }
 
-export function WebReply({ drafts, setDraft, submit, provider, prompt, index, next }: ReplyProps) {
+function forwarding({ team, mode, tokenLimit, steps }: Run, index: number) {
+  if (team) {
+    if (index === 0)
+      return {
+        note: '请保留完整的分工格式。提交后，各模型会收到原始任务和各自的子任务。网页步骤仍需手动发送。',
+        stopsOnSkip: true,
+      }
+    if (index <= steps.length) {
+      const reviewer = steps[team.reviewer]
+      return {
+        note:
+          '收齐报告后，' +
+          (isWeb(reviewer.provider) ? '请手动交给 ' : '将自动交给 ') +
+          display(reviewer) +
+          ' 检验汇总。',
+      }
+    }
+    return {}
+  }
+  const next = mode === 'relay' && steps[index + 1]
+  if (!next) return {}
+  const action = isWeb(next.provider) ? '仍需手动发送。' : '将自动发送，可能产生费用。'
+  return {
+    note:
+      (tokenLimit ? '若已完成，接力会停止。若尚未完成，请保留完整交接说明。下一棒为 ' : '提交后将交给 ') +
+      display(next) +
+      '，' +
+      action,
+    stopsOnSkip: true,
+  }
+}
+
+export function WebReply({ drafts, setDraft, submit, provider, prompt, index, run }: ReplyProps) {
   const { api, url } = web[provider]
+  const forward = forwarding(run, index)
   const muse = provider === 'museManual'
   const name = muse ? 'Muse Wonder Full' : cloud[api].name
   const instructions = muse
@@ -242,16 +275,10 @@ export function WebReply({ drafts, setDraft, submit, provider, prompt, index, ne
           {tooLarge ? '回复超过 1 MiB，请缩短内容。' : pasteError}
         </small>
       )}
-      {next && (
-        <small className="handoff-next">
-          {isWeb(next.provider)
-            ? '提交后将为下一棒整理任务，仍需手动发送。'
-            : '提交后会将任务和这份回复自动发送给 ' + display(next) + '，可能产生费用。'}
-        </small>
-      )}
+      {forward.note && <small className="handoff-next">{forward.note}</small>}
       {skip ? (
         <div className="skip-box">
-          <p>{next ? '跳过这一步将结束本次接力。' : '跳过后，本步不会记录回复。'}</p>
+          <p>{forward.stopsOnSkip ? '跳过这一步将结束本次任务。' : '跳过后，本步不会记录回复。'}</p>
           <button className="text" onClick={() => confirmSkip(false)}>
             取消
           </button>
@@ -269,8 +296,8 @@ export function WebReply({ drafts, setDraft, submit, provider, prompt, index, ne
             disabled={!reply.trim() || tooLarge}
             onClick={() => submit(index, reply.trim())}
           >
-            {next ? '提交回复并继续' : '提交回复'}
-            {next ? <ArrowRight /> : <Check />}
+            {forward.stopsOnSkip && !run.tokenLimit ? '提交回复并继续' : '提交回复'}
+            {forward.stopsOnSkip && !run.tokenLimit ? <ArrowRight /> : <Check />}
           </button>
         </div>
       )}

@@ -487,7 +487,7 @@ export function Leaderboard(p: Props) {
                 </button>
                 <button className="primary" onClick={() => submit('parallel')}>
                   <Split />
-                  并行对比
+                  并行协作
                 </button>
               </>
             ) : (
