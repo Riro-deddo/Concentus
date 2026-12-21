@@ -1,5 +1,14 @@
-import { useState } from 'react'
-import { BookmarkPlus, Check, ChevronRight, Copy, Download, Pencil, Square } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
+import {
+  BookmarkPlus,
+  Check,
+  ChevronRight,
+  Copy,
+  Download,
+  MessagesSquare,
+  Pencil,
+  Square,
+} from 'lucide-react'
 import {
   display,
   exportRun,
@@ -43,6 +52,7 @@ export function completionLabel(run: Run) {
   const final = results.findIndex((r) => r.final && r.status === 'done')
   if (run.tokenLimit && final >= 0) return '第 ' + (final + 1) + ' 棒完成'
   if (results.some((r) => r.status === 'stopped')) return '已停止'
+  if (run.team?.rounds && final >= 0 && done < results.length) return '已检验 · 部分发言缺失'
   if (run.team && final >= 0) return done === results.length ? '已完成检验' : '部分报告缺失'
   if (run.team || run.tokenLimit) return '未完成'
   return done + ' / ' + results.length + ' 完成'
@@ -66,8 +76,12 @@ function Prompt({ text }: { text: string }) {
 
 function roleName(run: Run, index: number, item: Result) {
   if (run.team) {
+    if (index === run.results.length - 1) return item.final ? '检验与汇总' : '检验'
+    if (run.team.rounds) {
+      if (index === 0) return item.note ? '默认讨论方向' : '主模型开场'
+      return
+    }
     if (index === 0) return item.note ? '默认分工' : '主模型分工'
-    if (index === run.steps.length + 1) return item.final ? '检验与汇总' : '检验'
     return '子任务 ' + index
   }
   if (run.mode === 'relay') return '第 ' + (index + 1) + ' 棒' + (item.final ? ' · 最终结果' : '')
@@ -95,6 +109,10 @@ type TurnProps = {
 function Turn({ run, index, step, active, replies }: TurnProps) {
   const item = run.results[index]
   const role = roleName(run, index, item)
+  const speaker =
+    run.team?.rounds && index > 0 && index < run.results.length - 1
+      ? ((index - 1) % run.steps.length) + 1
+      : undefined
   const legacy = run.mode === 'relay' && !run.tokenLimit
   const next = item.continued && run.steps[index + 1]
   return (
@@ -102,6 +120,7 @@ function Turn({ run, index, step, active, replies }: TurnProps) {
       <div className="line turn-head">
         <div className="name">
           <ModelLogo model={step} />
+          {speaker && <span className="speaker-id">#{speaker}</span>}
           <h3>{display(step)}</h3>
         </div>
         <span className={'status ' + item.status}>{next ? '已交接' : stateNames[item.status]}</span>
@@ -109,6 +128,15 @@ function Turn({ run, index, step, active, replies }: TurnProps) {
       {role && (
         <div className="turn-role">
           <b>{role}</b>
+          {!!run.team?.rounds && item.final && (
+            <small className="discussion-key" aria-label="发言人编号">
+              {run.steps.map((s, i) => (
+                <span key={i} title={display(s)}>
+                  #{i + 1} {modelName(s)}
+                </span>
+              ))}
+            </small>
+          )}
           {run.tokenLimit &&
             !run.demo &&
             ['done', 'error'].includes(item.status) &&
@@ -142,6 +170,110 @@ function Turn({ run, index, step, active, replies }: TurnProps) {
         </div>
       )}
     </article>
+  )
+}
+
+function stageState(items: Result[]) {
+  if (items.some((r) => r.status === 'handoff')) return '待回填'
+  if (items.some((r) => r.status === 'error')) return '有错误'
+  if (items.some((r) => r.status === 'skipped' || r.status === 'stopped')) return '未完成'
+}
+
+function Discussion({
+  run,
+  active,
+  render,
+}: {
+  run: Run
+  active: boolean
+  render: (index: number) => ReactNode
+}) {
+  // Follow new rounds until the reader explicitly chooses an earlier one or the whole conversation.
+  const [pinned, pin] = useState<number>()
+  const size = run.steps.length
+  const review = run.results.length - 1
+  const rounds = Math.min(3, run.team?.rounds ?? 0)
+  const stages = Array.from({ length: rounds + 2 }, (_, i) => {
+    const last = i === rounds + 1
+    const label = last ? '检验结果' : i ? '第 ' + i + ' 轮讨论' : '初始提案'
+    const short = last ? '检验' : i ? '第' + i + '轮' : '提案'
+    const start = last ? review : i ? i * size + 1 : 0
+    const end = last ? review + 1 : (i + 1) * size + 1
+    const items = run.results.slice(start, end)
+    const indices = items.flatMap((r, offset) => (r.status === 'waiting' ? [] : [start + offset]))
+    return { i, label, short, indices, state: stageState(items) }
+  })
+  const started = stages.filter((stage) => stage.indices.length)
+  const latest = started.at(-1)?.i ?? 0
+  const current = pinned ?? (!active && !run.results[review]?.final ? -1 : latest)
+  const done = (start: number, end: number) =>
+    run.results.slice(start, end).filter((r) => r.status === 'done').length
+  return (
+    <div className="discussion">
+      <div className="discussion-heading">
+        <MessagesSquare />
+        <b>模型交流记录</b>
+        <small>
+          {done(1, size + 1)} 份提案 · {done(size + 1, review)} 条回应
+        </small>
+      </div>
+      <div className="discussion-tabs" role="group" aria-label="按阶段查看讨论">
+        {stages.map(({ i, label, short, indices, state }) => (
+          <button
+            key={i}
+            disabled={!indices.length}
+            aria-label={label}
+            aria-pressed={current === i}
+            aria-current={active && latest === i ? 'step' : undefined}
+            title={state ? label + ' · ' + state : label}
+            data-state={state}
+            onClick={() => pin(active && i === latest ? undefined : i)}
+          >
+            <span>{label}</span>
+            <span>{short}</span>
+          </button>
+        ))}
+        <button aria-pressed={current === -1} onClick={() => pin(-1)}>
+          全部
+        </button>
+      </div>
+      {active && !started.length && (
+        <p className="waiting">
+          <i className="spinner" />
+          等待主模型开场…
+        </p>
+      )}
+      {started.map(({ i, label, indices }) => {
+        if (current !== -1 && current !== i) return null
+        const first = run.results[indices[0]]
+        // A cancelled or skipped stage can have the same reason repeated for every participant.
+        const repeated =
+          indices.length > 1 &&
+          ['stopped', 'skipped', 'error'].includes(first.status) &&
+          indices.every((index) => {
+            const r = run.results[index]
+            return (
+              r.status === first.status &&
+              r.note === first.note &&
+              r.error === first.error &&
+              !r.output &&
+              !r.assignment
+            )
+          })
+        return (
+          <div key={i} className={i === rounds + 1 ? 'discussion-final' : 'exchange-log'}>
+            {current === -1 && <h2 className="discussion-stage">{label}</h2>}
+            {repeated ? (
+              <p className={first.status === 'error' ? 'error' : undefined}>
+                {first.error || first.note || stateNames[first.status]}
+              </p>
+            ) : (
+              indices.map(render)
+            )}
+          </div>
+        )
+      })}
+    </div>
   )
 }
 
@@ -223,7 +355,9 @@ export function Results({
         {run.demo && ' · 离线演练（未调用模型）'}
       </div>
       <Prompt text={run.prompt} />
-      {collaborative ? (
+      {run.team?.rounds ? (
+        <Discussion key={run.id} run={run} active={active} render={(i) => turn(rows[i], i)} />
+      ) : collaborative ? (
         <>
           <details key={run.id} className="exchange" open={active || final < 0}>
             <summary>

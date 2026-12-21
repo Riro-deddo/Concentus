@@ -16,6 +16,10 @@ const parallel = (n = 2, lead = 0, reviewer = lead) => ({
   steps: steps.slice(0, n),
   team: { lead, reviewer },
 })
+const discussion = (rounds = 2, n = 2) => ({
+  ...parallel(n),
+  team: { lead: 1, reviewer: 0, rounds },
+})
 const relay = (n = 2) => ({ prompt, mode: 'relay', steps: steps.slice(0, n), tokenLimit: 1000 })
 const plan = JSON.stringify({
   tasks: [
@@ -145,6 +149,209 @@ test('a missing plan or all missing reports stop dependent calls; a failed revie
     assert.equal(calls.length, replies.length)
     assert.ok(!rows.some((r) => r.final))
   }
+})
+
+test('discussion rounds require explicit bounded consent and zero preserves the original workflow', async () => {
+  const steps = [{ provider: 'agy' }, { provider: 'codex' }]
+  for (const rounds of [null, -1, 1.5, 4, '2', true]) {
+    const spec = { ...discussion(rounds), steps }
+    assert.throws(() => validate(spec), /轮数/)
+    let calls = 0
+    await assert.rejects(
+      run(spec, () => calls++),
+      /轮数/,
+    )
+    assert.equal(calls, 0)
+  }
+  const original = { ...parallel(2, 1, 0), steps }
+  const zero = { ...discussion(0), steps }
+  assert.deepEqual(validate(zero), validate(original))
+  const answer = ({ index }) => (index === 0 ? plan : 'ok')
+  assert.deepEqual(await run(zero, answer), await run(original, answer))
+  assert.equal(validate({ ...discussion(3), steps }).team.rounds, 3)
+})
+
+test('participants see the same complete prior rounds, then a designated reviewer sees all contributions', async () => {
+  const answers = [
+    plan,
+    '用春风做标语',
+    '采用嫩绿',
+    '回应 #2，嫩绿需要深色衬底',
+    '回应 #1，配合春风用飘带',
+    '回应 #2，将飘带排成标语',
+    '回应 #1，背景使用深蓝',
+    '最终海报',
+  ]
+  const { calls, events, rows } = await run(discussion(), async ({ index }) => {
+    if (index % 2) await setImmediate()
+    return answers[index]
+  })
+  assert.deepEqual(
+    calls.map((c) => c.stepIndex),
+    [1, 0, 1, 0, 1, 0, 1, 0],
+  )
+  assert.deepEqual(
+    events.filter((e) => e.status === 'done').map((e) => e.index),
+    [0, 2, 1, 4, 3, 6, 5, 7],
+  )
+  assert.match(calls[0].prompt, /同一个问题/)
+  assert.equal(rows[1].assignment, '撰写标语')
+  assert.equal(rows[2].assignment, '设计配色')
+  for (const call of calls) {
+    assert.ok(call.prompt.includes(prompt))
+    assert.doesNotMatch(call.prompt, /private_/)
+    if (call.index === 0 || call.index === 7) continue
+    assert.match(call.prompt, new RegExp('你是 #' + (call.stepIndex + 1)))
+    const round = Math.floor((call.index - 1) / 2)
+    for (let i = 1; i < 7; i++) assert.equal(call.prompt.includes(answers[i]), i <= 2 * round)
+    if (round) {
+      assert.match(call.prompt, /回应 #编号/)
+      assert.equal(rows[call.index].assignment, undefined)
+    }
+  }
+  for (const index of [3, 5]) {
+    const context = (i) => calls[i].prompt.split('\n').at(-1)
+    assert.equal(context(index), context(index + 1))
+  }
+  for (const answer of answers.slice(1, -1)) assert.ok(calls[7].prompt.includes(answer))
+  assert.equal(rows[7].final, true)
+  assert.equal(rows[7].output, '最终海报')
+})
+
+test('every speaker has a peer to answer, with return replies and no steering toward absent participants', async () => {
+  const { calls } = await run(discussion(2, 4), ({ index }) => (index === 2 ? null : 'ok'))
+  const responses = calls.filter((call) => call.replyTo)
+  assert.deepEqual(
+    responses.map((c) => [c.stepIndex + 1, c.replyTo]),
+    [
+      [1, 3],
+      [3, 4],
+      [4, 1],
+      [1, 4],
+      [3, 1],
+      [4, 3],
+    ],
+  )
+  for (const call of responses) assert.ok(call.prompt.includes('优先回应 #' + call.replyTo))
+  assert.match(calls.at(-1).prompt, /严格遵守指定格式/)
+})
+
+test('an absent speaker stays absent, remaining speakers can respond, and a lone participant never debates itself', async () => {
+  const { calls, rows } = await run(discussion(3, 3), ({ index }) => {
+    if (!index) return 'fallback'
+    if (index === 2) return null
+    if (index === 9) throw Error('private_error')
+    return '发言' + index
+  })
+  assert.deepEqual(
+    calls.map((c) => c.index),
+    [0, 1, 2, 3, 4, 6, 7, 9, 13],
+  )
+  assert.equal(rows[9].status, 'error')
+  for (const i of [2, 5, 8, 10, 11, 12]) assert.equal(rows[i].status, 'skipped')
+  assert.equal(rows[13].final, true)
+  assert.match(rows[0].note, /默认讨论方向/)
+  assert.match(rows[0].output, /替代方案/)
+  assert.match(rows[13].note, /提前结束/)
+  assert.match(calls.at(-1).prompt, /发言7/)
+  assert.doesNotMatch(calls.at(-1).prompt, /private_/)
+  const lone = await run(
+    discussion(),
+    ({ index }) => [plan, '有效提案', null][index] ?? (index === 7 ? '回顾' : null),
+  )
+  assert.deepEqual(
+    lone.calls.map((c) => c.index),
+    [0, 1, 2, 7],
+  )
+  assert.equal(lone.rows[7].final, true)
+  for (const first of [plan, null]) {
+    const failed = await run(discussion(), ({ index }) => (index ? null : first))
+    assert.equal(failed.calls.length, first ? 3 : 1)
+    assert.deepEqual(failed.states.slice(3), Array(5).fill('skipped'))
+  }
+})
+
+test('every round shares one bounded transcript budget and local results keep the full text', async () => {
+  const long = '起点' + '甲'.repeat(70_000) + '终点'
+  const { calls, rows } = await run(discussion(3, 6), ({ index }) =>
+    index === 0 ? 'fallback' : index === 25 ? '最终' : long,
+  )
+  assert.equal(calls.length, 26)
+  for (const call of calls.slice(7)) {
+    assert.ok(call.prompt.length < 70_000)
+    assert.match(call.prompt, /起点.*中间内容已省略.*终点/)
+  }
+  assert.equal(calls.at(-1).prompt.match(/起点/g).length, 24)
+  assert.equal(rows[24].output, long)
+  assert.match(rows[25].note, /节选/)
+})
+
+test('cancelling mid-discussion discards late replies and prevents additional rounds and review', async () => {
+  const controller = new AbortController()
+  const calls = []
+  const events = []
+  await assert.rejects(
+    workflow(discussion(), {
+      signal: controller.signal,
+      emit(event) {
+        events.push(event)
+      },
+      async call({ index }) {
+        calls.push(index)
+        if (index === 3) await setImmediate()
+        if (index === 4) controller.abort()
+        return index ? 'answer' : plan
+      },
+    }),
+    { name: 'AbortError' },
+  )
+  await setImmediate()
+  assert.deepEqual(calls, [0, 1, 2, 3, 4])
+  assert.deepEqual(
+    events.filter((e) => e.status === 'done').map((e) => e.index),
+    [0, 1, 2],
+  )
+})
+
+test('web and automated participants can answer one another, and rehearsal never dispatches either kind', async () => {
+  const spec = validate({
+    ...discussion(),
+    steps: [{ provider: 'deepseekWeb' }, { provider: 'codex', model: 'selected' }],
+  })
+  const web = []
+  const client = []
+  const rows = []
+  const handlers = {
+    signal: new AbortController().signal,
+    emit(event) {
+      rows[event.index] = event
+    },
+    manual(index, prompt) {
+      web.push({ index, prompt })
+      return '手动发言' + index
+    },
+    invoke({ prompt }) {
+      client.push(prompt)
+      return client.length === 1 ? plan : '自动发言' + client.length
+    },
+  }
+  await execute(spec, handlers)
+  assert.deepEqual(
+    web.map((w) => w.index),
+    [1, 3, 5, 7],
+  )
+  assert.match(web[1].prompt, /自动发言2/)
+  assert.match(client[3], /手动发言3/)
+  assert.match(web[3].prompt, /自动发言4/)
+  assert.equal(rows[7].output, '手动发言7')
+  rows.length = 0
+  await execute({ ...spec, demo: true }, handlers)
+  assert.equal(client.length, 4)
+  assert.equal(web.length, 4)
+  assert.match(rows[3].output, /回应 #2/)
+  assert.match(rows[6].output, /回应 #1/)
+  assert.equal(rows[7].final, true)
+  assert.match(rows[7].output, /离线演练/)
 })
 
 test('a completed response, even near the budget, does not spend another call', async () => {

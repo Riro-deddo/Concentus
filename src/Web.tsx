@@ -151,20 +151,28 @@ function forwarding({ team, mode, tokenLimit, steps }: Run, index: number) {
   if (team) {
     if (index === 0)
       return {
-        note: '请保留完整的分工格式。提交后，各模型会收到原始任务和各自的子任务。网页步骤仍需手动发送。',
+        note: team.rounds
+          ? '请保留完整的 JSON 格式。各模型将按选定角度提出方案，再阅读彼此的发言。每轮网页回复都需手动回填。'
+          : '请保留完整的分工格式。提交后，各模型会收到原始任务和各自的子任务。网页步骤仍需手动发送。',
         stopsOnSkip: true,
       }
-    if (index <= steps.length) {
+    const round = Math.floor((index - 1) / steps.length)
+    if (round < (team.rounds ?? 0))
+      return {
+        note: '这条回复会分享给继续讨论的模型和检验模型，长文可能只传递节选。网页步骤仍需手动发送。',
+        skipNote: '跳过后，该模型将退出后续讨论。如果它负责检验，仍会收到汇总任务。',
+      }
+    if (round === (team.rounds ?? 0)) {
       const reviewer = steps[team.reviewer]
       return {
         note:
-          '收齐报告后，' +
+          (team.rounds ? '这是最后一轮讨论。收齐发言后，' : '收齐报告后，') +
           (isWeb(reviewer.provider) ? '请手动交给 ' : '将自动交给 ') +
           display(reviewer) +
-          ' 检验汇总。',
+          ' 检验汇总。长文可能只传递节选。',
       }
     }
-    return {}
+    return { skipNote: '跳过检验将保留已有发言，本次任务不会生成最终答复。' }
   }
   const next = mode === 'relay' && steps[index + 1]
   if (!next) return {}
@@ -278,7 +286,10 @@ export function WebReply({ drafts, setDraft, submit, provider, prompt, index, ru
       {forward.note && <small className="handoff-next">{forward.note}</small>}
       {skip ? (
         <div className="skip-box">
-          <p>{forward.stopsOnSkip ? '跳过这一步将结束本次任务。' : '跳过后，本步不会记录回复。'}</p>
+          <p>
+            {forward.skipNote ??
+              (forward.stopsOnSkip ? '跳过这一步将结束本次任务。' : '跳过后，本步不会记录回复。')}
+          </p>
           <button className="text" onClick={() => confirmSkip(false)}>
             取消
           </button>

@@ -52,6 +52,28 @@ test('follow-lead is distinct from explicit same-model review, stale choices use
   assert.equal(stale.reviewer, undefined)
 })
 
+test('discussion rounds survive storage without enabling new calls in old or unrelated combinations', () => {
+  const old = snapshotFlow(draft, '旧组合')
+  assert.ok(!Object.hasOwn(old, 'rounds'))
+  const flows = [old, ...[0, 1, 2, 3].map((rounds) => snapshotFlow({ ...draft, rounds }, '讨论 ' + rounds))]
+  let data
+  persistFlows(flows, { setItem: (_, value) => (data = value) })
+  const saved = readFlows(sources, { getItem: () => data })
+  assert.deepEqual(saved, flows)
+  assert.deepEqual(
+    saved.map((flow) => restoreFlow(flow).rounds),
+    [0, 0, 1, 2, 3],
+  )
+  for (const options of [{ compare: true }, { mode: 'single', selected: ['a'] }, { mode: 'relay' }]) {
+    const flow = snapshotFlow({ ...draft, rounds: 2, ...options }, '其他模式')
+    assert.equal(flow.rounds, undefined)
+    assert.equal(restoreFlow(flow).rounds, undefined)
+  }
+  for (const rounds of [-1, 4, 1.5, '2', null, true]) {
+    assert.throws(() => snapshotFlow({ ...draft, rounds }, '无效'), /轮数/)
+  }
+})
+
 test('comparison, single presets and rehearsal keep only active settings and allow an empty prompt', () => {
   const compare = snapshotFlow({ ...draft, compare: true, tokenLimit: 512 }, '对比')
   assert.equal(restoreFlow(compare).compare, true)

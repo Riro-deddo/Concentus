@@ -272,6 +272,74 @@ test('workflow validates the plan before dispatch and refuses mismatched modes',
   assert.equal(invoke.mock.callCount(), 0)
 })
 
+test(
+  'discussion endpoint rejects legacy inputs, broadcasts each web reply only in the next round, then reviews',
+  { timeout: 6000 },
+  async (t) => {
+    const prompts = []
+    const post = await localApi(t, {
+      invoke: async ({ prompt }) => {
+        prompts.push(prompt)
+        return [
+          '{"tasks":[{"id":1,"task":"甲"},{"id":2,"task":"乙"}]}',
+          '本机提案',
+          '本机回应一',
+          '本机回应二',
+          '最终检验',
+        ][prompts.length - 1]
+      },
+    })
+    const discussion = (rounds) =>
+      post(
+        {
+          ...task,
+          mode: 'parallel',
+          team: { lead: 0, reviewer: 0, rounds },
+          steps: [{ provider: 'codex' }, { provider: 'moonshotWeb' }],
+        },
+        {},
+        '/api/discussion',
+      )
+    for (const invalid of [undefined, 0, -1, 4, 1.5, '2', null]) {
+      const bad = await discussion(invalid)
+      assert.equal(bad.statusCode, 400)
+      bad.resume()
+    }
+    assert.equal(prompts.length, 0)
+    const stream = await discussion(2)
+    assert.equal(stream.statusCode, 200)
+    const events = []
+    const handoffs = []
+    for await (const line of createInterface({ input: stream })) {
+      const event = JSON.parse(line)
+      events.push(event)
+      if (event.status !== 'handoff') continue
+      handoffs.push(event)
+      const output = { 2: '网页提案', 4: '网页回应一', 6: '网页回应二' }[event.index]
+      const res = await post({ ticket: event.ticket, output }, {}, '/api/reply')
+      assert.equal(res.statusCode, 200)
+      res.resume()
+    }
+    assert.deepEqual(
+      handoffs.map((e) => e.index),
+      [2, 4, 6],
+    )
+    assert.doesNotMatch(handoffs[0].webPrompt, /本机提案/)
+    assert.match(handoffs[1].webPrompt, /本机提案/)
+    assert.doesNotMatch(handoffs[1].webPrompt, /本机回应一/)
+    assert.match(handoffs[2].webPrompt, /本机回应一/)
+    assert.match(prompts[2], /网页提案/)
+    assert.match(prompts[3], /网页回应一/)
+    assert.doesNotMatch(prompts[3], /网页回应二/)
+    assert.match(prompts[4], /网页回应二/)
+    assert.match(prompts[4], /本机回应二/)
+    assert.equal(events.filter((e) => e.status === 'done').length, 8)
+    assert.equal(events.at(-2).index, 7)
+    assert.equal(events.at(-2).final, true)
+    assert.equal(events.at(-1).finished, true)
+  },
+)
+
 test('web replies belong to one stage only and reach the intended reviewer', { timeout: 6000 }, async (t) => {
   const prompts = []
   const post = await localApi(t, {

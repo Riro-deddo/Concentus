@@ -28,7 +28,8 @@ function savedStep(step, providers) {
 }
 
 export function cleanFlow(input, providers) {
-  const { id, name, updatedAt, prompt, mode, demo, steps, compare, lead, reviewer, tokenLimit } = input
+  const { id, name, updatedAt, prompt, mode, demo, steps, compare, lead, reviewer, rounds, tokenLimit } =
+    input
   if (typeof id !== 'string' || !id.trim() || !Number.isSafeInteger(updatedAt) || updatedAt < 0)
     throw Error('组合记录无效。')
   if (typeof name !== 'string' || !name.trim() || name.trim().length > 48)
@@ -59,6 +60,10 @@ export function cleanFlow(input, providers) {
       if (!valid(lead) || !valid(reviewer)) throw Error('请选择有效的主模型和检验模型。')
       flow.lead = lead ?? 0
       if (reviewer !== undefined) flow.reviewer = reviewer
+      if (rounds !== undefined) {
+        if (!Number.isInteger(rounds) || rounds < 0 || rounds > 3) throw Error('讨论轮数应为 0 至 3 的整数。')
+        flow.rounds = rounds
+      }
     }
   }
   if (mode === 'relay') {
@@ -70,7 +75,7 @@ export function cleanFlow(input, providers) {
 }
 
 export function snapshotFlow(draft, name, id = crypto.randomUUID()) {
-  const { selected, slots, prompt, mode, compare, demo, lead, reviewer, tokenLimit } = draft
+  const { selected, slots, prompt, mode, compare, demo, lead, reviewer, rounds, tokenLimit } = draft
   if (new Set(selected).size !== selected.length) throw Error('请重新选择参与模型。')
   const review = selected.indexOf(reviewer)
   return cleanFlow({
@@ -85,12 +90,13 @@ export function snapshotFlow(draft, name, id = crypto.randomUUID()) {
     lead: Math.max(0, selected.indexOf(lead)),
     // An explicit reviewer stays pinned when the lead changes. An omitted one follows the lead.
     reviewer: review < 0 ? undefined : review,
+    rounds,
     tokenLimit: tokenLimit ?? 4096,
   })
 }
 
 export function restoreFlow(flow) {
-  const { steps, prompt, mode, demo, compare, lead, reviewer, tokenLimit } = flow
+  const { steps, prompt, mode, demo, compare, lead, reviewer, rounds, tokenLimit } = flow
   const slots = steps.map((step) => ({ ...step, id: crypto.randomUUID(), instruction: '' }))
   return {
     prompt,
@@ -101,6 +107,8 @@ export function restoreFlow(flow) {
     selected: slots.map((s) => s.id),
     lead: lead === undefined ? undefined : slots[lead].id,
     reviewer: reviewer === undefined ? undefined : slots[reviewer].id,
+    // Loading a pre-discussion combination must not add calls or share reports with peers.
+    rounds: mode === 'parallel' && !compare ? (rounds ?? 0) : undefined,
     tokenLimit,
   }
 }

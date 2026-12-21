@@ -250,7 +250,7 @@ dialog:has(.combo-editor) {
 }
 .combo-roles {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr)) 6.5em;
   gap: 0.9em;
 }
 .combo-roles select {
@@ -298,7 +298,18 @@ dialog:has(.combo-editor) {
     display: none;
   }
   .combo-roles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
+  }
+  .combo-rounds {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .combo-rounds select {
+    margin: 0;
+    width: calc(50% - 4px);
   }
   .combo-editor input,
   .combo-editor textarea,

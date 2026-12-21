@@ -12,13 +12,13 @@ const spec = (mode, ...providers) => ({
 const done = (output) => ({ status: 'done', output })
 const blocked = () => assert.fail('Unexpected dispatch')
 
-function start(task, stream = blocked, handoff = blocked) {
+function start(task, stream = blocked, handoff = blocked, supportsDiscussions) {
   const controller = new AbortController()
   const results = []
   const update = (index, result) => {
     results[index] = result
   }
-  const pending = runMixed(task, controller.signal, update, stream, handoff)
+  const pending = runMixed(task, controller.signal, update, stream, handoff, supportsDiscussions)
   return { controller, pending, results }
 }
 
@@ -34,6 +34,95 @@ test('ordinary tasks keep the existing stream contract, including ordinary demos
     assert.equal(request, task)
     assert.deepEqual(results[1], done('text'))
   }
+})
+
+test('legacy discussion serializes automatic calls and forwards peer replies to web and review steps', async () => {
+  const task = {
+    ...spec('parallel', 'codex', 'doubaoWeb', 'gemini'),
+    team: { lead: 2, reviewer: 0, rounds: 2 },
+  }
+  const plan = JSON.stringify({ tasks: task.steps.map((_, i) => ({ id: i + 1, task: '角度' + i })) })
+  const automatic = []
+  const manual = []
+  let active = 0
+  let peak = 0
+  const { pending, results } = start(
+    task,
+    async (request, signal, update) => {
+      const i = automatic.push(request)
+      peak = Math.max(peak, ++active)
+      update(0, { status: 'running' })
+      await new Promise((resolve) => setImmediate(resolve))
+      update(0, done(i === 1 ? plan : '自动发言' + i))
+      active--
+    },
+    async (index, prompt) => {
+      manual.push({ index, prompt })
+      return '网页发言' + index
+    },
+    false,
+  )
+  await pending
+  assert.equal(peak, 1)
+  assert.deepEqual(
+    automatic.map((r) => r.steps[0].provider),
+    ['gemini', 'codex', 'gemini', 'codex', 'gemini', 'codex', 'gemini', 'codex'],
+  )
+  for (const request of automatic) {
+    assert.equal(request.mode, 'single')
+    assert.equal(request.demo, false)
+    assert.equal(request.handoff, true)
+    assert.equal(request.steps.length, 1)
+    assert.equal(request.team, undefined)
+    assert.match(request.prompt, /研究问题/)
+  }
+  assert.deepEqual(
+    manual.map((r) => r.index),
+    [2, 5, 8],
+  )
+  assert.match(manual[1].prompt, /自动发言2/)
+  assert.match(manual[2].prompt, /自动发言5/)
+  assert.match(automatic[3].prompt, /网页发言2/)
+  assert.match(automatic[5].prompt, /网页发言5/)
+  for (const row of results.slice(1, 10)) assert.ok(automatic[7].prompt.includes(row.output))
+  assert.equal(results[8].output, '网页发言8')
+  assert.equal(results[10].output, '自动发言8')
+  assert.equal(results[10].final, true)
+})
+
+test('aborting a legacy discussion prevents queued participants, replies and review from being billed', async () => {
+  const task = { ...spec('parallel', 'codex', 'gemini'), team: { lead: 0, reviewer: 1, rounds: 1 } }
+  const calls = []
+  const stream = async (request, signal, update) => {
+    calls.push(request.steps[0].provider)
+    if (calls.length === 1) return update(0, done('{"tasks":[{"id":1,"task":"甲"},{"id":2,"task":"乙"}]}'))
+    await Promise.resolve()
+    controller.abort()
+    update(0, done('迟到的发言'))
+  }
+  const { pending, controller, results } = start(task, stream, blocked, false)
+  await assert.rejects(pending, { name: 'AbortError' })
+  assert.deepEqual(calls, ['codex', 'codex'])
+  assert.equal(
+    results.some((r) => r.output === '迟到的发言'),
+    false,
+  )
+})
+
+test('a failed native discussion stream is never retried through the legacy adapter', async () => {
+  const task = { ...spec('parallel', 'codex', 'gemini'), team: { lead: 0, reviewer: 1, rounds: 1 } }
+  const requests = []
+  const { pending } = start(
+    task,
+    async (request) => {
+      requests.push(request)
+      throw Error('connection lost')
+    },
+    blocked,
+    true,
+  )
+  await assert.rejects(pending, /connection lost/)
+  assert.deepEqual(requests, [task])
 })
 
 test('web demos use offline server rehearsal, never dispatch a provider or wait for handoff', async () => {

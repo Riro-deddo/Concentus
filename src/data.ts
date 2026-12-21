@@ -194,7 +194,7 @@ export type Spec = {
   steps: Step[]
   demo: boolean
   handoff?: boolean
-  team?: { lead: number; reviewer: number }
+  team?: { lead: number; reviewer: number; rounds?: number }
   tokenLimit?: number
 }
 export type Result = {
@@ -219,8 +219,21 @@ export const pages = {
   guide: '使用指南',
 }
 export const labels = { single: '单模型', parallel: '并行对比', relay: '模型接力' }
+export const defaultRounds = 2
 export function runRows({ team, steps }: Spec): Step[] {
-  return team ? [steps[team.lead], ...steps, steps[team.reviewer]] : steps
+  if (!team) return steps
+  const rows = [steps[team.lead], ...steps]
+  for (let round = 1; round <= (team.rounds ?? 0) && round <= 3; round++) rows.push(...steps)
+  return [...rows, steps[team.reviewer]]
+}
+function exportStage(run: Run, index: number) {
+  if (!run.team) return '第 ' + (index + 1) + ' 步'
+  if (index === run.results.length - 1) return '检验与汇总'
+  if (!run.team.rounds) return index === 0 ? '主模型分工' : '子任务 ' + index
+  if (index === 0) return '主模型开场'
+  const round = Math.floor((index - 1) / run.steps.length)
+  const participant = ((index - 1) % run.steps.length) + 1
+  return (round ? '第 ' + round + ' 轮讨论' : '初始提案') + ' · #' + participant
 }
 export function runTitle(spec: Spec) {
   if (spec.team) return '并行协作'
@@ -327,7 +340,8 @@ export async function stream(
   handoff?: (index: number, prompt: string) => Promise<string | null>,
 ) {
   // An older server must reject the new route instead of silently running independent calls.
-  const response = await api(spec.team || spec.tokenLimit ? 'workflow' : 'run', spec, signal)
+  const path = spec.team?.rounds ? 'discussion' : spec.team || spec.tokenLimit ? 'workflow' : 'run'
+  const response = await api(path, spec, signal)
   const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader()
   let replyError: unknown
   let buffer = ''
@@ -383,13 +397,7 @@ export function writeHistory(runs: Run[]) {
 export function exportRun(run: Run) {
   const items = runRows(run).map((s, i) => {
     const r = run.results[i]
-    const stage = run.team
-      ? i === 0
-        ? '主模型分工'
-        : i === run.results.length - 1
-          ? '检验与汇总'
-          : '子任务 ' + i
-      : '第 ' + (i + 1) + ' 步'
+    const stage = exportStage(run, i)
     const role = run.mode === 'relay' && !run.tokenLimit ? s.instruction || fallback(i, run.steps.length) : ''
     return [
       '## ' + stage + ' · ' + display(s),

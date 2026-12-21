@@ -12,6 +12,7 @@ export type SavedFlow = {
   steps: Pick<Slot, 'model' | 'provider' | 'policy' | 'budget'>[]
   lead?: number
   reviewer?: number
+  rounds?: number
   tokenLimit?: number
 }
 

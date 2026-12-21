@@ -106,13 +106,14 @@ function RecentRow({
       : flow.reviewer === flow.lead
         ? names[flow.lead] + ' 主导并检验'
         : names[flow.reviewer!] + ' 检验'
-  const hint = [steps.map(display).join(separator), flow.name, roles || detail].join(' · ')
+  const mode = flow.rounds ? flow.name + ' · ' + flow.rounds + ' 轮' : flow.name
+  const hint = [steps.map(display).join(separator), mode, roles || detail].join(' · ')
   return (
     <div className="combo-recent">
       <button title={hint} aria-label={'使用最近组合 ' + hint} onClick={load}>
         <span>{title}</span>
         <small>
-          {flow.name} · {detail}
+          {mode} · {detail}
         </small>
       </button>
       <button className="flow-more" title="加入常用组合" aria-label={'加入常用组合 ' + hint} onClick={save}>

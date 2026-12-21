@@ -3,8 +3,13 @@ import { relayPrompt } from './relay.mjs'
 
 const isWeb = (step) => Object.hasOwn(web, step.provider)
 
-export async function runMixed(spec, signal, update, stream, handoff) {
+export async function runMixed(spec, signal, update, stream, handoff, supportsDiscussions = true) {
   signal.throwIfAborted()
+  // Decide before dispatch. Never replay a potentially paid request on an error or a dropped connection.
+  if (spec.team?.rounds && !supportsDiscussions) {
+    const { browserDiscussion } = await import('./browser-discussion.mjs')
+    return browserDiscussion(spec, signal, update, stream, handoff)
+  }
   // A single stream keeps the plan and all concurrent reports in the same run.
   if (spec.team || spec.tokenLimit) return stream(spec, signal, update, handoff)
   if (!spec.steps.some(isWeb)) return stream(spec, signal, update)

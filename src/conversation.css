@@ -122,6 +122,87 @@
 .exchange[open] > summary svg {
   transform: rotate(90deg);
 }
+.discussion-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.55em;
+  font-size: 0.94em;
+  color: var(--sub);
+}
+.discussion-heading small {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.discussion-tabs {
+  display: flex;
+  padding: 4px;
+  border-radius: 12px;
+  margin: 0.75em 0 1.1em;
+  background: var(--side);
+  gap: 3px;
+}
+.discussion-tabs button {
+  position: relative;
+  flex: 1;
+  min-height: 36px;
+  border-radius: 9px;
+  color: var(--sub);
+  font-size: 0.88em;
+  white-space: nowrap;
+}
+.discussion-tabs button[aria-pressed='true'] {
+  background: var(--paper);
+  color: var(--blue);
+  font-weight: 600;
+  box-shadow: 0 1px 4px #1118271a;
+}
+.discussion-tabs button[aria-current]::after,
+.discussion-tabs button[data-state]::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  background: var(--blue);
+}
+.discussion-tabs button[data-state='有错误']::after {
+  background: var(--red);
+}
+.discussion-tabs button[data-state='未完成']::after {
+  background: var(--muted);
+}
+.discussion-tabs span + span {
+  display: none;
+}
+.discussion-stage {
+  gap: 0.9em;
+  font-weight: 600;
+  font-size: 14px;
+  margin: 1.35em 0 0.5em;
+  color: var(--sub);
+}
+.discussion-stage::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--line);
+}
+.speaker-id {
+  color: var(--blue);
+  font-size: 0.9em;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.discussion-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2em 1em;
+}
+.conversation .discussion-final .turn {
+  padding-top: 0.6em;
+}
 .exchange-log {
   --logo: 22px;
   position: relative;
@@ -224,5 +305,13 @@
   }
   .exchange-log .turn .handoff {
     margin-left: -18px;
+  }
+}
+@media (max-width: 570px) {
+  .discussion-tabs span:first-child {
+    display: none;
+  }
+  .discussion-tabs span + span {
+    display: inline;
   }
 }

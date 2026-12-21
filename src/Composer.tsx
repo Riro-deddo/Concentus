@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { ArrowUp, BookmarkPlus, ChevronDown, Plus, Trash2 } from 'lucide-react'
 import {
   available,
+  defaultRounds,
   display,
   fromList,
   isCloud,
@@ -28,6 +29,7 @@ export type Draft = {
   compare?: boolean
   lead?: string
   reviewer?: string
+  rounds?: number
   tokenLimit?: number
 }
 type Props = {
@@ -221,7 +223,7 @@ export function Composer({ draft, patch, clients, start, saveFlow, connect, busy
       if (ids.length >= count) break
       if (!ids.includes(s.id) && (demo || available(clients.find((c) => c.id === s.provider)))) ids.push(s.id)
     }
-    patch({ mode: next, selected: ids, compare: key === 'compare' })
+    patch({ mode: next, selected: ids, compare: key === 'compare', rounds: draft.rounds ?? defaultRounds })
   }
   function toggle(id: string) {
     if (mode === 'single') return patch({ selected: [id] })

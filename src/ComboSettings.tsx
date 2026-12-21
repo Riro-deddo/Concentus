@@ -2,11 +2,12 @@ import { useMemo, useState } from 'react'
 import { ArrowDown, ArrowUp, Check, Search, X } from 'lucide-react'
 import { comboMode, comboMove, comboToggle } from '../shared/combo-selection.mjs'
 import type { Draft } from './Composer'
-import { executionModes } from './TaskControls'
+import { executionModes, RoundSelect } from './TaskControls'
 import { ModelLogo } from './ModelLogo'
 import { policyLabels } from './catalog'
 import {
   available,
+  defaultRounds,
   display,
   fromList,
   initialSlots,
@@ -89,7 +90,7 @@ export function ComboSettings({ draft, change, clients, custom }: Props) {
             type="button"
             title={description}
             aria-pressed={id === mode}
-            onClick={() => change(comboMode(draft, id))}
+            onClick={() => change(comboMode({ ...draft, rounds: draft.rounds ?? defaultRounds }, id))}
           >
             <Icon />
             {label}
@@ -209,6 +210,10 @@ export function ComboSettings({ draft, change, clients, custom }: Props) {
               <option value="">跟随主模型</option>
               {roleOptions()}
             </select>
+          </label>
+          <label className="combo-rounds">
+            讨论轮数
+            <RoundSelect rounds={draft.rounds} change={(rounds) => change({ ...draft, rounds })} />
           </label>
         </div>
       )}

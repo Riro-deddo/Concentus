@@ -11,7 +11,7 @@ import {
 import type { Draft } from './Composer'
 import { ComboSettings, type ComboSources } from './ComboSettings'
 import { policyLabels } from './catalog'
-import { labels, modelName, sources } from './data'
+import { defaultRounds, labels, modelName, sources } from './data'
 import { Modal } from './ui'
 
 type Editor = {
@@ -27,6 +27,7 @@ function Summary({ flow }: { flow: SavedFlow }) {
   return (
     <div className="flow-summary">
       <b>{team ? '并行协作' : labels[flow.mode]}</b>
+      {team && (flow.rounds ? ' · 讨论 ' + flow.rounds + ' 轮' : ' · 仅分工')}
       {flow.demo && ' · 离线演练'}
       {flow.tokenLimit && ' · 每棒 ' + flow.tokenLimit.toLocaleString('zh-CN') + ' Token'}
       {flow.steps.map((s, i) => (
@@ -62,7 +63,7 @@ function FlowEditor({
   const [draft, setDraft] = useState<Draft>(() =>
     manage && flow
       ? restoreFlow(flow)
-      : { mode: 'parallel', selected: [], slots: [], prompt: '', demo: false },
+      : { mode: 'parallel', rounds: defaultRounds, selected: [], slots: [], prompt: '', demo: false },
   )
   const enoughModels = draft.selected.length >= (draft.mode === 'single' ? 1 : 2)
   const limit = draft.tokenLimit ?? 4096

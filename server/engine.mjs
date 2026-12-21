@@ -2,7 +2,8 @@ import { setTimeout as delay } from 'node:timers/promises'
 import catalog from '../shared/cloud.json' with { type: 'json' }
 import { relayPrompt } from '../shared/relay.mjs'
 import web from '../shared/web.json' with { type: 'json' }
-import { workflow } from '../shared/workflow.mjs'
+import { validateRounds, workflow } from '../shared/workflow.mjs'
+import { sampleDiscussion } from '../shared/sample-discussion.mjs'
 
 const cli = new Set(['codex', 'agy', 'gemini', 'claude', 'qwencli'])
 const providers = new Set([...cli, 'ollama', 'openwebui', 'pangu', ...Object.keys(catalog)])
@@ -28,7 +29,8 @@ export function validate(input) {
     const valid = (i) => Number.isInteger(i) && i >= 0 && i < steps.length
     if (mode !== 'parallel' || !valid(team?.lead) || !valid(team?.reviewer))
       throw Error('请选择参与本次协作的主模型和检验模型。')
-    options.team = { lead: team.lead, reviewer: team.reviewer }
+    const rounds = validateRounds(team.rounds)
+    options.team = { lead: team.lead, reviewer: team.reviewer, ...(rounds && { rounds }) }
   }
   if (tokenLimit !== undefined) {
     if (mode !== 'relay' || !Number.isInteger(tokenLimit) || tokenLimit < 256 || tokenLimit > 32768)
@@ -60,7 +62,11 @@ async function rehearse(spec, index, signal, previous) {
 }
 
 // Rehearse the actual dispatch, parsing and handoff path without sending user content.
-async function sample(spec, index, signal) {
+async function sample(spec, index, signal, replyTo) {
+  if (spec.team?.rounds) {
+    await delay(460 + (index % spec.steps.length) * 90, undefined, { signal })
+    return sampleDiscussion(spec, index, replyTo)
+  }
   await delay(460 + index * 90, undefined, { signal })
   if (spec.team) {
     const parts = [
@@ -94,10 +100,10 @@ export async function execute(spec, { invoke, signal, emit, manual, timeoutMs = 
     return workflow(spec, {
       signal,
       emit,
-      async call({ index, stepIndex, prompt, tokenLimit }) {
+      async call({ index, stepIndex, prompt, tokenLimit, replyTo }) {
         signal.throwIfAborted()
         const { provider, model } = spec.steps[stepIndex]
-        if (spec.demo) return sample(spec, index, signal)
+        if (spec.demo) return sample(spec, index, signal, replyTo)
         if (Object.hasOwn(web, provider)) return manual(index, prompt)
         const deadline = AbortSignal.timeout(timeoutMs)
         const combined = AbortSignal.any([signal, deadline])

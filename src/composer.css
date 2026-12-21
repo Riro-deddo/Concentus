@@ -272,6 +272,9 @@
 .role-switch b {
   font-weight: 500;
 }
+.role-bar .discuss-switch {
+  flex: none;
+}
 .role-switch select {
   appearance: none;
   opacity: 0;
@@ -447,6 +450,20 @@
     gap: 3px;
   }
   .role-bar .logo {
+    display: none;
+  }
+  .role-bar:has(.discuss-switch) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    justify-items: center;
+  }
+  .role-bar:has(.discuss-switch) .role-switch {
+    max-width: 100%;
+  }
+  .role-bar .discuss-switch {
+    grid-column: 1 / -1;
+  }
+  .role-bar .discuss-switch::before {
     display: none;
   }
   .role-bar > * {

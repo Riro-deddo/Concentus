@@ -8,6 +8,7 @@ import { chooseModel } from '../shared/policy.mjs'
 import { builtins, withAccounts, policyLabels, inactive, type Catalog } from './catalog'
 import {
   api,
+  defaultRounds,
   display,
   fromList,
   isCloud,
@@ -57,12 +58,20 @@ function sameSetup(a: SavedFlow, b: SavedFlow) {
     a.compare === b.compare &&
     a.lead === b.lead &&
     a.reviewer === b.reviewer &&
+    (a.rounds ?? 0) === (b.rounds ?? 0) &&
     a.tokenLimit === b.tokenLimit &&
     JSON.stringify(a.steps) === JSON.stringify(b.steps)
   )
 }
 
-const initial: Draft = { prompt: '', mode: 'parallel', slots: [], selected: [], demo: false }
+const initial: Draft = {
+  prompt: '',
+  mode: 'parallel',
+  rounds: defaultRounds,
+  slots: [],
+  selected: [],
+  demo: false,
+}
 const narrow = () => window.matchMedia('(max-width: 850px)').matches
 
 function App() {
@@ -102,6 +111,7 @@ function App() {
   const scanning = useRef(false)
   const [watching, setWatching] = useState(false)
   const [supportsWorkflows, setSupportsWorkflows] = useState(false)
+  const [supportsDiscussions, setSupportsDiscussions] = useState(false)
   const [flowId, setFlowId] = useState<string>()
   const [undo, setUndo] = useState<{ draft: Draft; flowId?: string }>()
   const notify = useCallback((msg: string) => {
@@ -143,6 +153,7 @@ function App() {
         revision.current = data.revision
         setWatching(!!data.revision)
         setSupportsWorkflows(data.workflows === true)
+        setSupportsDiscussions(data.discussions === true)
         const list = [...data.clients, ...webClients]
         setClients(list)
         setCatalog(data.catalog)
@@ -289,6 +300,7 @@ function App() {
     patch({
       mode,
       compare,
+      rounds: draft.rounds ?? defaultRounds,
       lead: undefined,
       reviewer: undefined,
       demo: false,
@@ -334,6 +346,7 @@ function App() {
       selected,
       compare: run.mode === 'parallel' && !run.team,
       lead: run.team && slots[run.team.lead].id,
+      rounds: run.team ? (run.team.rounds ?? 0) : defaultRounds,
       reviewer: run.team && run.team.reviewer !== run.team.lead ? slots[run.team.reviewer].id : undefined,
       tokenLimit: run.tokenLimit,
     }
@@ -421,7 +434,7 @@ function App() {
       })
     }
     try {
-      await runMixed(spec, cancel.signal, update, stream, handoff)
+      await runMixed(spec, cancel.signal, update, stream, handoff, supportsDiscussions)
     } catch (e) {
       const error = cancel.signal.aborted ? '已手动停止。' : (e as Error).message
       task = {
@@ -487,7 +500,7 @@ function App() {
     if (spec.mode === 'parallel' && !draft.compare) {
       const lead = Math.max(0, draft.selected.indexOf(draft.lead ?? ''))
       const reviewer = draft.selected.indexOf(draft.reviewer ?? '')
-      spec.team = { lead, reviewer: reviewer < 0 ? lead : reviewer }
+      spec.team = { lead, reviewer: reviewer < 0 ? lead : reviewer, rounds: draft.rounds ?? defaultRounds }
     }
     if (spec.mode === 'relay') spec.tokenLimit = draft.tokenLimit ?? 4096
     if ((spec.team || spec.tokenLimit) && !supportsWorkflows)
@@ -705,13 +718,24 @@ function App() {
             <>
               {review.team && (
                 <div className="run-plan">
-                  <span>主模型分工</span>
+                  <span>{review.team.rounds ? '主模型开场' : '主模型分工'}</span>
                   <b>{display(review.steps[review.team.lead])}</b>
-                  <span>并行执行</span>
+                  <span>{review.team.rounds ? '各自提案' : '并行执行'}</span>
                   <b>{review.steps.map(display).join('、')}</b>
+                  {!!review.team.rounds && (
+                    <>
+                      <span>相互讨论</span>
+                      <b>{review.team.rounds} 轮，每轮每个模型回应一次</b>
+                    </>
+                  )}
                   <span>检验与汇总</span>
                   <b>{display(review.steps[review.team.reviewer])}</b>
                 </div>
+              )}
+              {!!review.team?.rounds && !supportsDiscussions && autoCount > 0 && (
+                <p>
+                  当前服务为兼容模式，同一轮的自动模型依次发言，彼此只看到前几轮的内容。重启新版服务后可同时发言。
+                </p>
               )}
               {review.tokenLimit && (
                 <p>
@@ -721,7 +745,7 @@ function App() {
               )}
               {manualCount > 0 && (
                 <p>
-                  {review.tokenLimit && '最多 '}
+                  {(review.tokenLimit || !!review.team?.rounds) && '最多 '}
                   {manualCount}{' '}
                   {review.steps.some((s) => s.provider === 'museManual')
                     ? '个步骤需在官网或 Muse Code 手动发送并回填。'
@@ -742,7 +766,10 @@ function App() {
               )}
               <p>
                 执行时会发送任务全文。{review.mode === 'relay' && '后续模型还会收到已有正文和交接进度。'}
-                {review.team && '主模型也参与并行。分工会发给各参与者，检验模型会收到分工和各方报告。'}
+                {review.team &&
+                  (review.team.rounds
+                    ? '提案和每轮发言会在参与模型间共享，最后交给检验模型汇总。过长的内容会节选。'
+                    : '主模型也参与并行。分工会发给各参与者，检验模型会收到分工和各方报告。')}
                 {review.steps.some(
                   (s) => !isWeb(s.provider) && s.provider !== 'ollama' && s.provider !== 'openwebui',
                 ) && '云端模型将收到所选内容。'}

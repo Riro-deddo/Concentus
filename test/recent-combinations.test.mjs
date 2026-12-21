@@ -24,6 +24,11 @@ const team = (time, lead, reviewer) =>
     team: { lead, reviewer },
     results: results('done', 'done', 'error', 'done'),
   })
+const discussion = (time, rounds) =>
+  run(time, {
+    team: { lead: 1, reviewer: 0, rounds },
+    results: results(...Array(2 + routes.length * (rounds + 1)).fill('done')),
+  })
 const relay = (time, tokenLimit) =>
   run(time, {
     mode: 'relay',
@@ -93,6 +98,37 @@ test('recent keeps the newest exact configuration while distinguishing order, ch
   assert.equal(flows[4].steps[0].provider, 'agy')
   assert.equal(flows[6].reviewer, flows[6].lead)
   assert.equal(history[0].time, 1)
+})
+
+test('recent combinations distinguish discussion settings, treating old runs as zero rounds', () => {
+  const history = [team(1, 1, 0), discussion(2, 0), discussion(3, 2), discussion(4, 3), discussion(5, 2)]
+  const flows = recentCombinations(history, providers)
+  assert.deepEqual(
+    flows.map((f) => [f.updatedAt, restoreFlow(f).rounds]),
+    [
+      [5, 2],
+      [4, 3],
+      [2, 0],
+    ],
+  )
+  assert.doesNotMatch(JSON.stringify(flows), /private/)
+  const kept = hideRecent(history, providers, flows[0])
+  assert.deepEqual(
+    recentCombinations(kept, providers).map((f) => f.updatedAt),
+    [4, 2],
+  )
+  assert.ok(hideRecent(history, providers, flows[2])[0].hiddenFromRecent)
+})
+
+test('ignore invalid discussion counts, inconsistent result lengths and empty exchanges', () => {
+  const one = discussion(1, 1)
+  const invalid = [
+    discussion(2, 4),
+    discussion(3, 0.5),
+    { ...one, team: { ...one.team, rounds: 2 } },
+    { ...one, results: results('done', 'error', 'error', 'skipped', 'skipped', 'done') },
+  ]
+  assert.deepEqual(recentCombinations(invalid, providers), [])
 })
 
 test('only used multi-model routes with completed participant work count', () => {

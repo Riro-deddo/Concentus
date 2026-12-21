@@ -5,13 +5,22 @@ import {
   Check,
   ChevronDown,
   Columns2,
-  GitFork,
+  MessagesSquare,
   Search,
   Settings2,
   Sparkles,
   Workflow,
 } from 'lucide-react'
-import { display, modelName, sources, routeAvailable, isWeb, type Slot, type Client } from './data'
+import {
+  defaultRounds,
+  display,
+  modelName,
+  sources,
+  routeAvailable,
+  isWeb,
+  type Slot,
+  type Client,
+} from './data'
 import { ModelLogo } from './ModelLogo'
 import { Modal } from './ui'
 import { policyLabels } from './catalog'
@@ -20,7 +29,7 @@ import type { Draft } from './Composer'
 type Patch = (change: Partial<Draft>) => void
 export const executionModes = [
   ['single', '单模型', Sparkles, '交给一个模型独立完成'],
-  ['parallel', '并行协作', GitFork, '主模型分工，成员并行，最后检验汇总'],
+  ['parallel', '并行协作', MessagesSquare, '各自提案，互相讨论，由指定模型检验汇总'],
   ['compare', '并行对比', Columns2, '同一任务分别作答，保留各自的结果'],
   ['relay', '模型接力', Workflow, '接近每棒 Token 预算且未完成时再交接'],
 ] as const
@@ -134,6 +143,25 @@ function Role({
   )
 }
 
+export function RoundSelect({
+  rounds = defaultRounds,
+  change,
+}: {
+  rounds?: number
+  change: (rounds: number) => void
+}) {
+  return (
+    <select aria-label="讨论轮数" value={rounds} onChange={(event) => change(Number(event.target.value))}>
+      <option value="0">仅分工</option>
+      {[1, 2, 3].map((n) => (
+        <option key={n} value={n}>
+          {n} 轮
+        </option>
+      ))}
+    </select>
+  )
+}
+
 export function Roles({
   draft,
   steps,
@@ -147,6 +175,7 @@ export function Roles({
 }) {
   const [budgetOpen, showBudget] = useState(false)
   const limit = draft.tokenLimit ?? 4096
+  const rounds = draft.rounds ?? defaultRounds
   const [value, setValue] = useState(String(limit))
   if (draft.mode === 'single' || (draft.mode === 'parallel' && draft.compare)) return null
   if (steps.length < 2)
@@ -160,6 +189,14 @@ export function Roles({
       <div className="role-bar">
         <Role steps={steps} current={steps.find((s) => s.id === draft.lead) ?? steps[0]} patch={patch} />
         <Role steps={steps} current={steps.find((s) => s.id === draft.reviewer)} review patch={patch} />
+        <label className="role-switch discuss-switch">
+          讨论
+          <span title="每轮让模型阅读彼此的发言并回应。仅分工时，各方报告只交给检验模型。">
+            <b>{rounds ? rounds + ' 轮' : '仅分工'}</b>
+            <ChevronDown className="down" />
+            <RoundSelect rounds={rounds} change={(value) => patch({ rounds: value })} />
+          </span>
+        </label>
       </div>
     )
   return (

@@ -10,8 +10,10 @@ function fromRun(run, providers) {
     (mode !== 'parallel' || !Number.isInteger(team?.lead) || !Number.isInteger(team?.reviewer))
   )
     return
-  if (!Array.isArray(steps) || !Array.isArray(results) || results.length !== steps.length + (team ? 2 : 0))
-    return
+  if (!Array.isArray(steps) || !Array.isArray(results)) return
+  const rounds = team?.rounds ?? 0
+  // One plan, initial proposals, one reply per participant per round, then review.
+  if (results.length !== (team ? 2 + steps.length * (1 + rounds) : steps.length)) return
   if (!results.every((r) => ['done', 'error', 'skipped', 'stopped'].includes(r?.status))) return
   // A successful plan or review alone does not mean a participant returned work.
   const participants = team ? results.slice(1, -1) : results
@@ -30,6 +32,7 @@ function fromRun(run, providers) {
       compare: !team,
       lead: team?.lead,
       reviewer: team?.reviewer,
+      rounds: team?.rounds,
       tokenLimit,
     },
     providers,
@@ -45,12 +48,13 @@ function combination(run, providers) {
   }
 }
 
-function combinationKey({ mode, steps, lead, reviewer, tokenLimit }) {
+function combinationKey({ mode, steps, lead, reviewer, rounds = 0, tokenLimit }) {
   return JSON.stringify([
     mode,
     steps.map(({ provider, model }) => [provider, model]),
     lead,
     reviewer,
+    rounds,
     tokenLimit,
   ])
 }

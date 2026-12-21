@@ -6,4 +6,5 @@ export function runMixed(
   update: (index: number, result: Result) => void,
   request: typeof stream,
   handoff: (index: number, prompt: string) => Promise<string | null>,
+  supportsDiscussions?: boolean,
 ): Promise<void>
