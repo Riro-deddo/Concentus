@@ -31,7 +31,7 @@ test('validate trims the prompt and accepts the inclusive length limits', () => 
 })
 
 test('validate enforces provider names and requires a local model for Ollama', () => {
-  for (const provider of ['codex', 'gemini', 'claude', 'agy']) {
+  for (const provider of ['codex', 'gemini', 'claude', 'agy', 'qwencli']) {
     assert.equal(validate(task('single', step(provider))).steps[0].provider, provider)
   }
   for (const invalid of [null, step('unknown'), step('constructor'), step('ollama', '  ')]) {

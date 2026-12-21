@@ -1,8 +1,8 @@
 {
   "name": "concentus",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Run tasks across your own local AI clients, independently, in parallel or as a relay.",
+  "description": "Run tasks across AI clients and model APIs from your computer, independently, in parallel or as a relay.",
   "type": "module",
   "author": "Riro-deddo <222522835+Riro-deddo@users.noreply.github.com> (https://github.com/Riro-deddo)",
   "license": "SEE LICENSE IN LICENSE",

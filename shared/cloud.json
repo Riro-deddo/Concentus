@@ -1,0 +1,74 @@
+{
+  "deepseek": {
+    "name": "DeepSeek",
+    "url": "https://platform.deepseek.com/api_keys",
+    "hint": "使用 DeepSeek 开放平台的 API Key，请确认账户有可用余额。",
+    "models": ["deepseek-flash", "deepseek-v4-pro"],
+    "endpoint": "https://api.deepseek.com/chat/completions",
+    "docs": "https://api-docs.deepseek.com/zh-cn/"
+  },
+  "zhipu": {
+    "name": "智谱 GLM",
+    "url": "https://bigmodel.cn/usercenter/proj-mgmt/apikeys",
+    "hint": "请创建「模型标准 API」密钥，个人或团队套餐密钥不通用。",
+    "models": ["glm-5.3-flash", "glm-5.4"],
+    "endpoint": "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+    "docs": "https://docs.bigmodel.cn/cn/guide/start/quick-start"
+  },
+  "moonshot": {
+    "name": "Kimi",
+    "url": "https://platform.kimi.com/console/api-keys",
+    "hint": "使用 Kimi API 开放平台创建的 API Key，请确认已开通所选模型。",
+    "models": ["kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"],
+    "endpoint": "https://api.moonshot.cn/v1/chat/completions",
+    "docs": "https://platform.kimi.com/docs/get-api-key"
+  },
+  "qwen": {
+    "name": "通义千问",
+    "url": "https://bailian.console.aliyun.com/cn-beijing/settings/api-key",
+    "hint": "使用阿里云百炼北京地域的按量付费 API Key，套餐专用密钥不通用。",
+    "models": ["qwen-flash", "qwen-plus", "qwen4-max"],
+    "endpoint": "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+    "docs": "https://help.aliyun.com/zh/model-studio/compatibility-of-openai-with-dashscope"
+  },
+  "doubao": {
+    "name": "豆包",
+    "url": "https://console.volcengine.com/ark/region:ark+cn-beijing/apikey",
+    "hint": "使用火山方舟北京地域 API Key，填写已开通的模型 ID 或 ep- 开头的接入点 ID。",
+    "models": ["doubao-seed-2-0-lite-260215"],
+    "endpoint": "https://ark.cn-beijing.volces.com/api/v3/chat/completions",
+    "docs": "https://api.volcengine.com/api-docs/view?action=ChatCompletions&serviceCode=ark&version=2024-01-01"
+  },
+  "siliconflow": {
+    "name": "硅基流动",
+    "url": "https://cloud.siliconflow.cn/account/ak",
+    "hint": "使用硅基流动中国站 API Key，模型 ID 请保留发布者前缀和大小写。",
+    "models": ["Qwen/Qwen3.6-27B", "deepseek-ai/DeepSeek-V3.2"],
+    "endpoint": "https://api.siliconflow.cn/v1/chat/completions",
+    "docs": "https://docs.siliconflow.cn/docs/userguide/capabilities/text-generation"
+  },
+  "hunyuan": {
+    "name": "腾讯混元",
+    "url": "https://console.cloud.tencent.com/tokenhub/apikey",
+    "hint": "使用腾讯云 TokenHub 新建的 API Key，旧版混元密钥需重新申请。",
+    "models": ["hy3"],
+    "endpoint": "https://tokenhub.tencentmaas.com/v1/chat/completions",
+    "docs": "https://cloud.tencent.com/document/product/1823/131382"
+  },
+  "qianfan": {
+    "name": "百度千帆",
+    "url": "https://console.bce.baidu.com/iam/#/iam/apikey/list",
+    "hint": "选择千帆 ModelBuilder 创建 API Key，并授权对应的 V2 应用。",
+    "models": ["ernie-5.0", "ernie-4.5-turbo-128k"],
+    "endpoint": "https://qianfan.baidubce.com/v2/chat/completions",
+    "docs": "https://cloud.baidu.com/doc/qianfan-api/s/wmwbl48n4"
+  },
+  "minimax": {
+    "name": "MiniMax",
+    "url": "https://platform.minimax.cn/console/keys",
+    "hint": "使用 MiniMax 国内开放平台「接口密钥」页面创建的按量付费 API Key。",
+    "models": ["MiniMax-M3.1-Flash", "MiniMax-M4", "MiniMax-M3"],
+    "endpoint": "https://api.minimax.cn/v1/chat/completions",
+    "docs": "https://platform.minimax.cn/docs/api-reference/text-openai-api"
+  }
+}

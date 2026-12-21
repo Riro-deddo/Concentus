@@ -4,6 +4,9 @@ import {
   api,
   available,
   display,
+  fromList,
+  isCloud,
+  category,
   initialSlots,
   readHistory,
   saveHistory,
@@ -28,6 +31,7 @@ const narrow = () => window.matchMedia('(max-width: 850px)').matches
 
 function App() {
   const [view, show] = useState<View>('compose')
+  const [target, setTarget] = useState<Provider>()
   const [menu, setMenu] = useState(!narrow())
   const [dark, setDark] = useState(() => localStorage.getItem('concentus:theme') === 'dark')
   const [clients, setClients] = useState<Client[]>([])
@@ -76,8 +80,8 @@ function App() {
         setDraft((d) => ({
           ...d,
           slots: d.slots.map((s) =>
-            s.provider === 'ollama' && !s.model
-              ? { ...s, model: data.clients.find((c: Client) => c.id === 'ollama')?.models[0] || '' }
+            fromList(s.provider) && !s.model
+              ? { ...s, model: data.clients.find((c: Client) => c.id === s.provider)?.models[0] || '' }
               : s,
           ),
         }))
@@ -97,6 +101,12 @@ function App() {
     return () => mq.removeEventListener('change', onResize)
   }, [refresh])
   useEffect(() => {
+    const next = Math.min(...clients.map((c) => c.expiresAt ?? Infinity))
+    if (!Number.isFinite(next)) return
+    const id = window.setTimeout(() => void refresh(), Math.max(0, next - Date.now()) + 100)
+    return () => clearTimeout(id)
+  }, [clients, refresh])
+  useEffect(() => {
     const id = setInterval(async () => {
       try {
         setOnline((await fetch('/mark.svg', { cache: 'no-store' })).ok)
@@ -110,7 +120,10 @@ function App() {
   function useClient(provider: Provider) {
     const c = clients.find((item) => item.id === provider)!
     const existing = draft.slots.find(
-      (s) => s.provider === provider && (provider !== 'ollama' || c.models.includes(s.model)),
+      (s) =>
+        s.provider === provider &&
+        (!fromList(provider) || c.models.includes(s.model)) &&
+        (!isCloud(provider) || s.model === c.models[0]),
     )
     const s = existing || slot(provider, c.models[0])
     const selected = draft.selected.filter((id) => {
@@ -128,7 +141,7 @@ function App() {
     notify('已选择 ' + sources[provider].name)
   }
   function demo() {
-    let slots = draft.slots.filter((s) => s.provider !== 'ollama' || s.model)
+    let slots = draft.slots.filter((s) => !fromList(s.provider) || s.model)
     if (slots.length < 2) slots = initialSlots([])
     const ids = draft.selected.filter((id) => slots.some((s) => s.id === id))
     const count = draft.mode === 'single' ? 1 : 2
@@ -146,7 +159,8 @@ function App() {
     const selected = [...draft.selected]
     for (const s of draft.slots) {
       if (selected.length >= 2) break
-      if (!selected.includes(s.id)) selected.push(s.id)
+      if (!selected.includes(s.id) && (draft.demo || available(clients.find((c) => c.id === s.provider))))
+        selected.push(s.id)
     }
     const slots = draft.slots.map((s) => ({ ...s, instruction: t.roles[selected.indexOf(s.id)] || '' }))
     const existing = templates.find((t) => draft.prompt.startsWith(t.text))
@@ -200,6 +214,7 @@ function App() {
       setCurrent(task)
       setActive(null)
       save([task, ...readHistory()])
+      if (!spec.demo && spec.steps.some((s) => category(s.provider) !== '本机客户端')) void refresh()
     }
   }
   function start() {
@@ -231,7 +246,8 @@ function App() {
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   })
-  const connect = () => {
+  const connect = (provider?: Provider) => {
+    setTarget(provider)
     setReview(null)
     nav('connect')
     void refresh()
@@ -239,7 +255,7 @@ function App() {
   const missing =
     review?.steps.filter((s) => {
       const c = clients.find((c) => c.id === s.provider)
-      return !available(c) || (s.provider === 'ollama' && !c?.models.includes(s.model))
+      return !available(c) || (fromList(s.provider) && !c?.models.includes(s.model))
     }) || []
   const result = active || current
   const only = review?.steps.filter((s) => !missing.includes(s)) || []
@@ -280,13 +296,15 @@ function App() {
           loading={loading}
           clients={clients}
           canLogin={canLogin}
+          target={target}
+          update={(c) => setClients((list) => list.map((item) => (item.id === c.id ? c : item)))}
           refresh={refresh}
           use={useClient}
           demo={demo}
           notify={notify}
         />
       )}
-      {view === 'guide' && <Guide connect={connect} demo={demo} />}
+      {view === 'guide' && <Guide connect={() => connect()} demo={demo} />}
       {view === 'history' && (
         <History
           runs={history}
@@ -329,21 +347,23 @@ function App() {
                 <button className="outline" onClick={demo}>
                   离线演练
                 </button>
-                <button className="primary" onClick={connect}>
+                <button className="primary" onClick={() => connect(missing[0].provider)}>
                   模型连接
                 </button>
               </div>
             </>
           ) : (
             <>
-              <p>将调用 {review.steps.length} 次客户端，可能消耗账号额度。</p>
+              <p>将发起 {review.steps.length} 次模型调用，可能消耗账号额度或产生 API 费用。</p>
               <p className="summary">
                 {review.steps.map(display).join(review.mode === 'relay' ? ' → ' : ' ／ ')}
               </p>
               <p>
                 每个模型都会收到任务全文。{review.mode === 'relay' && '接力还会将上一棒的输出发给下一棒。'}
-                {review.steps.some((s) => s.provider !== 'ollama') &&
-                  '云端模型将通过对应的官方客户端提交内容。'}
+                {review.steps.some((s) => s.provider !== 'ollama' && s.provider !== 'openwebui') &&
+                  '云端模型将收到所选内容。'}
+                {review.steps.some((s) => s.provider === 'openwebui') &&
+                  '本机 Open WebUI 也可能将内容转发到云端。'}
               </p>
               <div className="actions">
                 <button className="outline" onClick={() => setReview(null)}>

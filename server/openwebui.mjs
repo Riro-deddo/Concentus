@@ -1,0 +1,215 @@
+import { request } from 'node:http'
+import { Readable } from 'node:stream'
+import { ConnectionError } from './errors.mjs'
+
+const modelId = /^[a-z0-9][a-z0-9_.:/-]{0,127}(?:\[1m\])?$/i
+const maxAge = 15 * 60_000
+const signIn = '/api/v1/auths/signin'
+const signOut = '/api/v1/auths/signout'
+class WebUIError extends ConnectionError {}
+
+// Node fetch adds Sec-Fetch-Mode. Open WebUI treats those requests as browser
+// sessions (cookie only). Use the native HTTP client without redirects or cookies.
+function nativeRequest(url, { method, headers, signal, body }) {
+  return new Promise((resolve, reject) => {
+    const req = request(url, { method, headers, signal, agent: false }, (res) => {
+      resolve({ status: res.statusCode, body: Readable.toWeb(res) })
+    })
+    req.on('error', reject)
+    req.end(body)
+  })
+}
+
+async function readJson(body, limit) {
+  const chunks = []
+  let size = 0
+  for await (const chunk of body) {
+    size += chunk.byteLength
+    if (size > limit) throw new WebUIError('Open WebUI 响应过大。')
+    chunks.push(chunk)
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  } catch {
+    throw new WebUIError('Open WebUI 响应格式无效，请检查本机服务。')
+  }
+}
+
+export function createWebUI({
+  fetchImpl = nativeRequest,
+  port = process.env.CONCENTUS_WEBUI_PORT || '3000',
+} = {}) {
+  if (!/^[1-9]\d{0,4}$/.test(String(port)) || Number(port) > 65535) {
+    throw new WebUIError('CONCENTUS_WEBUI_PORT 必须是 1 到 65535 的端口号。')
+  }
+  const origin = 'http://127.0.0.1:' + Number(port)
+  let session
+  let pending
+
+  async function call(path, { token, payload, signal, timeout = 15_000, limit = 64 * 1024 } = {}) {
+    const deadline = AbortSignal.timeout(timeout)
+    const combined = signal ? AbortSignal.any([signal, deadline]) : deadline
+    try {
+      combined.throwIfAborted()
+      const response = await fetchImpl(origin + path, {
+        method: payload || path === signOut ? 'POST' : 'GET',
+        headers: {
+          Accept: 'application/json',
+          ...(payload && { 'Content-Type': 'application/json' }),
+          ...(token && { Authorization: 'Bearer ' + token }),
+        },
+        body: payload ? JSON.stringify(payload) : undefined,
+        redirect: 'error',
+        signal: combined,
+      })
+      const { status, body } = response
+      if (status < 200 || status >= 300 || path === signOut) {
+        await body?.cancel()
+        if (path === signOut) return
+        if (status >= 300 && status < 400) throw new WebUIError('已拒绝 Open WebUI 的重定向。')
+        if (path === signIn && status === 403)
+          throw new WebUIError('登录被拒绝，请确认本机 Open WebUI 允许密码登录和 Bearer 会话。')
+        if (path === signIn && [400, 401, 422].includes(status))
+          throw new WebUIError('Open WebUI 登录失败，请检查邮箱和密码。')
+        if (status === 401) {
+          if (session?.token === token) forget()
+          throw new WebUIError('Open WebUI 会话已失效，请重新登录。')
+        }
+        throw new WebUIError('Open WebUI 请求失败，请检查本机服务和账号权限。')
+      }
+      const data = await readJson(body, limit)
+      combined.throwIfAborted()
+      return data
+    } catch (error) {
+      if (error instanceof WebUIError) throw error
+      if (signal?.aborted) throw new WebUIError('Open WebUI 请求已取消。')
+      if (deadline.aborted) throw new WebUIError('Open WebUI 请求超时。')
+      throw new WebUIError('无法连接本机 Open WebUI，请检查服务和端口。')
+    }
+  }
+
+  function forget() {
+    if (!session) return
+    clearTimeout(session.timer)
+    session.controller.abort()
+    const token = session.token
+    session = undefined
+    return token
+  }
+
+  async function revoke(token) {
+    // Forgetting a local session must also work when the server has stopped.
+    if (token) await call(signOut, { token, timeout: 3000 }).catch(() => {})
+  }
+
+  async function disconnect() {
+    pending?.abort()
+    pending = undefined
+    await revoke(forget())
+  }
+
+  function current() {
+    if (session && session.until <= Date.now()) void revoke(forget())
+    return session
+  }
+
+  function info() {
+    const active = current()
+    return {
+      id: 'openwebui',
+      name: 'Open WebUI',
+      status: active ? 'ready' : 'login',
+      detail: active
+        ? '已连接本机 Open WebUI，短期会话到期后需重新登录。'
+        : '使用本机 Open WebUI 的邮箱和密码登录。',
+      models: active ? [...active.models] : [],
+      origin,
+      expiresAt: active?.until,
+    }
+  }
+
+  function activate(token, models, until) {
+    if (until <= Date.now()) throw new WebUIError('Open WebUI 会话已过期，请重新登录。')
+    const timer = setTimeout(() => void revoke(forget()), until - Date.now()).unref()
+    session = { token, models, until, timer, controller: new AbortController() }
+  }
+
+  async function connect(credentials) {
+    const { email, password } = credentials ?? {}
+    if (
+      typeof email !== 'string' ||
+      !email.trim() ||
+      email.length > 320 ||
+      typeof password !== 'string' ||
+      !password ||
+      password.length > 4096 ||
+      Object.keys(credentials).some((key) => !['email', 'password'].includes(key))
+    ) {
+      throw new WebUIError('请仅填写 Open WebUI 邮箱和密码。')
+    }
+    pending?.abort()
+    const controller = new AbortController()
+    pending = controller
+    const { signal } = controller
+    let token
+    try {
+      await revoke(forget())
+      const login = await call(signIn, { payload: { email: email.trim(), password }, signal })
+      if (login?.mfa_required || login?.challenge || login?.challenge_id || login?.two_factor_required)
+        throw new WebUIError('此账号需要双因素认证，暂不支持直接登录。')
+      if (typeof login?.token !== 'string' || !/^[A-Za-z0-9._~+/=-]+$/.test(login.token))
+        throw new WebUIError(
+          'Open WebUI 未返回有效的会话令牌，请确认已允许 Bearer 会话。暂不支持双因素认证。',
+        )
+      token = login.token
+      const until = Math.min(
+        Date.now() + maxAge,
+        login.expires_at == null ? Infinity : Number(login.expires_at) * 1000,
+      )
+      if (!Number.isFinite(until) || until <= Date.now())
+        throw new WebUIError('Open WebUI 会话已过期，请重新登录。')
+      const result = await call('/api/models', { token, signal, limit: 4 * 1024 * 1024 })
+      const ids = Array.isArray(result?.data) ? result.data.map((item) => item?.id) : []
+      const models = [
+        ...new Set(
+          ids.filter(
+            (id) =>
+              typeof id === 'string' &&
+              modelId.test(id) &&
+              !id.includes(token) &&
+              id !== password &&
+              id !== login.refresh_token,
+          ),
+        ),
+      ]
+      if (!models.length) throw new WebUIError('没有可用模型，请先在 Open WebUI 配置模型并检查账号权限。')
+      if (signal.aborted) throw new WebUIError('Open WebUI 登录已取消。')
+      activate(token, models, until)
+    } catch (error) {
+      await revoke(token)
+      if (error instanceof WebUIError) throw error
+      throw new WebUIError('Open WebUI 登录失败，请检查本机服务。')
+    } finally {
+      if (pending === controller) pending = undefined
+    }
+  }
+
+  async function invoke({ model, prompt, signal }) {
+    const active = current()
+    if (!active) throw new WebUIError('请先登录本机 Open WebUI。')
+    if (!active.models.includes(model)) throw new WebUIError('请选择 Open WebUI 列表中的可用模型。')
+    const data = await call('/api/chat/completions', {
+      token: active.token,
+      payload: { model, messages: [{ role: 'user', content: prompt }], stream: false },
+      signal: signal ? AbortSignal.any([signal, active.controller.signal]) : active.controller.signal,
+      timeout: 300_000,
+      limit: 1024 * 1024,
+    })
+    const text = data?.choices?.[0]?.message?.content
+    if (typeof text !== 'string' || !text.trim() || text.includes(active.token))
+      throw new WebUIError('Open WebUI 未返回有效文本。')
+    return text.trim()
+  }
+
+  return { info, connect, disconnect, invoke }
+}

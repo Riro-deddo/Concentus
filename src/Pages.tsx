@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import {
   api,
+  category,
   display,
   exportRun,
   fallback,
@@ -26,6 +27,7 @@ import {
   type Run,
 } from './data'
 import { Logo, Modal } from './ui'
+import { Accounts } from './Accounts'
 
 function CopyButton({ text }: { text: string }) {
   const [state, set] = useState('')
@@ -50,14 +52,24 @@ function CopyButton({ text }: { text: string }) {
 
 type ConnectionProps = {
   clients: Client[]
+  target?: Provider
   canLogin: boolean
   refresh: () => void
   loading: boolean
   use: (id: Provider) => void
+  update: (client: Client) => void
   demo: () => void
   notify: (msg: string) => void
 }
 export function Connections(p: ConnectionProps) {
+  const [tab, setTab] = useState<ReturnType<typeof category>>(p.target ? category(p.target) : '国内 API')
+  const sections = (['国内 API', '账号登录', '本机客户端'] as const)
+    .map((label) => ({
+      label,
+      clients: p.clients.filter((c) => category(c.id) === label),
+    }))
+    .filter((s) => s.clients.length)
+  const current = sections.find((s) => s.label === tab) ?? sections[0]
   async function login(provider: Provider) {
     try {
       await api('login', { provider })
@@ -75,49 +87,76 @@ export function Connections(p: ConnectionProps) {
           重新检测
         </button>
       </div>
-      <p>沿用本机官方客户端的登录状态。登录在客户端完成，工作台不收集账号密码。请仅使用你有权调用的模型。</p>
-      <div className="connection-list">
-        {p.clients.map((c) => {
-          const s = sources[c.id]
-          const local = c.id === 'ollama'
-          const ready = c.status === 'ready' || (c.status === 'installed' && !local)
-          return (
-            <article key={c.id}>
-              <Logo id={c.id} />
-              <div className="grow">
-                <div className="name">
-                  <h3>{s.name}</h3>
-                  <span className={'status ' + c.status}>{statuses[c.status]}</span>
-                </div>
-                <p>{s.hint}</p>
-                <small>{c.detail}</small>
-                {c.models.length > 0 && <small>{c.models.join(' · ')}</small>}
-                <div className="command">
-                  <code>{s.command}</code>
-                  <CopyButton text={s.command} />
-                </div>
-              </div>
-              <div className="connect-actions">
-                {ready && (
-                  <button className="outline" onClick={() => p.use(c.id)}>
-                    <Plus />
-                    选用
-                  </button>
-                )}
-                {p.canLogin && !local && c.status !== 'ready' && c.status !== 'missing' && (
-                  <button className="outline" onClick={() => login(c.id)}>
-                    打开登录
-                  </button>
-                )}
-                <a className="text" href={s.url} target="_blank" rel="noreferrer">
-                  官方指引
-                  <ArrowUpRight />
-                </a>
-              </div>
-            </article>
-          )
-        })}
-      </div>
+      {sections.length > 1 && (
+        <div className="connect-tabs" role="group" aria-label="连接方式">
+          {sections.map(({ label, clients }) => (
+            <button key={label} aria-pressed={current?.label === label} onClick={() => setTab(label)}>
+              {label}
+              <span>{clients.length}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {!p.loading && p.clients.length > 0 && sections.length === 1 && (
+        <p className="error">本机服务仍在运行旧版本。请关闭旧服务并重新启动 Concentus，然后刷新页面。</p>
+      )}
+      {!current ? (
+        <p>{p.loading ? '正在检测连接…' : '未获取到连接信息，请重新检测。'}</p>
+      ) : current.label !== '本机客户端' ? (
+        <Accounts
+          key={current.label}
+          {...p}
+          clients={current.clients}
+          showClients={() => setTab('本机客户端')}
+        />
+      ) : (
+        <>
+          <p>使用本机官方客户端已有的登录状态。登录完成后点击「重新检测」。</p>
+          <div className="connection-list">
+            {current.clients.map((c) => {
+              const s = sources[c.id]
+              if (!('command' in s)) return null
+              const local = c.id === 'ollama'
+              const ready = c.status === 'ready' || (c.status === 'installed' && !local)
+              return (
+                <article key={c.id}>
+                  <Logo id={c.id} />
+                  <div className="grow">
+                    <div className="name">
+                      <h3>{s.name}</h3>
+                      <span className={'status ' + c.status}>{statuses[c.status]}</span>
+                    </div>
+                    <p>{s.hint}</p>
+                    <small>{c.detail}</small>
+                    {c.models.length > 0 && <small>{c.models.join(' · ')}</small>}
+                    <div className="command">
+                      <code>{s.command}</code>
+                      <CopyButton text={s.command} />
+                    </div>
+                  </div>
+                  <div className="connect-actions">
+                    {ready && (
+                      <button className="outline" onClick={() => p.use(c.id)}>
+                        <Plus />
+                        选用
+                      </button>
+                    )}
+                    {p.canLogin && !local && c.status !== 'ready' && c.status !== 'missing' && (
+                      <button className="outline" onClick={() => login(c.id)}>
+                        打开登录
+                      </button>
+                    )}
+                    <a className="text" href={s.url} target="_blank" rel="noreferrer">
+                      官方指引
+                      <ArrowUpRight />
+                    </a>
+                  </div>
+                </article>
+              )
+            })}
+          </div>
+        </>
+      )}
       <button className="outline" onClick={p.demo}>
         <FlaskConical />
         离线演练
@@ -132,8 +171,19 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
       <h1>使用指南</h1>
       <h2>第一次使用</h2>
       <p>
-        先打开“模型连接”，根据官方指引安装所需客户端。用已有账号登录后重新检测，点击“选用”即可添加到任务。已登录的客户端可以直接使用。只登录了一个账号时，可以选单模型，或为同一个客户端添加不同的模型
+        打开「模型连接」，选一种方式接入，再点「选用」。也可在任务页点「添加模型」，给同一账号配置不同的模型
         ID。
+      </p>
+      <p>
+        <b>国内 API</b>　到服务商官网获取 API Key，确认模型
+        ID。密钥仅保留在本机服务内存中，首次执行成功后显示「已连接」。需要换密钥时先断开连接。关闭网页不会停止服务。
+      </p>
+      <p>
+        <b>账号登录</b>　使用华为云盘古 IAM 子用户或本机 Open WebUI
+        的账号密码。密码仅用于换取会话，本机最多保留会话 15 分钟。请勿输入其他网站的密码。
+      </p>
+      <p>
+        <b>本机客户端</b>　使用 Codex 等官方客户端登录，重新检测后即可选用。Ollama 可调用本机已下载的模型。
       </p>
       <div className="actions">
         <button className="primary" onClick={connect}>
@@ -162,7 +212,8 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
       </p>
       <h2>数据与额度</h2>
       <p>
-        添加文件会把正文插入输入框。云端客户端会将任务内容发送至对应服务商，接力时还会转交上一棒输出。一次执行会对每个选中项发起一次调用，可能消耗额度。请先检查客户端的账号、计费方式和数据保留设置。
+        添加文件会把正文插入输入框。云端模型会收到任务内容，接力时还会收到上一棒输出。Open WebUI
+        也可能将内容发给云端。每个选中项会单独调用一次，可能消耗额度或产生费用。
       </p>
       <p>
         本机同一时间运行一个任务，每步最长 5

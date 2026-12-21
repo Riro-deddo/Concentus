@@ -3,15 +3,65 @@ import agy from '@lobehub/icons-static-svg/icons/antigravity-color.svg'
 import gemini from '@lobehub/icons-static-svg/icons/gemini-color.svg'
 import claude from '@lobehub/icons-static-svg/icons/claude-color.svg'
 import ollama from '@lobehub/icons-static-svg/icons/ollama.svg'
+import deepseek from '@lobehub/icons-static-svg/icons/deepseek-color.svg'
+import zhipu from '@lobehub/icons-static-svg/icons/zhipu-color.svg'
+import moonshot from '@lobehub/icons-static-svg/icons/kimi-color.svg'
+import qwen from '@lobehub/icons-static-svg/icons/qwen-color.svg'
+import doubao from '@lobehub/icons-static-svg/icons/doubao-color.svg'
+import siliconflow from '@lobehub/icons-static-svg/icons/siliconcloud-color.svg'
+import hunyuan from '@lobehub/icons-static-svg/icons/hunyuan-color.svg'
+import qianfan from '@lobehub/icons-static-svg/icons/baiducloud-color.svg'
+import minimax from '@lobehub/icons-static-svg/icons/minimax-color.svg'
+import webui from '@lobehub/icons-static-svg/icons/openwebui.svg'
+import huawei from '@lobehub/icons-static-svg/icons/huaweicloud-color.svg'
+import catalog from '../shared/cloud.json'
+
+export type Cloud = keyof typeof catalog
+const logos = { deepseek, zhipu, moonshot, qwen, doubao, siliconflow, hunyuan, qianfan, minimax }
+export const cloud = Object.fromEntries(
+  (Object.keys(catalog) as Cloud[]).map((id) => [id, { ...catalog[id], logo: logos[id] }]),
+) as Record<Cloud, (typeof catalog)[Cloud] & { logo: string }>
+const accounts = {
+  openwebui: {
+    name: 'Open WebUI',
+    logo: webui,
+    url: 'https://docs.openwebui.com/reference/api/users/',
+    hint: '用本机 Open WebUI 的邮箱和密码登录，自动获取该账号可用的模型。',
+  },
+  pangu: {
+    name: '华为云盘古',
+    logo: huawei,
+    url: 'https://support.huaweicloud.com/api-pangulm/pangulm_05_0009.html',
+    hint: '用华为云 IAM 用户登录，调用西南-贵阳一已部署的盘古文本对话服务。',
+  },
+}
+export function isCloud(id: Provider): id is Cloud {
+  return Object.hasOwn(cloud, id)
+}
+export function fromList(id: Provider) {
+  return id === 'ollama' || Object.hasOwn(accounts, id)
+}
+export function category(id: Provider) {
+  return isCloud(id) ? '国内 API' : Object.hasOwn(accounts, id) ? '账号登录' : '本机客户端'
+}
 
 export const brand = 'Concentus'
 export const sources = {
+  ...cloud,
+  ...accounts,
   codex: {
     name: 'Codex',
     logo: openai,
     command: 'codex login',
     url: 'https://developers.openai.com/codex/cli/',
     hint: '在官方客户端选择使用 ChatGPT 账号登录。',
+  },
+  qwencli: {
+    name: 'Qwen Code',
+    logo: qwen,
+    command: 'qwen',
+    url: 'https://qwenlm.github.io/qwen-code-docs/en/users/configuration/auth/',
+    hint: '在最新版客户端输入 /auth，选择 Qwen Account with Subscription 并在浏览器授权。适用于 chat.qwen.ai 的 Plus 或 Pro 订阅。用量按客户端当前配置结算。',
   },
   agy: {
     name: 'Antigravity',
@@ -46,7 +96,9 @@ export type Provider = keyof typeof sources
 export type Client = {
   id: Provider
   name: string
-  status: 'missing' | 'installed' | 'login' | 'ready'
+  status: 'missing' | 'installed' | 'login' | 'ready' | 'configured'
+  origin?: string
+  expiresAt?: number
   models: string[]
   detail: string
 }
@@ -90,7 +142,13 @@ export const templates = [
     roles: ['梳理素材，提炼主题并写出初稿。', '对照素材校对事实、精简重复内容，直接输出定稿。'],
   },
 ] as const
-export const statuses = { ready: '已连接', login: '待登录', installed: '已安装', missing: '未连接' }
+export const statuses = {
+  ready: '已连接',
+  login: '待登录',
+  installed: '已安装',
+  missing: '未连接',
+  configured: '已配置',
+}
 export const stateNames = {
   waiting: '等待中',
   running: '执行中',
@@ -105,9 +163,9 @@ export function slot(provider: Provider, model = '', instruction = ''): Slot {
 export function available(client?: Client) {
   return (
     client &&
-    (client.id === 'ollama'
-      ? client.models.length > 0
-      : client.status === 'ready' || client.status === 'installed')
+    (fromList(client.id)
+      ? client.models.length > 0 && (client.id === 'ollama' || client.status === 'ready')
+      : client.status === 'ready' || client.status === 'installed' || client.status === 'configured')
   )
 }
 export function initialSlots(clients: Client[]) {

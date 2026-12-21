@@ -31,7 +31,10 @@ export function Modal({ title, close, children }: { title: string; close: () => 
     <dialog
       ref={dialog}
       aria-labelledby="dialog-title"
-      onCancel={close}
+      onCancel={(e) => {
+        e.preventDefault()
+        close()
+      }}
       onClick={(e) => {
         if (e.target === dialog.current) close()
       }}

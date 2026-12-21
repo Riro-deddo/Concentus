@@ -5,8 +5,75 @@ import { createInterface } from 'node:readline'
 import { json, text } from 'node:stream/consumers'
 import test from 'node:test'
 import { createApp } from '../server/http.mjs'
+import { createConnections } from '../server/connections.mjs'
 
 const task = { mode: 'single', prompt: '写两行诗', steps: [{ provider: 'codex' }] }
+
+test('cloud keys stay out of browser metadata and events and cannot be supplied as passwords', async (t) => {
+  const secret = 'sample-only-key'
+  const fetchImpl = t.mock.fn(async () => Response.json({ choices: [{ message: { content: '一行诗' } }] }))
+  const clients = createConnections({ native: { discover: async () => [] }, fetchImpl })
+  const post = await localApi(t, clients)
+  const provider = 'deepseek'
+  const model = 'deepseek-flash'
+  const connect = (body, headers) => post({ provider, ...body }, headers, '/api/connect')
+  const run = () => post({ ...task, steps: [{ provider, model }] })
+  assert.equal((await connect({ apiKey: secret }, { origin: 'https://foreign.invalid' })).statusCode, 403)
+  const wrong = await connect({ password: secret })
+  assert.equal(wrong.statusCode, 400)
+  assert.ok(!(await text(wrong)).includes(secret))
+  assert.equal((await connect({ apiKey: secret, endpoint: 'https://foreign.invalid' })).statusCode, 400)
+  const configured = await connect({ apiKey: secret })
+  assert.equal(configured.headers['cache-control'], 'no-store')
+  const metadata = await json(configured)
+  assert.equal(metadata.client.status, 'configured')
+  assert.ok(!JSON.stringify(metadata).includes(secret))
+  assert.equal(fetchImpl.mock.callCount(), 0)
+  const log = await text(await run())
+  assert.match(log, /一行诗/)
+  assert.ok(!log.includes(secret))
+  assert.ok(!JSON.stringify(await clients.discover()).includes(secret))
+  assert.equal((await json(await post({ provider }, {}, '/api/disconnect'))).client.status, 'missing')
+  assert.match(await text(await run()), /请先/)
+  assert.equal(fetchImpl.mock.callCount(), 1)
+})
+
+test('login is rate limited and unexpected adapter errors never reach the browser', async (t) => {
+  const post = await localApi(t, {
+    connect: async () => {
+      throw Error('secret from upstream')
+    },
+  })
+  const connect = () => post({ provider: 'openwebui' }, {}, '/api/connect')
+  const denied = await connect()
+  assert.equal(denied.statusCode, 400)
+  assert.ok(!(await text(denied)).includes('secret'))
+  assert.equal((await connect()).statusCode, 429)
+})
+
+test('connection changes cannot race with a run or another login', async (t) => {
+  const started = Promise.withResolvers()
+  const finish = Promise.withResolvers()
+  const post = await localApi(t, {
+    connect: async () => {
+      started.resolve()
+      await finish.promise
+      return { status: 'ready' }
+    },
+  })
+  const pending = post({ provider: 'pangu' }, {}, '/api/connect')
+  await started.promise
+  try {
+    for (const route of ['/api/run', '/api/disconnect', '/api/connect']) {
+      const res = await post(task, {}, route)
+      assert.equal(res.statusCode, 409)
+      res.resume()
+    }
+  } finally {
+    finish.resolve()
+  }
+  assert.equal((await pending).statusCode, 200)
+})
 
 async function localApi(t, clients) {
   const server = createApp(clients)

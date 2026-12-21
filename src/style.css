@@ -143,8 +143,13 @@ small {
   --good: #70d89e;
   --red: #ff8e88;
 }
-.dark :is(.logo.codex, .logo.ollama, .bottom img) {
+.dark :is(.logo.codex, .logo.ollama, .logo.openwebui, .bottom img) {
   filter: invert(1);
+}
+.dark .logo.moonshot {
+  background: white;
+  padding: 0.12em;
+  border-radius: 6px;
 }
 aside {
   position: fixed;

@@ -17,21 +17,27 @@ async function fakeClients(t, program, terminal) {
   })
   process.env.PATH = bin
   const windows = process.platform === 'win32'
-  for (const id of ['codex', 'agy', 'gemini', 'claude']) {
-    const ext = windows ? (id === 'gemini' ? '.cmd' : '.exe') : ''
+  const entries = {
+    gemini: join(bin, 'node_modules', '@google', 'gemini-cli', 'dist', 'index.js'),
+    qwen: join(bin, 'node_modules', '@qwen-code', 'qwen-code', 'cli.js'),
+  }
+  for (const id of ['codex', 'agy', 'gemini', 'qwen', 'claude']) {
+    const ext = windows ? (entries[id] ? '.cmd' : '.exe') : ''
     await writeFile(join(bin, id + ext), '', { mode: 0o700 })
   }
-  const entry = join(bin, 'node_modules', '@google', 'gemini-cli', 'dist', 'index.js')
-  await mkdir(dirname(entry), { recursive: true })
-  await writeFile(entry, '')
+  for (const entry of Object.values(entries)) {
+    await mkdir(dirname(entry), { recursive: true })
+    await writeFile(entry, '')
+  }
   const spawn = childProcess.spawn
   const calls = []
   t.mock.method(childProcess, 'spawn', (file, args, options) => {
     if (terminal) return terminal(file, args, options)
     const npm = file === process.execPath
-    if (npm) assert.equal(args.shift(), entry)
-    else assert.equal(dirname(file), bin)
-    const id = npm ? 'gemini' : basename(file, '.exe')
+    if (!npm) assert.equal(dirname(file), bin)
+    const entry = npm && args.shift()
+    const id = npm ? Object.keys(entries).find((key) => entries[key] === entry) : basename(file, '.exe')
+    assert.ok(id)
     const child = spawn(process.execPath, ['-e', program, '--', id, ...args], options)
     calls.push({ id, args, options, child })
     return child
@@ -48,12 +54,21 @@ test('login only opens an interactive Windows console with fixed official argume
     queueMicrotask(() => processMock.emit('spawn'))
     return processMock
   })
-  for (const bad of ['ollama', 'codex login', '__proto__', 'agy && echo', ['codex']]) {
+  for (const bad of [
+    'ollama',
+    'codex login',
+    '__proto__',
+    'agy && echo',
+    ['codex'],
+    'qwen',
+    'qwencli /auth',
+  ]) {
     await assert.rejects(openLogin(bad), /不支持/)
   }
   assert.equal(launches.length, 0)
   if (process.platform !== 'win32') {
     await assert.rejects(openLogin('codex'), /终端运行 codex login/)
+    await assert.rejects(openLogin('qwencli'), /qwen.*\/auth/)
     assert.equal(launches.length, 0)
     return
   }
@@ -63,6 +78,7 @@ test('login only opens an interactive Windows console with fixed official argume
     agy: [join(bin, 'agy.exe'), 'login'],
     claude: [join(bin, 'claude.exe'), 'auth', 'login'],
     gemini: [process.execPath, join(bin, 'node_modules', '@google', 'gemini-cli', 'dist', 'index.js')],
+    qwencli: [process.execPath, join(bin, 'node_modules', '@qwen-code', 'qwen-code', 'cli.js')],
   }
   for (const [id, args] of Object.entries(expected)) {
     await openLogin(id)
@@ -99,10 +115,12 @@ test('discovery distinguishes installed, signed-in and signed-out clients withou
     codex: 'ready',
     agy: 'login',
     gemini: 'installed',
+    qwencli: 'installed',
     claude: 'ready',
     ollama: 'ready',
   })
   assert.deepEqual(services.find((s) => s.id === 'ollama').models, ['qwen:8b'])
+  assert.match(services.find((s) => s.id === 'qwencli').detail, /qwen.*\/auth/)
   assert.doesNotMatch(JSON.stringify(services), /private user/)
   assert.equal(calls.length, 3)
   assert.deepEqual(calls.find((c) => c.id === 'agy').args, ['login', '--status'])
@@ -166,6 +184,59 @@ test('Gemini receives literal file mentions without triggering client-side expan
   )
   const prompt = '/help\n@example.txt\nuser@example.org'
   assert.equal(await invoke({ provider: 'gemini', prompt }), prompt)
+})
+
+const qwenProgram = String.raw`
+  const input = require('node:fs').readFileSync(0, 'utf8');
+  if (process.argv[1] !== 'qwen') process.exit(1);
+  if (process.argv.includes('--help')) {
+    if (input) process.exit(1);
+    console.log('--safe-mode --max-tool-calls --exclude-tools --approval-mode --max-session-turns');
+    process.exit(0);
+  }
+  if (input.includes('@') || input.trimStart().startsWith('/') || input.includes('\n/')) process.exit(1);
+  const prompt = JSON.parse(input);
+  const result = {
+    type: 'result', subtype: 'success', is_error: false, terminal_reason: 'completed', result: prompt,
+  };
+  if (prompt === 'cut') result.terminal_reason = 'max_tokens';
+  if (prompt === 'error') result.is_error = true;
+  if (prompt === 'tool') result.terminal_reason = 'tool_ended_turn';
+  console.log(JSON.stringify([{ type: 'system', message: 'secret' }, result]));
+`
+
+test('Qwen Code uses fixed safety flags, literal stdin and only completed JSON results', async (t) => {
+  const calls = await fakeClients(t, qwenProgram)
+  const prompt = '/help\n/auth\n@private.txt\nuser@example.org\n第二行 & echo test'
+  assert.equal(await invoke({ provider: 'qwencli', prompt, model: 'example-v1' }), prompt)
+  const { args, options, id } = calls.at(-1)
+  assert.equal(id, 'qwen')
+  assert.equal(options.shell, false)
+  assert.doesNotMatch(args.join(' '), /private.txt|第二行|--yolo|--json-schema/)
+  assert.ok(args.includes('--safe-mode'))
+  assert.equal(args[args.indexOf('--model') + 1], 'example-v1')
+  assert.equal(args[args.indexOf('--approval-mode') + 1], 'plan')
+  assert.equal(args[args.indexOf('--max-tool-calls') + 1], '0')
+  assert.equal(args[args.indexOf('--max-session-turns') + 1], '1')
+  assert.equal(args[args.indexOf('--exclude-tools') + 1], 'agent')
+  assert.equal(args[args.indexOf('--output-format') + 1], 'json')
+  await assert.rejects(access(options.cwd), { code: 'ENOENT' })
+  for (const input of ['cut', 'error', 'tool']) {
+    await assert.rejects(
+      invoke({ provider: 'qwencli', prompt: input }),
+      (error) => /未完成/.test(error.message) && !error.message.includes('secret'),
+    )
+  }
+})
+
+test('Qwen Code with no tool budget support never receives a task', async (t) => {
+  const calls = await fakeClients(
+    t,
+    "console.log('--safe-mode --approval-mode --exclude-tools --max-session-turns')",
+  )
+  await assert.rejects(invoke({ provider: 'qwencli', prompt: 'private' }), /升级/)
+  assert.equal(calls.length, 1)
+  assert.deepEqual(calls[0].args, ['--help'])
 })
 
 test('non-zero CLI errors discard stderr and partial output, stdout has a hard bound', async (t) => {

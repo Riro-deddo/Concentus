@@ -78,6 +78,28 @@ const clients = {
       'deny.toml',
     ],
   },
+  qwencli: {
+    name: 'Qwen Code',
+    command: 'qwen',
+    login: 'qwen，进入后输入 /auth',
+    loginArgs: [],
+    npm: '@qwen-code/qwen-code/cli.js',
+    args: [
+      '--prompt',
+      '请处理输入的 JSON 字符串所描述的任务，先还原转义字符。只回复文本，不使用工具。',
+      '--output-format',
+      'json',
+      '--safe-mode',
+      '--approval-mode',
+      'plan',
+      '--max-tool-calls',
+      '0',
+      '--exclude-tools',
+      'agent',
+      '--max-session-turns',
+      '1',
+    ],
+  },
   claude: {
     name: 'Claude Code',
     status: ['auth', 'status'],
@@ -108,12 +130,13 @@ async function exists(file, mode = constants.X_OK) {
 
 // Only resolve fixed program names. Never interpolate prompts into a shell or .cmd.
 async function locate(id) {
+  const program = clients[id].command ?? id
   const dirs = (process.env.PATH || '').split(delimiter).map((s) => s.replace(/^"|"$/g, ''))
   dirs.push(join(homedir(), '.local', 'bin'))
   for (const dir of new Set(dirs.filter(isAbsolute))) {
-    const file = join(dir, id + (windows ? '.exe' : ''))
+    const file = join(dir, program + (windows ? '.exe' : ''))
     if (await exists(file)) return [file]
-    if (windows && clients[id].npm && (await exists(join(dir, id + '.cmd')))) {
+    if (windows && clients[id].npm && (await exists(join(dir, program + '.cmd')))) {
       const entry = join(dir, 'node_modules', clients[id].npm)
       if (await exists(entry, constants.R_OK)) return [process.execPath, entry]
     }
@@ -280,14 +303,14 @@ export async function openLogin(provider) {
   if (typeof provider !== 'string' || !Object.hasOwn(clients, provider)) {
     throw new ProviderError('此来源不支持客户端登录。')
   }
-  const { name, login } = clients[provider]
+  const { name, login, loginArgs = login.split(' ').slice(1) } = clients[provider]
   if (!windows) throw new ProviderError('请在终端运行 ' + login + ' 登录。')
   const command = await locate(provider)
   if (!command) throw new ProviderError('未找到 ' + name + '，请先安装官方客户端。')
   let cwd
   try {
     cwd = await mkdtemp(join(tmpdir(), 'concentus-login-'))
-    const args = ['--', ...command, ...login.split(' ').slice(1)]
+    const args = ['--', ...command, ...loginArgs]
     const terminal = childProcess.spawn(join(system32, 'conhost.exe'), args, {
       cwd,
       detached: true,
@@ -295,7 +318,7 @@ export async function openLogin(provider) {
       stdio: 'ignore',
       windowsHide: false,
     })
-    // Only remove an empty directory. The user may continue working in Gemini.
+    // Only remove an empty directory. The user may continue working in the client.
     terminal.once('close', () => rmdir(cwd).catch(() => {}))
     await new Promise((resolve, reject) => {
       terminal.once('error', reject)
@@ -317,6 +340,25 @@ async function askCli(id, model, prompt, signal) {
   let input = prompt
   if (id === 'agy') input = JSON.stringify({ event: 'user', message: { content: prompt } }) + '\n'
   const { code, output } = await inTempDir(async (cwd) => {
+    if (id === 'qwencli') {
+      // Safe mode alone leaves built-in tools enabled. Do not send the task to
+      // older releases that cannot enforce a zero tool-call budget.
+      const check = await run(
+        command,
+        ['--help'],
+        '',
+        cwd,
+        AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+      )
+      if (
+        check.code !== 0 ||
+        !check.output.includes('--max-tool-calls') ||
+        !check.output.includes('--safe-mode')
+      )
+        throw new ProviderError('请升级 Qwen Code 至支持安全模式和工具调用上限的版本。')
+      // Keep slash commands and @file mentions literal, including relay text.
+      input = JSON.stringify(prompt).replaceAll('@', '\\u0040').replaceAll('/', '\\u002f')
+    }
     if (id === 'gemini') {
       await writeFile(join(cwd, 'deny.toml'), '[[rule]]\ntoolName = "*"\ndecision = "deny"\npriority = 999\n')
       // Gemini expands slash commands and @file references before applying
@@ -332,6 +374,18 @@ async function askCli(id, model, prompt, signal) {
     throw new ProviderError(name + ' 运行失败，请检查版本、模型和额度，或运行 ' + login + ' 确认登录。')
   }
   if (id === 'gemini') return JSON.parse(output).response
+  if (id === 'qwencli') {
+    const events = JSON.parse(output)
+    const result = Array.isArray(events) && events.at(-1)
+    if (
+      result?.type !== 'result' ||
+      result.subtype !== 'success' ||
+      result.is_error !== false ||
+      result.terminal_reason !== 'completed'
+    )
+      throw new ProviderError('Qwen Code 未完成任务，请缩短任务或改为无需调用工具的请求。')
+    return result.result
+  }
   if (id === 'agy') {
     for (const line of output.split('\n')) {
       const event = JSON.parse(line)

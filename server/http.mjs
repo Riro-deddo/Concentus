@@ -1,7 +1,8 @@
 import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { execute, validate } from './engine.mjs'
-import * as providers from './providers.mjs'
+import { createConnections } from './connections.mjs'
+import { ConnectionError } from './errors.mjs'
 
 const types = { html: 'text/html', css: 'text/css', js: 'text/javascript', svg: 'image/svg+xml' }
 const maxBytes = 128 * 1024
@@ -21,7 +22,8 @@ async function readBody(req) {
   }
 }
 
-export function createApp(clients = providers) {
+export function createApp(clients = createConnections()) {
+  const attempts = new Map()
   let busy = false,
     probing,
     lastLogin = 0
@@ -69,7 +71,7 @@ export function createApp(clients = providers) {
         return json(503, { error: '检测失败，请稍后刷新。' })
       }
     }
-    if (method !== 'POST' || !['/api/run', '/api/login'].includes(url))
+    if (method !== 'POST' || !['/api/run', '/api/login', '/api/connect', '/api/disconnect'].includes(url))
       return json(404, { error: '地址无效。' })
     if (headers.origin !== 'http://' + host || headers['content-type']?.split(';')[0] !== 'application/json')
       return json(403, { error: '来源或内容类型不正确。' })
@@ -92,7 +94,27 @@ export function createApp(clients = providers) {
       }
     }
 
-    if (busy) return json(409, { error: '本地已有任务执行中，请等它完成或先停止。' })
+    if (busy) return json(409, { error: '本机正在处理其他请求，请稍后再试。' })
+    if (url === '/api/connect' || url === '/api/disconnect') {
+      const provider = body?.provider
+      if (url === '/api/connect' && ['pangu', 'openwebui'].includes(provider)) {
+        if (Date.now() - (attempts.get(provider) ?? 0) < 3000)
+          return json(429, { error: '登录尝试过于频繁，请等几秒后重试。' })
+        attempts.set(provider, Date.now())
+      }
+      busy = true
+      try {
+        const client =
+          url === '/api/connect' ? await clients.connect(body) : await clients.disconnect(provider)
+        return json(200, { client })
+      } catch (error) {
+        return json(400, {
+          error: error instanceof ConnectionError ? error.message : '连接操作失败，请检查账号和服务状态。',
+        })
+      } finally {
+        busy = false
+      }
+    }
     busy = true
     const controller = new AbortController()
     const cancel = () => controller.abort()
@@ -109,6 +131,9 @@ export function createApp(clients = providers) {
       server.off('shutdown', cancel)
       busy = false
     }
+  })
+  server.once('shutdown', () => {
+    void clients.clear?.()
   })
   return server
 }

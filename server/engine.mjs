@@ -1,7 +1,9 @@
 import { setTimeout as delay } from 'node:timers/promises'
+import catalog from '../shared/cloud.json' with { type: 'json' }
 
-const providers = new Set(['codex', 'agy', 'gemini', 'claude', 'ollama'])
-const validModel = /^[a-z0-9][a-z0-9_.:/-]{0,127}(?:\[1m\])?$/i
+const cli = new Set(['codex', 'agy', 'gemini', 'claude', 'qwencli'])
+const providers = new Set([...cli, 'ollama', 'openwebui', 'pangu', ...Object.keys(catalog)])
+export const validModel = /^[a-z0-9][a-z0-9_.:/-]{0,127}(?:\[1m\])?$/i
 
 export function validate(input) {
   const { mode, steps, demo = false } = input ?? {}
@@ -18,7 +20,7 @@ export function validate(input) {
     const { provider, model = '', instruction = '' } = step ?? {}
     if (!providers.has(provider)) throw Error('不支持这个客户端。')
     if (typeof model !== 'string' || (model && !validModel.test(model))) throw Error('模型 ID 格式无效。')
-    if (provider === 'ollama' && !model) throw Error('请指定本地模型。')
+    if (!cli.has(provider) && !model) throw Error('请指定模型 ID。')
     if (typeof instruction !== 'string' || instruction.length > 1000)
       throw Error('每一步的要求最多 1000 个字符。')
     return { provider, model, instruction: instruction.trim() }

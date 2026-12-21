@@ -1,6 +1,6 @@
 # Concentus · 和声
 
-把同一个文本任务交给你电脑上已有的 AI 客户端。可以指定一个模型、并排看几份独立答案，也可以让下一个模型接着上一份答案完成任务。
+用已有账号把本机 AI 客户端、私有模型和国内云端 API 放到同一个工作台。可以指定一个模型、并排看几份独立答案，也可以让下一个模型接着上一份答案完成任务。
 
 [下载免构建版](https://github.com/Riro-deddo/Concentus/releases/latest) · [接入账号](#接入账号) · [设计与同类项目](docs/design.md) · [许可](LICENSE)
 
@@ -8,9 +8,9 @@
 
 ## 先跑一次
 
-1. 准备 [Node.js](https://nodejs.org/) 22.12 或更高版本，推荐使用 24 LTS。到 [Releases](https://github.com/Riro-deddo/Concentus/releases/latest) 下载 `Concentus-0.1.0.zip`，解压到本机。GitHub 自动生成的 Source code 压缩包需要自行构建。
+1. 准备 [Node.js](https://nodejs.org/) 22.12 或更高版本，推荐使用 24 LTS。到 [Releases](https://github.com/Riro-deddo/Concentus/releases/latest) 下载 `Concentus-0.2.0.zip`，解压到本机。GitHub 自动生成的 Source code 压缩包需要自行构建。升级前请先停止旧版服务。
 2. Windows 双击 `start.cmd`，macOS 或 Linux 在解压目录运行 `node server/index.mjs --open`。默认地址为 <http://127.0.0.1:43121>，保留终端窗口，按 Ctrl+C 停止。
-3. 在「模型连接」里点击「重新检测」。已经登录的客户端可直接选用。没有可用账号时，先点「离线演练」，回到任务页点「开始演练」，用本地固定示例走一遍流程。演练不会调用模型。
+3. 在「模型连接」里选择「国内 API」「账号登录」或「本机客户端」。连接后点「选用」。没有可用账号时，先点「离线演练」，回到任务页点「开始演练」，用本地固定示例走一遍流程。演练不会调用模型。
 4. 在「新建任务」输入内容或添加 UTF-8 文本文件，勾选参与模型后按 Ctrl+Enter 或点击「开始执行」。确认接收内容的客户端和调用次数后再发送。结果可复制或导出为 Markdown。
 
 ## 选择工作方式
@@ -23,15 +23,45 @@
 
 例如，用「写作接力」把访谈稿改成公告。第一棒提取事实并标出存疑信息，第二棒起草，第三棒对照原文检查日期和数字。希望每一步都能看到的约束，请写在原始任务中。
 
-点击模型卡片的下拉箭头可指定模型 ID，留空会使用该客户端的默认选择。「添加模型」可为同一个客户端配置多个模型或重复使用同一模型。每个选中项都会单独调用一次，平台不会自动追加总结请求。
+点击模型卡片的下拉箭头可指定模型 ID，官方命令行客户端支持留空使用默认值。「添加模型」可为同一个账号配置多个模型或重复使用同一模型。每个选中项都会单独调用一次，平台不会自动追加总结请求。
 
 ## 接入账号
 
-在本机安装需要的官方客户端，按官方流程登录。Concentus 复用命令行客户端的授权，不读取浏览器 Cookie，不要求把密码、令牌或 API 密钥填进网页。网页已登录不代表命令行也已登录。实际可用的模型和额度由账号、客户端配置和服务条款决定。
+### 国内 API
+
+![国内 API 连接页面](docs/connections.png)
+
+点「获取密钥」前往服务商官网，用自己的账号登录并创建 API Key。回到工作台点「配置密钥」，粘贴密钥并选择默认模型，或输入账号已开通的模型 ID。聊天会员和 API 额度可能分开计费，请勿把聊天网站密码填入密钥框。
+
+| 服务商与接口文档 | 选择密钥和模型时要注意什么 |
+| --- | --- |
+| [DeepSeek](https://api-docs.deepseek.com/zh-cn/) | 使用开放平台 API Key，检查余额 |
+| [智谱 GLM](https://docs.bigmodel.cn/cn/guide/start/quick-start) | 使用模型标准 API 密钥 |
+| [Kimi](https://platform.kimi.com/docs/get-api-key) | 使用 Kimi API 开放平台的密钥 |
+| [通义千问](https://help.aliyun.com/zh/model-studio/compatibility-of-openai-with-dashscope) | 使用阿里云百炼北京地域的按量付费密钥 |
+| [豆包](https://api.volcengine.com/api-docs/view?action=ChatCompletions&serviceCode=ark&version=2024-01-01) | 使用火山方舟北京地域密钥，可填写模型 ID 或 `ep-` 接入点 ID |
+| [硅基流动](https://docs.siliconflow.cn/docs/userguide/capabilities/text-generation) | 使用中国站密钥，保留模型标识里的发布者名称 |
+| [腾讯混元](https://cloud.tencent.com/document/product/1823/131382) | 使用腾讯云 TokenHub 密钥 |
+| [百度千帆](https://cloud.baidu.com/doc/qianfan-api/s/wmwbl48n4) | 为千帆 ModelBuilder 创建密钥并授权 V2 应用 |
+| [MiniMax](https://platform.minimax.cn/docs/api-reference/text-openai-api) | 使用国内开放平台的按量付费密钥 |
+
+「已配置」表示密钥已放入本机服务进程内存。首次执行时才请求对应厂商，成功后显示「已连接」。遇到 HTTP 401 会移除该密钥。预设 ID 仅供选择，实际可用性以你的账号为准。每家同时配置一组凭据，切换账号请先断开连接。
+
+### 账号登录
+
+- **华为云盘古**　适用于在西南-贵阳一（`cn-southwest-2`）已有[盘古 V1 文本对话部署](https://support.huaweicloud.com/api-pangulm/pangulm_05_0012.html)的用户。输入所属账号名、专用低权限 IAM 子用户名、部署 ID 和子用户密码。密码仅用于向[华为云 IAM](https://support.huaweicloud.com/api-pangulm/pangulm_05_0009.html)申请项目令牌。请勿使用主账号。登录成功代表通过 IAM 认证，部署权限在首次执行时验证。
+- **本机 Open WebUI**　先确认 `http://127.0.0.1:3000` 是你信任的 [Open WebUI](https://docs.openwebui.com/reference/api/users/) 实例，且已启用邮箱密码登录和 Bearer 会话。输入该实例的邮箱和密码后可从账号可见的文本模型中选择。使用其他本机端口时，启动前设置 `CONCENTUS_WEBUI_PORT`，取值为 1 至 65535。实际推理可能由 Open WebUI 转发至云端。
+
+两种登录都不保存密码，暂不支持要求额外验证的登录流程。会话令牌在本机内存中最多保留 15 分钟，到期需重新登录。断开连接会清除本机凭据，云端令牌有效期由服务商管理。
+
+### 本机客户端
+
+在本机安装需要的官方客户端，按官方流程登录。Concentus 复用命令行客户端的授权，不读取浏览器 Cookie。网页已登录不代表命令行也已登录。实际可用的模型和额度由账号、客户端配置和服务条款决定。
 
 | 来源 | 本机准备 | 注意事项 |
 | --- | --- | --- |
 | [Codex](https://developers.openai.com/codex/cli/) | `codex login` | 选择使用 ChatGPT 登录。调用使用只读、临时会话，忽略用户自定义配置，默认模型由客户端决定 |
+| [Qwen Code](https://qwenlm.github.io/qwen-code-docs/en/users/configuration/auth/) | 运行最新版 `qwen` 再输入 `/auth` | 有 chat.qwen.ai Plus 或 Pro 订阅时可选 Qwen Account with Subscription，在官方浏览器页面授权。实际调用使用客户端当前配置。国内百炼密钥另见「国内 API」 |
 | [Antigravity CLI](https://antigravity.google/docs/cli/reference/) | `agy login` | Google 个人账号优先选此项。若有多个可用模型，请填写该客户端支持的 ID |
 | [Gemini CLI](https://geminicli.com/docs/get-started/authentication/) | `gemini` | 面向仍受支持的企业授权等场景。个人账号请看 [Google 迁移公告](https://github.com/google-gemini/gemini-cli/discussions/28017) |
 | [Claude Code](https://code.claude.com/docs/en/setup) | `claude auth login` | 直接启动本机官方 CLI，使用该客户端已有的授权 |
@@ -39,9 +69,12 @@
 
 Windows 检测到尚未登录的受支持客户端时，可以从「模型连接」打开官方登录窗口。其他系统直接使用表中的命令。登录完成后点击「重新检测」。显示「已安装」说明检测到了程序，授权仍待验证。「已连接」也不保证每个模型都有可用额度。
 
+Qwen Code 的订阅登录和百炼 API 是两条独立路径。工作台不会读取订阅凭据或替你切换计费方式。若官方客户端当前使用 API Key，仍会按该配置调用。请使用支持[非交互模式和工具调用上限](https://qwenlm.github.io/qwen-code-docs/en/users/features/headless/)的版本。
+
 ## 数据边界和限制
 
 - 本地服务只监听 IPv4 回环地址。请在自己的电脑上使用，不要把端口代理到公网或共享网络。内置界面没有多用户权限系统。
+- 同一服务的页面共享连接。本机其他能访问服务的程序也可能调用已连接的模型。关闭网页不会停止服务。离开电脑前请断开连接或停止服务。断开本机连接不会注销服务商的 API Key，撤销密钥需到服务商官网操作。
 - 文件正文直接插入任务，发送前可以修改。选用云端客户端时，内容会发给对应服务商。接力可能把本地模型的结果发给后续云端模型。若需要离线推理，请只选择确认在本机运行的 Ollama 模型。
 - 任务历史以明文保存在当前浏览器的本地存储，最多 20 条，空间紧张时更少，可逐条删除或清空。服务端不维护任务数据库。官方客户端和服务商可能另有日志与留存策略。
 - 当前版本处理文本，命令行客户端在独立临时目录运行，按各家能力限制工具使用。它不提供代码仓库写入、无人值守后台队列或完整操作系统隔离。请仅安装可信的官方客户端并保持更新。
@@ -62,6 +95,7 @@ npm start
 
 - [任务编排](server/engine.mjs) 负责校验、并发执行、接力、超时与离线演练。
 - [客户端适配](server/providers.mjs) 负责探测、登录和受限调用。提示文本通过标准输入或本机 HTTP 请求传递。
+- [连接管理](server/connections.mjs) 负责内存中的密钥和会话。[厂商清单](shared/cloud.json) 记录固定的 HTTPS 接口、密钥入口、模型 ID 和文档链接。
 - [HTTP 服务](server/http.mjs) 校验请求来源，使用 NDJSON 按步骤返回状态与完整答案。
 - [测试](test) 使用临时子进程、模拟客户端和本地回环接口，无需真实账号，不消耗模型额度。真实服务可用性仍需用各自的账号验证。
 

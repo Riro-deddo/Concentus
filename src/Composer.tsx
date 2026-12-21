@@ -14,6 +14,8 @@ import {
   available,
   display,
   fallback,
+  fromList,
+  isCloud,
   labels,
   modes,
   slot,
@@ -32,7 +34,7 @@ type Props = {
   patch: (data: Partial<Draft>) => void
   clients: Client[]
   start: () => void
-  connect: () => void
+  connect: (provider: Provider) => void
   busy: boolean
   notify: (msg: string) => void
 }
@@ -55,16 +57,18 @@ function Editor({
   close: () => void
   save: (s: Slot) => void
   remove: () => void
-  connect: () => void
+  connect: (provider: Provider) => void
 }) {
   const [provider, source] = useState<Provider>(original?.provider || clients.find(available)?.id || 'codex')
   const [model, setModel] = useState(
-    original?.model || (provider === 'ollama' ? clients.find((c) => c.id === 'ollama')?.models[0] || '' : ''),
+    original?.model ?? clients.find((c) => c.id === provider)?.models[0] ?? '',
   )
   const client = clients.find((c) => c.id === provider)
-  const valid = !model.trim()
-    ? provider !== 'ollama'
-    : /^[a-z0-9][a-z0-9_.:/-]{0,127}(?:\[1m\])?$/i.test(model.trim())
+  const valid = fromList(provider)
+    ? !!client?.models.includes(model)
+    : !model.trim()
+      ? !isCloud(provider)
+      : /^[a-z0-9][a-z0-9_.:/-]{0,127}(?:\[1m\])?$/i.test(model.trim())
   return (
     <Modal title={original ? '模型设置' : '添加模型'} close={close}>
       <label>
@@ -85,28 +89,39 @@ function Editor({
         </select>
       </label>
       <label>
-        模型 ID
-        {provider === 'ollama' ? (
-          <select value={model} onChange={(e) => setModel(e.target.value)}>
-            {!client?.models.length && <option value="">未检测到本地模型</option>}
+        {provider === 'pangu' ? '模型部署 ID' : '模型 ID'}
+        {fromList(provider) ? (
+          <select value={valid ? model : ''} onChange={(e) => setModel(e.target.value)}>
+            {!valid && (
+              <option value="">{client?.models.length ? '请选择模型' : '请先连接并获取模型'}</option>
+            )}
             {client?.models.map((m) => (
               <option key={m}>{m}</option>
             ))}
           </select>
         ) : (
           <input
-            placeholder="留空使用客户端默认模型"
+            placeholder={isCloud(provider) ? '输入平台提供的模型 ID' : '留空使用客户端默认模型'}
+            list={isCloud(provider) ? 'model-ids' : undefined}
+            autoComplete="off"
             value={model}
             maxLength={132}
             onChange={(e) => setModel(e.target.value)}
           />
         )}
       </label>
-      {model && !valid && <p className="error">请使用客户端支持的模型 ID，不包含空格或命令参数。</p>}
+      {isCloud(provider) && (
+        <datalist id="model-ids">
+          {client?.models.map((m) => (
+            <option key={m} value={m} />
+          ))}
+        </datalist>
+      )}
+      {model && !valid && <p className="error">请选用当前账号支持的模型 ID。</p>}
       <p>{sources[provider].hint}</p>
       <div className="line">
         <span className="muted">{client?.detail}</span>
-        <button className="text" onClick={connect}>
+        <button className="text" onClick={() => connect(provider)}>
           管理连接
         </button>
       </div>
@@ -146,7 +161,7 @@ export function Composer({ draft, patch, clients, start, connect, busy, notify }
     else if (mode === 'single')
       ids.push(
         ...slots
-          .filter((s) => !ids.includes(s.id))
+          .filter((s) => !ids.includes(s.id) && (demo || available(clients.find((c) => c.id === s.provider))))
           .slice(0, 2 - ids.length)
           .map((s) => s.id),
       )
