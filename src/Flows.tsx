@@ -49,7 +49,7 @@ function FlowEditor({
 }) {
   const { flow, original, manage } = editor
   const [name, setName] = useState(original?.name ?? '')
-  const [prompt, setPrompt] = useState(flow.prompt)
+  const [prompt, setPrompt] = useState(original?.prompt ?? '')
   const [removing, setRemoving] = useState(false)
   const [error, setError] = useState('')
   const field = useRef<HTMLInputElement>(null)
@@ -67,7 +67,7 @@ function FlowEditor({
   }
   if (removing)
     return (
-      <Modal title="删除工作流？" close={close}>
+      <Modal title="删除组合？" close={close}>
         <p>将从此浏览器移除「{flow.name}」。已执行的任务和历史记录会保留。</p>
         {error && (
           <p role="alert" className="error">
@@ -91,7 +91,7 @@ function FlowEditor({
       </Modal>
     )
   return (
-    <Modal title={manage ? '管理工作流' : '保存为工作流'} close={close}>
+    <Modal title={manage ? '管理组合' : '保存为常用组合'} close={close}>
       <form
         className="flow-editor"
         onSubmit={(e) => {
@@ -107,36 +107,44 @@ function FlowEditor({
         }}
       >
         <label>
-          工作流名称
+          组合名称
           <input
             ref={field}
             required
             maxLength={48}
             value={name}
             autoComplete="off"
-            placeholder="例如，周报审阅"
+            placeholder="输入组合名称"
             onChange={(e) => {
               setName(e.target.value)
               setError('')
             }}
           />
         </label>
-        {original && !manage && <small>沿用原名会更新工作流，换个名称可保存为副本。</small>}
-        <label>
-          提示词 <span>可选</span>
-          <textarea
-            rows={4}
-            maxLength={12000}
-            value={prompt}
-            placeholder="留空只保存模型配置"
-            onChange={(e) => setPrompt(e.target.value)}
-          />
-        </label>
+        {original && !manage && <small>沿用原名会更新组合，换个名称可保存为副本。</small>}
+        <div className="prompt-label">
+          <label htmlFor="combo-prompt">
+            提示词 <span>可选</span>
+          </label>
+          {!manage && flow.prompt.trim() && flow.prompt !== prompt && (
+            <button type="button" className="text" onClick={() => setPrompt(flow.prompt)}>
+              使用当前提示词
+            </button>
+          )}
+        </div>
+        <textarea
+          id="combo-prompt"
+          rows={4}
+          maxLength={12000}
+          value={prompt}
+          placeholder="留空只保存模型配置"
+          onChange={(e) => setPrompt(e.target.value)}
+        />
         <Summary flow={flow} />
         <small>
           {manage
             ? '如需调整模型，请在任务页修改后用原名保存。'
-            : '仅保存在此浏览器。保存前可移除附件原文等敏感内容。'}
+            : '仅保存在此浏览器。留空时只保存模型和执行设置。'}
         </small>
         {error && (
           <p role="alert" className="error">
@@ -161,7 +169,7 @@ function FlowEditor({
             取消
           </button>
           <button className="primary" disabled={!name.trim()} type="submit">
-            {manage ? '保存修改' : update ? '更新工作流' : original ? '另存为副本' : '保存'}
+            {manage ? '保存修改' : update ? '更新组合' : original ? '另存为副本' : '保存'}
           </button>
         </div>
       </form>
@@ -181,7 +189,7 @@ export function useFlowLibrary(notify: (message: string) => void) {
   }, [])
   function saveFlow(draft: Draft, original?: SavedFlow, onSaved?: Editor['onSaved']) {
     try {
-      const flow = snapshotFlow(draft, original?.name ?? '新工作流', original?.id)
+      const flow = snapshotFlow(draft, original?.name ?? '新组合', original?.id)
       setEditor({ flow, original, onSaved })
     } catch (e) {
       notify((e as Error).message)
@@ -193,10 +201,10 @@ export function useFlowLibrary(notify: (message: string) => void) {
     const latest = readFlows(sources)
     const replacing = original && (!next || next.id === original.id)
     if (replacing && latest.find((f) => f.id === original.id)?.updatedAt !== original.updatedAt)
-      throw Error('工作流已在其他页面更改，请关闭后重新打开。')
+      throw Error('组合已在其他页面更改，请关闭后重新打开。')
     const others = latest.filter((f) => !replacing || f.id !== original.id)
     if (next && others.some((f) => f.name.toLowerCase() === next.name.toLowerCase()))
-      throw Error('已有同名工作流，请换个名称。')
+      throw Error('已有同名组合，请换个名称。')
     const updated = next ? [next, ...others] : others
     try {
       persistFlows(updated)
@@ -206,7 +214,7 @@ export function useFlowLibrary(notify: (message: string) => void) {
     setFlows(updated)
     setEditor(undefined)
     if (next) editor.onSaved?.(next)
-    notify(next ? (replacing ? '已更新工作流' : '已保存到侧栏「工作流」') : '已删除工作流')
+    notify(next ? (replacing ? '已更新组合' : '已保存到「常用组合」') : '已删除组合')
   }
   return {
     flows,

@@ -3,6 +3,20 @@
   font-size: 0.86em;
   font-weight: 400;
 }
+.prompt-label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5em;
+  margin-top: 1em;
+}
+.prompt-label label {
+  margin: 0;
+}
+.prompt-label button {
+  font-size: 0.84em;
+  font-weight: 500;
+}
 .flow-editor textarea {
   display: block;
   width: 100%;

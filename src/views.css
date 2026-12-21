@@ -399,7 +399,7 @@ pre {
     z-index: 2;
   }
   .shell {
-    --nav: 244px;
+    --nav: min(300px, calc(100vw - 54px));
     --gutter: 22px;
   }
   .wordmark {

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { runMixed } from '../shared/web-tasks.mjs'
+import { hideRecent } from '../shared/recent-combinations.mjs'
 import { restoreFlow, type SavedFlow } from '../shared/saved-flows.mjs'
 import { useFlowLibrary } from './Flows'
 import { chooseModel } from '../shared/policy.mjs'
@@ -14,12 +15,14 @@ import {
   webClients,
   webIds,
   category,
+  historyKey,
   initialSlots,
   readHistory,
   runRows,
   reconcileSlots,
   routeAvailable,
   saveHistory,
+  writeHistory,
   slot,
   sources,
   stream,
@@ -44,6 +47,8 @@ import './catalog.css'
 import './composer.css'
 import './flows.css'
 
+type Removal = { kind: 'history'; run?: Run } | { kind: 'recent'; flow?: SavedFlow }
+
 const initial: Draft = { prompt: '', mode: 'parallel', slots: [], selected: [], demo: false }
 const narrow = () => window.matchMedia('(max-width: 850px)').matches
 
@@ -62,6 +67,14 @@ function App() {
   const [online, setOnline] = useState<boolean>()
   const [draft, setDraft] = useState<Draft>(initial)
   const [history, setHistory] = useState(readHistory)
+  const [removal, askRemoval] = useState<Removal>()
+  useEffect(() => {
+    function syncHistory(event: StorageEvent) {
+      if (event.key === historyKey || event.key === null) setHistory(readHistory())
+    }
+    window.addEventListener('storage', syncHistory)
+    return () => window.removeEventListener('storage', syncHistory)
+  }, [])
   const [current, setCurrent] = useState<Run | null>(null)
   const [active, setActive] = useState<Run | null>(null)
   const [draftReplies, setReplies] = useState<Record<number, string>>({})
@@ -326,6 +339,35 @@ function App() {
       notify('无法写入浏览器历史，请导出重要结果。')
     }
   }
+  function confirmRemoval() {
+    if (!removal) return
+    const all = readHistory()
+    const next =
+      removal.kind === 'recent'
+        ? hideRecent(all, sources, removal.flow)
+        : removal.run
+          ? all.filter((r) => r.id !== removal.run!.id)
+          : []
+    askRemoval(undefined)
+    try {
+      setHistory(writeHistory(next))
+    } catch {
+      return notify('无法更新浏览器历史，未保存更改。')
+    }
+    if (removal.kind === 'history' && current && (!removal.run || current.id === removal.run.id)) {
+      setCurrent(null)
+      if (!active && view === 'results') nav('history')
+    }
+    notify(
+      removal.kind === 'recent'
+        ? removal.flow
+          ? '已从最近移除'
+          : '已清空最近组合'
+        : removal.run
+          ? '已删除记录'
+          : '已清空历史记录',
+    )
+  }
   async function run(spec: Spec) {
     if (controller.current) return
     setReview(null)
@@ -492,7 +534,7 @@ function App() {
           ),
       )
     replaceDraft(next, flow.id)
-    notify(unavailable ? '工作流已载入，部分模型需重新连接或更换。' : '已载入「' + flow.name + '」')
+    notify(unavailable ? '组合已载入，部分模型需重新连接或更换。' : '已载入「' + flow.name + '」')
     setUndo({ draft, flowId })
   }
   function newTask() {
@@ -528,10 +570,17 @@ function App() {
       }
       history={history}
       openRun={openRun}
+      removeRun={(run) => askRemoval({ kind: 'history', run })}
+      removeRecent={(flow) => askRemoval({ kind: 'recent', flow })}
       currentId={current?.id}
       flows={library.flows}
       selectedFlow={selectedFlow}
       loadFlow={loadFlow}
+      addFlow={(recent) => {
+        if (recent) library.saveFlow(restoreFlow(recent))
+        else if (view === 'results' && result) library.saveFlow(draftFromRun(result))
+        else library.saveFlow(draft, undefined, (f) => setFlowId(f.id))
+      }}
       manageFlow={(flow) =>
         library.manage(flow, (saved) => {
           if (flow.id === flowId && draft.prompt === flow.prompt && saved.prompt !== flow.prompt)
@@ -579,7 +628,14 @@ function App() {
         />
       )}
       {view === 'guide' && <Guide connect={() => connect()} demo={demo} />}
-      {view === 'history' && <History runs={history} save={save} create={newTask} select={openRun} />}
+      {view === 'history' && (
+        <History
+          runs={history}
+          remove={(run) => askRemoval({ kind: 'history', run })}
+          create={newTask}
+          select={openRun}
+        />
+      )}
       {view === 'results' && result && (
         <Results
           run={result}
@@ -678,6 +734,42 @@ function App() {
               </div>
             </>
           )}
+        </Modal>
+      )}
+      {removal && (
+        <Modal
+          title={
+            removal.kind === 'recent'
+              ? removal.flow
+                ? '从最近移除这个组合？'
+                : '清空最近组合？'
+              : removal.run
+                ? '删除这条记录？'
+                : '清空所有历史记录？'
+          }
+          close={() => askRemoval(undefined)}
+        >
+          {removal.kind === 'recent' ? (
+            <p>历史记录和常用组合会保留。下次使用后，搭配会重新出现在「最近」中。</p>
+          ) : (
+            <>
+              {removal.run && (
+                <p className="summary">
+                  {removal.run.prompt.slice(0, 100)}
+                  {removal.run.prompt.length > 100 && '…'}
+                </p>
+              )}
+              <p>删除后无法恢复。{!removal.run && '「最近」也会清空。'}常用组合和已导出的文件不受影响。</p>
+            </>
+          )}
+          <div className="actions">
+            <button className="outline" onClick={() => askRemoval(undefined)}>
+              取消
+            </button>
+            <button className="outline danger" onClick={confirmRemoval}>
+              {removal.kind === 'recent' ? (removal.flow ? '确认移除' : '确认清空') : '确认删除'}
+            </button>
+          </div>
         </Modal>
       )}
       {library.dialog}

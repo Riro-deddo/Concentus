@@ -209,7 +209,7 @@ export type Result = {
   continued?: boolean
   final?: boolean
 }
-export type Run = Spec & { id: string; time: number; results: Result[] }
+export type Run = Spec & { id: string; time: number; results: Result[]; hiddenFromRecent?: boolean }
 export type View = 'compose' | 'history' | 'connect' | 'results' | 'guide'
 export const pages = {
   compose: '新建任务',
@@ -353,7 +353,7 @@ export async function stream(
   }
 }
 
-const historyKey = 'concentus:history:v1'
+export const historyKey = 'concentus:history:v1'
 export function readHistory(): Run[] {
   try {
     const value = JSON.parse(localStorage.getItem(historyKey) || '[]')
@@ -372,8 +372,13 @@ export function readHistory(): Run[] {
 export function saveHistory(runs: Run[]) {
   const kept = runs.slice(0, 20)
   while (kept.length > 1 && JSON.stringify(kept).length > 1_800_000) kept.pop()
-  localStorage.setItem(historyKey, JSON.stringify(kept))
-  return kept
+  return writeHistory(kept)
+}
+
+// Removing a recent shortcut must not evict a previously retained task near the size limit.
+export function writeHistory(runs: Run[]) {
+  localStorage.setItem(historyKey, JSON.stringify(runs))
+  return runs
 }
 export function exportRun(run: Run) {
   const items = runRows(run).map((s, i) => {

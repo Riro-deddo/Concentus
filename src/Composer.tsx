@@ -324,9 +324,9 @@ export function Composer({ draft, patch, clients, start, saveFlow, connect, busy
             <ChevronDown className="down" />
           </button>
           {prompt.length >= 10800 && <small className="near-cap">{prompt.length} / 12000</small>}
-          <button className="save-flow" aria-label="保存为工作流" title="保存为工作流" onClick={saveFlow}>
+          <button className="save-flow" aria-label="保存为常用组合" title="保存为常用组合" onClick={saveFlow}>
             <BookmarkPlus />
-            <span>保存为工作流</span>
+            <span>保存为常用组合</span>
           </button>
           <button
             className="send-task"

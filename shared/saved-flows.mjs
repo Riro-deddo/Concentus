@@ -27,12 +27,12 @@ function savedStep(step, providers) {
   return clean
 }
 
-function cleanFlow(input, providers) {
+export function cleanFlow(input, providers) {
   const { id, name, updatedAt, prompt, mode, demo, steps, compare, lead, reviewer, tokenLimit } = input
   if (typeof id !== 'string' || !id.trim() || !Number.isSafeInteger(updatedAt) || updatedAt < 0)
-    throw Error('工作流记录无效。')
+    throw Error('组合记录无效。')
   if (typeof name !== 'string' || !name.trim() || name.trim().length > 48)
-    throw Error('工作流名称需为 1 到 48 个字符。')
+    throw Error('组合名称需为 1 到 48 个字符。')
   if (typeof prompt !== 'string' || prompt.length > 12000) throw Error('任务描述最多 12000 个字符。')
   if (!['single', 'parallel', 'relay'].includes(mode) || typeof demo !== 'boolean')
     throw Error('执行模式无效。')

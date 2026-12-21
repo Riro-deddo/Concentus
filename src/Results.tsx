@@ -205,7 +205,7 @@ export function Results({
             </button>
             <button onClick={saveFlow}>
               <BookmarkPlus />
-              保存为工作流
+              保存为常用组合
             </button>
             <button onClick={() => exportRun(run)}>
               <Download />

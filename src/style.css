@@ -266,12 +266,94 @@ header b {
 .recent-group + .recent-group {
   margin-top: 0.55em;
 }
+.combo-heading,
+.combo-recent,
 .flow-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 36px;
   align-items: center;
   border-radius: 9px;
 }
+.combo-heading > span {
+  padding: 0 0.76em;
+}
+.history-entry,
+.combo-recent {
+  position: relative;
+}
+.history-entry {
+  border-radius: 9px;
+}
+.history-entry.active button:first-child {
+  background: var(--tab);
+  font-weight: 600;
+  color: var(--ink);
+}
+.history-entry .side-remove {
+  position: absolute;
+  top: 0;
+  right: 0;
+  height: 100%;
+  width: 36px;
+  font-size: 0.86em;
+}
+.side-scroll .side-clear {
+  font-size: 0.77em;
+  color: var(--muted);
+  justify-content: center;
+  padding: 0;
+  white-space: nowrap;
+}
+.side-scroll .side-remove:hover {
+  color: var(--red);
+  background: #ef5a5712;
+}
+.combo-recent {
+  grid-template-columns: minmax(0, 1fr) 32px 32px;
+}
+.history-entry button:first-child {
+  padding-right: 36px;
+}
+.history-entry:where(:hover, :focus-within) {
+  background: var(--select);
+}
+@media (hover: hover) and (pointer: fine) {
+  .side-remove {
+    opacity: 0;
+    pointer-events: none;
+  }
+  :is(.combo-heading, .combo-recent, .history-entry):is(:hover, :focus-within) .side-remove {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .history-entry:not(:hover, :focus-within) button:first-child {
+    padding-right: 0.76em;
+  }
+}
+.combo-recent button:first-child {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  text-align: left;
+  font-size: 0.87em;
+  gap: 0.16em;
+  padding-block: 0.49em;
+  padding-right: 0;
+}
+.side-scroll .combo-recent span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.combo-recent small {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  font-size: 0.85em;
+}
+.combo-recent:hover,
+.combo-recent:focus-within,
 .flow-row:hover,
 .flow-row:focus-within {
   background: var(--select);
@@ -280,7 +362,7 @@ header b {
   width: 1.13em;
   height: 1.13em;
 }
-.flow-row .flow-more {
+.side-scroll .flow-more {
   padding: 0;
   justify-content: center;
   color: var(--muted);

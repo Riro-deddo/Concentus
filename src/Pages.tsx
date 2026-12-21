@@ -12,7 +12,6 @@ import {
   type Provider,
   type Run,
 } from './data'
-import { Modal } from './ui'
 import { ClientList } from './ClientList'
 import { Accounts } from './Accounts'
 import { Leaderboard } from './Leaderboard'
@@ -158,12 +157,16 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
       <p>
         在结果页展开「模型交流记录」或「接力记录」，可查看分工、各模型的报告或接力进度。点击「导出」保存原始任务和结果。
       </p>
-      <h2>复用工作流和查找历史</h2>
+      <h2>常用组合、最近和历史记录</h2>
       <p>
-        在新建任务或结果页点「保存为工作流」，给常用的提示词和模型组合起个名字。下次从侧栏「工作流」中选择，就能恢复模式、参与模型、分工设置或接力预算。载入后可以修改，任务不会自动执行。
+        选好模型和模式后，点「保存为常用组合」并自定义名称。提示词默认留空，可按需添加。已保存的组合支持改名、调整、另存副本或删除。
       </p>
       <p>
-        在侧栏点「搜索任务」，输入任务描述、模型名称或回答里的关键词，即可查找历史记录。工作流和历史记录都保存在当前浏览器里，清空历史不会删除工作流。
+        「最近」从本地历史中列出最近用过的 10
+        种多模型搭配，自动去重。点击即可切换模型、模式和分工或接力预算，保留输入框里的内容。点书签可加入常用组合，点叉号可从最近移除，不会删除任务。载入时不会自动执行任务。
+      </p>
+      <p>
+        在侧栏点「搜索任务」，输入任务描述、模型名称或回答里的关键词，即可查找历史记录。在「历史记录」里点垃圾桶可删除单条，点分组标题旁的「清空」可删除全部。清空历史也会清空「最近」，常用组合会保留。
       </p>
       <h2>模型与账号</h2>
       <p>
@@ -220,15 +223,14 @@ const olderTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeSty
 export function History({
   runs,
   select,
-  save,
+  remove,
   create,
 }: {
   runs: Run[]
   select: (r: Run) => void
-  save: (runs: Run[]) => void
+  remove: (run?: Run) => void
   create: () => void
 }) {
-  const [removing, set] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const field = useRef<HTMLInputElement>(null)
   const { matches, excerpts } = searchHistory(runs, query, (run) => [
@@ -246,7 +248,7 @@ export function History({
       <div className="line">
         <h1>搜索任务</h1>
         {runs.length > 0 && !query.trim() && (
-          <button className="danger" onClick={() => set('*')}>
+          <button className="danger" onClick={() => remove()}>
             <Trash2 />
             清空历史
           </button>
@@ -298,7 +300,7 @@ export function History({
                       </small>
                       <span>{completionLabel(r)}</span>
                     </button>
-                    <button className="icon" aria-label="删除记录" onClick={() => set(r.id)}>
+                    <button className="icon" aria-label="删除记录" onClick={() => remove(r)}>
                       <Trash2 />
                     </button>
                   </div>
@@ -324,25 +326,6 @@ export function History({
             新建任务
           </button>
         </div>
-      )}
-      {removing && (
-        <Modal title={removing === '*' ? '清空所有任务历史？' : '删除这条记录？'} close={() => set(null)}>
-          <p>删除后无法恢复。已导出的文件不受影响。</p>
-          <div className="actions">
-            <button className="outline" onClick={() => set(null)}>
-              取消
-            </button>
-            <button
-              className="danger"
-              onClick={() => {
-                save(removing === '*' ? [] : runs.filter((r) => r.id !== removing))
-                set(null)
-              }}
-            >
-              确认删除
-            </button>
-          </div>
-        </Modal>
       )}
     </div>
   )
