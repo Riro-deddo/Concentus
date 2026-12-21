@@ -1,17 +1,15 @@
 // Use each model's default reasoning level. Never send API keys in a prompt or body.
-export function requestParts(provider, model, prompt, key, tokenLimit) {
+export function requestParts(provider, model, prompt, key, tokenLimit, stream = false) {
   const headers = { 'Content-Type': 'application/json' }
   const messages = [{ role: 'user', content: prompt }]
   if (provider === 'anthropic') {
     return {
       headers: { ...headers, 'x-api-key': key, 'anthropic-version': '2026-10-21' },
-      body: { model, messages, max_tokens: tokenLimit ?? 8192, stream: false },
+      body: { model, messages, max_tokens: tokenLimit ?? 8192, stream },
     }
   }
   const body =
-    provider === 'openai'
-      ? { model, input: prompt, store: false, stream: false }
-      : { model, messages, stream: false }
+    provider === 'openai' ? { model, input: prompt, store: false, stream } : { model, messages, stream }
   if (provider === 'bedrock') body.max_completion_tokens = tokenLimit ?? 8192
   else if (tokenLimit) body[provider === 'openai' ? 'max_output_tokens' : 'max_tokens'] = tokenLimit
   return { headers: { ...headers, Authorization: 'Bearer ' + key }, body }

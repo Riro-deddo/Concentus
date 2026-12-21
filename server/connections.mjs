@@ -2,6 +2,7 @@ import catalog from '../shared/cloud.json' with { type: 'json' }
 import routes from '../shared/routes.json' with { type: 'json' }
 import { canDiscover, refreshAccount } from './discovery.mjs'
 import { requestParts, apiAnswer, relayResult } from './protocols.mjs'
+import { readCloudStream } from './answer-stream.mjs'
 import * as providers from './providers.mjs'
 import { createWebUI } from './openwebui.mjs'
 import { createPangu } from './pangu.mjs'
@@ -38,7 +39,7 @@ async function readJson(response) {
   }
 }
 
-async function readAnswer(response, key, provider, tokenLimit) {
+async function readAnswer(response, key, provider, tokenLimit, onDelta, signal) {
   if (!response.ok) {
     if (tokenLimit && response.status === 400) {
       // Never infer token exhaustion from free-form error text, rate or billing limits.
@@ -47,6 +48,9 @@ async function readAnswer(response, key, provider, tokenLimit) {
     } else await response.body?.cancel().catch(() => {})
     throw Error(apiErrors[response.status] || '模型服务请求失败，状态码 ' + response.status + '。')
   }
+  // Some compatible endpoints accept stream=true but return their ordinary JSON response.
+  if (onDelta && !response.headers.get('content-type')?.includes('application/json'))
+    return readCloudStream(response.body, provider, key, onDelta, signal)
   return apiAnswer(provider, await readJson(response), key, tokenLimit)
 }
 
@@ -164,6 +168,7 @@ export function createConnections({
   }
   async function invoke(step) {
     const { provider, model, prompt, signal, tokenLimit } = step
+    const onDelta = !tokenLimit && typeof step.onDelta === 'function' ? step.onDelta : undefined
     const account = accounts.get(provider)
     if (account) return account.invoke({ model, prompt, signal, ...(tokenLimit && { tokenLimit }) })
     if (!Object.hasOwn(catalog, provider)) return native.invoke(step)
@@ -171,7 +176,7 @@ export function createConnections({
     if (!session) throw Error('请先到「模型连接」配置 API Key。')
     let response
     try {
-      const { headers, body } = requestParts(provider, model, prompt, session.key, tokenLimit)
+      const { headers, body } = requestParts(provider, model, prompt, session.key, tokenLimit, !!onDelta)
       response = await fetchImpl(catalog[provider].endpoint, {
         method: 'POST',
         redirect: 'error',
@@ -186,8 +191,9 @@ export function createConnections({
     if (response.status === 401 && sessions.get(provider) === session) forget(provider)
     let answer
     try {
-      answer = await readAnswer(response, session.key, provider, tokenLimit)
+      answer = await readAnswer(response, session.key, provider, tokenLimit, onDelta, signal)
     } catch (error) {
+      signal?.throwIfAborted()
       if ([400, 403, 404].includes(response.status) || response.ok) {
         session.confirmed.delete(model)
         session.denied.add(model)

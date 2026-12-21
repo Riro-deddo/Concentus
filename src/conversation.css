@@ -200,6 +200,79 @@
   flex-wrap: wrap;
   gap: 0.2em 1em;
 }
+.live-active .conversation-bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-block: 6px;
+  background: var(--paper);
+}
+.live-feed {
+  margin-top: 0.85em;
+}
+.live-feed .turn-head .name {
+  gap: 0.55em;
+}
+.live-feed .turn-head h3 {
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.live-feed .reply-target,
+.speaking-status {
+  font-size: 0.84em;
+  white-space: nowrap;
+}
+.speaking-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5em;
+  color: var(--blue);
+}
+.speaking-status i {
+  border-radius: 50%;
+  width: 0.55em;
+  height: 0.55em;
+  background: currentColor;
+  animation: speaking-pulse 1.35s ease-in-out infinite;
+}
+@keyframes speaking-pulse {
+  50% {
+    opacity: 0.4;
+  }
+}
+.exchange-log.live-feed .turn-text {
+  max-height: none;
+  overflow: visible;
+  margin-top: 0.38em;
+}
+.live-feed .speaking .turn-text::after {
+  content: '';
+  display: inline-block;
+  height: 1em;
+  width: 2px;
+  margin-left: 0.18em;
+  vertical-align: text-bottom;
+  background: var(--blue);
+}
+.live-handoffs {
+  scroll-margin-top: 58px;
+}
+.live-follow {
+  position: sticky;
+  bottom: 1em;
+  display: flex;
+  margin-inline: auto;
+  min-height: 36px;
+  padding-inline: 14px;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  background: var(--paper);
+  color: var(--blue);
+  font-size: 14px;
+  box-shadow: 0 3px 15px #14203a16;
+}
 .conversation .discussion-final .turn {
   padding-top: 0.6em;
 }

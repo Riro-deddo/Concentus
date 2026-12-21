@@ -33,6 +33,7 @@ function fromRun(run, providers) {
       lead: team?.lead,
       reviewer: team?.reviewer,
       rounds: team?.rounds,
+      live: team?.live,
       tokenLimit,
     },
     providers,
@@ -48,13 +49,14 @@ function combination(run, providers) {
   }
 }
 
-function combinationKey({ mode, steps, lead, reviewer, rounds = 0, tokenLimit }) {
+function combinationKey({ mode, steps, lead, reviewer, rounds = 0, live = false, tokenLimit }) {
   return JSON.stringify([
     mode,
     steps.map(({ provider, model }) => [provider, model]),
     lead,
     reviewer,
     rounds,
+    live,
     tokenLimit,
   ])
 }

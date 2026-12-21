@@ -250,7 +250,7 @@ dialog:has(.combo-editor) {
 }
 .combo-roles {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr)) 6.5em;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) 7.25em;
   gap: 0.9em;
 }
 .combo-roles select {

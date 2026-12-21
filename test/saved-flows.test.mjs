@@ -52,6 +52,18 @@ test('follow-lead is distinct from explicit same-model review, stale choices use
   assert.equal(stale.reviewer, undefined)
 })
 
+test('live reply budgets persist without changing older round-based combinations', () => {
+  const live = snapshotFlow({ ...draft, live: true, rounds: 2 }, '实时')
+  const other = snapshotFlow({ ...draft, rounds: 2 }, '等齐')
+  const saved = readFlows(sources, { getItem: () => JSON.stringify([live, other]) })
+  assert.equal(restoreFlow(saved[0]).live, true)
+  assert.equal(restoreFlow(saved[0]).rounds, 2)
+  assert.equal(restoreFlow(saved[1]).live, false)
+  assert.equal(snapshotFlow({ ...draft, live: true, rounds: 0 }, '分工').live, undefined)
+  assert.equal(snapshotFlow({ ...draft, live: true, rounds: 2, compare: true }, '对比').live, undefined)
+  assert.throws(() => snapshotFlow({ ...draft, live: 'yes', rounds: 2 }, '无效'), /讨论方式/)
+})
+
 test('discussion rounds survive storage without enabling new calls in old or unrelated combinations', () => {
   const old = snapshotFlow(draft, '旧组合')
   assert.ok(!Object.hasOwn(old, 'rounds'))

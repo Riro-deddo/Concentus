@@ -61,9 +61,9 @@ export function validateRounds(rounds = 0) {
 }
 
 // Divide a single context budget among all messages. Local results retain each original reply.
-function contribution(answer, cap) {
+function contribution(answer, cap, sequence) {
   if (!answer) return { missing: true }
-  answer.finish({ output: answer.text })
+  answer.finish({ output: answer.text, ...(sequence && { sequence }) })
   return { report: excerpt(answer.text, cap), shortened: answer.text.length > cap }
 }
 
@@ -113,9 +113,95 @@ async function discuss({ prompt, team }, proposals, cap, request, skip) {
   return exchanges
 }
 
+// Prefer someone who has had fewer responses, then a direct question. A cyclic tie-break
+// spreads the attention evenly when several proposals arrive together.
+function freshPeer(speaker, speakers) {
+  const distance = (peer) => (peer.id - speaker.id + speakers.length) % speakers.length
+  return speakers
+    .filter((peer) => peer !== speaker && peer.last?.sequence > speaker.seen)
+    .sort(
+      (a, b) =>
+        a.addressed - b.addressed ||
+        Number(b.last.replyTo === speaker.id) - Number(a.last.replyTo === speaker.id) ||
+        distance(a) - distance(b),
+    )[0]
+}
+
+async function liveDiscussion({ prompt, team }, tasks, cap, propose, request, skip) {
+  const messages = []
+  const speakers = tasks.map((task, i) => ({ id: i + 1, task, turns: 0, seen: 0, addressed: 0 }))
+  const pending = new Map()
+  const row = (speaker, turn) => turn * speakers.length + speaker.id
+
+  async function speak(speaker, peer) {
+    const { id } = speaker
+    const index = row(speaker, speaker.turns++)
+    // Only finished messages are shared. A peer who finishes while this speaker is
+    // still writing is eligible for a reply the moment this call returns.
+    speaker.seen = messages.length
+    if (peer) peer.addressed++
+    const answer = peer
+      ? await request({
+          index,
+          stepIndex: id - 1,
+          replyTo: peer.id,
+          prompt: [
+            '原始任务\n' + prompt,
+            `你是 #${id}。请回应 #${peer.id} 的第 ${peer.last.sequence} 条发言。记录按完成顺序排列，sequence 是发言序号，id 是发言人编号，replyTo 是回应对象。`,
+            `用「回应 #${peer.id}」开头，具体回答对方的问题或质疑，给出补充依据、反例或改进建议，说明你愿意怎样调整方案。`,
+            '只写你本人的简短发言。有人可能还在撰写，不能代替他人发言，不要虚构共识或分歧。',
+            reference + '\n' + JSON.stringify({ messages }),
+          ].join('\n\n'),
+        })
+      : await propose(id - 1)
+    pending.delete(speaker)
+    if (!answer) {
+      speaker.failed = true
+      return
+    }
+    const sequence = messages.length + 1
+    speaker.last = {
+      id,
+      sequence,
+      ...(peer ? { replyTo: peer.id, seenThrough: speaker.seen } : { task: speaker.task }),
+      ...contribution(answer, cap, sequence),
+    }
+    messages.push(speaker.last)
+  }
+
+  for (const speaker of speakers) pending.set(speaker, speak(speaker))
+  while (pending.size) {
+    await Promise.race(pending.values())
+    for (const speaker of speakers) {
+      if (pending.has(speaker) || speaker.failed || speaker.turns > team.rounds) continue
+      const peer = freshPeer(speaker, speakers)
+      if (peer) pending.set(speaker, speak(speaker, peer))
+    }
+  }
+  // No active speaker can supply a new message. Settle any unused slots without
+  // spending another call on a repeated response or inventing a missing view.
+  for (const speaker of speakers) {
+    const reason = speaker.failed ? '该参与者未返回有效发言。' : '没有新的发言需要回应。'
+    for (let j = speaker.turns; j <= team.rounds; j++) {
+      const index = row(speaker, j)
+      skip(index, index, reason)
+    }
+  }
+  const missing = speakers.filter((s) => !s.last).map((s) => s.id)
+  const interrupted = speakers.filter((s) => s.last && s.failed).map((s) => s.id)
+  const note = [
+    missing.length ? '未收到第 ' + missing.join('、') + ' 位参与者的提案。' : '',
+    interrupted.length ? '部分参与者中途未能继续发言。' : '',
+    messages.some((m) => m.shortened) ? '较长的发言仅传递首尾节选。' : '',
+  ].join('')
+  return { material: messages.length ? { messages, missing, interrupted } : null, note }
+}
+
 async function collaborate({ prompt, steps, team }, request, skip) {
   const count = steps.length
   const rounds = validateRounds(team.rounds)
+  if ((team.live !== undefined && typeof team.live !== 'boolean') || (team.live && !rounds))
+    throw Error('实时讨论需设置每个模型回应 1 至 3 次。')
   const review = count * (rounds + 1) + 1
   const plan = await request({
     index: 0,
@@ -142,45 +228,56 @@ async function collaborate({ prompt, steps, team }, request, skip) {
   })
 
   const cap = Math.floor(maxContext / (count * (rounds + 1)))
-  const reports = await Promise.all(
-    tasks.map(async (task, i) => {
-      const worker = await request(
-        {
-          index: i + 1,
-          stepIndex: i,
-          prompt: [
-            '原始任务\n' + prompt,
-            rounds
-              ? '你是 #' +
-                (i + 1) +
-                '。从分配给你的角度出发，针对原始任务提出一份独立、具体的方案。说明关键依据和取舍，并留一个值得其他人讨论的问题。简明发言，不代替他人回答。'
-              : '你是第 ' +
-                (i + 1) +
-                ' 位参与者。围绕分配给你的部分提交可核查的成果，供检验模型汇总。只写成果和必要的依据。',
-            reference + '\n' + JSON.stringify({ task }),
-          ].join('\n\n'),
-        },
-        task,
-      )
-      return { id: i + 1, task, ...contribution(worker, cap) }
-    }),
-  )
-  const missing = reports.filter((r) => r.missing).map((r) => r.id)
-  if (missing.length === count) return skip(count + 1, review, '没有可供检验的有效报告。')
-  const exchanges = rounds ? await discuss({ prompt, team }, reports, cap, request, skip) : []
-  const replies = exchanges.flatMap((e) => e.replies)
-  const note = [
-    missing.length
-      ? '缺少第 ' + missing.join('、') + (rounds ? ' 份提案' : ' 项报告') + '，已根据其余成果检验。'
-      : '',
-    exchanges.length < rounds ? '有效发言不足两份，已提前结束讨论。' : '',
-    replies.some((r) => r.missing) ? '部分讨论发言缺失。' : '',
-    [...reports, ...replies].some((r) => r.shortened)
-      ? rounds
-        ? '较长的发言仅传递首尾节选。'
-        : '长报告仅传递首尾节选。'
-      : '',
-  ].join('')
+  function propose(i) {
+    const task = tasks[i]
+    return request(
+      {
+        index: i + 1,
+        stepIndex: i,
+        prompt: [
+          '原始任务\n' + prompt,
+          rounds
+            ? '你是 #' +
+              (i + 1) +
+              '。从分配给你的角度出发，针对原始任务提出一份独立、具体的方案。说明关键依据和取舍，并留一个值得其他人讨论的问题。简明发言，不代替他人回答。'
+            : '你是第 ' +
+              (i + 1) +
+              ' 位参与者。围绕分配给你的部分提交可核查的成果，供检验模型汇总。只写成果和必要的依据。',
+          reference + '\n' + JSON.stringify({ task }),
+        ].join('\n\n'),
+      },
+      task,
+    )
+  }
+  async function byRound() {
+    const reports = await Promise.all(
+      tasks.map(async (task, i) => ({ id: i + 1, task, ...contribution(await propose(i), cap) })),
+    )
+    const missing = reports.filter((r) => r.missing).map((r) => r.id)
+    if (missing.length === count) {
+      skip(count + 1, review - 1, '没有可供检验的有效报告。')
+      return {}
+    }
+    const exchanges = rounds ? await discuss({ prompt, team }, reports, cap, request, skip) : []
+    const replies = exchanges.flatMap((e) => e.replies)
+    const note = [
+      missing.length
+        ? '缺少第 ' + missing.join('、') + (rounds ? ' 份提案' : ' 项报告') + '，已根据其余成果检验。'
+        : '',
+      exchanges.length < rounds ? '有效发言不足两份，已提前结束讨论。' : '',
+      replies.some((r) => r.missing) ? '部分讨论发言缺失。' : '',
+      [...reports, ...replies].some((r) => r.shortened)
+        ? rounds
+          ? '较长的发言仅传递首尾节选。'
+          : '长报告仅传递首尾节选。'
+        : '',
+    ].join('')
+    return { material: rounds ? { proposals: reports, exchanges } : reports, note }
+  }
+  const { material, note } = team.live
+    ? await liveDiscussion({ prompt, team }, tasks, cap, propose, request, skip)
+    : await byRound()
+  if (!material) return skip(review, review, '没有可供检验的有效报告。')
   const reviewer = await request({
     index: review,
     stepIndex: team.reviewer,
@@ -195,7 +292,12 @@ async function collaborate({ prompt, steps, team }, request, skip) {
             '你负责最终检验。对照原始任务核对分工和各份报告，解决矛盾，修正错误。对缺失或节选的材料标明无法核实之处。不要虚构检验结果。',
             '请简述检验结论和关键修正，再给出整合后的最终答案。若原始任务严格限定格式，优先遵守其要求。',
           ]),
-      reference + '\n' + JSON.stringify(rounds ? { proposals: reports, exchanges } : reports),
+      ...(team.live
+        ? [
+            '按 sequence 查看实时发言，id 是参与者编号。每人回应时只读到 seenThrough 指向的发言。忽略缺失的观点，明确指出尚不能核实的内容。',
+          ]
+        : []),
+      reference + '\n' + JSON.stringify(material),
     ].join('\n\n'),
   })
   reviewer?.finish({ output: reviewer.text, final: true, ...(note && { note }) })
@@ -309,14 +411,43 @@ export async function workflow(spec, { call, signal, emit }) {
     }
   }
 
+  async function liveCall(args, base) {
+    let active = true
+    function onDelta(delta) {
+      if (active && !signal.aborted && typeof delta === 'string' && delta)
+        emit({ ...base, status: 'running', delta })
+    }
+    // A manual step or transport may still be pending when the user presses Stop.
+    // Never let delayed text re-open an already settled row.
+    let abort
+    const cancelled = new Promise((_, reject) => {
+      abort = () => reject(signal.reason)
+      signal.addEventListener('abort', abort, { once: true })
+    })
+    try {
+      const task = Promise.resolve().then(() => {
+        signal.throwIfAborted()
+        return call(args.index ? { ...args, onDelta } : args)
+      })
+      return await Promise.race([task, cancelled])
+    } finally {
+      active = false
+      signal.removeEventListener('abort', abort)
+    }
+  }
+
   async function request(args, assignment) {
-    const base = { index: args.index, ...(assignment && { assignment }) }
+    const base = {
+      index: args.index,
+      ...(assignment && { assignment }),
+      ...(team?.live && args.replyTo && { replyTo: args.replyTo }),
+    }
     signal.throwIfAborted()
     emit({ ...base, status: 'running' })
     let answer
     try {
       signal.throwIfAborted()
-      answer = await call(args)
+      answer = team?.live ? await liveCall(args, base) : await call(args)
     } catch (error) {
       signal.throwIfAborted()
       emit({ ...base, status: 'error', error: error?.message || '模型调用失败。' })

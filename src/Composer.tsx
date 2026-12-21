@@ -29,6 +29,7 @@ export type Draft = {
   compare?: boolean
   lead?: string
   reviewer?: string
+  live?: boolean
   rounds?: number
   tokenLimit?: number
 }
@@ -223,7 +224,13 @@ export function Composer({ draft, patch, clients, start, saveFlow, connect, busy
       if (ids.length >= count) break
       if (!ids.includes(s.id) && (demo || available(clients.find((c) => c.id === s.provider)))) ids.push(s.id)
     }
-    patch({ mode: next, selected: ids, compare: key === 'compare', rounds: draft.rounds ?? defaultRounds })
+    patch({
+      mode: next,
+      selected: ids,
+      compare: key === 'compare',
+      rounds: draft.rounds ?? defaultRounds,
+      live: draft.live ?? true,
+    })
   }
   function toggle(id: string) {
     if (mode === 'single') return patch({ selected: [id] })

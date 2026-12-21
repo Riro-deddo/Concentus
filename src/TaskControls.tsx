@@ -143,21 +143,38 @@ function Role({
   )
 }
 
-export function RoundSelect({
+export function DiscussionSelect({
   rounds = defaultRounds,
+  live = true,
   change,
 }: {
   rounds?: number
-  change: (rounds: number) => void
+  live?: boolean
+  change: (value: { rounds: number; live: boolean }) => void
 }) {
   return (
-    <select aria-label="讨论轮数" value={rounds} onChange={(event) => change(Number(event.target.value))}>
+    <select
+      aria-label="讨论方式"
+      value={live && rounds ? 'live-' + rounds : String(rounds)}
+      onChange={({ target }) =>
+        change({ live: target.value.startsWith('live-'), rounds: Number(target.value.replace('live-', '')) })
+      }
+    >
+      <optgroup label="实时讨论 · 每人最多回应">
+        {[1, 2, 3].map((n) => (
+          <option key={n} value={'live-' + n}>
+            实时 {n} 次
+          </option>
+        ))}
+      </optgroup>
+      <optgroup label="等齐后再讨论">
+        {[1, 2, 3].map((n) => (
+          <option key={n} value={n}>
+            讨论 {n} 轮
+          </option>
+        ))}
+      </optgroup>
       <option value="0">仅分工</option>
-      {[1, 2, 3].map((n) => (
-        <option key={n} value={n}>
-          {n} 轮
-        </option>
-      ))}
     </select>
   )
 }
@@ -191,10 +208,10 @@ export function Roles({
         <Role steps={steps} current={steps.find((s) => s.id === draft.reviewer)} review patch={patch} />
         <label className="role-switch discuss-switch">
           讨论
-          <span title="每轮让模型阅读彼此的发言并回应。仅分工时，各方报告只交给检验模型。">
-            <b>{rounds ? rounds + ' 轮' : '仅分工'}</b>
+          <span title="实时讨论时，有新发言就能回应。次数是每个模型最多可回应的次数。也可等齐后逐轮讨论。">
+            <b>{!rounds ? '仅分工' : draft.live === false ? rounds + ' 轮' : '实时 · ' + rounds + ' 次'}</b>
             <ChevronDown className="down" />
-            <RoundSelect rounds={rounds} change={(value) => patch({ rounds: value })} />
+            <DiscussionSelect rounds={rounds} live={draft.live} change={patch} />
           </span>
         </label>
       </div>

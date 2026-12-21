@@ -59,6 +59,7 @@ function sameSetup(a: SavedFlow, b: SavedFlow) {
     a.lead === b.lead &&
     a.reviewer === b.reviewer &&
     (a.rounds ?? 0) === (b.rounds ?? 0) &&
+    !!a.live === !!b.live &&
     a.tokenLimit === b.tokenLimit &&
     JSON.stringify(a.steps) === JSON.stringify(b.steps)
   )
@@ -68,6 +69,7 @@ const initial: Draft = {
   prompt: '',
   mode: 'parallel',
   rounds: defaultRounds,
+  live: true,
   slots: [],
   selected: [],
   demo: false,
@@ -112,6 +114,7 @@ function App() {
   const [watching, setWatching] = useState(false)
   const [supportsWorkflows, setSupportsWorkflows] = useState(false)
   const [supportsDiscussions, setSupportsDiscussions] = useState(false)
+  const [supportsLive, setSupportsLive] = useState(false)
   const [flowId, setFlowId] = useState<string>()
   const [undo, setUndo] = useState<{ draft: Draft; flowId?: string }>()
   const notify = useCallback((msg: string) => {
@@ -154,6 +157,7 @@ function App() {
         setWatching(!!data.revision)
         setSupportsWorkflows(data.workflows === true)
         setSupportsDiscussions(data.discussions === true)
+        setSupportsLive(data.liveDiscussion === true)
         const list = [...data.clients, ...webClients]
         setClients(list)
         setCatalog(data.catalog)
@@ -301,6 +305,7 @@ function App() {
       mode,
       compare,
       rounds: draft.rounds ?? defaultRounds,
+      live: draft.live ?? true,
       lead: undefined,
       reviewer: undefined,
       demo: false,
@@ -347,6 +352,7 @@ function App() {
       compare: run.mode === 'parallel' && !run.team,
       lead: run.team && slots[run.team.lead].id,
       rounds: run.team ? (run.team.rounds ?? 0) : defaultRounds,
+      live: run.team ? !!run.team.live : true,
       reviewer: run.team && run.team.reviewer !== run.team.lead ? slots[run.team.reviewer].id : undefined,
       tokenLimit: run.tokenLimit,
     }
@@ -411,8 +417,22 @@ function App() {
     setCurrent(null)
     setActive(task)
     nav('results')
+    // Paint partial text at most once per frame. The terminal event always replaces the preview.
+    let frame = 0
     function update(index: number, result: Result) {
-      if (controller.current !== cancel || cancel.signal.aborted) return
+      if (controller.current !== cancel || cancel.signal.aborted || !task.results[index]) return
+      const old = task.results[index]
+      if (result.delta !== undefined) {
+        if (!spec.team?.live || old.status !== 'running' || typeof result.delta !== 'string') return
+        const output = (old.output ?? '') + result.delta
+        task = { ...task, results: task.results.map((r, i) => (i === index ? { ...old, output } : r)) }
+        if (!frame)
+          frame = requestAnimationFrame(() => {
+            frame = 0
+            if (controller.current === cancel && !cancel.signal.aborted) setActive(task)
+          })
+        return
+      }
       task = { ...task, results: task.results.map((r, i) => (i === index ? result : r)) }
       setActive(task)
     }
@@ -434,7 +454,14 @@ function App() {
       })
     }
     try {
-      await runMixed(spec, cancel.signal, update, stream, handoff, supportsDiscussions)
+      await runMixed(
+        spec,
+        cancel.signal,
+        update,
+        stream,
+        handoff,
+        spec.team?.live ? supportsLive : supportsDiscussions,
+      )
     } catch (e) {
       const error = cancel.signal.aborted ? '已手动停止。' : (e as Error).message
       task = {
@@ -446,6 +473,7 @@ function App() {
         ),
       }
     } finally {
+      if (frame) cancelAnimationFrame(frame)
       cancel.abort()
       controller.current = null
       pendingReplies.current.clear()
@@ -500,7 +528,13 @@ function App() {
     if (spec.mode === 'parallel' && !draft.compare) {
       const lead = Math.max(0, draft.selected.indexOf(draft.lead ?? ''))
       const reviewer = draft.selected.indexOf(draft.reviewer ?? '')
-      spec.team = { lead, reviewer: reviewer < 0 ? lead : reviewer, rounds: draft.rounds ?? defaultRounds }
+      const rounds = draft.rounds ?? defaultRounds
+      spec.team = {
+        lead,
+        reviewer: reviewer < 0 ? lead : reviewer,
+        rounds,
+        ...(rounds && draft.live !== false && { live: true }),
+      }
     }
     if (spec.mode === 'relay') spec.tokenLimit = draft.tokenLimit ?? 4096
     if ((spec.team || spec.tokenLimit) && !supportsWorkflows)
@@ -724,15 +758,28 @@ function App() {
                   <b>{review.steps.map(display).join('、')}</b>
                   {!!review.team.rounds && (
                     <>
-                      <span>相互讨论</span>
-                      <b>{review.team.rounds} 轮，每轮每个模型回应一次</b>
+                      <span>{review.team.live ? '实时讨论' : '相互讨论'}</span>
+                      <b>
+                        {review.team.live
+                          ? '每人最多回应 ' + review.team.rounds + ' 次，有新发言就可以接话'
+                          : review.team.rounds + ' 轮，每轮每个模型回应一次'}
+                      </b>
                     </>
                   )}
                   <span>检验与汇总</span>
                   <b>{display(review.steps[review.team.reviewer])}</b>
                 </div>
               )}
-              {!!review.team?.rounds && !supportsDiscussions && autoCount > 0 && (
+              {review.team?.live && autoCount > 0 && (
+                <p>
+                  {!supportsLive
+                    ? '兼容模式下自动模型依次调用，发言完成后立即显示。启动新版服务可同时调用多个模型。'
+                    : review.steps.every((s) => isWeb(s.provider) || s.provider === 'codex')
+                      ? 'Codex 在发言完成后整条显示回复。'
+                      : '支持流式输出的接口会边生成边显示。其他模型在发言完成后显示。'}
+                </p>
+              )}
+              {!!review.team?.rounds && !review.team.live && !supportsDiscussions && autoCount > 0 && (
                 <p>
                   当前服务为兼容模式，同一轮的自动模型依次发言，彼此只看到前几轮的内容。重启新版服务后可同时发言。
                 </p>
@@ -767,9 +814,11 @@ function App() {
               <p>
                 执行时会发送任务全文。{review.mode === 'relay' && '后续模型还会收到已有正文和交接进度。'}
                 {review.team &&
-                  (review.team.rounds
-                    ? '提案和每轮发言会在参与模型间共享，最后交给检验模型汇总。过长的内容会节选。'
-                    : '主模型也参与并行。分工会发给各参与者，检验模型会收到分工和各方报告。')}
+                  (review.team.live
+                    ? '完整发言会共享给后续发言的模型和检验模型。长文会节选。'
+                    : review.team.rounds
+                      ? '提案和每轮发言会在参与模型间共享，最后交给检验模型汇总。过长的内容会节选。'
+                      : '主模型也参与并行。分工会发给各参与者，检验模型会收到分工和各方报告。')}
                 {review.steps.some(
                   (s) => !isWeb(s.provider) && s.provider !== 'ollama' && s.provider !== 'openwebui',
                 ) && '云端模型将收到所选内容。'}

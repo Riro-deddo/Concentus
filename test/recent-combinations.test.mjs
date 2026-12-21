@@ -100,6 +100,16 @@ test('recent keeps the newest exact configuration while distinguishing order, ch
   assert.equal(history[0].time, 1)
 })
 
+test('live reply limits and round-based combinations are distinct in recents', () => {
+  const live = discussion(2, 2)
+  live.team.live = true
+  const flows = recentCombinations([discussion(1, 2), live], providers)
+  assert.deepEqual(
+    flows.map((f) => restoreFlow(f).live),
+    [true, false],
+  )
+})
+
 test('recent combinations distinguish discussion settings, treating old runs as zero rounds', () => {
   const history = [team(1, 1, 0), discussion(2, 0), discussion(3, 2), discussion(4, 3), discussion(5, 2)]
   const flows = recentCombinations(history, providers)

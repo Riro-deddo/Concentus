@@ -1,5 +1,6 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
+  ArrowDown,
   BookmarkPlus,
   Check,
   ChevronRight,
@@ -52,6 +53,11 @@ export function completionLabel(run: Run) {
   const final = results.findIndex((r) => r.final && r.status === 'done')
   if (run.tokenLimit && final >= 0) return '第 ' + (final + 1) + ' 棒完成'
   if (results.some((r) => r.status === 'stopped')) return '已停止'
+  if (run.team?.live && final >= 0) {
+    // An unused response slot with no new peer message is a normal end of discussion.
+    const missing = results.some((r) => r.status === 'error' || (r.status === 'skipped' && !r.note))
+    return missing ? '已检验 · 部分发言缺失' : '已完成检验'
+  }
   if (run.team?.rounds && final >= 0 && done < results.length) return '已检验 · 部分发言缺失'
   if (run.team && final >= 0) return done === results.length ? '已完成检验' : '部分报告缺失'
   if (run.team || run.tokenLimit) return '未完成'
@@ -109,6 +115,9 @@ type TurnProps = {
 function Turn({ run, index, step, active, replies }: TurnProps) {
   const item = run.results[index]
   const role = roleName(run, index, item)
+  const live = run.team?.live
+  const speaking = live && item.status === 'running'
+  const target = live && item.replyTo ? run.steps[item.replyTo - 1] : undefined
   const speaker =
     run.team?.rounds && index > 0 && index < run.results.length - 1
       ? ((index - 1) % run.steps.length) + 1
@@ -116,14 +125,28 @@ function Turn({ run, index, step, active, replies }: TurnProps) {
   const legacy = run.mode === 'relay' && !run.tokenLimit
   const next = item.continued && run.steps[index + 1]
   return (
-    <article className={'turn' + (item.final ? ' final-answer' : '')}>
+    <article className={'turn' + (item.final ? ' final-answer' : '') + (speaking ? ' speaking' : '')}>
       <div className="line turn-head">
         <div className="name">
           <ModelLogo model={step} />
           {speaker && <span className="speaker-id">#{speaker}</span>}
-          <h3>{display(step)}</h3>
+          <h3 title={display(step)}>{live ? modelName(step) : display(step)}</h3>
+          {target && (
+            <small className="reply-target" title={modelName(target)}>
+              回复 #{item.replyTo}
+            </small>
+          )}
         </div>
-        <span className={'status ' + item.status}>{next ? '已交接' : stateNames[item.status]}</span>
+        {speaking ? (
+          <span className="speaking-status">
+            <i />
+            {index === 0 ? '正在开场' : index === run.results.length - 1 ? '正在检验' : '正在发言'}
+          </span>
+        ) : live && item.status === 'done' && item.output && !item.final ? (
+          <CopyButton text={item.output} />
+        ) : (
+          <span className={'status ' + item.status}>{next ? '已交接' : stateNames[item.status]}</span>
+        )}
       </div>
       {role && (
         <div className="turn-role">
@@ -150,7 +173,7 @@ function Turn({ run, index, step, active, replies }: TurnProps) {
       {active && item.status === 'handoff' && item.webPrompt && isWeb(step.provider) && (
         <WebReply {...replies} index={index} run={run} provider={step.provider} prompt={item.webPrompt} />
       )}
-      {item.status === 'running' && (
+      {item.status === 'running' && !live && (
         <p className="waiting">
           <i className="spinner" />
           等待结果…
@@ -160,7 +183,7 @@ function Turn({ run, index, step, active, replies }: TurnProps) {
       {item.output && (
         <>
           <pre className="turn-text">{item.output}</pre>
-          <CopyButton text={item.output} />
+          {(!live || item.final) && <CopyButton text={item.output} />}
         </>
       )}
       {(item.note || next) && (
@@ -173,21 +196,126 @@ function Turn({ run, index, step, active, replies }: TurnProps) {
   )
 }
 
+type DiscussionProps = { run: Run; active: boolean; render: (index: number) => ReactNode }
+
+function LiveDiscussion({ run, active, render }: DiscussionProps) {
+  const feed = useRef<HTMLDivElement>(null)
+  const firstPending = useRef<number | undefined>(undefined)
+  const [following, setFollowing] = useState(true)
+  const [showAll, setShowAll] = useState<boolean>()
+  const wasActive = useRef(active)
+  const review = run.results.length - 1
+  const final = run.results[review].final
+  const messages = run.results.flatMap((item, index) =>
+    item.status === 'waiting' || (['skipped', 'stopped'].includes(item.status) && !item.output)
+      ? []
+      : [index],
+  )
+  // Row numbers are fixed for saving/export. Only the conversation follows arrival order.
+  const rank = (index: number) =>
+    index === 0 ? 0 : (run.results[index].sequence ?? run.results.length + index)
+  messages.sort((a, b) => rank(a) - rank(b))
+  const handoffs = messages.filter((i) => run.results[i].status === 'handoff')
+  const pending = handoffs.at(0)
+  const spoken = messages.filter((i) => i > 0 && i < review && run.results[i].status === 'done')
+  const replies = spoken.filter((i) => i > run.steps.length).length
+  const transcript = active || !final || (showAll ?? !following)
+  const skipped = new Set(run.results.filter((r) => r.status === 'skipped' && r.note).map((r) => r.note))
+
+  useLayoutEffect(() => {
+    // Start a long final answer at the top unless the reader chose to stay in the discussion.
+    if (wasActive.current && !active && !transcript) window.scrollTo(0, 0)
+    wasActive.current = active
+  }, [active, transcript])
+
+  useEffect(() => {
+    if (!active) return
+    const track = () => {
+      if (feed.current) setFollowing(feed.current.getBoundingClientRect().bottom <= window.innerHeight + 48)
+    }
+    window.addEventListener('scroll', track, { passive: true })
+    return () => window.removeEventListener('scroll', track)
+  }, [active])
+
+  useLayoutEffect(() => {
+    // Never pull someone away from a reply form or a passage they are reading.
+    if (!active || !feed.current || !following || !window.getSelection()?.isCollapsed) return
+    const changed = firstPending.current !== pending
+    firstPending.current = pending
+    if (pending !== undefined) {
+      const form = feed.current.querySelector('.live-handoffs .turn')
+      if (changed && form && !feed.current.querySelector('textarea:focus')) {
+        form.scrollIntoView({ block: 'nearest' })
+      }
+      return
+    }
+    const overflow = feed.current.getBoundingClientRect().bottom - window.innerHeight + 22
+    if (overflow > 0) window.scrollBy(0, overflow)
+  }, [active, following, pending, run.results])
+
+  return (
+    <div className="discussion live-discussion">
+      <div className="discussion-heading">
+        <MessagesSquare />
+        <b>实时讨论</b>
+        <small>
+          {spoken.length - replies} 份提案 · {replies} 条回应
+        </small>
+      </div>
+      {!active && final && (
+        <div className="discussion-tabs" role="group" aria-label="查看实时讨论">
+          <button aria-pressed={!transcript} onClick={() => setShowAll(false)}>
+            检验结果
+          </button>
+          <button aria-pressed={transcript} onClick={() => setShowAll(true)}>
+            全部发言
+          </button>
+        </div>
+      )}
+      {transcript ? (
+        <div className="exchange-log live-feed" ref={feed}>
+          {active && !messages.length && (
+            <p className="waiting">
+              <i className="spinner" />
+              等待主模型开场…
+            </p>
+          )}
+          {messages.filter((i) => !handoffs.includes(i)).map(render)}
+          {handoffs.length > 0 && <div className="live-handoffs">{handoffs.map(render)}</div>}
+          {[...skipped].map((note) => (
+            <small key={note}>{note}</small>
+          ))}
+        </div>
+      ) : (
+        <div className="discussion-final">{render(review)}</div>
+      )}
+      {active && !following && (
+        <button
+          className="live-follow"
+          onClick={() => {
+            const log = feed.current
+            if (handoffs.length) log?.querySelector('.live-handoffs')?.scrollIntoView({ block: 'start' })
+            else {
+              setFollowing(true)
+              log?.scrollIntoView({ block: 'end' })
+            }
+          }}
+        >
+          <ArrowDown />
+          {handoffs.length ? '查看待回填' : '跟随最新发言'}
+        </button>
+      )}
+    </div>
+  )
+}
+
 function stageState(items: Result[]) {
   if (items.some((r) => r.status === 'handoff')) return '待回填'
   if (items.some((r) => r.status === 'error')) return '有错误'
   if (items.some((r) => r.status === 'skipped' || r.status === 'stopped')) return '未完成'
 }
 
-function Discussion({
-  run,
-  active,
-  render,
-}: {
-  run: Run
-  active: boolean
-  render: (index: number) => ReactNode
-}) {
+function Discussion({ run, active, render }: DiscussionProps) {
   // Follow new rounds until the reader explicitly chooses an earlier one or the whole conversation.
   const [pinned, pin] = useState<number>()
   const size = run.steps.length
@@ -321,7 +449,11 @@ export function Results({
     return <Turn key={index} run={run} index={index} step={step} active={active} replies={replies} />
   }
   return (
-    <div className={'conversation' + (compare ? ' compare' : '')}>
+    <div
+      className={
+        'conversation' + (compare ? ' compare' : '') + (active && run.team?.live ? ' live-active' : '')
+      }
+    >
       <div className="line conversation-bar">
         <h1>{runTitle(run)}</h1>
         {active ? (
@@ -355,7 +487,9 @@ export function Results({
         {run.demo && ' · 离线演练（未调用模型）'}
       </div>
       <Prompt text={run.prompt} />
-      {run.team?.rounds ? (
+      {run.team?.live ? (
+        <LiveDiscussion key={run.id} run={run} active={active} render={(i) => turn(rows[i], i)} />
+      ) : run.team?.rounds ? (
         <Discussion key={run.id} run={run} active={active} render={(i) => turn(rows[i], i)} />
       ) : collaborative ? (
         <>

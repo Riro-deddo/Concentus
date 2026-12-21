@@ -36,6 +36,50 @@ test('ordinary tasks keep the existing stream contract, including ordinary demos
   }
 })
 
+test('live mode on an older server marks only dispatched speakers active and keeps replies in sequence', async () => {
+  const task = {
+    ...spec('parallel', 'codex', 'gemini'),
+    team: { lead: 0, reviewer: 1, rounds: 1, live: true },
+  }
+  const events = []
+  const calls = []
+  const started = Promise.withResolvers()
+  const resume = Promise.withResolvers()
+  const runner = runMixed(
+    task,
+    new AbortController().signal,
+    (index, event) => events.push({ index, ...event }),
+    async ({ prompt }, _signal, update) => {
+      const n = calls.push(prompt)
+      if (n === 2) {
+        started.resolve()
+        await resume.promise
+      }
+      update(0, done(n === 1 ? '{"tasks":[{"id":1,"task":"甲"},{"id":2,"task":"乙"}]}' : '发言' + n))
+    },
+    blocked,
+    false,
+  )
+  await started.promise
+  assert.deepEqual(
+    events.filter((e) => e.status === 'running').map((e) => e.index),
+    [0, 1],
+  )
+  resume.resolve()
+  await runner
+  assert.equal(calls.length, 6)
+  assert.deepEqual(
+    events.filter((e) => e.sequence).map((e) => e.sequence),
+    [1, 2, 3, 4],
+  )
+  assert.deepEqual(
+    events.filter((e) => e.sequence && e.replyTo).map((e) => e.replyTo),
+    [2, 1],
+  )
+  assert.match(calls.at(-1), /发言5/)
+  assert.equal(events.at(-1).final, true)
+})
+
 test('legacy discussion serializes automatic calls and forwards peer replies to web and review steps', async () => {
   const task = {
     ...spec('parallel', 'codex', 'doubaoWeb', 'gemini'),

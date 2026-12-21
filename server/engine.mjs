@@ -30,7 +30,14 @@ export function validate(input) {
     if (mode !== 'parallel' || !valid(team?.lead) || !valid(team?.reviewer))
       throw Error('请选择参与本次协作的主模型和检验模型。')
     const rounds = validateRounds(team.rounds)
-    options.team = { lead: team.lead, reviewer: team.reviewer, ...(rounds && { rounds }) }
+    if ((team.live !== undefined && typeof team.live !== 'boolean') || (team.live && !rounds))
+      throw Error('实时讨论需要设置每人 1 至 3 次回应。')
+    options.team = {
+      lead: team.lead,
+      reviewer: team.reviewer,
+      ...(rounds && { rounds }),
+      ...(team.live && { live: true }),
+    }
   }
   if (tokenLimit !== undefined) {
     if (mode !== 'relay' || !Number.isInteger(tokenLimit) || tokenLimit < 256 || tokenLimit > 32768)
@@ -100,7 +107,7 @@ export async function execute(spec, { invoke, signal, emit, manual, timeoutMs = 
     return workflow(spec, {
       signal,
       emit,
-      async call({ index, stepIndex, prompt, tokenLimit, replyTo }) {
+      async call({ index, stepIndex, prompt, tokenLimit, replyTo, onDelta }) {
         signal.throwIfAborted()
         const { provider, model } = spec.steps[stepIndex]
         if (spec.demo) return sample(spec, index, signal, replyTo)
@@ -113,6 +120,11 @@ export async function execute(spec, { invoke, signal, emit, manual, timeoutMs = 
             model,
             prompt,
             signal: combined,
+            ...(onDelta && {
+              onDelta: (text) => {
+                if (!combined.aborted) onDelta(text)
+              },
+            }),
             ...(tokenLimit && { tokenLimit }),
           })
           combined.throwIfAborted()

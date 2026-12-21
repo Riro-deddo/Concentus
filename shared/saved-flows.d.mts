@@ -13,6 +13,7 @@ export type SavedFlow = {
   lead?: number
   reviewer?: number
   rounds?: number
+  live?: boolean
   tokenLimit?: number
 }
 

@@ -59,6 +59,7 @@ export function createApp(clients = createConnections(), library) {
     ...data,
     workflows: true,
     discussions: true,
+    liveDiscussion: true,
     canLogin: !!loginTarget(),
     ...(library && { catalog: library.snapshot() }),
   })
@@ -112,6 +113,7 @@ export function createApp(clients = createConnections(), library) {
         '/api/run',
         '/api/workflow',
         '/api/discussion',
+        '/api/live',
         '/api/reply',
         '/api/login',
         '/api/clients/refresh',
@@ -127,8 +129,9 @@ export function createApp(clients = createConnections(), library) {
     let body, spec
     try {
       body = await readBody(req)
-      if (url === '/api/run' || url === '/api/workflow' || url === '/api/discussion') {
+      if (['/api/run', '/api/workflow', '/api/discussion', '/api/live'].includes(url)) {
         spec = validate(body)
+        if (url === '/api/live' && !spec.team?.live) throw Error('请选择实时讨论。')
         if (url === '/api/discussion' && !spec.team?.rounds) throw Error('请选择讨论轮数。')
         if (url === '/api/workflow' && !spec.team && !spec.tokenLimit) throw Error('请选择协作方式。')
       }

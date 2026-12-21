@@ -340,6 +340,68 @@ test(
   },
 )
 
+test(
+  'live route sends public partial text before completion and broadcasts only finished messages',
+  { timeout: 6000 },
+  async (t) => {
+    const release = Promise.withResolvers()
+    const calls = []
+    const post = await localApi(t, {
+      invoke: async ({ prompt, model, onDelta }) => {
+        calls.push(prompt)
+        if (calls.length === 1) {
+          assert.equal(onDelta, undefined)
+          return '{"tasks":[{"id":1,"task":"体验"},{"id":2,"task":"设计"}]}'
+        }
+        onDelta('预览' + model)
+        if (!prompt.includes('sequence')) await release.promise
+        return '完整回答' + model
+      },
+    })
+    const live = (rounds, live) =>
+      post(
+        {
+          mode: 'parallel',
+          prompt: '共同讨论',
+          steps: [
+            { provider: 'codex', model: 'one' },
+            { provider: 'codex', model: 'two' },
+          ],
+          team: { lead: 0, reviewer: 1, rounds, live },
+        },
+        {},
+        '/api/live',
+      )
+    for (const args of [
+      [0, true],
+      [2, 'yes'],
+      [2, false],
+      [undefined, true],
+    ]) {
+      const bad = await live(...args)
+      assert.equal(bad.statusCode, 400)
+      bad.resume()
+    }
+    assert.equal(calls.length, 0)
+    const res = await live(1, true)
+    const progress = []
+    for await (const line of createInterface({ input: res })) {
+      const event = JSON.parse(line)
+      progress.push(event)
+      if (event.delta && progress.filter((e) => e.delta).length === 2) {
+        assert.equal(calls.length, 3)
+        release.resolve()
+      }
+    }
+    assert.equal(progress.filter((e) => e.delta).length, 5)
+    assert.equal(progress.filter((e) => e.sequence).length, 4)
+    assert.ok(calls.slice(3).every((p) => p.includes('完整回答') && !p.includes('预览')))
+    assert.equal(progress.at(-2).output, '完整回答two')
+    assert.equal(progress.at(-2).final, true)
+    assert.ok(progress.at(-1).finished)
+  },
+)
+
 test('web replies belong to one stage only and reach the intended reviewer', { timeout: 6000 }, async (t) => {
   const prompts = []
   const post = await localApi(t, {

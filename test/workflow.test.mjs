@@ -20,6 +20,10 @@ const discussion = (rounds = 2, n = 2) => ({
   ...parallel(n),
   team: { lead: 1, reviewer: 0, rounds },
 })
+const live = (rounds = 2, n = 2) => ({
+  ...parallel(n),
+  team: { lead: 1, reviewer: 0, rounds, live: true },
+})
 const relay = (n = 2) => ({ prompt, mode: 'relay', steps: steps.slice(0, n), tokenLimit: 1000 })
 const plan = JSON.stringify({
   tasks: [
@@ -353,6 +357,177 @@ test('web and automated participants can answer one another, and rehearsal never
   assert.equal(rows[7].final, true)
   assert.match(rows[7].output, /离线演练/)
 })
+
+test('live peers continue while a third proposal is still streaming and never reply twice to stale text', async () => {
+  const slow = Promise.withResolvers()
+  const sent = []
+  const pending = run(live(2, 3), ({ index, onDelta }) => {
+    sent.push(index)
+    if (!index) return 'fallback'
+    if (index === 3) {
+      onDelta('未完成的第三份')
+      return slow.promise
+    }
+    return '完整发言' + index
+  })
+  await setImmediate()
+  assert.deepEqual(sent, [0, 1, 2, 3, 4, 5, 7, 8])
+  slow.resolve('完整发言3')
+  const { calls, events, rows } = await pending
+  assert.deepEqual(sent.slice(8), [6, 10])
+  assert.equal(rows[9].status, 'skipped')
+  assert.match(rows[9].note, /没有新的发言/)
+  assert.equal(rows[10].final, true)
+  assert.equal(calls.at(-1).stepIndex, 0)
+  const completed = events.filter((event) => event.sequence)
+  assert.deepEqual(
+    completed.map((c) => c.index),
+    [1, 2, 4, 5, 7, 8, 3, 6],
+  )
+  const lastSeen = [0, 0, 0]
+  for (const call of calls) {
+    assert.doesNotMatch(call.prompt, /未完成的第三份|private_/)
+    if (call.index < 4) continue
+    const { messages } = JSON.parse(call.prompt.split('\n').at(-1))
+    assert.deepEqual(
+      messages.map((m) => m.report),
+      completed.slice(0, messages.length).map((c) => c.output),
+    )
+    if (!call.replyTo) {
+      assert.equal(messages.length, 8)
+      continue
+    }
+    assert.equal(call.replyTo, rows[call.index].replyTo)
+    assert.notEqual(call.replyTo, call.stepIndex + 1)
+    const target = messages.findLast((m) => m.id === call.replyTo)
+    assert.ok(target.sequence > lastSeen[call.stepIndex])
+    lastSeen[call.stepIndex] = messages.length
+  }
+})
+
+test('live deltas are scoped to an active public reply and only the final text enters the conversation', async () => {
+  const callbacks = []
+  const { calls, events, rows } = await run(live(), ({ index, onDelta }) => {
+    if (!index) return plan
+    callbacks.push(onDelta)
+    onDelta('片段 ')
+    onDelta('')
+    onDelta({ internal: 'private_content' })
+    onDelta('二')
+    return '正文' + index
+  })
+  const count = events.length
+  for (const callback of callbacks) callback('迟到')
+  assert.equal(events.length, count)
+  assert.equal(calls[0].onDelta, undefined)
+  assert.deepEqual(
+    calls.filter((c) => c.replyTo).map((c) => c.replyTo),
+    [2, 1, 2, 1],
+  )
+  assert.deepEqual(
+    rows.slice(1, -1).map((r) => r.sequence),
+    [1, 2, 3, 4, 5, 6],
+  )
+  assert.doesNotMatch(JSON.stringify(calls), /片段|private_/)
+  assert.doesNotMatch(JSON.stringify(events), /private_content/)
+  for (const row of rows.slice(1)) {
+    const updates = events.filter((e) => e.index === row.index && e.delta !== undefined)
+    assert.deepEqual(
+      updates.map((e) => e.delta),
+      ['片段 ', '二'],
+    )
+    assert.ok(updates.every((e) => e.status === 'running' && e.replyTo === row.replyTo))
+    assert.equal(row.output, '正文' + row.index)
+    assert.equal(row.delta, undefined)
+  }
+  assert.equal(rows.at(-1).final, true)
+  const legacy = await run(discussion(), ({ index }) => (index ? '文本' : plan))
+  assert.ok(legacy.calls.every((c) => c.onDelta === undefined))
+})
+
+test('live failures close affected speakers and leave the reviewer only confirmed materials', async () => {
+  const { calls, rows } = await run(live(2, 3), ({ index, onDelta }) => {
+    if (!index) return 'fallback'
+    if (index === 1) return null
+    if (index === 5) {
+      onDelta('未确认部分')
+      throw Error('private_error')
+    }
+    return '发言' + index
+  })
+  assert.deepEqual(
+    calls.map((c) => c.index),
+    [0, 1, 2, 3, 5, 6, 10],
+  )
+  assert.equal(rows[5].status, 'error')
+  for (const index of [1, 4, 7, 8, 9]) assert.equal(rows[index].status, 'skipped')
+  const review = calls.at(-1).prompt
+  assert.doesNotMatch(review, /private_error|未确认部分/)
+  assert.match(review, /发言6/)
+  assert.deepEqual(JSON.parse(review.split('\n').at(-1)).missing, [1])
+  assert.deepEqual(JSON.parse(review.split('\n').at(-1)).interrupted, [2])
+  assert.equal(rows[10].final, true)
+  const absent = await run(live(), ({ index }) => (index ? null : plan))
+  assert.equal(absent.calls.length, 3)
+  assert.deepEqual(absent.states.slice(1), Array(7).fill('skipped'))
+})
+
+test('live discussion limits calls and excerpts while directing simultaneous responses fairly', async () => {
+  const long = '开头' + 'a'.repeat(64_000) + '末段'
+  const { calls, rows } = await run(live(3, 6), ({ index }) =>
+    index === 0 ? 'fallback' : index === 25 ? '完成' : long,
+  )
+  assert.equal(calls.length, 26)
+  assert.equal(new Set(calls.map((c) => c.index)).size, 26)
+  assert.equal(rows[24].output, long)
+  assert.match(rows[25].note, /节选/)
+  for (let i = 7; i < 25; i += 6) {
+    const peers = calls.slice(i, i + 6).map((c) => c.replyTo)
+    assert.equal(new Set(peers).size, 6)
+  }
+  const { messages } = JSON.parse(calls[25].prompt.split('\n').at(-1))
+  assert.equal(messages.length, 24)
+  assert.ok(messages.every((m) => m.shortened && /开头.*中间内容已省略.*末段/s.test(m.report)))
+  assert.ok(messages.reduce((n, m) => n + m.report.length, 0) <= 64_000)
+  for (const team of [{ rounds: 0 }, { rounds: 4 }, { live: 1 }, { live: 'yes' }, { live: null }]) {
+    const spec = live()
+    Object.assign(spec.team, team)
+    let calls = 0
+    await assert.rejects(run(spec, () => ++calls))
+    assert.equal(calls, 0)
+  }
+})
+
+test(
+  'cancelling a live discussion stops unresolved calls and ignores late stream data',
+  { timeout: 1500 },
+  async () => {
+    const control = new AbortController()
+    const hanging = Promise.withResolvers()
+    const events = []
+    const sent = []
+    let late
+    const task = workflow(live(), {
+      signal: control.signal,
+      emit: (event) => events.push(event),
+      call({ index, onDelta }) {
+        sent.push(index)
+        if (!index) return plan
+        if (index <= 2) return '提案' + index
+        late = onDelta
+        return hanging.promise
+      },
+    })
+    await setImmediate()
+    control.abort()
+    await assert.rejects(task, { name: 'AbortError' })
+    late('迟到')
+    hanging.resolve('延迟返回')
+    await setImmediate()
+    assert.deepEqual(sent, [0, 1, 2, 3, 4])
+    assert.doesNotMatch(JSON.stringify(events), /迟到|延迟返回/)
+  },
+)
 
 test('a completed response, even near the budget, does not spend another call', async () => {
   for (const text of [

@@ -1,0 +1,189 @@
+import { answerText, apiAnswer } from './protocols.mjs'
+
+const limit = 1024 * 1024
+const interrupted = '模型回复流中断，请重试。'
+const invalid = '模型服务返回了无效的数据。'
+
+// Neither transport boundaries nor UTF-8 characters line up with protocol records.
+// Bound framing overhead separately from the existing 1 MiB answer limit.
+async function* lines(body, signal) {
+  const decoder = new TextDecoder('utf-8', { fatal: true })
+  let bytes = 0,
+    tail = '',
+    cr = false
+  try {
+    for await (const chunk of body) {
+      signal?.throwIfAborted()
+      bytes += chunk.byteLength
+      if (bytes > 32 * limit) throw Error()
+      let text = decoder.decode(chunk, { stream: true })
+      if (!text) continue
+      if (cr && text.startsWith('\n')) text = text.slice(1)
+      cr = text.endsWith('\r')
+      const rows = text.split(/\r\n|[\r\n]/)
+      rows[0] = tail + rows[0]
+      tail = rows.pop()
+      if (tail.length > limit) throw Error()
+      for (const row of rows) {
+        if (row.length > limit) throw Error()
+        yield row
+      }
+    }
+    tail += decoder.decode()
+    if (tail) yield tail
+  } catch {
+    signal?.throwIfAborted()
+    // Do not propagate the upstream exception, which can contain credentials.
+    throw Error(interrupted)
+  }
+}
+
+function parse(text) {
+  try {
+    const item = JSON.parse(text)
+    if (item && typeof item === 'object' && !Array.isArray(item)) return item
+  } catch {
+    /* Never expose the untrusted JSON in a parse error. */
+  }
+  throw Error(invalid)
+}
+
+async function* events(body, signal) {
+  let data = ''
+  for await (const line of lines(body, signal)) {
+    if (!line) {
+      if (data) yield data.trim()
+      data = ''
+    } else if (line.startsWith('data:')) {
+      data += line.slice(5) + '\n'
+      if (data.length > limit) throw Error(invalid)
+    }
+  }
+  if (data) yield data.trim()
+}
+
+// Keep any suffix which could still become an echoed key private until the
+// next chunk resolves it. Ordinary text can be delivered without a fixed delay.
+function output(onDelta, signal, key) {
+  let text = '',
+    pending = '',
+    bytes = 0
+  function append(part) {
+    if (part == null || part === '') return
+    if (typeof part !== 'string') throw Error(invalid)
+    bytes += Buffer.byteLength(part)
+    if (bytes > limit) throw Error('模型回复超过 1 MiB，请缩短任务。')
+    text += part
+    pending += part
+    let withheld = -1
+    if (key) {
+      if (pending.includes(key)) throw Error(invalid)
+      withheld = pending.indexOf(key[0], Math.max(0, pending.length - key.length + 1))
+      while (withheld >= 0 && !key.startsWith(pending.slice(withheld)))
+        withheld = pending.indexOf(key[0], withheld + 1)
+    }
+    const visible = withheld < 0 ? pending : pending.slice(0, withheld)
+    pending = withheld < 0 ? '' : pending.slice(withheld)
+    signal?.throwIfAborted()
+    if (visible) onDelta(visible)
+  }
+  function finish() {
+    signal?.throwIfAborted()
+    if (pending) onDelta(pending)
+    return text
+  }
+  return { append, finish }
+}
+
+export async function readOllamaStream(body, onDelta, signal) {
+  const answer = output(onDelta, signal)
+  for await (const line of lines(body, signal)) {
+    if (!line.trim()) continue
+    const data = parse(line)
+    if (data.error || data.done_reason === 'content_filter' || data.message?.tool_calls?.length)
+      throw Error(interrupted)
+    if (!data.message?.role || data.message.role === 'assistant') answer.append(data.message?.content)
+    if (data.done === true) return { ...data, message: { content: answer.finish() } }
+  }
+  throw Error(interrupted)
+}
+
+export async function readCloudStream(body, provider, key, onDelta, signal) {
+  const answer = output(onDelta, signal, key)
+  const items = new Map()
+  let reason,
+    assistant = true
+  for await (const payload of events(body, signal)) {
+    if (!payload) continue
+    if (payload === '[DONE]') {
+      if (provider === 'anthropic' || provider === 'openai') throw Error(interrupted)
+      reason ??= 'stop'
+      break
+    }
+    const data = parse(payload)
+    if (data.error || data.error_code || data.base_resp?.status_code || data.type === 'error')
+      throw Error('模型服务未能完成请求，请检查权限和额度。')
+
+    if (provider === 'openai') {
+      if (data.type === 'response.output_item.added') {
+        const item = data.item
+        items.delete(data.output_index)
+        if (
+          Number.isInteger(data.output_index) &&
+          item?.type === 'message' &&
+          item.role === 'assistant' &&
+          (!item.phase || item.phase === 'final_answer')
+        )
+          items.set(data.output_index, item.id)
+      }
+      if (
+        data.type === 'response.output_text.delta' &&
+        items.has(data.output_index) &&
+        items.get(data.output_index) === data.item_id
+      )
+        answer.append(data.delta)
+      if (data.type === 'response.output_item.done') items.delete(data.output_index)
+      if (data.type === 'response.completed') {
+        const final = apiAnswer(provider, data.response, key)
+        answer.finish()
+        return final
+      }
+      if (data.type === 'response.failed' || data.type === 'response.incomplete') throw Error(interrupted)
+    } else if (provider === 'anthropic') {
+      if (
+        data.type === 'content_block_start' &&
+        Number.isInteger(data.index) &&
+        data.content_block?.type === 'text'
+      ) {
+        items.set(data.index, true)
+        answer.append(data.content_block.text)
+      }
+      if (data.type === 'content_block_delta' && data.delta?.type === 'text_delta' && items.has(data.index))
+        answer.append(data.delta.text)
+      if (data.type === 'content_block_stop') items.delete(data.index)
+      if (data.type === 'message_delta') reason = data.delta?.stop_reason
+      if (data.type === 'message_stop')
+        return apiAnswer(
+          provider,
+          { content: [{ type: 'text', text: answer.finish() }], stop_reason: reason },
+          key,
+        )
+    } else {
+      // Treat only assistant content as visible. Never forward reasoning_content,
+      // tool arguments, heartbeat events, metadata or alternate choices.
+      const choice = data.choices?.[0]
+      if (!choice || (choice.index != null && choice.index !== 0)) continue
+      const message = choice.delta ?? choice.message
+      if (message?.role) assistant = message.role === 'assistant'
+      const part = answerText(provider, { choices: [{ ...choice, message }] })
+      if (assistant && message?.phase !== 'commentary') answer.append(part)
+      if (choice.finish_reason) reason = choice.finish_reason
+    }
+  }
+  if (provider === 'openai' || provider === 'anthropic' || !reason) throw Error(interrupted)
+  return apiAnswer(
+    provider,
+    { choices: [{ message: { content: answer.finish() }, finish_reason: reason }] },
+    key,
+  )
+}

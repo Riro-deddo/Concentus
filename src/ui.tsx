@@ -106,7 +106,11 @@ function RecentRow({
       : flow.reviewer === flow.lead
         ? names[flow.lead] + ' 主导并检验'
         : names[flow.reviewer!] + ' 检验'
-  const mode = flow.rounds ? flow.name + ' · ' + flow.rounds + ' 轮' : flow.name
+  const mode = flow.live
+    ? '实时讨论 · ' + flow.rounds + ' 次'
+    : flow.rounds
+      ? flow.name + ' · ' + flow.rounds + ' 轮'
+      : flow.name
   const hint = [steps.map(display).join(separator), mode, roles || detail].join(' · ')
   return (
     <div className="combo-recent">

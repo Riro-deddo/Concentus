@@ -194,11 +194,14 @@ export type Spec = {
   steps: Step[]
   demo: boolean
   handoff?: boolean
-  team?: { lead: number; reviewer: number; rounds?: number }
+  team?: { lead: number; reviewer: number; rounds?: number; live?: boolean }
   tokenLimit?: number
 }
 export type Result = {
   status: 'waiting' | 'running' | 'done' | 'error' | 'skipped' | 'stopped' | 'handoff'
+  sequence?: number
+  replyTo?: number
+  delta?: string
   webPrompt?: string
   output?: string
   error?: string
@@ -233,9 +236,14 @@ function exportStage(run: Run, index: number) {
   if (index === 0) return '主模型开场'
   const round = Math.floor((index - 1) / run.steps.length)
   const participant = ((index - 1) % run.steps.length) + 1
+  if (run.team.live) {
+    const { replyTo } = run.results[index]
+    return '#' + participant + (replyTo ? ' 回复 #' + replyTo : round ? ' 讨论' : ' 提案')
+  }
   return (round ? '第 ' + round + ' 轮讨论' : '初始提案') + ' · #' + participant
 }
 export function runTitle(spec: Spec) {
+  if (spec.team?.live) return '并行协作 · 实时讨论'
   if (spec.team) return '并行协作'
   if (spec.mode === 'relay' && !spec.tokenLimit) return '分步改写（旧版）'
   return labels[spec.mode]
@@ -340,7 +348,13 @@ export async function stream(
   handoff?: (index: number, prompt: string) => Promise<string | null>,
 ) {
   // An older server must reject the new route instead of silently running independent calls.
-  const path = spec.team?.rounds ? 'discussion' : spec.team || spec.tokenLimit ? 'workflow' : 'run'
+  const path = spec.team?.live
+    ? 'live'
+    : spec.team?.rounds
+      ? 'discussion'
+      : spec.team || spec.tokenLimit
+        ? 'workflow'
+        : 'run'
   const response = await api(path, spec, signal)
   const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader()
   let replyError: unknown
@@ -395,7 +409,15 @@ export function writeHistory(runs: Run[]) {
   return runs
 }
 export function exportRun(run: Run) {
-  const items = runRows(run).map((s, i) => {
+  const rows = runRows(run)
+  const indices = rows.map((_, i) => i)
+  if (run.team?.live) {
+    const order = (i: number) =>
+      !i ? 0 : i === rows.length - 1 ? Infinity : (run.results[i].sequence ?? rows.length)
+    indices.sort((a, b) => order(a) - order(b))
+  }
+  const items = indices.map((i) => {
+    const s = rows[i]
     const r = run.results[i]
     const stage = exportStage(run, i)
     const role = run.mode === 'relay' && !run.tokenLimit ? s.instruction || fallback(i, run.steps.length) : ''

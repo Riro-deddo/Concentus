@@ -7,6 +7,7 @@ import { loginTarget, spawnLogin } from './login-terminal.mjs'
 import { parseCodexModels } from './codex-models.mjs'
 import { parseAgyModels } from '../shared/agy-models.mjs'
 import { relayResult } from './protocols.mjs'
+import { readOllamaStream } from './answer-stream.mjs'
 
 const windows = process.platform === 'win32'
 const system32 = join(process.env.SystemRoot || 'C:\\Windows', 'System32')
@@ -292,7 +293,7 @@ async function probe(id, discoverModels) {
   return { ...info, status: 'installed', detail: '已安装，登录状态待确认。' }
 }
 
-async function ollama(path, signal, payload) {
+async function ollama(path, signal, payload, onDelta) {
   const response = await fetch('http://127.0.0.1:11434/api/' + path, {
     redirect: 'error',
     signal,
@@ -306,6 +307,8 @@ async function ollama(path, signal, payload) {
     await response.body?.cancel()
     throw new ProviderError('Ollama 请求失败，请检查模型与本地服务。')
   }
+  if (onDelta && !response.headers.get('content-type')?.includes('application/json'))
+    return readOllamaStream(response.body, onDelta, signal)
   let size = 0
   const chunks = []
   for await (const chunk of response.body) {
@@ -494,6 +497,7 @@ export async function invoke({
   prompt,
   signal = AbortSignal.timeout(300_000),
   tokenLimit,
+  onDelta,
 }) {
   signal.throwIfAborted()
   if (typeof model !== 'string' || (model && !modelName.test(model)))
@@ -504,12 +508,18 @@ export async function invoke({
       if (!model || !(await localModels(signal)).includes(model)) {
         throw new ProviderError('请选择 Ollama 中已下载的本地模型。')
       }
-      const data = await ollama('chat', signal, {
-        model,
-        messages: [{ role: 'user', content: prompt }],
-        stream: false,
-        ...(tokenLimit && { options: { num_predict: tokenLimit } }),
-      })
+      const stream = !tokenLimit && typeof onDelta === 'function'
+      const data = await ollama(
+        'chat',
+        signal,
+        {
+          model,
+          messages: [{ role: 'user', content: prompt }],
+          stream,
+          ...(tokenLimit && { options: { num_predict: tokenLimit } }),
+        },
+        stream && onDelta,
+      )
       if (data.error || data.done === false || data.done_reason === 'content_filter')
         throw new ProviderError('Ollama 未完成任务，请检查模型与本地服务。')
       const text = data.message?.content ?? ''

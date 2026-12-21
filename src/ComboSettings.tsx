@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { ArrowDown, ArrowUp, Check, Search, X } from 'lucide-react'
 import { comboMode, comboMove, comboToggle } from '../shared/combo-selection.mjs'
 import type { Draft } from './Composer'
-import { executionModes, RoundSelect } from './TaskControls'
+import { executionModes, DiscussionSelect } from './TaskControls'
 import { ModelLogo } from './ModelLogo'
 import { policyLabels } from './catalog'
 import {
@@ -90,7 +90,11 @@ export function ComboSettings({ draft, change, clients, custom }: Props) {
             type="button"
             title={description}
             aria-pressed={id === mode}
-            onClick={() => change(comboMode({ ...draft, rounds: draft.rounds ?? defaultRounds }, id))}
+            onClick={() =>
+              change(
+                comboMode({ ...draft, rounds: draft.rounds ?? defaultRounds, live: draft.live ?? true }, id),
+              )
+            }
           >
             <Icon />
             {label}
@@ -212,8 +216,12 @@ export function ComboSettings({ draft, change, clients, custom }: Props) {
             </select>
           </label>
           <label className="combo-rounds">
-            讨论轮数
-            <RoundSelect rounds={draft.rounds} change={(rounds) => change({ ...draft, rounds })} />
+            讨论方式
+            <DiscussionSelect
+              rounds={draft.rounds}
+              live={draft.live}
+              change={(value) => change({ ...draft, ...value })}
+            />
           </label>
         </div>
       )}

@@ -41,6 +41,17 @@ export function sampleDiscussion({ steps, team }, index, replyTo) {
   const phase = Math.floor((index - 1) / steps.length)
   if (!phase) return rounds[0][index - 1]
   if (phase <= team.rounds) {
+    if (team.live && steps.length > 2 && phase > 1) {
+      const ideas = [
+        '我把路线图放在入口，大家到场就可以贴出自己的第一站。',
+        '我会把第一站的提问印在门票背面。回答可以只写一个词。',
+        '每组留一张空卡，读者可以用画、写或朗读的方式补上新地点。',
+        '每人先有一分钟思考，再把最后五分钟留给大家一起走完整条路线。',
+        '空白书签还可以记下相邻两站共同的关键词。',
+        '邀请函上加一句「没带书也可以来，挑一站听听别人的故事」。',
+      ]
+      return '回应 #' + replyTo + '，' + (phase === 2 ? ideas[replyTo - 1] : rounds[phase][replyTo - 1])
+    }
     // Odd rounds address a peer's idea; even rounds revisit the speaker's own idea.
     const topic = phase % 2 ? replyTo - 1 : (index - 1) % steps.length
     return '回应 #' + replyTo + '，' + rounds[phase][topic]
