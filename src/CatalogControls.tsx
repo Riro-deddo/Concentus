@@ -83,7 +83,7 @@ export function CatalogControls({
         >
           <div className="sync-modal">
             <p>
-              服务运行时每天检查一次。断网会保留本地缓存，失败后约一小时重试。
+              目录和评分每天更新。更新失败时保留缓存，约一小时后重试。
               {catalog.offline && '已通过启动环境禁用目录联网。'}
             </p>
             <div className="sync-info">
@@ -115,7 +115,12 @@ export function CatalogControls({
               onSubmit={(e) => {
                 e.preventDefault()
                 const f = new FormData(e.currentTarget)
-                void send({ action: 'settings', auto: f.has('auto'), accounts: f.has('accounts') })
+                void send({
+                  action: 'settings',
+                  auto: f.has('auto'),
+                  accounts: f.has('accounts'),
+                  ...(catalog.iconSync && { icons: f.has('icons') }),
+                })
               }}
             >
               <label>
@@ -123,6 +128,33 @@ export function CatalogControls({
                 每日自动更新目录和评分
               </label>
               <small>从 OpenRouter 获取公开模型和评分。目录不可用时会尝试 GitHub 备用清单。</small>
+              {catalog.iconSync && (
+                <>
+                  <label>
+                    <input
+                      type="checkbox"
+                      name="icons"
+                      defaultChecked={catalog.iconSync.enabled}
+                      disabled={catalog.offline}
+                    />
+                    自动补全厂商图标
+                    <span className="icon-count">
+                      {catalog.iconSync.active
+                        ? '获取中…'
+                        : catalog.iconSync.cached
+                          ? '已缓存 ' + catalog.iconSync.cached
+                          : ''}
+                    </span>
+                  </label>
+                  <small>
+                    新厂商优先从官网取图，缓存在本机，失败后自动重试。
+                    {catalog.iconSync.pending > 0 &&
+                      !catalog.iconSync.active &&
+                      '待补全 ' + catalog.iconSync.pending + ' 家。'}
+                    {catalog.iconSync.issue}
+                  </small>
+                </>
+              )}
               <label>
                 <input
                   type="checkbox"

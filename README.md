@@ -8,7 +8,7 @@
 
 ## 先跑一次
 
-1. 准备 [Node.js](https://nodejs.org/) 22.12 或更高版本，推荐使用 24 LTS。到 [Releases](https://github.com/Riro-deddo/Concentus/releases/latest) 下载 `Concentus-0.5.2.zip`，解压到本机。GitHub 自动生成的 Source code 压缩包需要自行构建。升级前请先停止旧版服务。
+1. 准备 [Node.js](https://nodejs.org/) 22.12 或更高版本，推荐使用 24 LTS。到 [Releases](https://github.com/Riro-deddo/Concentus/releases/latest) 下载 `Concentus-0.5.3.zip`，解压到本机。GitHub 自动生成的 Source code 压缩包需要自行构建。升级前请先停止旧版服务。
 2. Windows 双击 `start.cmd`，macOS 或 Linux 在解压目录运行 `node server/index.mjs --open`。默认地址为 <http://127.0.0.1:43121>，保留终端窗口，按 Ctrl+C 停止。
 3. 打开「模型连接」，从模型库选择模型，或在「网页版」「API」「账号」「客户端」连接后点「选用」。也可以点「离线演练」，回到任务页点「开始演练」，用本地示例试跑，不调用模型。
 4. 在「新建任务」输入内容或添加 UTF-8 文本文件，勾选参与模型后按 Ctrl+Enter 或点击「开始执行」。确认接收内容的服务和执行顺序。网页版需要手动发送和回填。结果可复制或导出为 Markdown。
@@ -44,10 +44,13 @@
 | 默认模型库和评分 | 从 [OpenRouter 公开目录](https://openrouter.ai/docs/guides/overview/models) 获取文本模型、上下文长度、价格和下架日期。默认榜单只统计该目录中附带 [Artificial Analysis 智能指数](https://artificialanalysis.ai/leaderboards/models) 的模型，覆盖范围和排名可能与官网有差异。 |
 | 更完整的官方评分 | 可选。在「同步设置」中填写自己的 [Artificial Analysis Data API Key](https://artificialanalysis.ai/data-api)，点「连接并同步」。密钥保留至本机服务停止。长期运行可在启动前设置环境变量 `CONCENTUS_AA_KEY`。只有评分、尚未匹配到调用渠道的模型需等待接入。 |
 | 账号可见模型 | 默认在连接支持的服务商时用相应密钥查询，后续随目录同步。列表只保存在本机服务内存中。账号可见的模型仍可能需要开通权限或补充额度。 |
+| 厂商图标 | 默认开启。公开模型目录出现本机尚无图标的厂商时，后台优先从官网取图，再尝试 OpenRouter 的发布方图标。无法确认来源时保留已有图标或显示缩写。 |
 
 评分来自 **[Artificial Analysis](https://artificialanalysis.ai/)**。免费数据接口限个人或内部使用并需署名，分享或再分发前请核对[数据授权条款](https://artificialanalysis.ai/data-api/docs)。评测档位仅供参考，执行时沿用所选服务或客户端的推理设置。
 
-内置清单和 [GitHub 备用目录](docs/maintenance.md) 均不含评分。公开目录暂时不可用时，工作台会尝试备用目录，尽量保留上次成功同步的数据。首次离线启动可用内置模型。目录、评分及同步选项保存在本机 `.concentus/catalog-v1.json`，请勿上传这个文件。启动前设置 `CONCENTUS_OFFLINE=1` 可禁用目录和账号发现的联网请求。**该设置不阻止你执行云端任务。**
+内置清单和 [GitHub 备用目录](docs/maintenance.md) 均不含评分。公开目录暂时不可用时，工作台会尝试备用目录，尽量保留上次成功同步的数据。首次离线启动可用内置模型。目录、评分及同步选项保存在本机 `.concentus/catalog-v1.json`，请勿上传这个文件。启动前设置 `CONCENTUS_OFFLINE=1` 可禁用目录、图标和账号发现的联网请求。**该设置不阻止你执行云端任务。**
+
+「同步设置 → 自动补全厂商图标」可以单独关闭。启用后，本地服务会按需访问 OpenRouter、Hugging Face 和厂商网站。只根据公开目录查询，不发送任务、账号信息或密钥。已内置的厂商不会重复下载。官网标识可能是网站图标。下载成功后，图标写入 `.concentus/publisher-icons-v1.json`，离线可用。30 天后重新检查，失败时保留旧图并按 1、2、4、7 天的间隔重试。详见[图标来源与缓存](docs/design.md#厂商图标)。
 
 ### 选模策略
 

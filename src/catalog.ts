@@ -28,6 +28,14 @@ export type Catalog = {
   accounts: boolean
   keyType: 'env' | 'session' | null
   syncing: boolean
+  iconSync?: {
+    enabled: boolean
+    active: boolean
+    revision: string
+    cached: number
+    pending: number
+    issue: string
+  }
   directoryAt: string | null
   checkedAt: string | null
   nextAt: string | null

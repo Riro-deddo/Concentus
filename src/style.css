@@ -526,6 +526,10 @@ input::placeholder {
   background: white;
   padding: 0.12em;
 }
+.dark .logo.publisher.cached {
+  background: white;
+  padding: 0.1em;
+}
 .logo.initials {
   display: grid;
   place-items: center;

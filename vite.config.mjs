@@ -67,6 +67,11 @@ export default defineConfig({
       load(id) {
         if (id !== '\0virtual:publisher-icons') return
         const icons = publisherIcons()
+        this.emitFile({
+          type: 'asset',
+          fileName: 'publishers.json',
+          source: JSON.stringify(icons.map(([key]) => key)),
+        })
         const imports = icons.map(([, icon], i) => 'import u' + i + ' from ' + JSON.stringify(icon.path))
         const rows = icons.map(
           ([key, { name, mono }], i) =>

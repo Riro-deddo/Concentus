@@ -1,25 +1,53 @@
-import { useState } from 'react'
+import { createContext, useContext, useEffect, useState } from 'react'
 import icons from 'virtual:publisher-icons'
 import { publisherKey, type ModelIdentity } from '../shared/publisher.mjs'
-import type { Provider } from './data'
+import { api, type Provider } from './data'
 import { Logo } from './ui'
 
 type Props = { model: ModelIdentity & { provider: Provider | null } }
+type CachedIcon = { host: string; src: string }
+const empty = new Map<string, CachedIcon>()
+export const PublisherImages = createContext(empty)
+
+// Fetch the bounded image map only when it changes, never once per row.
+export function usePublisherImages(revision?: string) {
+  const [images, setImages] = useState(empty)
+  useEffect(() => {
+    if (!revision) {
+      setImages(empty)
+      return
+    }
+    const controller = new AbortController()
+    void api('publisher-icons', undefined, controller.signal)
+      .then((response) => response.json())
+      .then((entries: [string, CachedIcon][]) => {
+        if (!controller.signal.aborted)
+          setImages(
+            new Map(entries.filter(([, icon]) => /^data:image\/(?:png|svg\+xml);base64,/.test(icon.src))),
+          )
+      })
+      .catch(() => {})
+    return () => controller.abort()
+  }, [revision])
+  return images
+}
 
 export function ModelLogo({ model }: Props) {
   const [failed, setFailed] = useState('')
   const key = publisherKey(model)
   const icon = icons.get(key)
+  const cached = useContext(PublisherImages).get(key)
+  const src = icon?.src || cached?.src
   if (!model.router && !model.model && !model.slug && model.provider) return <Logo id={model.provider} />
-  if (icon && failed !== key) {
+  if (src && failed !== src) {
     return (
       <img
-        className={'logo publisher' + (icon.mono ? ' mono' : '')}
+        className={'logo publisher' + (icon?.mono ? ' mono' : !icon ? ' cached' : '')}
         data-publisher={key}
-        title={icon.name}
+        title={icon?.name ?? key + ' · ' + cached?.host}
         alt=""
-        src={icon.src}
-        onError={() => setFailed(key)}
+        src={src}
+        onError={() => setFailed(src)}
       />
     )
   }

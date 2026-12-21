@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { createApp } from './http.mjs'
 import { createCatalog } from './catalog.mjs'
+import { createIconCache } from './icon-cache.mjs'
 import { createConnections } from './connections.mjs'
 
 if (!existsSync(new URL('../dist/index.html', import.meta.url))) {
@@ -12,6 +13,7 @@ if (!existsSync(new URL('../dist/index.html', import.meta.url))) {
 
 const port = Number(process.env.PORT ?? 43121)
 const library = createCatalog({
+  iconCache: createIconCache(),
   key: process.env.CONCENTUS_AA_KEY,
   offline: process.env.CONCENTUS_OFFLINE === '1',
 })

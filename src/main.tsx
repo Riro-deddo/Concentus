@@ -32,6 +32,7 @@ import {
 import { Composer, type Draft } from './Composer'
 import { Connections, Guide, History, Results } from './Pages'
 import { Modal, Shell } from './ui'
+import { PublisherImages, usePublisherImages } from './ModelLogo'
 import './style.css'
 import './views.css'
 import './web.css'
@@ -48,6 +49,7 @@ function App() {
   const [dark, setDark] = useState(() => localStorage.getItem('concentus:theme') === 'dark')
   const [clients, setClients] = useState<Client[]>([])
   const [catalog, setCatalog] = useState<Catalog>()
+  const publisherImages = usePublisherImages(catalog?.iconSync?.revision)
   const [reviewNote, setReviewNote] = useState<string[]>([])
   const [canLogin, setLogin] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -122,14 +124,14 @@ function App() {
     if (!catalog) return
     const timer = window.setInterval(
       () => {
-        if (catalog.syncing || view === 'connect') void refresh()
+        if (catalog.syncing || (view === 'connect' && !catalog.iconSync?.active)) void refresh()
         else
           void api('catalog')
             .then((r) => r.json())
             .then(setCatalog)
             .catch(() => {})
       },
-      catalog.syncing ? 2500 : 120000,
+      catalog.syncing || catalog.iconSync?.active ? 2500 : 120000,
     )
     return () => clearInterval(timer)
   }, [catalog, view, refresh])
@@ -378,7 +380,7 @@ function App() {
     }
     nav('compose')
   }
-  return (
+  const shell = (
     <Shell
       view={view}
       menu={menu}
@@ -519,6 +521,7 @@ function App() {
       )}
     </Shell>
   )
+  return <PublisherImages.Provider value={publisherImages}>{shell}</PublisherImages.Provider>
 }
 
 createRoot(document.getElementById('root')!).render(<App />)

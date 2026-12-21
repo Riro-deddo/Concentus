@@ -66,6 +66,7 @@ export function createApp(clients = createConnections(), library) {
     }
 
     if (headers['x-local-client'] !== '1') return json(403, { error: '无效的客户端。' })
+    if (library && method === 'GET' && url === '/api/publisher-icons') return json(200, library.images())
     if (library && method === 'GET' && url === '/api/catalog') return json(200, library.snapshot())
     if (method === 'GET' && url === '/api/clients') {
       try {

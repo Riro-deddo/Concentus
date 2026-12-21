@@ -148,7 +148,13 @@ function localState(file, now) {
     if (valid.models.length < 30) throw Error()
     analysis = { ...valid, at: iso(a.at, now) }
   }
-  return { directory, analysis, auto: file.auto !== false, accounts: file.accounts !== false }
+  return {
+    directory,
+    analysis,
+    auto: file.auto !== false,
+    accounts: file.accounts !== false,
+    icons: file.icons !== false,
+  }
 }
 
 export function createCatalog({
@@ -157,8 +163,10 @@ export function createCatalog({
   file = fileURLToPath(new URL('../.concentus/catalog-v1.json', import.meta.url)),
   key = '',
   offline = false,
+  iconCache,
 } = {}) {
-  let state = { directory: null, analysis: null, auto: true, accounts: true }
+  let state = { directory: null, analysis: null, auto: true, accounts: true, icons: true }
+  let organizations = new Map()
   let keyType = validKey(key) ? 'env' : null
   if (!keyType) key = ''
   let busy = null,
@@ -208,6 +216,7 @@ export function createCatalog({
       ratingsAt: useAA?.at ?? d?.ratingsAt ?? null,
       version: useAA?.version ?? null,
       issues: [...issues, diskIssue].filter(Boolean),
+      ...(iconCache && { iconSync: { enabled: state.icons && !offline, ...iconCache.status() } }),
       items: assemble(d, useAA, new Date(now()).toISOString().slice(0, 10)),
     }
   }
@@ -217,8 +226,18 @@ export function createCatalog({
     const time = now()
     const at = new Date(time).toISOString()
     try {
-      const models = parseRouter(await jsonRequest(fetchImpl, routerURL, signal))
+      const publicFeed = await jsonRequest(fetchImpl, routerURL, signal)
+      const models = parseRouter(publicFeed)
       const next = nextDirectory(old, models, 'openrouter', at, time)
+      // Only public model authors can initiate a lookup. Organization IDs
+      // assist verification for this sync and never enter the shared directory.
+      organizations = new Map()
+      const allowed = new Set(models.map((m) => m.id))
+      for (const entry of publicFeed.data) {
+        if (!allowed.has(entry?.id) || typeof entry.hugging_face_id !== 'string') continue
+        const org = /^([a-z0-9_-]{1,64})\//i.exec(entry.hugging_face_id)?.[1]
+        if (org) organizations.set(entry.id.split('/')[0].toLowerCase(), org)
+      }
       if (next.ratingsAt !== at) issues.push('公开评分不完整，已保留匹配版本的上次评分。')
       return next
     } catch {
@@ -268,9 +287,12 @@ export function createCatalog({
       state.accounts ? modelsRefresh(undefined, force).catch(() => issues.push('账号模型发现失败。')) : null,
     ])
     if (closed) return
+    const updated = directory !== state.directory && directory?.source === 'openrouter'
     state = { ...state, directory, analysis }
     retry = issues.length ? now() + hour : 0
     await save()
+    if (updated && !closed && state.icons && (force || state.auto))
+      void iconCache?.refresh(directory.models, organizations)
   }
   function refresh(force = false) {
     if (closed || offline) return Promise.resolve()
@@ -291,14 +313,14 @@ export function createCatalog({
       throw new ConnectionError(msg)
     }
     if (offline) fail('已禁用联网更新。')
-    const { action, auto, accounts, apiKey } = input ?? {}
+    const { action, auto, accounts, apiKey, icons = state.icons } = input ?? {}
     if (
       !input ||
       !Object.hasOwn({ refresh: 1, settings: 1, key: 1, clearKey: 1 }, action) ||
       typeof action !== 'string'
     )
       fail('无效的更新操作。')
-    const fields = action === 'settings' ? ['auto', 'accounts'] : action === 'key' ? ['apiKey'] : []
+    const fields = action === 'settings' ? ['auto', 'accounts', 'icons'] : action === 'key' ? ['apiKey'] : []
     if (Object.keys(input).some((k) => k !== 'action' && !fields.includes(k))) fail('更新参数不正确。')
     if (action === 'refresh' && busy) {
       await busy
@@ -306,10 +328,14 @@ export function createCatalog({
     }
     if (busy) fail('正在同步，请稍后再修改设置。')
     if (action === 'settings') {
-      if (typeof auto !== 'boolean' || typeof accounts !== 'boolean') fail('请检查自动更新选项。')
+      if ([auto, accounts, icons].some((option) => typeof option !== 'boolean')) fail('请检查自动更新选项。')
       const startAccounts = accounts && !state.accounts
-      state = { ...state, auto, accounts }
+      const startIcons = auto && icons && (!state.icons || !state.auto)
+      state = { ...state, auto, accounts, icons }
+      if (!auto || !icons) iconCache?.cancel()
       await save()
+      if (startIcons && !closed && state.directory?.source === 'openrouter' && now() < due())
+        void iconCache?.refresh(state.directory.models, organizations)
       if (startAccounts) await modelsRefresh().catch(() => {})
       if (auto) void refresh()
     } else if (action === 'clearKey') {
@@ -332,6 +358,7 @@ export function createCatalog({
   }
   return {
     snapshot,
+    images: () => iconCache?.images() ?? [],
     action,
     refresh,
     routerModels: () =>
@@ -355,7 +382,10 @@ export function createCatalog({
           if (e.code !== 'ENOENT') issues.push('无法读取本地缓存，已使用内置目录。')
         }
       }
+      if (iconCache) await iconCache.load()
       if (closed || offline) return
+      if (state.icons && state.auto && state.directory?.source === 'openrouter' && now() < due())
+        void iconCache?.refresh(state.directory.models)
       void refresh()
       interval = setInterval(() => void refresh(), 60000)
       interval.unref()
@@ -365,6 +395,7 @@ export function createCatalog({
       key = ''
       keyType = null
       clearInterval(interval)
+      iconCache?.cancel()
       controller.abort()
     },
   }
