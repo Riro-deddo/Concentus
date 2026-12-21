@@ -21,9 +21,25 @@
 
 任务历史保存在当前浏览器。通过 Ollama 运行本地模型时，推理在本机完成。选用云端模型时，官方 CLI 或工作台会把任务内容发给相应服务商。Open WebUI 也可能转发给云端。如果接力的下一棒使用云端模型，上一棒的答案也会一起发送。
 
-## 榜单和连接方式
+## 模型库怎么更新
 
-「模型连接 → 智能榜」从[固定快照](../shared/leaderboard.json)读取 [Artificial Analysis](https://artificialanalysis.ai/leaderboards/models) 的模型名称、顺序、分数与评测档位。选入任务时只保存选定的来源和模型 ID。更新榜单时要逐项复核官方接口和 [OpenRouter 模型清单](https://openrouter.ai/api/v1/models)，同步更新[映射测试](../test/leaderboard.test.mjs)。没有精确对应版本时应明确写出限制，不能把同系列模型的更高推理档位视为另一个版本。
+模型上架、价格变化和评测发布通常发生在不同时间。Concentus 分开记录目录和评分的更新时间。用户可以先选新模型，稍后再查看它的评分。
+
+1. [目录同步](../server/catalog.mjs) 优先读取 [OpenRouter 公开模型列表](https://openrouter.ai/api/v1/models)。[解析器](../server/feeds.mjs) 筛选支持文本对话的模型，读取上下文、输出长度、价格和停用日期。价格未知时保留空值，避免把它当成免费模型。
+2. 「智能榜」默认使用 OpenRouter 附带的 [Artificial Analysis 智能指数](https://artificialanalysis.ai/leaderboards/models)。用户提供自己的评分密钥后，服务从 [Artificial Analysis 官方接口](https://artificialanalysis.ai/data-api/docs/reference) 分页获取数据，核对指数版本和页数。评分只在用户本机缓存。内置清单和 [GitHub 备用目录](maintenance.md) 均不发布评分。
+3. [模型对应关系](../shared/routes.json) 记录已核对的厂商 ID、OpenRouter ID 和评测标识。新增评测若无法唯一匹配，仍可展示分数，等待人工确认渠道。模型名相近或分数相同都不足以授权调用。服务商地址及鉴权方式只由项目代码决定。
+
+默认每天刷新一次。目录不足 50 款、相比上次减少超过四分之一等异常会触发备用检查。查询失败时尽量保留本地缓存。已移除的 OpenRouter 版本保留近期变更记录，原厂直连仍可独立使用。目录刷新不会重写历史任务。
+
+## 任务何时确定模型
+
+默认固定渠道和模型 ID。用户可以在每个步骤单独[设置选模策略](../README.md#选模策略)。例如，写作接力的第一棒使用同系列新版本，第二棒固定到团队审核过的版本。工作台在确认执行前选定各步的模型，显示实际渠道和 ID。确认后不再根据新评分改派任务。精确复现还取决于厂商是否保证该 ID 的版本稳定。
+
+「性价比优先」只比较 OpenRouter 的公开报价，避免拿第三方价格推算直连账号费用。每百万输入 token 和输出 token 的单价之和仅用于筛选，实际费用取决于输入输出长度、缓存、计费规则和套餐。
+
+## 账号与凭据
+
+[账号模型发现](../server/discovery.mjs) 目前支持 DeepSeek、Kimi、豆包、硅基流动、腾讯混元、百度千帆、OpenAI、Anthropic、Google、Meta、SubQ、Mistral、Grok 和 OpenRouter。服务用对应密钥向同一厂商查询可见列表。部分厂商返回整个平台的目录，具体模型仍可能需要开通。查询不发送任务，不改变默认模型。更换或断开账号会取消该账号未完成的查询，清除内存中的模型列表。
 
 DeepSeek、豆包和 Kimi 由用户在官网登录。同一浏览器配置下，官网可沿用有效的登录状态。工作台只打开[预设官网](../shared/web.json)，不读取 Cookie、检测登录状态、代发任务或抓取回复。用户可以在网页卡片上另行申请和配置 API Key，启用自动调用。Muse Wonder Full 使用手动复制和回填，用户在 Muse Code 订阅中自行选用。
 

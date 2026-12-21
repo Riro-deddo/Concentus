@@ -60,7 +60,14 @@ export function AuthForm({
     try {
       const data = await (await request).json()
       update(data.client)
-      notify(service ? '密钥已配置，首次执行时验证。' : '已登录 ' + source.name)
+      notify(
+        service
+          ? data.client.discoveryError ||
+              (data.client.accountModels
+                ? '已查询到 ' + data.client.accountModels.length + ' 个账号可见模型。'
+                : '密钥已配置，调用权限以执行结果为准。')
+          : '已登录 ' + source.name,
+      )
       close()
     } catch (err) {
       setError((err as Error).message)
@@ -126,8 +133,9 @@ export function AuthForm({
               </div>
             )}
             <small className="auth-note">
-              仅保留在本机服务内存中。首次执行时发送给 {new URL(service.endpoint).hostname}{' '}
-              验证，调用可能计费。
+              密钥仅保留在本机服务内存。
+              {client.canDiscover && '开启账号发现时，连接后会向服务商查询模型清单。'}任务发送至{' '}
+              {new URL(service.endpoint).hostname}，调用可能计费。
             </small>
           </>
         ) : (
@@ -264,6 +272,12 @@ export function Accounts(p: Props) {
                 <div className="default-model" title={models.join(' · ')}>
                   {models[0]}
                 </div>
+              )}
+              {client.accountModels && (
+                <small className="discovery-meta">账号可见 {client.accountModels.length} 款</small>
+              )}
+              {client.discoveryError && (
+                <small className="discovery-meta error">{client.discoveryError}</small>
               )}
               <div className="line">
                 {connected ? (

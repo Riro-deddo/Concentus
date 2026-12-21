@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { runMixed } from '../shared/web-tasks.mjs'
+import { chooseModel } from '../shared/policy.mjs'
+import { builtins, withAccounts, policyLabels, inactive, type Catalog } from './catalog'
 import {
   api,
   available,
@@ -34,6 +36,7 @@ import './style.css'
 import './views.css'
 import './web.css'
 import './leaderboard.css'
+import './catalog.css'
 
 const initial: Draft = { prompt: '', mode: 'parallel', slots: [], selected: [], demo: false }
 const narrow = () => window.matchMedia('(max-width: 850px)').matches
@@ -44,6 +47,8 @@ function App() {
   const [menu, setMenu] = useState(!narrow())
   const [dark, setDark] = useState(() => localStorage.getItem('concentus:theme') === 'dark')
   const [clients, setClients] = useState<Client[]>([])
+  const [catalog, setCatalog] = useState<Catalog>()
+  const [reviewNote, setReviewNote] = useState<string[]>([])
   const [canLogin, setLogin] = useState(false)
   const [loading, setLoading] = useState(true)
   const [online, setOnline] = useState<boolean>()
@@ -78,6 +83,7 @@ function App() {
       const data = await (await api('clients')).json()
       const list = [...data.clients, ...webClients]
       setClients(list)
+      setCatalog(data.catalog)
       setLogin(data.canLogin)
       setOnline(true)
       if (!seeded.current) {
@@ -112,6 +118,21 @@ function App() {
     mq.addEventListener('change', onResize)
     return () => mq.removeEventListener('change', onResize)
   }, [refresh])
+  useEffect(() => {
+    if (!catalog) return
+    const timer = window.setInterval(
+      () => {
+        if (catalog.syncing || view === 'connect') void refresh()
+        else
+          void api('catalog')
+            .then((r) => r.json())
+            .then(setCatalog)
+            .catch(() => {})
+      },
+      catalog.syncing ? 2500 : 120000,
+    )
+    return () => clearInterval(timer)
+  }, [catalog, view, refresh])
   useEffect(() => {
     const next = Math.min(...clients.map((c) => c.expiresAt ?? Infinity))
     if (!Number.isFinite(next)) return
@@ -160,7 +181,9 @@ function App() {
   function useRanked(steps: Step[], mode: Mode) {
     const group = steps.map(
       ({ provider, model }) =>
-        draft.slots.find((s) => s.provider === provider && s.model === model) ?? slot(provider, model),
+        draft.slots.find(
+          (s) => s.provider === provider && s.model === model && (!s.policy || s.policy === 'fixed'),
+        ) ?? slot(provider, model),
     )
     patch({
       mode,
@@ -288,11 +311,37 @@ function App() {
     const steps = draft.selected.map((id) => draft.slots.find((s) => s.id === id)!)
     if (steps.length < (draft.mode === 'single' ? 1 : 2))
       return notify(draft.mode === 'single' ? '请选择一个模型。' : '请至少选择两个模型。')
+    const items = withAccounts(catalog?.items ?? builtins, clients)
+    const selected: Step[] = []
+    const notes: string[] = []
+    try {
+      for (const s of steps) {
+        const resolved = draft.demo
+          ? { provider: s.provider, model: s.model, instruction: s.instruction }
+          : chooseModel(s, items, clients)
+        if (
+          !draft.demo &&
+          resolved.provider === 'openrouter' &&
+          items.some((m) => m.router === resolved.model && inactive(m, new Date().toISOString().slice(0, 10)))
+        )
+          throw Error(resolved.model + ' 已下架或到期，请更换模型。')
+        if (s.policy && s.policy !== 'fixed')
+          notes.push(
+            '第 ' + (selected.length + 1) + ' 步 · ' + policyLabels[s.policy] + '　' + display(resolved),
+          )
+        selected.push(resolved)
+      }
+    } catch (e) {
+      return notify((e as Error).message)
+    }
+    if (notes.length && new Set(selected.map((s) => s.provider + '|' + s.model)).size < selected.length)
+      notes.push('有多个步骤选中了同一模型，将分别调用并计费。')
+    setReviewNote(notes)
     const spec: Spec = {
       mode: draft.mode,
       demo: draft.demo,
       prompt: draft.prompt.trim(),
-      steps: steps.map(({ provider, model, instruction }) => ({ provider, model, instruction })),
+      steps: selected,
     }
     if (spec.demo) void run(spec)
     else setReview(spec)
@@ -357,6 +406,8 @@ function App() {
       )}
       {view === 'connect' && (
         <Connections
+          catalog={catalog}
+          change={setCatalog}
           loading={loading}
           clients={clients}
           canLogin={canLogin}
@@ -432,6 +483,12 @@ function App() {
                 </p>
               )}
               {autoCount > 0 && <p>将发起 {autoCount} 次自动调用，可能消耗账号额度或产生 API 费用。</p>}
+              {reviewNote.map((text) => (
+                <small key={text}>{text}</small>
+              ))}
+              {review.steps.some((s) => s.provider === 'openrouter') && (
+                <p>OpenRouter 会把任务转发给模型服务商。单价上限用于筛选，实际费用取决于用量和供应商。</p>
+              )}
               <p className="summary">
                 {review.steps.map(display).join(review.mode === 'relay' ? ' → ' : ' ／ ')}
               </p>

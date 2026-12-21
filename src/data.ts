@@ -23,7 +23,9 @@ import subq from './subq.svg'
 import webui from '@lobehub/icons-static-svg/icons/openwebui.svg'
 import huawei from '@lobehub/icons-static-svg/icons/huaweicloud-color.svg'
 import catalog from '../shared/cloud.json'
-import board from '../shared/leaderboard.json'
+import board from '../shared/routes.json'
+import { clientsByProvider } from '../shared/policy.mjs'
+export { clientsByProvider }
 import sites from '../shared/web.json'
 
 export type Cloud = keyof typeof catalog
@@ -165,6 +167,10 @@ export const sources = {
 }
 export type Provider = keyof typeof sources
 export type Client = {
+  accountModels?: string[]
+  discoveryError?: string
+  discoveredAt?: string
+  canDiscover?: boolean
   id: Provider
   name: string
   status: 'missing' | 'installed' | 'login' | 'ready' | 'configured' | 'web'
@@ -175,7 +181,11 @@ export type Client = {
 }
 export type Mode = 'single' | 'parallel' | 'relay'
 export type Step = { provider: Provider; model: string; instruction: string }
-export type Slot = Step & { id: string }
+export type Slot = Step & {
+  id: string
+  policy?: 'fixed' | 'latest' | 'smart' | 'value' | 'domestic'
+  budget?: number
+}
 export type Spec = { mode: Mode; prompt: string; steps: Step[]; demo: boolean; handoff?: boolean }
 export type Result = {
   status: 'waiting' | 'running' | 'done' | 'error' | 'skipped' | 'stopped' | 'handoff'
@@ -251,12 +261,6 @@ export function initialSlots(clients: Client[]) {
   if (!preferred.size) for (const client of clients) if (isWeb(client.id)) preferred.add(client.id)
   for (const id of ['codex', 'agy', 'claude'] as const) preferred.add(id)
   return [...preferred].slice(0, 3).map((id) => slot(id, clients.find((c) => c.id === id)?.models[0]))
-}
-export const clientsByProvider: Partial<Record<Provider, Provider[]>> = {
-  openai: ['codex'],
-  anthropic: ['claude'],
-  google: ['gemini', 'agy'],
-  qwen: ['qwencli'],
 }
 export function rankedModel({ provider, model }: Step) {
   if (!model) return

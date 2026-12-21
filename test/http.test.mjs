@@ -6,6 +6,7 @@ import { json, text } from 'node:stream/consumers'
 import test from 'node:test'
 import { createApp } from '../server/http.mjs'
 import { createConnections } from '../server/connections.mjs'
+import { createCatalog } from '../server/catalog.mjs'
 
 const task = { mode: 'single', prompt: '写两行诗', steps: [{ provider: 'codex' }] }
 
@@ -75,8 +76,8 @@ test('connection changes cannot race with a run or another login', async (t) => 
   assert.equal((await pending).statusCode, 200)
 })
 
-async function localApi(t, clients) {
-  const server = createApp(clients)
+async function localApi(t, clients, library) {
+  const server = createApp(clients, library)
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(async () => {
@@ -100,6 +101,35 @@ async function localApi(t, clients) {
       req.end(typeof body === 'string' ? body : JSON.stringify(body))
     })
 }
+
+test('sync settings require the local origin, reject all custom endpoints, and control provider discovery', async (t) => {
+  const urls = []
+  const fetchImpl = async (url, options) => {
+    urls.push(url)
+    assert.equal(options.method, 'GET')
+    assert.equal(options.redirect, 'error')
+    return Response.json({ data: [{ id: 'new-model' }] })
+  }
+  const library = createCatalog({ file: null, fetchImpl })
+  const clients = createConnections({ fetchImpl, routerModels: library.routerModels })
+  await library.action({ action: 'settings', auto: false, accounts: false })
+  await library.start(clients.refreshModels)
+  const post = await localApi(t, clients, library)
+  const connect = () => post({ provider: 'deepseek', apiKey: 'local-example-key' }, {}, '/api/connect')
+  const settings = { action: 'settings', auto: false, accounts: true }
+  const update = (body, headers = {}) => post(body, headers, '/api/catalog')
+  assert.equal((await update(settings, { origin: 'https://foreign.invalid' })).statusCode, 403)
+  assert.equal((await update(settings, { 'x-local-client': '0' })).statusCode, 403)
+  assert.equal((await update({ ...settings, endpoint: 'https://foreign.invalid' })).statusCode, 400)
+  assert.equal((await update({ action: 'key', apiKey: 'bad' })).statusCode, 400)
+  assert.equal((await json(await connect())).client.accountModels, undefined)
+  assert.equal(urls.length, 0)
+  assert.equal((await json(await update(settings))).accounts, true)
+  const { client } = await json(await connect())
+  assert.deepEqual(client.accountModels, ['new-model'])
+  assert.deepEqual(urls, ['https://api.deepseek.com/models', 'https://api.deepseek.com/models'])
+  assert.doesNotMatch(JSON.stringify([library.snapshot(), client]), /local-example-key/)
+})
 
 test('a mixed relay can carry a large previous reply to exactly one automatic model', async (t) => {
   const invoke = t.mock.fn(async () => '已接收')

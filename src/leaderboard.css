@@ -1,5 +1,4 @@
 .model-links,
-.rank-intro > div,
 .rank-tools,
 .rank-tray,
 .rank-selected,
@@ -20,36 +19,6 @@
   font-size: 0.92em;
   --accent: #367af8;
   font-variant-numeric: tabular-nums;
-}
-.rank-intro {
-  margin: 1.65em 0 1.35em;
-}
-.rank-intro > div {
-  gap: 0.55em;
-  flex-wrap: wrap;
-}
-.rank-intro a,
-.rank-intro strong {
-  font-size: 1.21em;
-  letter-spacing: -0.02em;
-  font-weight: 650;
-}
-.rank-intro a {
-  gap: 0.25em;
-}
-.rank-intro a svg {
-  font-size: 0.74em;
-  color: var(--muted);
-}
-.rank-intro time {
-  font-size: 0.84em;
-  color: var(--muted);
-  border-left: 1px solid var(--border);
-  padding-left: 1em;
-  margin-left: 0.35em;
-}
-.rank-intro small {
-  margin-top: 0.45em;
 }
 .rank-tools {
   gap: 1.45em;
@@ -76,13 +45,11 @@
   background: none;
   outline: 0;
 }
-.rank-filter,
 .rank-unify {
   gap: 0.5em;
   cursor: pointer;
   color: var(--sub);
 }
-.rank-filter span,
 .rank-pick {
   display: grid;
   place-items: center;
@@ -90,11 +57,6 @@
   border: 1.4px solid var(--border);
   height: 1.18em;
   width: 1.18em;
-}
-.rank-filter svg {
-  width: 0.92em;
-  height: 0.92em;
-  stroke-width: 3;
 }
 .rank-unify {
   margin-left: auto;
@@ -316,8 +278,7 @@
 .rank-pick:hover {
   border-color: var(--blue);
 }
-.rank-pick[aria-pressed='true'],
-.rank-filter[aria-pressed='true'] span {
+.rank-pick[aria-pressed='true'] {
   color: white;
   background: #0756ed;
   border-color: #0756ed;
@@ -448,12 +409,6 @@
     flex-wrap: wrap;
     gap: 0.4em;
   }
-  .rank-intro time {
-    width: 100%;
-    border: none;
-    margin: 0;
-    padding: 0;
-  }
   .rank-buttons {
     width: 100%;
   }
@@ -492,13 +447,6 @@
   }
   .rank-channel {
     margin-left: 1.53em;
-  }
-  .rank-intro > div {
-    gap: 0.22em 0.42em;
-  }
-  .rank-intro a,
-  .rank-intro strong {
-    font-size: 1.08em;
   }
   .model-links {
     font-size: 0.88em;

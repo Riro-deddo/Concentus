@@ -1,5 +1,6 @@
 import catalog from '../shared/cloud.json' with { type: 'json' }
-import board from '../shared/leaderboard.json' with { type: 'json' }
+import routes from '../shared/routes.json' with { type: 'json' }
+import { canDiscover, refreshAccount } from './discovery.mjs'
 import { requestParts, answerText } from './protocols.mjs'
 import * as providers from './providers.mjs'
 import { createWebUI } from './openwebui.mjs'
@@ -55,6 +56,7 @@ export function createConnections({
   webui = createWebUI(),
   pangu = createPangu(),
   fetchImpl = globalThis.fetch,
+  routerModels = () => [],
 } = {}) {
   const sessions = new Map()
   const accounts = new Map([
@@ -63,18 +65,44 @@ export function createConnections({
   ])
   function info(id) {
     const { name, models: presets } = catalog[id]
-    const models =
-      id === 'openrouter'
-        ? [...new Set([...presets, ...board.models.map((m) => m.router).filter(Boolean)])]
-        : presets
     const session = sessions.get(id)
+    const models = new Set(session ? [session.model, ...(session.accountModels ?? [])] : [])
+    for (const model of presets) models.add(model)
+    if (id === 'openrouter') {
+      for (const route of routes.models) if (route.router) models.add(route.router)
+      for (const model of routerModels()) models.add(model)
+    }
     return {
       id,
       name,
-      models: session ? [...new Set([session.model, ...models])] : [...models],
+      models: [...models],
+      canDiscover: canDiscover(id),
+      ...(session?.accountModels && {
+        accountModels: [...session.accountModels],
+        discoveredAt: session.discoveredAt,
+      }),
+      ...(session?.discoveryError && { discoveryError: session.discoveryError }),
       status: !session ? 'missing' : session.verified ? 'ready' : 'configured',
       detail: !session ? '需要 API Key' : session.verified ? '已成功调用' : '首次执行时验证密钥',
     }
+  }
+  // The caller decides when catalog discovery is enabled. Never probe while
+  // rendering the client list, and keep the result on the exact key's session.
+  async function refreshModels(provider, force = false) {
+    if (provider !== undefined && !canDiscover(provider))
+      throw new ConnectionError('此来源不支持查询模型列表。')
+    const ids = provider ? [provider] : [...sessions.keys()].filter(canDiscover)
+    await Promise.all(
+      ids.map((id) => {
+        const session = sessions.get(id)
+        if (session) return refreshAccount(id, session, fetchImpl, force)
+      }),
+    )
+    return ids.map(info)
+  }
+  function forget(provider) {
+    sessions.get(provider)?.controller?.abort()
+    sessions.delete(provider)
   }
   async function connect(input) {
     const { provider, apiKey, model } = input ?? {}
@@ -98,6 +126,7 @@ export function createConnections({
     const selected = model ?? catalog[provider].models[0]
     if (typeof selected !== 'string' || !validModel.test(selected) || selected.includes(apiKey.trim()))
       throw new ConnectionError('请指定有效的模型 ID 或接入点 ID。')
+    forget(provider)
     sessions.set(provider, { key: apiKey.trim(), model: selected, verified: false })
     return info(provider)
   }
@@ -109,7 +138,7 @@ export function createConnections({
     }
     if (typeof provider !== 'string' || !Object.hasOwn(catalog, provider))
       throw new ConnectionError('此来源不支持断开连接。')
-    sessions.delete(provider)
+    forget(provider)
     return info(provider)
   }
   async function invoke(step) {
@@ -133,14 +162,14 @@ export function createConnections({
       signal?.throwIfAborted()
       throw Error('无法连接到模型服务，请检查网络。')
     }
-    if (response.status === 401 && sessions.get(provider) === session) sessions.delete(provider)
+    if (response.status === 401 && sessions.get(provider) === session) forget(provider)
     const answer = await readAnswer(response, session.key, provider)
     session.verified = true
     return answer
   }
   return {
     async clear() {
-      sessions.clear()
+      for (const id of sessions.keys()) forget(id)
       await Promise.allSettled(Array.from(accounts.values(), (a) => a.disconnect()))
     },
     async discover() {
@@ -151,6 +180,7 @@ export function createConnections({
       ]
     },
     openLogin: native.openLogin,
+    refreshModels,
     connect,
     disconnect,
     invoke,

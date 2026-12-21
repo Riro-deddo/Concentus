@@ -2,15 +2,15 @@
 
 用已有账号把 AI 网页版、本机客户端、私有模型和国内外 API 放到同一个工作台。可以指定一个模型、并排看几份独立答案，也可以让下一个模型接着上一份答案完成任务。
 
-[下载免构建版](https://github.com/Riro-deddo/Concentus/releases/latest) · [接入账号](#接入账号) · [设计与同类项目](docs/design.md) · [许可](LICENSE)
+[下载免构建版](https://github.com/Riro-deddo/Concentus/releases/latest) · [模型库与智能榜](#模型库与智能榜) · [接入账号](#接入账号) · [设计与同类项目](docs/design.md) · [许可](LICENSE)
 
 ![在 Concentus 选择两个模型并预览并行路径](docs/workbench.png)
 
 ## 先跑一次
 
-1. 准备 [Node.js](https://nodejs.org/) 22.12 或更高版本，推荐使用 24 LTS。到 [Releases](https://github.com/Riro-deddo/Concentus/releases/latest) 下载 `Concentus-0.4.0.zip`，解压到本机。GitHub 自动生成的 Source code 压缩包需要自行构建。升级前请先停止旧版服务。
+1. 准备 [Node.js](https://nodejs.org/) 22.12 或更高版本，推荐使用 24 LTS。到 [Releases](https://github.com/Riro-deddo/Concentus/releases/latest) 下载 `Concentus-0.5.0.zip`，解压到本机。GitHub 自动生成的 Source code 压缩包需要自行构建。升级前请先停止旧版服务。
 2. Windows 双击 `start.cmd`，macOS 或 Linux 在解压目录运行 `node server/index.mjs --open`。默认地址为 <http://127.0.0.1:43121>，保留终端窗口，按 Ctrl+C 停止。
-3. 打开「模型连接 → 智能榜」选择具体模型，或在「网页版」「模型 API」「账号登录」「本机客户端」连接后点「选用」。也可以点「离线演练」，回到任务页点「开始演练」，用本地示例试跑，不调用模型。
+3. 打开「模型连接」，从模型库选择模型，或在「网页版」「模型 API」「账号登录」「本机客户端」连接后点「选用」。也可以点「离线演练」，回到任务页点「开始演练」，用本地示例试跑，不调用模型。
 4. 在「新建任务」输入内容或添加 UTF-8 文本文件，勾选参与模型后按 Ctrl+Enter 或点击「开始执行」。确认接收内容的服务和执行顺序。网页版需要手动发送和回填。结果可复制或导出为 Markdown。
 
 ## 选择工作方式
@@ -25,31 +25,55 @@
 
 支持指定模型 ID 的卡片可点下拉箭头选择，官方命令行客户端支持留空使用默认值。「添加模型」可为同一个账号配置多个模型或重复使用同一模型。每个选中项对应一步，平台不会自动追加总结请求。
 
+## 模型库与智能榜
+
+![在模型库搜索模型、查看上下文和价格、选择调用渠道](docs/library.png)
+
+打开「模型连接 → 模型库」。在「全部模型」按名称、厂商或 ID 搜索，或用「我的模型」查看已有连接。「智能榜」按综合智能指数列出前 30 款。没有评分时默认显示全部模型。「停用提醒」列出已下架或未来 30 天内到期的 OpenRouter 版本。模型从 OpenRouter 下架后，原厂直连可能仍然可用。
+
+选择调用渠道，勾选一款开始单模型任务，或选 2 至 6 款并行对比或接力。已有登录的 Codex、Claude Code 等可以在对应模型行选用。也可以开启「统一用 OpenRouter」，配置 [OpenRouter 密钥](https://openrouter.ai/settings/keys) 调用多个厂商的模型。使用这条渠道时，任务会经 OpenRouter 转发，费用和数据处理规则由相应平台决定。
+
+### 每日更新
+
+本地服务运行时，默认每 24 小时更新一次。启动时会补上过期的更新。点「同步设置」查看目录和评分各自的更新时间，或关闭自动更新、账号发现。点「立即更新」可手动检查。更新目录不调用模型，也不发送任务内容。
+
+| 数据 | 来源与范围 |
+| --- | --- |
+| 默认模型库和评分 | 从 [OpenRouter 公开目录](https://openrouter.ai/docs/guides/overview/models) 获取文本模型、上下文长度、价格和下架日期。默认榜单只统计该目录中附带 [Artificial Analysis 智能指数](https://artificialanalysis.ai/leaderboards/models) 的模型，覆盖范围和排名可能与官网有差异。 |
+| 更完整的官方评分 | 可选。在「同步设置」中填写自己的 [Artificial Analysis Data API Key](https://artificialanalysis.ai/data-api)，点「连接并同步」。密钥保留至本机服务停止。长期运行可在启动前设置环境变量 `CONCENTUS_AA_KEY`。只有评分、尚未匹配到调用渠道的模型需等待接入。 |
+| 账号可见模型 | 默认在连接支持的服务商时用相应密钥查询，后续随目录同步。列表只保存在本机服务内存中。账号可见的模型仍可能需要开通权限或补充额度。 |
+
+评分来自 **[Artificial Analysis](https://artificialanalysis.ai/)**。免费数据接口限个人或内部使用并需署名，分享或再分发前请核对[数据授权条款](https://artificialanalysis.ai/data-api/docs)。评测档位仅供参考，执行时沿用所选服务或客户端的推理设置。
+
+内置清单和 [GitHub 备用目录](docs/maintenance.md) 均不含评分。公开目录暂时不可用时，工作台会尝试备用目录，尽量保留上次成功同步的数据。首次离线启动可用内置模型。目录、评分及同步选项保存在本机 `.concentus/catalog-v1.json`，请勿上传这个文件。启动前设置 `CONCENTUS_OFFLINE=1` 可禁用目录和账号发现的联网请求。**该设置不阻止你执行云端任务。**
+
+### 选模策略
+
+在任务页点 API 或官方命令行客户端卡片的下拉箭头，设置「选模策略」并保存。每一步可以有不同的策略。点「开始执行」后，先核对实际渠道、模型 ID 和顺序，再确认发送。多个步骤选中同一模型时会分别调用。调用失败时工作台不会改用其他渠道重试。
+
+| 策略 | 如何选择 |
+| --- | --- |
+| 固定版本（默认） | 保留指定渠道和模型 ID。若使用 `deepseek-flash` 等[官方别名](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)，厂商仍可更新它指向的版本。 |
+| 跟随最新 | 保持同一渠道和系列，按发布日期寻找可识别的更新版本。信息不足时保留当前可用版本。 |
+| 智能优选 | 在已配置或已连接的候选中选评分最高的模型，可能改变调用渠道。 |
+| 性价比优先 | 在 OpenRouter 范围内，先限制每百万输入和每百万输出 token 的美元单价之和，再按评分选择，同分选低价。这个上限不代表整次任务的费用上限。 |
+| 国内优先 | 只在已配置的国内直连 API 中按评分选择。没有符合条件的模型时提示调整配置。 |
+
 ## 接入账号
-
-### 智能榜 Top 30
-
-![智能榜中查看模型分数、配置连接和选择调用渠道](docs/leaderboard.png)
-
-榜单采用 [Artificial Analysis 模型榜](https://artificialanalysis.ai/leaderboards/models) 2026-12-21 的 **Intelligence Index** 默认排序，取前 30 行，显示整数分数，同分沿用原顺序。点击模型名可查看该模型的评测。随版本发布的[本地快照](shared/leaderboard.json)无需联网加载，榜单变化后不会自动改动已有任务。Max、Xhigh 等是评测档位，运行时沿用服务或客户端的推理设置。
-
-1. 在任务页点「Top 30」，按名称、厂商或模型 ID 搜索。28 款支持服务商直连。已有登录的 Codex 或 Claude Code 可在对应行的「调用渠道」中选择。登录状态只代表客户端已连接，具体版本需账号有权限。
-2. 想共用一把密钥时，开启「统一用 OpenRouter」并配置 [OpenRouter 密钥](https://openrouter.ai/settings/keys)。可选 29 款，包括 [Muse Glimmer 1.5](https://openrouter.ai/meta/muse-glimmer-1.5)。选择这条渠道时，任务会经第三方转发给模型供应商，费用与数据处理规则由相应平台决定。调用失败时工作台不会自动切换渠道或模型。
-3. 勾选一款开始单模型任务，或选 2 至 6 款并行对比或按勾选顺序接力。在任务页仍可调整顺序和每一步的要求。确认执行前可核对实际渠道与模型 ID。
-
-**两个版本细节**　[Meta 的 Muse Wonder Full](https://dev.meta.ai/docs/muse-wonder) 只在 Muse Code 的 Power Usage 或 Maximum Usage 订阅中提供。第 13 名走手动回填，复制任务到客户端、选中 Full 并把回答贴回工作台。第 16 名普通 Wonder 有独立 API。[DeepSeek 官方别名](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/) `deepseek-flash` 在采集时对应 V4.1 Flash 1214，后续可能更新。
 
 ### 网页版
 
 ![在网页版连接页选择 DeepSeek、豆包或 Kimi](docs/web.png)
 
-v0.3.0 新增 [DeepSeek](https://chat.deepseek.com/)、[豆包](https://www.doubao.com/chat/) 和 [Kimi](https://www.kimi.com/) 网页版。无需 API Key，可用于单模型、并行对比和模型接力，也可与 API 或命令行客户端混用。
+[DeepSeek](https://chat.deepseek.com/)、[豆包](https://www.doubao.com/chat/) 和 [Kimi](https://www.kimi.com/) 网页版无需 API Key，可用于单模型、并行对比和模型接力，也可与 API 或命令行客户端混用。
 
 1. 在「模型连接 → 网页版」点「打开官网」。请让工作台和官网使用同一个浏览器用户配置。官网会沿用有效的登录状态，需要登录时请直接在官网操作。
 2. 回到工作台点「选用网页版」加入任务。开始执行后，在对应步骤点「复制任务并打开官网」，到官网粘贴、检查并发送。并行对比时，为每一步单独开一个新对话。
 3. 把官网的答案粘贴回对应步骤，核对后点「提交回复」。接力过程中请点「提交回复并继续」。**若下一棒自动执行，确认提交会把这份回复随任务发给下一棒。**
 
 等待回填没有五分钟限制。切换工作台页面会保留草稿，刷新或关闭工作台会清除未提交的内容。任务结束后，已提交的回复会随任务存入本机历史。
+
+[Muse Wonder Full](https://dev.meta.ai/docs/muse-wonder) 仅限 Muse Code 的 Power Usage 或 Maximum Usage 订阅。选择手动回填，在客户端选中 Full，复制任务并把回答贴回工作台。普通 Wonder 可通过 Meta API 自动调用。
 
 工作台不读取浏览器 Cookie，不检测网页登录状态，也不会在后台代发或抓取回复。请遵守 [DeepSeek](https://cdn.deepseek.com/policies/zh-CN/deepseek-terms-of-use.html)、[豆包](https://www.doubao.com/legal/terms) 和 [Kimi](https://www.kimi.com/user/agreement/modelUse?version=v2) 的用户协议。需要自动调用时，可在这三家网页卡片上申请 API Key 并配置密钥，或进入「模型 API」。
 
@@ -80,7 +104,7 @@ v0.3.0 新增 [DeepSeek](https://chat.deepseek.com/)、[豆包](https://www.doub
 | [Grok](https://docs.grok.com/developers/model-capabilities/legacy/chat-completions) | 使用 xAI 团队密钥 |
 | [OpenRouter](https://openrouter.ai/docs/quickstart) | 仅使用 OpenRouter 密钥，模型 ID 需保留厂商前缀 |
 
-「已配置」表示密钥已放入本机服务进程内存。首次执行时才请求对应厂商，成功后显示「已连接」。遇到 HTTP 401 会移除该密钥。预设 ID 仅供选择，实际可用性以你的账号为准。每家同时配置一组凭据，切换账号请先断开连接。
+「已配置」表示密钥已放入本机服务进程内存。首次执行任务成功后显示「已连接」。模型列表查询失败时保留密钥和上次结果，执行任务遇到 HTTP 401 时移除密钥。每家同时配置一组凭据，切换账号请先断开连接。
 
 ### 账号登录
 
@@ -96,7 +120,7 @@ v0.3.0 新增 [DeepSeek](https://chat.deepseek.com/)、[豆包](https://www.doub
 | 来源 | 本机准备 | 注意事项 |
 | --- | --- | --- |
 | [Codex](https://developers.openai.com/codex/cli/) | `codex login` | 选择使用 ChatGPT 登录。调用使用只读、临时会话，忽略用户自定义配置，默认模型由客户端决定 |
-| [Qwen Code](https://qwenlm.github.io/qwen-code-docs/en/users/configuration/auth/) | 运行最新版 `qwen` 再输入 `/auth` | 有 chat.qwen.ai Plus 或 Pro 订阅时可选 Qwen Account with Subscription，在官方浏览器页面授权。实际调用使用客户端当前配置。国内百炼密钥另见「国内 API」 |
+| [Qwen Code](https://qwenlm.github.io/qwen-code-docs/en/users/configuration/auth/) | 运行最新版 `qwen` 再输入 `/auth` | 有 chat.qwen.ai Plus 或 Pro 订阅时可选 Qwen Account with Subscription，在官方浏览器页面授权。实际调用使用客户端当前配置。国内百炼密钥另见「模型 API」 |
 | [Antigravity CLI](https://antigravity.google/docs/cli/reference/) | `agy login` | Google 个人账号优先选此项。若有多个可用模型，请填写该客户端支持的 ID |
 | [Gemini CLI](https://geminicli.com/docs/get-started/authentication/) | `gemini` | 面向仍受支持的企业授权等场景。个人账号请看 [Google 迁移公告](https://github.com/google-gemini/gemini-cli/discussions/28017) |
 | [Claude Code](https://code.claude.com/docs/en/setup) | `claude auth login` | 直接启动本机官方 CLI，使用该客户端已有的授权 |
@@ -131,6 +155,7 @@ npm start
 - [任务编排](server/engine.mjs) 负责校验、并发执行、接力、超时与离线演练。
 - [客户端适配](server/providers.mjs) 负责探测、登录和受限调用。提示文本通过标准输入或本机 HTTP 请求传递。
 - [连接管理](server/connections.mjs) 负责内存中的密钥和会话。[厂商清单](shared/cloud.json) 记录固定的 HTTPS 接口、密钥入口、模型 ID 和文档链接。
+- [目录同步](server/catalog.mjs) 负责定时更新与本地缓存。[账号发现](server/discovery.mjs) 查询服务商可见模型。[选模策略](shared/policy.mjs) 只在任务确认前应用。
 - [HTTP 服务](server/http.mjs) 校验请求来源，使用 NDJSON 按步骤返回状态与完整答案。
 - [测试](test) 使用临时子进程、模拟客户端和本地回环接口，无需真实账号，不消耗模型额度。真实服务可用性仍需用各自的账号验证。
 

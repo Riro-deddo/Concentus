@@ -33,7 +33,8 @@ import {
 } from './data'
 import { Logo, Modal } from './ui'
 import { Accounts } from './Accounts'
-import { Leaderboard, rankCount } from './Leaderboard'
+import { Leaderboard } from './Leaderboard'
+import type { Catalog } from './catalog'
 import { WebAccounts, WebReply, type Replies } from './Web'
 
 function CopyButton({ text }: { text: string }) {
@@ -58,6 +59,8 @@ function CopyButton({ text }: { text: string }) {
 }
 
 type ConnectionProps = {
+  catalog?: Catalog
+  change: (catalog: Catalog) => void
   clients: Client[]
   target?: Provider
   canLogin: boolean
@@ -100,7 +103,7 @@ export function Connections(p: ConnectionProps) {
       </div>
       <div className="connect-tabs" role="group" aria-label="连接方式">
         <button aria-pressed={tab === '智能榜'} onClick={() => setTab('智能榜')}>
-          智能榜<span>Top {rankCount}</span>
+          模型库<span>Top 30</span>
         </button>
         {sections.map(({ label, clients }) => (
           <button key={label} aria-pressed={tab === label} onClick={() => setTab(label)}>
@@ -109,7 +112,7 @@ export function Connections(p: ConnectionProps) {
           </button>
         ))}
       </div>
-      {!p.loading && p.clients.length > 0 && !p.clients.some((c) => c.id === 'openrouter') && (
+      {!p.loading && p.clients.length > 0 && !p.catalog && (
         <p className="error">本机服务仍在运行旧版本。请关闭旧服务并重新启动 Concentus，然后刷新页面。</p>
       )}
       {tab === '智能榜' ? (
@@ -200,8 +203,14 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
         ID。
       </p>
       <p>
-        <b>智能榜 Top 30</b>　按 Artificial Analysis 综合智能指数排序。选择调用渠道并勾选模型，最多选 6
-        款。按勾选顺序接力，或并行对比。榜单分数来自指定评测配置，任务使用服务端或客户端的默认推理设置。
+        <b>模型库</b>　每日更新模型目录，智能榜选取有评分的前 30 款。默认评分来自 OpenRouter 收录的 Artificial
+        Analysis 数据，覆盖范围可能与官网不同。可在「同步设置」中连接个人评分密钥，或关闭联网更新。选择 1 至 6
+        款模型，按勾选顺序接力或并行对比。
+      </p>
+      <p>
+        <b>选模策略</b>
+        　点任务页模型卡的下拉箭头，可切换固定版本、跟随最新、智能优选、性价比优先或国内优先。以确认页显示的模型
+        ID 和渠道为准。任务沿用所选服务的推理设置。
       </p>
       <p>
         <b>模型 API</b>　到服务商官网获取 API Key，确认模型

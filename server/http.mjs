@@ -27,7 +27,7 @@ async function readBody(req) {
   return data
 }
 
-export function createApp(clients = createConnections()) {
+export function createApp(clients = createConnections(), library) {
   const attempts = new Map()
   let busy = false,
     probing,
@@ -66,17 +66,31 @@ export function createApp(clients = createConnections()) {
     }
 
     if (headers['x-local-client'] !== '1') return json(403, { error: '无效的客户端。' })
+    if (library && method === 'GET' && url === '/api/catalog') return json(200, library.snapshot())
     if (method === 'GET' && url === '/api/clients') {
       try {
         probing ??= clients.discover().finally(() => {
           probing = null
         })
-        return json(200, { clients: await probing, canLogin: process.platform === 'win32' })
+        return json(200, {
+          clients: await probing,
+          canLogin: process.platform === 'win32',
+          ...(library && { catalog: library.snapshot() }),
+        })
       } catch {
         return json(503, { error: '检测失败，请稍后刷新。' })
       }
     }
-    if (method !== 'POST' || !['/api/run', '/api/login', '/api/connect', '/api/disconnect'].includes(url))
+    if (
+      method !== 'POST' ||
+      ![
+        '/api/run',
+        '/api/login',
+        '/api/connect',
+        '/api/disconnect',
+        ...(library ? ['/api/catalog'] : []),
+      ].includes(url)
+    )
       return json(404, { error: '地址无效。' })
     if (headers.origin !== 'http://' + host || headers['content-type']?.split(';')[0] !== 'application/json')
       return json(403, { error: '来源或内容类型不正确。' })
@@ -100,6 +114,16 @@ export function createApp(clients = createConnections()) {
     }
 
     if (busy) return json(409, { error: '本机正在处理其他请求，请稍后再试。' })
+    if (url === '/api/catalog') {
+      busy = true
+      try {
+        return json(200, await library.action(body))
+      } catch (e) {
+        return json(400, { error: e instanceof ConnectionError ? e.message : '无法更新模型库。' })
+      } finally {
+        busy = false
+      }
+    }
     if (url === '/api/connect' || url === '/api/disconnect') {
       const provider = body?.provider
       if (url === '/api/connect' && ['pangu', 'openwebui'].includes(provider)) {
@@ -111,7 +135,9 @@ export function createApp(clients = createConnections()) {
       try {
         const client =
           url === '/api/connect' ? await clients.connect(body) : await clients.disconnect(provider)
-        return json(200, { client })
+        return json(200, {
+          client: library && url === '/api/connect' ? await library.afterConnect(client) : client,
+        })
       } catch (error) {
         return json(400, {
           error: error instanceof ConnectionError ? error.message : '连接操作失败，请检查账号和服务状态。',
@@ -138,6 +164,7 @@ export function createApp(clients = createConnections()) {
     }
   })
   server.once('shutdown', () => {
+    library?.close()
     void clients.clear?.()
   })
   return server

@@ -1,4 +1,5 @@
 node_modules/
+.concentus/
 dist/
 *.log
 .env*

@@ -3,47 +3,45 @@ import test from 'node:test'
 import { createConnections } from '../server/connections.mjs'
 import { execute, validate } from '../server/engine.mjs'
 import catalog from '../shared/cloud.json' with { type: 'json' }
-import board from '../shared/leaderboard.json' with { type: 'json' }
+import board from '../shared/routes.json' with { type: 'json' }
 import { runMixed } from '../shared/web-tasks.mjs'
 
-// Pin rank, including tie order, independently of the catalog. Keep vendor
-// spelling and router IDs separate: e.g. Muse Wonder isn't Wonder Full.
+// Preserve known mappings independently of live scores and rankings.
 const expected = [
-  [65, 'Claude Opus 5.6', 'anthropic', 'claude-opus-5-6', 'anthropic/claude-opus-5.6'],
-  [62, 'Claude Fable 5.2', 'anthropic', 'claude-fable-5-2', 'anthropic/claude-fable-5.2'],
-  [61, 'GPT-6.3 Astra', 'openai', 'gpt-6.3-astra', 'openai/gpt-6.3-astra'],
-  [59, 'Claude Sonnet 5.6', 'anthropic', 'claude-sonnet-5-6', 'anthropic/claude-sonnet-5.6'],
-  [59, 'Gemini 4 Neon', 'google', 'gemini-4-neon', 'google/gemini-4-neon'],
-  [55, 'Claude Opus 5.5', 'anthropic', 'claude-opus-5-5', 'anthropic/claude-opus-5.5'],
-  [55, 'Gemini 4 Carbon', 'google', 'gemini-4-carbon', 'google/gemini-4-carbon'],
-  [55, 'Gemini Helium', 'google', 'gemini-helium', 'google/gemini-helium'],
-  [54, 'GPT-6.2 Sol', 'openai', 'gpt-6.2-sol', 'openai/gpt-6.2-sol'],
-  [52, 'Claude Sonnet 5.5', 'anthropic', 'claude-sonnet-5-5', 'anthropic/claude-sonnet-5.5'],
-  [50, 'Gemini 4 Hydrogen', 'google', 'gemini-4-hydrogen', 'google/gemini-4-hydrogen'],
-  [47, 'GPT-6.1 Terra', 'openai', 'gpt-6.1-terra', 'openai/gpt-6.1-terra'],
-  [46, 'Muse Wonder Full', 'museManual', '', ''],
-  [43, 'Kimi K3.1 Pro', 'moonshot', 'kimi-k3.1-pro', 'moonshotai/kimi-k3.1-pro'],
-  [43, 'MiniMax-M4', 'minimax', 'MiniMax-M4', 'minimax/minimax-m4'],
-  [40, 'Muse Wonder', 'meta', 'muse-wonder-1.0', 'meta/muse-wonder'],
-  [39, 'Qwen4 Max', 'qwen', 'qwen4-max', 'qwen/qwen4-max'],
-  [38, 'DeepSeek V4.1 Flash 1214', 'deepseek', 'deepseek-flash', 'deepseek/deepseek-v4.1-flash-1214'],
-  [37, 'SubQ Savant 1.5', 'subq', 'subq-savant-1.5', 'subquadratic/subq-savant-1.5'],
-  [37, 'GLM-5.4', 'zhipu', 'glm-5.4', 'z-ai/glm-5.4'],
-  [37, 'Muse Ember 1.1', 'meta', 'muse-ember-1.1', 'meta/muse-ember-1.1'],
-  [37, 'Mistral 5 Flash', 'mistral', 'mistral-5-flash', 'mistralai/mistral-5-flash'],
-  [36, 'Step 5', 'stepfun', 'step-5', 'stepfun/step-5'],
-  [35, 'Amazon Ergo', 'bedrock', 'global.amazon.ergo-1.0', 'amazon/ergo-1.0'],
-  [34, 'Claude Haiku 5.5', 'anthropic', 'claude-haiku-5-5', 'anthropic/claude-haiku-5.5'],
-  [34, 'Grok 4.7', 'xai', 'grok-4.7', 'x-ai/grok-4.7'],
-  [33, 'Mistral 5 Nano', 'mistral', 'mistral-5-nano', 'mistralai/mistral-5-nano'],
-  [32, 'Tencent Hy4', 'hunyuan', 'hy4', 'tencent/hy4'],
-  [31, 'Muse Glimmer 1.5', 'openrouter', 'meta/muse-glimmer-1.5', 'meta/muse-glimmer-1.5'],
-  [29, 'Ling 3.2 Flash', 'ling', 'Ling-3.2-flash', 'inclusionai/ling-3.2-flash'],
+  ['Amazon Ergo', 'bedrock', 'global.amazon.ergo-1.0', 'amazon/ergo-1.0'],
+  ['Claude Fable 5.2', 'anthropic', 'claude-fable-5-2', 'anthropic/claude-fable-5.2'],
+  ['Claude Haiku 5.5', 'anthropic', 'claude-haiku-5-5', 'anthropic/claude-haiku-5.5'],
+  ['Claude Opus 5.5', 'anthropic', 'claude-opus-5-5', 'anthropic/claude-opus-5.5'],
+  ['Claude Opus 5.6', 'anthropic', 'claude-opus-5-6', 'anthropic/claude-opus-5.6'],
+  ['Claude Sonnet 5.5', 'anthropic', 'claude-sonnet-5-5', 'anthropic/claude-sonnet-5.5'],
+  ['Claude Sonnet 5.6', 'anthropic', 'claude-sonnet-5-6', 'anthropic/claude-sonnet-5.6'],
+  ['DeepSeek V4.1 Flash 1214', 'deepseek', 'deepseek-flash', 'deepseek/deepseek-v4.1-flash-1214'],
+  ['GLM-5.4', 'zhipu', 'glm-5.4', 'z-ai/glm-5.4'],
+  ['GPT-6.1 Terra', 'openai', 'gpt-6.1-terra', 'openai/gpt-6.1-terra'],
+  ['GPT-6.2 Sol', 'openai', 'gpt-6.2-sol', 'openai/gpt-6.2-sol'],
+  ['GPT-6.3 Astra', 'openai', 'gpt-6.3-astra', 'openai/gpt-6.3-astra'],
+  ['Gemini 4 Carbon', 'google', 'gemini-4-carbon', 'google/gemini-4-carbon'],
+  ['Gemini 4 Hydrogen', 'google', 'gemini-4-hydrogen', 'google/gemini-4-hydrogen'],
+  ['Gemini 4 Neon', 'google', 'gemini-4-neon', 'google/gemini-4-neon'],
+  ['Gemini Helium', 'google', 'gemini-helium', 'google/gemini-helium'],
+  ['Grok 4.7', 'xai', 'grok-4.7', 'x-ai/grok-4.7'],
+  ['Kimi K3.1 Pro', 'moonshot', 'kimi-k3.1-pro', 'moonshotai/kimi-k3.1-pro'],
+  ['Ling 3.2 Flash', 'ling', 'Ling-3.2-flash', 'inclusionai/ling-3.2-flash'],
+  ['MiniMax-M4', 'minimax', 'MiniMax-M4', 'minimax/minimax-m4'],
+  ['Mistral 5 Flash', 'mistral', 'mistral-5-flash', 'mistralai/mistral-5-flash'],
+  ['Mistral 5 Nano', 'mistral', 'mistral-5-nano', 'mistralai/mistral-5-nano'],
+  ['Muse Ember 1.1', 'meta', 'muse-ember-1.1', 'meta/muse-ember-1.1'],
+  ['Muse Glimmer 1.5', 'openrouter', 'meta/muse-glimmer-1.5', 'meta/muse-glimmer-1.5'],
+  ['Muse Wonder', 'meta', 'muse-wonder-1.0', 'meta/muse-wonder'],
+  ['Muse Wonder Full', 'museManual', '', ''],
+  ['Qwen4 Max', 'qwen', 'qwen4-max', 'qwen/qwen4-max'],
+  ['Step 5', 'stepfun', 'step-5', 'stepfun/step-5'],
+  ['SubQ Savant 1.5', 'subq', 'subq-savant-1.5', 'subquadratic/subq-savant-1.5'],
+  ['Tencent Hy4', 'hunyuan', 'hy4', 'tencent/hy4'],
 ]
 
-test('the snapshot contains the 30 distinct ranked models and exact access routes', () => {
-  assert.equal(board.source, 'https://artificialanalysis.ai/leaderboards/models')
-  assert.equal(board.date, '2026-12-21')
+test('curated routes preserve model identities without redistributing scores', () => {
+  assert.ok(board.models.every((m) => !Object.hasOwn(m, 'score')))
   assert.equal(board.models.length, 30)
   for (const field of ['name', 'slug']) {
     const values = board.models.map((row) => row[field])
@@ -51,7 +49,9 @@ test('the snapshot contains the 30 distinct ranked models and exact access route
     assert.equal(new Set(values).size, 30)
   }
   assert.deepEqual(
-    board.models.map(({ score, name, provider, model, router }) => [score, name, provider, model, router]),
+    board.models
+      .map(({ name, provider, model, router }) => [name, provider, model, router])
+      .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)),
     expected,
   )
 })

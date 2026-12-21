@@ -1,0 +1,370 @@
+import { mkdir, readFile, writeFile, rename, rm, stat } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
+import { dirname } from 'node:path'
+import { parseAnalysis, parseRouter } from './feeds.mjs'
+import { assemble, nextDirectory } from './library.mjs'
+import { ConnectionError } from './errors.mjs'
+
+const day = 86400000
+const hour = 3600000
+const maxBytes = 8 * 1024 * 1024
+const routerURL = 'https://openrouter.ai/api/v1/models'
+const backupURL = 'https://raw.githubusercontent.com/Riro-deddo/Concentus/catalog/router.json'
+const aaURL = 'https://artificialanalysis.ai/api/v2/language/models/free'
+const validKey = (key) => typeof key === 'string' && /^[\x21-\x7e]{8,4096}$/.test(key)
+class StatusError extends Error {
+  constructor(status) {
+    super()
+    this.status = status
+  }
+}
+
+async function jsonRequest(fetchImpl, url, signal, key) {
+  const response = await fetchImpl(url, {
+    method: 'GET',
+    headers: key ? { 'x-api-key': key, Accept: 'application/json' } : { Accept: 'application/json' },
+    redirect: 'error',
+    signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+  })
+  if (!response.ok || Number(response.headers.get('content-length')) > maxBytes) {
+    await response.body?.cancel().catch(() => {})
+    throw new StatusError(response.status)
+  }
+  let size = 0
+  const chunks = []
+  for await (const chunk of response.body) {
+    size += chunk.length
+    if (size > maxBytes) throw Error('目录过大')
+    chunks.push(chunk)
+  }
+  const body = Buffer.concat(chunks).toString()
+  if (key && body.includes(key)) throw Error('响应异常')
+  return JSON.parse(body)
+}
+
+async function fetchAnalysis(fetchImpl, signal, key) {
+  const data = []
+  let total, version, pageSize
+  for (let page = 1; page <= 25; page++) {
+    const json = await jsonRequest(fetchImpl, aaURL + '?page=' + page, signal, key)
+    const p = json.pagination
+    total ??= p?.total_pages
+    pageSize ??= p?.page_size
+    version ??= json.intelligence_index_version
+    if (
+      !Number.isFinite(json.intelligence_index_version) ||
+      !Number.isInteger(total) ||
+      total < 1 ||
+      total > 25 ||
+      p?.page !== page ||
+      p.total_pages !== total ||
+      !Number.isInteger(pageSize) ||
+      pageSize < 1 ||
+      p.page_size !== pageSize ||
+      json.data?.length > pageSize ||
+      (page < total && json.data?.length !== pageSize) ||
+      p.has_more !== page < total ||
+      version !== json.intelligence_index_version ||
+      !Array.isArray(json.data) ||
+      !json.data.length ||
+      json.data.length > 1000 ||
+      json.error
+    )
+      throw Error('评测分页不完整')
+    data.push(...json.data)
+    if (page === total) break
+  }
+  const result = parseAnalysis({ data, intelligence_index_version: version })
+  if (result.models.length < 30 || JSON.stringify(result).includes(key)) throw Error('未获取到完整榜单')
+  return result
+}
+
+// Validate the same shape at both trust boundaries. GitHub can supply only
+// public metadata, never an endpoint, a prompt, a credential or a score.
+function readModels(items, local) {
+  if (!Array.isArray(items) || items.length > 10000) throw Error()
+  if (!items.length) return []
+  const models = parseRouter({
+    data: items.map((m) => ({
+      id: m.id,
+      name: m.name,
+      canonical_slug: m.canonical,
+      created: m.created,
+      context_length: m.context,
+      top_provider: { max_completion_tokens: m.outputLimit },
+      architecture: { input_modalities: ['text'], output_modalities: ['text'] },
+      pricing: {
+        prompt: m.inputPrice == null ? null : m.inputPrice / 1e6,
+        completion: m.outputPrice == null ? null : m.outputPrice / 1e6,
+      },
+      expiration_date: m.expires,
+      is_open_weight: m.open,
+      benchmarks: local ? { artificial_analysis: { intelligence_index: m.score } } : undefined,
+    })),
+  })
+  if (models.length !== items.length) throw Error()
+  return models
+}
+function iso(value, now) {
+  const n = Date.parse(value)
+  if (!Number.isFinite(n) || n > now + 300000) throw Error()
+  return new Date(n).toISOString()
+}
+function localState(file, now) {
+  if (file.schema !== 1) throw Error()
+  const { directory: d, analysis: a } = file
+  let directory = null,
+    analysis = null
+  if (d) {
+    const models = readModels(d.models, true)
+    if (models.length < 50) throw Error()
+    const removed = readModels(d.removed, true)
+      .map((m, i) => ({ ...m, removedAt: d.removed[i].removedAt }))
+      .filter(
+        (m) =>
+          Number.isFinite(m.removedAt) &&
+          now - m.removedAt < 30 * day &&
+          !models.some((row) => row.id === m.id),
+      )
+    directory = {
+      models,
+      removed,
+      at: iso(d.at, now),
+      ratingsAt: d.ratingsAt ? iso(d.ratingsAt, now) : null,
+      source: d.source === 'github' ? 'github' : 'openrouter',
+      changes: null,
+    }
+  }
+  if (a) {
+    const valid = parseAnalysis({
+      intelligence_index_version: Number(a.version),
+      data: a.models.map((m) => ({
+        slug: m.slug,
+        name: m.name + (m.effort ? ' (' + m.effort + ')' : ''),
+        evaluations: { artificial_analysis_intelligence_index: m.score },
+      })),
+    })
+    if (valid.models.length < 30) throw Error()
+    analysis = { ...valid, at: iso(a.at, now) }
+  }
+  return { directory, analysis, auto: file.auto !== false, accounts: file.accounts !== false }
+}
+
+export function createCatalog({
+  fetchImpl = globalThis.fetch,
+  now = Date.now,
+  file = fileURLToPath(new URL('../.concentus/catalog-v1.json', import.meta.url)),
+  key = '',
+  offline = false,
+} = {}) {
+  let state = { directory: null, analysis: null, auto: true, accounts: true }
+  let keyType = validKey(key) ? 'env' : null
+  if (!keyType) key = ''
+  let busy = null,
+    interval,
+    closed = false,
+    checkedAt = null,
+    lastManual = -Infinity,
+    issues = [],
+    retry = 0,
+    diskIssue = ''
+  let modelsRefresh = async () => {}
+  const controller = new AbortController()
+  const { signal } = controller
+  async function save() {
+    if (!file) return
+    const temp = file + '.' + process.pid + '.tmp'
+    try {
+      await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+      await writeFile(temp, JSON.stringify({ schema: 1, ...state }), { mode: 0o600 })
+      await rename(temp, file)
+      diskIssue = ''
+    } catch {
+      diskIssue = '本地缓存写入失败，本次更新仅在内存中有效。'
+      await rm(temp, { force: true }).catch(() => {})
+    }
+  }
+  const due = () => {
+    const d = state.directory
+    const needs = !d || d.source === 'github' || (key && !state.analysis)
+    const last = Math.min(Date.parse(d?.at), key ? Date.parse(state.analysis?.at) : Infinity)
+    return retry || (needs ? 0 : last + day)
+  }
+  const snapshot = () => {
+    const { directory: d, analysis: a } = state
+    const useAA = key ? a : !d?.ratingsAt ? a : null
+    return {
+      auto: state.auto && !offline,
+      accounts: state.accounts && !offline,
+      offline,
+      keyType,
+      syncing: !!busy,
+      checkedAt,
+      nextAt: !offline && state.auto ? new Date(Math.max(now(), due())).toISOString() : null,
+      directoryAt: d?.at ?? null,
+      source: d?.source ?? 'builtin',
+      changes: d?.changes ?? null,
+      ratingsAt: useAA?.at ?? d?.ratingsAt ?? null,
+      version: useAA?.version ?? null,
+      issues: [...issues, diskIssue].filter(Boolean),
+      items: assemble(d, useAA, new Date(now()).toISOString().slice(0, 10)),
+    }
+  }
+
+  async function updateDirectory() {
+    const old = state.directory
+    const time = now()
+    const at = new Date(time).toISOString()
+    try {
+      const models = parseRouter(await jsonRequest(fetchImpl, routerURL, signal))
+      const next = nextDirectory(old, models, 'openrouter', at, time)
+      if (next.ratingsAt !== at) issues.push('公开评分不完整，已保留匹配版本的上次评分。')
+      return next
+    } catch {
+      if (signal.aborted) return old
+      try {
+        const backup = await jsonRequest(fetchImpl, backupURL, signal)
+        const date = iso(backup.date, time)
+        if (
+          backup.schema !== 1 ||
+          time - Date.parse(date) > 7 * day ||
+          (old && Date.parse(date) <= Date.parse(old.at))
+        )
+          throw Error()
+        const next = nextDirectory(old, readModels(backup.models, false), 'github', date, time)
+        issues.push('OpenRouter 暂不可用，已使用 GitHub 备用目录。备用目录不提供评分。')
+        return next
+      } catch {
+        issues.push('公开目录无法更新，已保留现有模型。')
+        return old
+      }
+    }
+  }
+  async function updateAnalysis() {
+    if (!key) return state.analysis
+    try {
+      const a = await fetchAnalysis(fetchImpl, signal, key)
+      if (a.models.length < (state.analysis?.models.length ?? 0) * 0.75) throw Error()
+      return { ...a, at: new Date(now()).toISOString() }
+    } catch (e) {
+      const reason = [401, 403].includes(e.status)
+        ? '请检查密钥和权限'
+        : e.status === 429
+          ? '请求达到限额'
+          : '数据暂不可用'
+      issues.push('Artificial Analysis 同步失败，' + reason + '。保留上次结果或使用公开评分。')
+      return state.analysis
+    }
+  }
+  async function perform(force) {
+    issues = []
+    checkedAt = new Date(now()).toISOString()
+    const [directory, analysis] = await Promise.all([
+      updateDirectory(),
+      !force && state.analysis && now() - Date.parse(state.analysis.at) < day
+        ? state.analysis
+        : updateAnalysis(),
+      state.accounts ? modelsRefresh(undefined, force).catch(() => issues.push('账号模型发现失败。')) : null,
+    ])
+    if (closed) return
+    state = { ...state, directory, analysis }
+    retry = issues.length ? now() + hour : 0
+    await save()
+  }
+  function refresh(force = false) {
+    if (closed || offline) return Promise.resolve()
+    if (busy) return busy
+    if (!force && (!state.auto || now() < due())) return Promise.resolve()
+    busy = perform(force)
+      .catch(() => {
+        issues.push('同步未完成，稍后会重试。')
+        retry = now() + hour
+      })
+      .finally(() => {
+        busy = null
+      })
+    return busy
+  }
+  async function action(input) {
+    const fail = (msg) => {
+      throw new ConnectionError(msg)
+    }
+    if (offline) fail('已禁用联网更新。')
+    const { action, auto, accounts, apiKey } = input ?? {}
+    if (
+      !input ||
+      !Object.hasOwn({ refresh: 1, settings: 1, key: 1, clearKey: 1 }, action) ||
+      typeof action !== 'string'
+    )
+      fail('无效的更新操作。')
+    const fields = action === 'settings' ? ['auto', 'accounts'] : action === 'key' ? ['apiKey'] : []
+    if (Object.keys(input).some((k) => k !== 'action' && !fields.includes(k))) fail('更新参数不正确。')
+    if (action === 'refresh' && busy) {
+      await busy
+      return snapshot()
+    }
+    if (busy) fail('正在同步，请稍后再修改设置。')
+    if (action === 'settings') {
+      if (typeof auto !== 'boolean' || typeof accounts !== 'boolean') fail('请检查自动更新选项。')
+      const startAccounts = accounts && !state.accounts
+      state = { ...state, auto, accounts }
+      await save()
+      if (startAccounts) await modelsRefresh().catch(() => {})
+      if (auto) void refresh()
+    } else if (action === 'clearKey') {
+      key = ''
+      keyType = null
+      state = { ...state, analysis: null }
+      issues = issues.filter((i) => !i.startsWith('Artificial Analysis'))
+      await save()
+    } else {
+      if (action === 'key') {
+        if (typeof apiKey !== 'string' || !validKey(apiKey.trim()))
+          fail('请输入有效的 Artificial Analysis API Key。')
+        key = apiKey.trim()
+        keyType = 'session'
+      } else if (now() - lastManual < 30000) fail('刚刚检查过更新，请稍后再试。')
+      lastManual = now()
+      await refresh(true)
+    }
+    return snapshot()
+  }
+  return {
+    snapshot,
+    action,
+    refresh,
+    routerModels: () =>
+      state.directory?.models
+        .filter((m) => !m.expires || m.expires > new Date(now()).toISOString().slice(0, 10))
+        .map((m) => m.id) ?? [],
+    async afterConnect(client) {
+      if (client.canDiscover && state.accounts && !offline && !closed) {
+        const list = await modelsRefresh(client.id).catch(() => [])
+        return list?.[0] ?? client
+      }
+      return client
+    },
+    async start(discover) {
+      if (discover) modelsRefresh = discover
+      if (file) {
+        try {
+          if ((await stat(file)).size > maxBytes) throw Error()
+          state = localState(JSON.parse(await readFile(file, 'utf8')), now())
+        } catch (e) {
+          if (e.code !== 'ENOENT') issues.push('无法读取本地缓存，已使用内置目录。')
+        }
+      }
+      if (closed || offline) return
+      void refresh()
+      interval = setInterval(() => void refresh(), 60000)
+      interval.unref()
+    },
+    close() {
+      closed = true
+      key = ''
+      keyType = null
+      clearInterval(interval)
+      controller.abort()
+    },
+  }
+}
