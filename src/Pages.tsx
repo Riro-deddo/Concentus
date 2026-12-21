@@ -7,13 +7,11 @@ import {
   Download,
   FlaskConical,
   Pencil,
-  Plus,
   RefreshCw,
   Square,
   Trash2,
 } from 'lucide-react'
 import {
-  api,
   category,
   display,
   exportRun,
@@ -23,14 +21,14 @@ import {
   rankedModel,
   sources,
   stateNames,
-  statuses,
   type Client,
   type Mode,
   type Step,
   type Provider,
   type Run,
 } from './data'
-import { Logo, Modal } from './ui'
+import { Modal } from './ui'
+import { ClientList } from './ClientList'
 import { ModelLogo } from './ModelLogo'
 import { Accounts } from './Accounts'
 import { Leaderboard } from './Leaderboard'
@@ -92,14 +90,6 @@ export function Connections(p: ConnectionProps) {
     }))
     .filter((s) => s.clients.length)
   const current = sections.find((s) => s.label === tab) ?? sections[0]
-  async function login(provider: Provider) {
-    try {
-      await api('login', { provider })
-      p.notify('请在官方客户端完成登录，再点击“重新检测”。')
-    } catch (e) {
-      p.notify((e as Error).message)
-    }
-  }
   return (
     <>
       <div className="line">
@@ -136,52 +126,7 @@ export function Connections(p: ConnectionProps) {
           showClients={() => setTab('本机客户端')}
         />
       ) : (
-        <>
-          <p>使用本机官方客户端已有的登录状态。登录完成后点击「重新检测」。</p>
-          <div className="connection-list">
-            {current.clients.map((c) => {
-              const s = sources[c.id]
-              if (!('command' in s)) return null
-              const local = c.id === 'ollama'
-              const ready = c.status === 'ready' || (c.status === 'installed' && !local)
-              return (
-                <article key={c.id}>
-                  <Logo id={c.id} />
-                  <div className="grow">
-                    <div className="name">
-                      <h3>{s.name}</h3>
-                      <span className={'status ' + c.status}>{statuses[c.status]}</span>
-                    </div>
-                    <p>{s.hint}</p>
-                    <small>{c.detail}</small>
-                    {c.models.length > 0 && <small>{c.models.join(' · ')}</small>}
-                    <div className="command">
-                      <code>{s.command}</code>
-                      <CopyButton text={s.command} />
-                    </div>
-                  </div>
-                  <div className="connect-actions">
-                    {ready && (
-                      <button className="outline" onClick={() => p.use(c.id)}>
-                        <Plus />
-                        选用
-                      </button>
-                    )}
-                    {p.canLogin && !local && c.status !== 'ready' && c.status !== 'missing' && (
-                      <button className="outline" onClick={() => login(c.id)}>
-                        打开登录
-                      </button>
-                    )}
-                    <a className="text" href={s.url} target="_blank" rel="noreferrer">
-                      官方指引
-                      <ArrowUpRight />
-                    </a>
-                  </div>
-                </article>
-              )
-            })}
-          </div>
-        </>
+        <ClientList {...p} clients={current.clients} />
       )}
       <button className="outline" onClick={p.demo}>
         <FlaskConical />
@@ -228,7 +173,8 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
         的账号密码。密码仅用于换取会话，本机最多保留会话 15 分钟。请勿输入其他网站的密码。
       </p>
       <p>
-        <b>客户端</b>　使用本机的 Codex 等官方客户端登录，重新检测后即可选用。Ollama 可调用本机已下载的模型。
+        <b>客户端</b>　点「安装」查看官方安装步骤，点「登录」在官方客户端授权。已连接时直接点「选用」。 Ollama
+        只需启动服务并下载本地模型。
       </p>
       <div className="actions">
         <button className="primary" onClick={connect}>

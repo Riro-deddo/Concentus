@@ -8,7 +8,7 @@
 
 ## 先跑一次
 
-1. 准备 [Node.js](https://nodejs.org/) 22.12 或更高版本，推荐使用 24 LTS。到 [Releases](https://github.com/Riro-deddo/Concentus/releases/latest) 下载 `Concentus-0.5.3.zip`，解压到本机。GitHub 自动生成的 Source code 压缩包需要自行构建。升级前请先停止旧版服务。
+1. 准备 [Node.js](https://nodejs.org/) 22.12 或更高版本，推荐使用 24 LTS。到 [Releases](https://github.com/Riro-deddo/Concentus/releases/latest) 下载 `Concentus-0.5.4.zip`，解压到本机。GitHub 自动生成的 Source code 压缩包需要自行构建。升级前请先停止旧版服务。
 2. Windows 双击 `start.cmd`，macOS 或 Linux 在解压目录运行 `node server/index.mjs --open`。默认地址为 <http://127.0.0.1:43121>，保留终端窗口，按 Ctrl+C 停止。
 3. 打开「模型连接」，从模型库选择模型，或在「网页版」「API」「账号」「客户端」连接后点「选用」。也可以点「离线演练」，回到任务页点「开始演练」，用本地示例试跑，不调用模型。
 4. 在「新建任务」输入内容或添加 UTF-8 文本文件，勾选参与模型后按 Ctrl+Enter 或点击「开始执行」。确认接收内容的服务和执行顺序。网页版需要手动发送和回填。结果可复制或导出为 Markdown。
@@ -120,7 +120,15 @@
 
 ### 本机客户端
 
-在本机安装需要的官方客户端，按官方流程登录。Concentus 复用命令行客户端的授权，不读取浏览器 Cookie。网页已登录不代表命令行也已登录。实际可用的模型和额度由账号、客户端配置和服务条款决定。
+打开「模型连接 → 客户端」，按每一行右侧的按钮操作。
+
+- **安装** 打开官方安装页。完成安装后切回工作台，它会重新检测客户端。如果安装程序修改了 PATH，可能需要重启工作台。
+- **登录** 在 Windows 上打开官方客户端窗口，在 macOS 和 Linux 上使用启动和声的交互终端。完成授权后切回工作台会重新检测登录状态，也可以点「重新检测」。没有可用交互终端时，点「登录指引」查看官方说明。
+- **选用** 使用已连接的客户端，直接回到任务页。
+
+有些客户端只能检测到程序已安装，无法确认授权。这时已登录的用户仍可点说明中的「选用」。Ollama 无需登录，启动本机服务并下载模型即可。
+
+Concentus 复用命令行客户端的授权，不读取浏览器 Cookie。网页已登录不代表命令行也已登录。实际可用的模型和额度由账号、客户端配置和服务条款决定。下表列出各客户端的手动登录方式。
 
 | 来源 | 本机准备 | 注意事项 |
 | --- | --- | --- |
@@ -130,8 +138,6 @@
 | [Gemini CLI](https://geminicli.com/docs/get-started/authentication/) | `gemini` | 面向仍受支持的企业授权等场景。个人账号请看 [Google 迁移公告](https://github.com/google-gemini/gemini-cli/discussions/28017) |
 | [Claude Code](https://code.claude.com/docs/en/setup) | `claude auth login` | 直接启动本机官方 CLI，使用该客户端已有的授权 |
 | [Ollama](https://ollama.com/download) | 启动服务，运行 `ollama list` | 从本机已下载的模型中选择。连接固定为 `127.0.0.1:11434`，过滤已标识的云端模型 |
-
-Windows 检测到尚未登录的受支持客户端时，可以从「模型连接」打开官方登录窗口。其他系统直接使用表中的命令。登录完成后点击「重新检测」。显示「已安装」说明检测到了程序，授权仍待验证。「已连接」也不保证每个模型都有可用额度。
 
 Qwen Code 的订阅登录和百炼 API 是两条独立路径。工作台不会读取订阅凭据或替你切换计费方式。若官方客户端当前使用 API Key，仍会按该配置调用。请使用支持[非交互模式和工具调用上限](https://qwenlm.github.io/qwen-code-docs/en/users/features/headless/)的版本。
 

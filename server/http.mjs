@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { execute, validate } from './engine.mjs'
 import { createConnections } from './connections.mjs'
 import { ConnectionError } from './errors.mjs'
+import { loginTarget } from './login-terminal.mjs'
 
 const types = { html: 'text/html', css: 'text/css', js: 'text/javascript', svg: 'image/svg+xml' }
 const maxBytes = 128 * 1024
@@ -75,7 +76,7 @@ export function createApp(clients = createConnections(), library) {
         })
         return json(200, {
           clients: await probing,
-          canLogin: process.platform === 'win32',
+          canLogin: !!loginTarget(),
           ...(library && { catalog: library.snapshot() }),
         })
       } catch {
@@ -107,10 +108,10 @@ export function createApp(clients = createConnections(), library) {
       if (Date.now() - lastLogin < 3000) return json(429, { error: '请稍后再试。' })
       lastLogin = Date.now()
       try {
-        await clients.openLogin(body?.provider)
-        return json(200, { ok: true })
+        const target = await clients.openLogin(body?.provider)
+        return json(200, { ok: true, ...(target === 'terminal' && { terminal: true }) })
       } catch {
-        return json(400, { error: '无法打开登录窗口，请按指引手动登录。' })
+        return json(400, { error: '无法启动登录，请检查客户端和终端是否可用。' })
       }
     }
 

@@ -69,7 +69,7 @@ dialog .summary,
   flex: 1;
 }
 .connection-list {
-  margin: 1.8em 0;
+  margin-bottom: 1.4em;
 }
 .connect-tabs {
   display: flex;
@@ -199,29 +199,37 @@ dialog .summary,
   }
 }
 .connection-list article {
-  display: flex;
-  gap: 1.3em;
-  --logo: 2.42em;
-  border-top: 1px solid var(--line);
-  padding: 1.55em 0;
-}
-.connection-list article:last-child {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.28em 1em;
+  --logo: 2.15em;
   border-bottom: 1px solid var(--line);
+  padding: 1.16em 0;
 }
-.connection-list p {
-  margin: 0.46em 0 0.28em;
-  font-size: 0.9em;
+.connection-list .logo {
+  grid-row: 1 / 3;
 }
-.connection-list small {
-  font-size: 0.82em;
+.connection-list .name {
+  flex-wrap: wrap;
+  row-gap: 0.3em;
+}
+.client-hint {
+  grid-column: 2;
+  font-size: 0.86em;
+  color: var(--muted);
+  line-height: 1.6;
   overflow-wrap: anywhere;
 }
+.client-hint .text {
+  margin-left: 0.3em;
+  font-size: inherit;
+}
 .connect-actions {
+  grid-column: 3;
+  grid-row: 1 / 3;
   display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 0.8em;
-  font-size: 0.92em;
+  font-size: 0.95em;
 }
 .name {
   gap: 0.7em;
@@ -249,22 +257,6 @@ dialog .summary,
 .status.running {
   color: var(--blue);
   background: var(--select);
-}
-.command {
-  display: inline-flex;
-  margin-top: 0.92em;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  align-items: center;
-  padding: 0.34em 0.62em;
-  gap: 1.65em;
-  color: var(--sub);
-  background: var(--tint);
-}
-code {
-  font:
-    0.89em Consolas,
-    monospace;
 }
 .copy {
   font-size: 0.82em;
@@ -656,21 +648,15 @@ pre {
     gap: 0.4em;
   }
   .connection-list article {
-    display: grid;
-    grid-template-columns: auto 1fr;
-    gap: 0.85em;
+    gap: 0.5em 0.65em;
     --logo: 1.8em;
   }
+  .connection-list .logo,
   .connect-actions {
-    grid-column: 2;
-    flex-direction: row;
-    align-items: center;
-    flex-wrap: wrap;
+    grid-row: 1;
   }
-  .command {
-    font-size: 0.95em;
-    gap: 1em;
-    flex-wrap: wrap;
+  .client-hint {
+    grid-column: 2 / -1;
   }
   .step {
     display: grid;

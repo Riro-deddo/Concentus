@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import test from 'node:test'
 import { discover, invoke, openLogin } from '../server/providers.mjs'
+import { loginTarget, spawnLogin } from '../server/login-terminal.mjs'
 
 // Exercise real stdio, cancellation and process exit without invoking an account.
 async function fakeClients(t, program, terminal) {
@@ -45,12 +46,51 @@ async function fakeClients(t, program, terminal) {
   return calls
 }
 
-test('login only opens an interactive Windows console with fixed official arguments', async (t) => {
+test('login avoids redirected input, output and error streams', () => {
+  assert.equal(
+    loginTarget('win32', () => false),
+    'window',
+  )
+  for (const platform of ['linux', 'darwin']) {
+    assert.equal(
+      loginTarget(platform, () => true),
+      'terminal',
+    )
+    for (const fd of [0, 1, 2])
+      assert.equal(
+        loginTarget(platform, (i) => i !== fd),
+        null,
+      )
+  }
+  assert.equal(
+    loginTarget('other', () => true),
+    null,
+  )
+})
+
+test('interactive CLI login runs without a shell and reserves the terminal until exit', (t) => {
+  const mock = t.mock.method(childProcess, 'spawn', () => new EventEmitter())
+  const argv = ['/path with spaces/codex', 'login']
+  assert.throws(() => spawnLogin(null, argv, '/tmp'))
+  const child = spawnLogin('terminal', argv, '/tmp')
+  assert.throws(() => spawnLogin('terminal', argv, '/tmp'))
+  assert.equal(mock.mock.callCount(), 1)
+  assert.deepEqual(mock.mock.calls[0].arguments, [
+    argv[0],
+    ['login'],
+    { cwd: '/tmp', shell: false, stdio: 'inherit' },
+  ])
+  child.emit('close')
+  spawnLogin('terminal', argv, '/tmp').emit('close')
+  assert.equal(mock.mock.callCount(), 2)
+})
+
+test('login only uses supported official clients and fixed arguments', async (t) => {
   const launches = []
   await fakeClients(t, '', (file, args, options) => {
     const processMock = new EventEmitter()
     processMock.unref = () => processMock.emit('close')
-    launches.push({ file, args, options })
+    launches.push({ file, args, options, child: processMock })
     queueMicrotask(() => processMock.emit('spawn'))
     return processMock
   })
@@ -66,13 +106,30 @@ test('login only opens an interactive Windows console with fixed official argume
     await assert.rejects(openLogin(bad), /不支持/)
   }
   assert.equal(launches.length, 0)
-  if (process.platform !== 'win32') {
+  if (!loginTarget()) {
     await assert.rejects(openLogin('codex'), /终端运行 codex login/)
     await assert.rejects(openLogin('qwencli'), /qwen.*\/auth/)
     assert.equal(launches.length, 0)
     return
   }
   const bin = process.env.PATH
+  if (loginTarget() === 'terminal') {
+    const commands = {
+      codex: ['codex', 'login'],
+      agy: ['agy', 'login'],
+      claude: ['claude', 'auth', 'login'],
+      gemini: ['gemini'],
+      qwencli: ['qwen'],
+    }
+    for (const [id, [binary, ...args]] of Object.entries(commands)) {
+      assert.equal(await openLogin(id), 'terminal')
+      const launch = launches.at(-1)
+      assert.equal(launch.file, join(bin, binary))
+      assert.deepEqual(launch.args, args)
+      launch.child.emit('close')
+    }
+    return
+  }
   const expected = {
     codex: [join(bin, 'codex.exe'), 'login'],
     agy: [join(bin, 'agy.exe'), 'login'],
@@ -81,7 +138,7 @@ test('login only opens an interactive Windows console with fixed official argume
     qwencli: [process.execPath, join(bin, 'node_modules', '@qwen-code', 'qwen-code', 'cli.js')],
   }
   for (const [id, args] of Object.entries(expected)) {
-    await openLogin(id)
+    assert.equal(await openLogin(id), 'window')
     const launch = launches.at(-1)
     assert.equal(basename(launch.file), 'conhost.exe')
     assert.deepEqual(launch.args, ['--', ...args])
@@ -120,7 +177,9 @@ test('discovery distinguishes installed, signed-in and signed-out clients withou
     ollama: 'ready',
   })
   assert.deepEqual(services.find((s) => s.id === 'ollama').models, ['qwen:8b'])
-  assert.match(services.find((s) => s.id === 'qwencli').detail, /qwen.*\/auth/)
+  assert.match(services.find((s) => s.id === 'qwencli').detail, /登录状态待确认/)
+  assert.match(services.find((s) => s.id === 'agy').detail, /模型连接/)
+  for (const service of services) assert.doesNotMatch(service.detail, /终端运行|codex login|agy login/)
   assert.doesNotMatch(JSON.stringify(services), /private user/)
   assert.equal(calls.length, 3)
   assert.deepEqual(calls.find((c) => c.id === 'agy').args, ['login', '--status'])

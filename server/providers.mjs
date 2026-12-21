@@ -3,6 +3,7 @@ import { access, constants, mkdtemp, rm, rmdir, writeFile } from 'node:fs/promis
 import { homedir, tmpdir } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
 import { promisify } from 'node:util'
+import { loginTarget, spawnLogin } from './login-terminal.mjs'
 
 const windows = process.platform === 'win32'
 const system32 = join(process.env.SystemRoot || 'C:\\Windows', 'System32')
@@ -224,7 +225,7 @@ async function inTempDir(action) {
 }
 
 async function probe(id) {
-  const { name, status, login } = clients[id]
+  const { name, status } = clients[id]
   const info = { id, name, models: [] }
   const command = await locate(id)
   if (!command) return { ...info, status: 'missing', detail: '未检测到 ' + name + ' 客户端' }
@@ -232,12 +233,12 @@ async function probe(id) {
     try {
       const { code } = await inTempDir((cwd) => run(command, status, '', cwd, AbortSignal.timeout(5000)))
       if (code === 0) return { ...info, status: 'ready', detail: '已检测到客户端登录状态' }
-      if (code === 1) return { ...info, status: 'login', detail: '请在终端运行 ' + login + ' 登录' }
+      if (code === 1) return { ...info, status: 'login', detail: '请在「模型连接」中登录 ' + name }
     } catch {
       /* An older or slow CLI may not support status checks. */
     }
   }
-  return { ...info, status: 'installed', detail: '已安装，登录状态待确认。可在终端运行 ' + login }
+  return { ...info, status: 'installed', detail: '已安装，登录状态待确认。' }
 }
 
 async function ollama(path, signal, payload) {
@@ -297,34 +298,27 @@ export async function discover() {
   return Promise.all([...Object.keys(clients).map(probe), probeOllama()])
 }
 
-// conhost gives the unmodified client its own interactive terminal. No shell,
-// arguments from the request, or input/output handles shared with this server.
 export async function openLogin(provider) {
   if (typeof provider !== 'string' || !Object.hasOwn(clients, provider)) {
     throw new ProviderError('此来源不支持客户端登录。')
   }
   const { name, login, loginArgs = login.split(' ').slice(1) } = clients[provider]
-  if (!windows) throw new ProviderError('请在终端运行 ' + login + ' 登录。')
+  const target = loginTarget()
+  if (!target) throw new ProviderError('请在终端运行 ' + login + ' 登录。')
   const command = await locate(provider)
   if (!command) throw new ProviderError('未找到 ' + name + '，请先安装官方客户端。')
   let cwd
   try {
     cwd = await mkdtemp(join(tmpdir(), 'concentus-login-'))
-    const args = ['--', ...command, ...loginArgs]
-    const terminal = childProcess.spawn(join(system32, 'conhost.exe'), args, {
-      cwd,
-      detached: true,
-      shell: false,
-      stdio: 'ignore',
-      windowsHide: false,
-    })
+    const terminal = spawnLogin(target, [...command, ...loginArgs], cwd)
     // Only remove an empty directory. The user may continue working in the client.
     terminal.once('close', () => rmdir(cwd).catch(() => {}))
     await new Promise((resolve, reject) => {
       terminal.once('error', reject)
       terminal.once('spawn', resolve)
     })
-    terminal.unref()
+    if (target === 'window') terminal.unref()
+    return target
   } catch {
     if (cwd) await rmdir(cwd).catch(() => {})
     throw new ProviderError('无法打开登录窗口，请在终端运行 ' + login + '。')
@@ -332,7 +326,7 @@ export async function openLogin(provider) {
 }
 
 async function askCli(id, model, prompt, signal) {
-  const { args, name, login } = clients[id]
+  const { args, name } = clients[id]
   const command = await locate(id)
   if (!command) throw new ProviderError('未找到 ' + name + '，请安装后刷新连接。')
   const argv = model ? [...args, '--model', model] : [...args]
@@ -371,7 +365,7 @@ async function askCli(id, model, prompt, signal) {
     return run(command, argv, input, cwd, signal)
   })
   if (code !== 0) {
-    throw new ProviderError(name + ' 运行失败，请检查版本、模型和额度，或运行 ' + login + ' 确认登录。')
+    throw new ProviderError(name + ' 运行失败，请在「模型连接」检查登录状态，并核对版本、模型和额度。')
   }
   if (id === 'gemini') return JSON.parse(output).response
   if (id === 'qwencli') {

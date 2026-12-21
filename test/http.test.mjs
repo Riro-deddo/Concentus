@@ -245,6 +245,12 @@ test('offline rehearsal finishes without dispatching any model', async (t) => {
   assert.deepEqual(events.at(-1), { finished: true })
 })
 
+test('login tells the user when to return to the server terminal', async (t) => {
+  const post = await localApi(t, { openLogin: async () => 'terminal' })
+  const response = await post({ provider: 'codex' }, {}, '/api/login')
+  assert.deepEqual(await json(response), { ok: true, terminal: true })
+})
+
 test('login rejects foreign origins and limits repeated launches', async (t) => {
   const openLogin = t.mock.fn()
   const post = await localApi(t, { openLogin })
