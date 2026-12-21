@@ -1,3 +1,4 @@
+import { systemText } from './i18n'
 import { createContext, useContext, useEffect, useState } from 'react'
 import icons from 'virtual:publisher-icons'
 import { publisherKey, type ModelIdentity } from '../shared/publisher.mjs'
@@ -44,7 +45,7 @@ export function ModelLogo({ model }: Props) {
       <img
         className={'logo publisher' + (icon?.mono ? ' mono' : !icon ? ' cached' : '')}
         data-publisher={key}
-        title={icon?.name ?? key + ' · ' + cached?.host}
+        title={icon?.name ? systemText(icon.name) : key + ' · ' + cached?.host}
         alt=""
         src={src}
         onError={() => setFailed(src)}
@@ -52,7 +53,7 @@ export function ModelLogo({ model }: Props) {
     )
   }
   const name =
-    icon?.name ||
+    (icon?.name && systemText(icon.name)) ||
     model.router?.split('/')[0] ||
     model.creator ||
     model.model?.split('/')[0] ||

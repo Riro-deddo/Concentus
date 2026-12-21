@@ -1,3 +1,4 @@
+import { t } from './i18n'
 import { useMemo, useState } from 'react'
 import { ArrowDown, ArrowUp, Check, Search, X } from 'lucide-react'
 import { comboMode, comboMove, comboToggle } from '../shared/combo-selection.mjs'
@@ -57,6 +58,10 @@ type Props = ComboSources & { draft: Draft; change: (draft: Draft) => void }
 export function ComboSettings({ draft, change, clients, custom }: Props) {
   const [query, setQuery] = useState('')
   const rows = useMemo(() => choices(draft.slots, clients, custom), [draft.slots, clients, custom])
+  const modelsLabel = t('参与模型', 'Models')
+  const leadLabel = t('主模型', 'Lead model')
+  const reviewerLabel = t('检验模型', 'Reviewer')
+  const stepBudget = t('每棒输出预算', 'Output per step')
   const single = draft.mode === 'single'
   const relay = draft.mode === 'relay'
   const team = draft.mode === 'parallel' && !draft.compare
@@ -86,8 +91,8 @@ export function ComboSettings({ draft, change, clients, custom }: Props) {
   }
   return (
     <>
-      <div className="combo-modes" role="group" aria-label="执行模式">
-        {executionModes.map(([id, label, Icon, description]) => (
+      <div className="combo-modes" role="group" aria-label={t('执行模式', 'Run mode')}>
+        {executionModes().map(([id, label, Icon, description]) => (
           <button
             key={id}
             type="button"
@@ -105,16 +110,19 @@ export function ComboSettings({ draft, change, clients, custom }: Props) {
         ))}
       </div>
       <div className="combo-pool-heading">
-        <b>参与模型</b>
+        <b>{modelsLabel}</b>
         <small>
-          {single ? '单选' : '已选 ' + selected.length + ' 个' + (selected.length < 2 ? ' · 至少 2 个' : '')}
+          {single
+            ? t('单选', 'Choose one')
+            : t(`已选 ${selected.length} 个`, `${selected.length} selected`) +
+              (selected.length < 2 ? t(' · 至少 2 个', ' · Min. 2') : '')}
         </small>
         <div className="combo-query">
           <Search />
           <input
             type="search"
-            placeholder="搜索模型"
-            aria-label="搜索组合模型"
+            placeholder={t('搜索模型', 'Search')}
+            aria-label={t('搜索组合模型', 'Search preset models')}
             autoComplete="off"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -124,20 +132,24 @@ export function ComboSettings({ draft, change, clients, custom }: Props) {
           />
         </div>
       </div>
-      <div className="combo-pool" role="group" aria-label="参与模型">
+      <div className="combo-pool" role="group" aria-label={modelsLabel}>
         {matches.map((s) => {
           const checked = selectedIds.has(s.id)
           const policy = s.policy && s.policy !== 'fixed' ? policyLabels[s.policy] : undefined
           const client = clients.find((c) => c.id === s.provider)
           const hint =
             policy ||
-            (isWeb(s.provider) ? '手动回填' : routeAvailable(s, client) ? sources[s.provider].name : '待连接')
+            (isWeb(s.provider)
+              ? t('手动回填', 'Manual reply')
+              : routeAvailable(s, client)
+                ? sources[s.provider].name
+                : t('待连接', 'Not connected'))
           return (
             <button
               type="button"
               key={s.id}
               aria-pressed={checked}
-              aria-label={'选择 ' + display(s) + (policy ? ' · ' + policy : '')}
+              aria-label={t('选择 ', 'Select ') + display(s) + (policy ? ' · ' + policy : '')}
               title={display(s)}
               onClick={() => toggle(s.id)}
             >
@@ -152,13 +164,20 @@ export function ComboSettings({ draft, change, clients, custom }: Props) {
           )
         })}
         {matches.length === 0 && (
-          <p>{rows.length ? '没有匹配的模型' : '未找到可用模型，请检查「我的模型」中的连接。'}</p>
+          <p>
+            {rows.length
+              ? t('没有匹配的模型', 'No matching models')
+              : t(
+                  '未找到可用模型，请检查「我的模型」中的连接。',
+                  'No models available. Check your connections in My models.',
+                )}
+          </p>
         )}
       </div>
       {selected.length > 0 && (
         <div
           className={'combo-chosen' + (relay ? ' ordered' : '')}
-          aria-label={relay ? '接力顺序' : '已选模型'}
+          aria-label={relay ? t('接力顺序', 'Relay order') : t('已选模型', 'Selected models')}
         >
           {selected.map((s, i) => (
             <div key={s.id}>
@@ -169,7 +188,7 @@ export function ComboSettings({ draft, change, clients, custom }: Props) {
                   <button
                     type="button"
                     disabled={!i}
-                    aria-label={'上移 ' + display(s)}
+                    aria-label={t('上移 ', 'Move up ') + display(s)}
                     onClick={() => change(comboMove(draft, i, -1))}
                   >
                     <ArrowUp />
@@ -177,7 +196,7 @@ export function ComboSettings({ draft, change, clients, custom }: Props) {
                   <button
                     type="button"
                     disabled={i === selected.length - 1}
-                    aria-label={'下移 ' + display(s)}
+                    aria-label={t('下移 ', 'Move down ') + display(s)}
                     onClick={() => change(comboMove(draft, i, 1))}
                   >
                     <ArrowDown />
@@ -185,7 +204,11 @@ export function ComboSettings({ draft, change, clients, custom }: Props) {
                 </>
               )}
               {!single && (
-                <button type="button" aria-label={'移除 ' + display(s)} onClick={() => toggle(s.id)}>
+                <button
+                  type="button"
+                  aria-label={t('移除 ', 'Remove ') + display(s)}
+                  onClick={() => toggle(s.id)}
+                >
                   <X />
                 </button>
               )}
@@ -196,31 +219,31 @@ export function ComboSettings({ draft, change, clients, custom }: Props) {
       {team && (
         <div className="combo-roles">
           <label>
-            主模型
+            {leadLabel}
             <select
-              aria-label="主模型"
+              aria-label={leadLabel}
               value={draft.lead ?? selected[0]?.id ?? ''}
               disabled={!selected.length}
               onChange={(e) => change({ ...draft, lead: e.target.value })}
             >
-              {!selected.length && <option value="">请先选择模型</option>}
+              {!selected.length && <option value="">{t('请先选择模型', 'Choose')}</option>}
               {roleOptions()}
             </select>
           </label>
           <label>
-            检验模型
+            {reviewerLabel}
             <select
-              aria-label="检验模型"
+              aria-label={reviewerLabel}
               value={draft.reviewer ?? ''}
               disabled={!selected.length}
               onChange={(e) => change({ ...draft, reviewer: e.target.value || undefined })}
             >
-              <option value="">跟随主模型</option>
+              <option value="">{t('跟随主模型', 'Use lead')}</option>
               {roleOptions()}
             </select>
           </label>
           <label className="combo-rounds">
-            讨论方式
+            {t('讨论方式', 'Discussion')}
             <DiscussionSelect
               rounds={draft.rounds}
               live={draft.live}
@@ -232,18 +255,18 @@ export function ComboSettings({ draft, change, clients, custom }: Props) {
       )}
       {relay && (
         <label className="combo-budget">
-          每棒输出预算
+          {stepBudget}
           <input
             type="number"
             min={256}
             max={32768}
             step={1}
             required
-            aria-label="每棒输出预算"
+            aria-label={stepBudget}
             value={draft.tokenLimit === 0 ? '' : (draft.tokenLimit ?? 4096)}
             onChange={(e) => change({ ...draft, tokenLimit: Number(e.target.value) })}
           />
-          <span>Token</span>
+          <span>{t('Token', 'tokens')}</span>
         </label>
       )}
     </>

@@ -1,3 +1,4 @@
+import { language, locale, setLanguage, systemText, t } from './i18n'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   BookOpen,
@@ -8,6 +9,7 @@ import {
   ChevronRight,
   Ellipsis,
   Menu,
+  Languages,
   Moon,
   Plus,
   SquarePen,
@@ -49,7 +51,7 @@ export function Modal({ title, close, children }: { title: string; close: () => 
       <div className="dialog-inner">
         <div className="line">
           <h2 id="dialog-title">{title}</h2>
-          <button aria-label="关闭" className="icon" onClick={close}>
+          <button aria-label={t('关闭', 'Close')} className="icon" onClick={close}>
             <X />
           </button>
         </div>
@@ -97,37 +99,50 @@ function RecentRow({
   const title = names.map((m) => m.replaceAll(' ', '\u00a0')).join(separator)
   const roles =
     flow.lead !== undefined && flow.reviewer !== undefined
-      ? '主模型 ' + names[flow.lead] + '，检验 ' + names[flow.reviewer]
+      ? t('主模型 ', 'Lead ') + names[flow.lead] + t('，检验 ', ', reviewer ') + names[flow.reviewer]
       : ''
   const detail = flow.tokenLimit
-    ? '每棒 ' + flow.tokenLimit.toLocaleString('zh-CN') + ' Token'
+    ? t('每棒 ', 'Per step · ') + flow.tokenLimit.toLocaleString(locale()) + t(' Token', ' tokens')
     : flow.lead === undefined
-      ? '独立回答'
+      ? t('独立回答', 'Independent answers')
       : flow.reviewer === flow.lead
-        ? names[flow.lead] + ' 主导并检验'
-        : names[flow.reviewer!] + ' 检验'
-  const mode = flow.rounds ? flow.name + ' · ' + flow.rounds + ' 轮' : flow.name
+        ? names[flow.lead] + t(' 主导并检验', ' leads and reviews')
+        : names[flow.reviewer!] + t(' 检验', ' reviews')
+  const name = systemText(flow.name)
+  const mode = flow.rounds
+    ? name + ' · ' + flow.rounds + t(' 轮', flow.rounds === 1 ? ' round' : ' rounds')
+    : name
   const summary = flow.live
-    ? '实时 · ' + steps.length + ' 个模型 · 预算 ' + (flow.callBudget ? flow.callBudget + ' 次' : '自动')
+    ? t('实时 · ', 'Live · ') +
+      steps.length +
+      t(' 个模型 · 预算 ', ' models · ') +
+      (flow.callBudget ? flow.callBudget + t(' 次', ' calls') : t('自动', 'Auto'))
     : mode + ' · ' + detail
   const hint = [
-    flow.live ? summary + ' · 每人最多回应 ' + flow.rounds + ' 次' : mode,
+    flow.live
+      ? summary + t(' · 每人最多回应 ', ' · Reply limit per model · ') + flow.rounds + t(' 次', '')
+      : mode,
     roles || detail,
     steps.map(display).join(separator),
   ].join(' · ')
   return (
     <div className="combo-recent">
-      <button title={hint} aria-label={'使用最近组合 ' + hint} onClick={load}>
+      <button title={hint} aria-label={t('使用最近组合 ', 'Load recent setup ') + hint} onClick={load}>
         <span>{title}</span>
         <small className={flow.live ? 'recent-live' : undefined}>{summary}</small>
       </button>
-      <button className="flow-more" title="加入常用组合" aria-label={'加入常用组合 ' + hint} onClick={save}>
+      <button
+        className="flow-more"
+        title={t('加入常用组合', 'Save as preset')}
+        aria-label={t('加入常用组合 ', 'Save as preset ') + hint}
+        onClick={save}
+      >
         <BookmarkPlus />
       </button>
       <button
         className="flow-more side-remove"
-        title="从最近移除"
-        aria-label={'从最近移除 ' + hint}
+        title={t('从最近移除', 'Remove from recent')}
+        aria-label={t('从最近移除 ', 'Remove from recent ') + hint}
         onClick={remove}
       >
         <X />
@@ -144,39 +159,47 @@ export function Shell(p: ShellProps) {
   const [hideHistory, setHideHistory] = useState(false)
   const selected = p.view === 'compose' ? p.selectedFlow : undefined
   const groups = groupHistory(p.history)
+  const serviceStatus =
+    p.online === undefined
+      ? t('正在连接', 'Connecting')
+      : p.online
+        ? t('本地服务已连接', 'Connected locally')
+        : t('服务连接中断', 'Disconnected')
   return (
     <div className={'shell' + (p.menu ? ' menu-open' : '') + (p.dark ? ' dark' : '')}>
-      {p.menu && <button aria-label="收起侧栏" className="shade" onClick={p.toggleMenu} />}
+      {p.menu && (
+        <button aria-label={t('收起侧栏', 'Close sidebar')} className="shade" onClick={p.toggleMenu} />
+      )}
       <aside>
         <div className="wordmark">
           <img src="/mark.svg" alt="" />
           {brand}
         </div>
-        <nav aria-label="主导航">
+        <nav aria-label={t('主导航', 'Main navigation')}>
           <button
             className={p.view === 'compose' && !selected ? 'active' : ''}
             onClick={() => p.nav('compose')}
           >
             <SquarePen />
-            新建任务
+            {t('新建任务', 'New task')}
           </button>
           <button className={p.view === 'history' ? 'active' : ''} onClick={() => p.nav('history')}>
             <Search />
-            搜索任务
+            {t('搜索任务', 'Search tasks')}
           </button>
           <button className={p.view === 'connect' ? 'active' : ''} onClick={() => p.nav('connect')}>
             <Boxes />
-            我的模型
+            {t('我的模型', 'My models')}
           </button>
           {p.active && (
             <button className="active" onClick={() => p.nav('results')}>
               <i className="spinner" />
-              执行中
+              {t('执行中', 'Running')}
             </button>
           )}
         </nav>
         <div className="side-scroll">
-          <nav aria-label="常用组合">
+          <nav aria-label={t('常用组合', 'Presets')}>
             <div className="combo-heading">
               {p.flows.length > 0 ? (
                 <button
@@ -184,15 +207,15 @@ export function Shell(p: ShellProps) {
                   aria-expanded={!hideFlows}
                   onClick={() => setHideFlows(!hideFlows)}
                 >
-                  常用组合 <ChevronDown />
+                  {t('常用组合', 'Presets')} <ChevronDown />
                 </button>
               ) : (
-                <span className="nav-label">常用组合</span>
+                <span className="nav-label">{t('常用组合', 'Presets')}</span>
               )}
               <button
                 className="flow-more"
-                aria-label="新建常用组合"
-                title="新建常用组合"
+                aria-label={t('新建常用组合', 'New preset')}
+                title={t('新建常用组合', 'New preset')}
                 onClick={() => {
                   setHideFlows(false)
                   p.addFlow()
@@ -210,8 +233,8 @@ export function Shell(p: ShellProps) {
                   </button>
                   <button
                     className="flow-more"
-                    aria-label={'管理组合 ' + flow.name}
-                    title="管理组合"
+                    aria-label={t('管理组合 ', 'Manage preset ') + flow.name}
+                    title={t('管理组合', 'Manage preset')}
                     onClick={() => p.manageFlow(flow)}
                   >
                     <Ellipsis />
@@ -220,22 +243,22 @@ export function Shell(p: ShellProps) {
               ))}
           </nav>
           {recent.length > 0 && (
-            <nav aria-label="最近">
+            <nav aria-label={t('最近', 'Recent')}>
               <div className="combo-heading">
                 <button
                   className="nav-label"
                   aria-expanded={!hideRecent}
                   onClick={() => setHideRecent(!hideRecent)}
                 >
-                  最近 <ChevronDown />
+                  {t('最近', 'Recent')} <ChevronDown />
                 </button>
                 <button
                   className="side-clear side-remove"
-                  aria-label="清空最近组合"
-                  title="清空最近组合"
+                  aria-label={t('清空最近组合', 'Clear recent setups')}
+                  title={t('清空最近组合', 'Clear recent setups')}
                   onClick={() => p.removeRecent()}
                 >
-                  清空
+                  {t('清空', 'Clear')}
                 </button>
               </div>
               {!hideRecent &&
@@ -254,28 +277,28 @@ export function Shell(p: ShellProps) {
             </nav>
           )}
           {groups.length > 0 && (
-            <nav aria-label="历史记录">
+            <nav aria-label={t('历史记录', 'History')}>
               <div className="combo-heading">
                 <button
                   className="nav-label"
                   aria-expanded={!hideHistory}
                   onClick={() => setHideHistory(!hideHistory)}
                 >
-                  历史记录 <ChevronDown />
+                  {t('历史记录', 'History')} <ChevronDown />
                 </button>
                 <button
                   className="side-clear side-remove"
-                  aria-label="清空历史记录"
-                  title="清空历史记录"
+                  aria-label={t('清空历史记录', 'Clear history')}
+                  title={t('清空历史记录', 'Clear history')}
                   onClick={() => p.removeRun()}
                 >
-                  清空
+                  {t('清空', 'Clear')}
                 </button>
               </div>
               {!hideHistory &&
                 groups.map(({ label, runs }) => (
                   <div key={label} className="recent-group">
-                    <small>{label}</small>
+                    <small>{systemText(label)}</small>
                     {runs.map((r) => (
                       <div
                         key={r.id}
@@ -289,8 +312,8 @@ export function Shell(p: ShellProps) {
                         </button>
                         <button
                           className="flow-more side-remove"
-                          title="删除记录"
-                          aria-label={'删除历史记录 ' + r.prompt.slice(0, 40)}
+                          title={t('删除记录', 'Delete task')}
+                          aria-label={t('删除历史记录 ', 'Delete task ') + r.prompt.slice(0, 40)}
                           onClick={() => p.removeRun(r)}
                         >
                           <Trash2 />
@@ -305,15 +328,26 @@ export function Shell(p: ShellProps) {
         <div className="bottom">
           <button onClick={() => setSettings(true)}>
             <Settings />
-            设置
+            {t('设置', 'Settings')}
           </button>
         </div>
       </aside>
       {settings && (
-        <Modal title="设置" close={() => setSettings(false)}>
+        <Modal title={t('设置', 'Settings')} close={() => setSettings(false)}>
           <div className="settings-list">
+            <label className="language-setting">
+              <Languages /> {t('语言', 'Language')}
+              <select value={language()} onChange={(e) => setLanguage(e.target.value === 'zh' ? 'zh' : 'en')}>
+                <option lang="zh-CN" value="zh">
+                  简体中文
+                </option>
+                <option lang="en" value="en">
+                  English
+                </option>
+              </select>
+            </label>
             <button onClick={p.toggle} role="switch" aria-checked={p.dark}>
-              {p.dark ? <Moon /> : <Sun />} 深色模式 <i />
+              {p.dark ? <Moon /> : <Sun />} {t('深色模式', 'Dark mode')} <i />
             </button>
             <button
               onClick={() => {
@@ -322,7 +356,7 @@ export function Shell(p: ShellProps) {
               }}
             >
               <BookOpen />
-              使用指南 <ChevronRight />
+              {t('使用指南', 'Guide')} <ChevronRight />
             </button>
             <a href="https://github.com/Riro-deddo/Concentus" target="_blank" rel="noreferrer">
               <img alt="" src={github} />
@@ -333,14 +367,23 @@ export function Shell(p: ShellProps) {
       )}
       <div className="body">
         <header>
-          <button aria-label="切换侧栏" className="icon" onClick={p.toggleMenu}>
+          <button aria-label={t('切换侧栏', 'Toggle sidebar')} className="icon" onClick={p.toggleMenu}>
             <Menu />
           </button>
           <b title={selected?.name}>{selected?.name ?? pages[p.view]}</b>
-          <span className="service">
+          <span className="service" title={serviceStatus}>
             <i className={p.online ? 'on' : ''} />
-            {p.online === undefined ? '正在连接' : p.online ? '本地服务已连接' : '服务连接中断'}
+            <span>{serviceStatus}</span>
           </span>
+          <button
+            className="language-switch"
+            lang={t('en', 'zh-CN')}
+            title={t('切换至英文', 'Switch to Chinese')}
+            onClick={() => setLanguage(language() === 'zh' ? 'en' : 'zh')}
+          >
+            <Languages />
+            {t('English', '中文')}
+          </button>
         </header>
         <main key={p.view} className={'page-' + p.view}>
           {p.children}

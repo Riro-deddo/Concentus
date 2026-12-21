@@ -1,3 +1,4 @@
+import { locale, t } from './i18n'
 import routes from '../shared/routes.json'
 import { type Provider, type Client, isCloud, fromList, clientsByProvider } from './data'
 
@@ -132,22 +133,32 @@ export function withAccounts(base: Item[], clients: Client[]) {
   return items
 }
 export const policyLabels = {
-  fixed: '固定版本',
-  latest: '跟随最新',
-  smart: '智能优选',
-  value: '性价比优先',
-  domestic: '国内优先',
+  get fixed() {
+    return t('固定版本', 'Pinned')
+  },
+  get latest() {
+    return t('跟随最新', 'Latest version')
+  },
+  get smart() {
+    return t('智能优选', 'Smart pick')
+  },
+  get value() {
+    return t('性价比优先', 'Best value')
+  },
+  get domestic() {
+    return t('国内优先', 'Prefer China-based providers')
+  },
 }
 export function shortDate(date?: string | null) {
   return date
-    ? new Date(date).toLocaleString('zh-CN', {
+    ? new Date(date).toLocaleString(locale(), {
         month: '2-digit',
         day: '2-digit',
         hour: '2-digit',
         minute: '2-digit',
         hour12: false,
       })
-    : '暂无记录'
+    : t('暂无记录', 'No data yet')
 }
 export function inactive(m: Item, today: string) {
   return m.retired || !!(m.expires && m.expires <= today)

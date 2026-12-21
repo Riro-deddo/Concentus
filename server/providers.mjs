@@ -5,6 +5,7 @@ import { delimiter, isAbsolute, join } from 'node:path'
 import { promisify } from 'node:util'
 import { loginTarget, spawnLogin } from './login-terminal.mjs'
 import { parseCodexModels } from './codex-models.mjs'
+import { translator } from '../shared/language.mjs'
 import { parseAgyModels } from '../shared/agy-models.mjs'
 import { relayResult } from './protocols.mjs'
 import { readOllamaStream } from './answer-stream.mjs'
@@ -68,9 +69,12 @@ const clients = {
     name: 'Gemini CLI',
     login: 'gemini',
     npm: '@google/gemini-cli/dist/index.js',
+    preface: (t) =>
+      t(
+        '请按输入的要求直接回复文本，不使用工具。',
+        'Follow the input instructions and respond in plain text. Do not use tools.',
+      ),
     args: [
-      '--prompt',
-      '请按输入的要求直接回复文本，不使用工具。',
       '--output-format',
       'json',
       '--extensions',
@@ -89,9 +93,12 @@ const clients = {
     login: 'qwen，进入后输入 /auth',
     loginArgs: [],
     npm: '@qwen-code/qwen-code/cli.js',
+    preface: (t) =>
+      t(
+        '请处理输入的 JSON 字符串所描述的任务，先还原转义字符。只回复文本，不使用工具。',
+        'Decode the escaped characters in the input JSON string, then complete the task it describes. Reply in plain text only. Do not use tools.',
+      ),
     args: [
-      '--prompt',
-      '请处理输入的 JSON 字符串所描述的任务，先还原转义字符。只回复文本，不使用工具。',
       '--output-format',
       'json',
       '--safe-mode',
@@ -419,11 +426,13 @@ function codexTurn(output, code) {
   throw new ProviderError('Codex 未完成任务，请检查客户端版本、登录状态、模型和额度。')
 }
 
-async function askCli(id, model, prompt, signal, tokenLimit) {
-  const { args, name } = clients[id]
+async function askCli(id, model, prompt, signal, tokenLimit, language) {
+  const t = translator(language)
+  const { args, name, preface } = clients[id]
   const command = await locate(id)
   if (!command) throw new ProviderError('未找到 ' + name + '，请安装后刷新连接。')
   const argv = model ? [...args, '--model', model] : [...args]
+  if (preface) argv.unshift('--prompt', preface(t))
   if (id === 'codex') {
     if (tokenLimit) argv.push('--json')
     argv.push('-')
@@ -455,9 +464,11 @@ async function askCli(id, model, prompt, signal, tokenLimit) {
       // Gemini expands slash commands and @file references before applying
       // tool policies. Preserve literals, including untrusted relay output.
       input = prompt.includes('@')
-        ? '请处理以下 JSON 字符串中的任务，先还原转义字符。\n' +
-          JSON.stringify(prompt).replaceAll('@', '\\u0040')
-        : '任务内容\n' + prompt
+        ? t(
+            '请处理以下 JSON 字符串中的任务，先还原转义字符。\n',
+            'Decode the escaped characters in this JSON string, then complete the task it describes.\n',
+          ) + JSON.stringify(prompt).replaceAll('@', '\\u0040')
+        : t('任务内容\n', 'Task\n') + prompt
     }
     return run(command, argv, input, cwd, signal)
   })
@@ -501,6 +512,7 @@ export async function invoke({
   provider,
   model = '',
   prompt,
+  language,
   signal = AbortSignal.timeout(300_000),
   tokenLimit,
   onDelta,
@@ -536,7 +548,7 @@ export async function invoke({
       return tokenLimit ? relayResult(text, limited, data.eval_count) : text.trim()
     }
     if (typeof provider === 'string' && Object.hasOwn(clients, provider))
-      return await askCli(provider, model, prompt, signal, tokenLimit)
+      return await askCli(provider, model, prompt, signal, tokenLimit, language)
     throw new ProviderError('不支持该模型来源。')
   } catch (error) {
     signal.throwIfAborted()

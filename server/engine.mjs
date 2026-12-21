@@ -1,12 +1,13 @@
 import { availableParallelism, freemem } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 import catalog from '../shared/cloud.json' with { type: 'json' }
+import { translator } from '../shared/language.mjs'
 import { relayPrompt } from '../shared/relay.mjs'
 import web from '../shared/web.json' with { type: 'json' }
 import { validateRounds, workflow } from '../shared/workflow.mjs'
 import { createScheduler } from '../shared/concurrency.mjs'
 import { validateBudget } from '../shared/budget.mjs'
-import { sampleTask } from '../shared/sample-task.mjs'
+import { sampleAnswer, sampleTask } from '../shared/sample-task.mjs'
 import { sampleDiscussion } from '../shared/sample-discussion.mjs'
 
 const cli = new Set(['codex', 'agy', 'gemini', 'claude', 'qwencli'])
@@ -14,7 +15,7 @@ const providers = new Set([...cli, 'ollama', 'openwebui', 'pangu', ...Object.key
 export const validModel = /^[a-z0-9][a-z0-9_.:/-]{0,127}(?:\[1m\])?$/i
 
 export function validate(input) {
-  const { mode, steps, demo = false } = input ?? {}
+  const { mode, steps, demo = false, language } = input ?? {}
   const prompt = typeof input?.prompt === 'string' ? input.prompt.trim() : ''
   if (input?.handoff === true) {
     if (mode !== 'single' || demo || !prompt || Buffer.byteLength(prompt) > 1024 * 1024 + 64 * 1024)
@@ -26,6 +27,10 @@ export function validate(input) {
     throw Error(mode === 'single' ? '请选择一个模型。' : '请至少选择 2 个模型。')
   const { team, tokenLimit } = input
   const options = {}
+  if (language !== undefined) {
+    if (language !== 'en' && language !== 'zh') throw Error('请选择中文或英文。')
+    options.language = language
+  }
   if (team !== undefined) {
     const valid = (i) => Number.isInteger(i) && i >= 0 && i < steps.length
     if (mode !== 'parallel' || !valid(team?.lead) || !valid(team?.reviewer))
@@ -64,11 +69,7 @@ export function validate(input) {
 // An explicit local rehearsal never dispatches to a provider.
 async function rehearse(spec, index, signal, previous) {
   await delay(650 + (index % 5) * 180, undefined, { signal })
-  const head = '离线演练 · 第 ' + (index + 1) + ' 步（未调用模型）\n\n'
-  const sample = spec.prompt.length > 120 ? spec.prompt.slice(0, 120) + '…' : spec.prompt
-  const context = previous ? '已接收上一棒的 ' + previous.length + ' 个字符。\n' : ''
-  const role = spec.mode === 'relay' ? spec.steps[index].instruction || '按默认要求处理' : '独立处理'
-  return head + context + role + '\n任务片段\n' + sample
+  return sampleAnswer(spec, index, previous)
 }
 
 // Rehearse the actual dispatch, parsing and handoff path without sending user content.
@@ -85,6 +86,8 @@ export async function execute(
   spec,
   { invoke, signal, emit, manual, timeoutMs = 300_000, resources = hostResources },
 ) {
+  const t = translator(spec.language)
+  const language = spec.language === 'en' ? { language: 'en' } : {}
   const schedule = createScheduler({ steps: spec.steps, signal, demo: spec.demo, resources })
 
   // Start each deadline on admission, never while waiting in the queue.
@@ -99,7 +102,12 @@ export async function execute(
     } catch (error) {
       signal.throwIfAborted()
       if (deadline.aborted)
-        throw Object.assign(Error('等待模型超时，请缩短任务后重试。'), { code: 'ETIMEDOUT' })
+        throw Object.assign(
+          Error(
+            t('等待模型超时，请缩短任务后重试。', 'The model timed out. Shorten the task and try again.'),
+          ),
+          { code: 'ETIMEDOUT' },
+        )
       throw error
     }
   }
@@ -119,6 +127,7 @@ export async function execute(
             provider,
             model,
             prompt,
+            ...language,
             signal: combined,
             ...(onDelta && {
               onDelta: (text) => {
@@ -141,7 +150,7 @@ export async function execute(
         return timed((combined) =>
           spec.demo
             ? rehearse(spec, index, combined, previous)
-            : invoke({ provider, model, prompt, signal: combined }),
+            : invoke({ provider, model, prompt, ...language, signal: combined }),
         )
       })
       signal.throwIfAborted()

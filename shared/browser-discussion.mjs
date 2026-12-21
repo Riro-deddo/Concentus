@@ -13,7 +13,14 @@ export function browserDiscussion(spec, signal, update, stream, handoff) {
     signal.throwIfAborted()
     let reply
     await stream(
-      { mode: 'single', demo: false, steps: [step], prompt, handoff: true },
+      {
+        mode: 'single',
+        demo: false,
+        steps: [step],
+        prompt,
+        handoff: true,
+        ...(spec.language && { language: spec.language }),
+      },
       signal,
       (_, result) => {
         reply = result

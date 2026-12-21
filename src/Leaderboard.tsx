@@ -1,3 +1,6 @@
+import { t, systemText, locale } from './i18n'
+import { translateSystem } from '../shared/language.mjs'
+import providerInfo from '../shared/cloud.json'
 import { useState } from 'react'
 import {
   ArrowUpRight,
@@ -26,6 +29,16 @@ import { ModelLogo } from './ModelLogo'
 import { AuthForm } from './Accounts'
 import { CatalogControls } from './CatalogControls'
 
+// Keep provider searches useful when the same query remains after changing languages.
+const aliases = new Map(
+  Object.entries(providerInfo).map(([id, { name }]) => [
+    id,
+    [id, name, translateSystem(name, 'en')].join(' '),
+  ]),
+)
+function providerKeywords(id: Provider) {
+  return aliases.get(id) ?? sources[id].name
+}
 const linkProps = { target: '_blank', rel: 'noopener noreferrer' }
 const boardURL = 'https://artificialanalysis.ai/leaderboards/models'
 const tabs = ['智能榜', '全部模型', '我的模型', '停用提醒'] as const
@@ -43,12 +56,12 @@ const price = (value: number | null) => (value == null ? '—' : '$' + Number(va
 const units = (n: number | null) =>
   n == null ? '' : n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1000 ? Math.round(n / 1000) + 'K' : String(n)
 function metadata(m: Item) {
-  if (!m.router) return m.model || '手动回填'
+  if (!m.router) return m.model || t('手动回填', 'Manual reply')
   return [
-    m.context ? '上下文 ' + units(m.context) : '',
-    m.outputLimit ? '输出 ' + units(m.outputLimit) : '',
+    m.context ? t('上下文 ', 'Context ') + units(m.context) : '',
+    m.outputLimit ? t('输出 ', 'Output ') + units(m.outputLimit) : '',
     price(m.inputPrice) + ' / ' + price(m.outputPrice),
-    m.open ? '开放权重' : '',
+    m.open ? t('开放权重', 'Open weights') : '',
   ]
     .filter(Boolean)
     .join(' · ')
@@ -71,6 +84,12 @@ export function Leaderboard(p: Props) {
   const ranked = items.filter((m) => m.rank && m.rank <= 30)
   const view = tab === '智能榜' && !ranked.length ? '全部模型' : tab
   const mineOnly = view === '我的模型'
+  const tabNames = {
+    智能榜: t('智能榜', 'Rankings'),
+    全部模型: t('全部模型', 'All models'),
+    我的模型: t('我的模型', 'My models'),
+    停用提醒: t('停用提醒', 'Retiring'),
+  }
   const confirmed = new Map(
     clients
       .filter((c) => c.status === 'ready' || c.status === 'configured')
@@ -130,8 +149,8 @@ export function Leaderboard(p: Props) {
       m.name,
       m.model,
       m.router,
-      m.provider ? sources[m.provider].name : '',
-      sources[m.step.provider].name,
+      m.provider ? providerKeywords(m.provider) : '',
+      providerKeywords(m.step.provider),
       m.slug,
     ]
       .join(' ')
@@ -142,7 +161,7 @@ export function Leaderboard(p: Props) {
   else if (view !== '智能榜')
     filtered.sort((a, b) =>
       order === 'name'
-        ? a.name.localeCompare(b.name)
+        ? a.name.localeCompare(b.name, locale())
         : order === 'cost'
           ? (a.inputPrice ?? Infinity) - (b.inputPrice ?? Infinity)
           : order === 'score'
@@ -172,7 +191,12 @@ export function Leaderboard(p: Props) {
   }
   function submit(mode: Mode) {
     if (selected.length !== selection.length || selected.some((m) => !m.usable))
-      return notify('模型目录发生变化，请移除失效项或重新选择渠道。')
+      return notify(
+        t(
+          '模型目录发生变化，请移除失效项或重新选择渠道。',
+          'The catalog changed. Remove unavailable models or choose a different route.',
+        ),
+      )
     useRanked(
       selected.map((m) => m.step),
       mode,
@@ -180,10 +204,10 @@ export function Leaderboard(p: Props) {
   }
   const routerClient = find('openrouter')
   const source = !catalog?.ratingsAt
-    ? '暂无评分'
+    ? t('暂无评分', 'No scores yet')
     : catalog.version
-      ? '官方指数 v' + catalog.version
-      : 'OpenRouter 收录榜'
+      ? t('官方指数 v', 'Official index v') + catalog.version
+      : t('OpenRouter 收录榜', 'OpenRouter rankings')
   return (
     <div className="leaderboard">
       <div className="catalog-intro">
@@ -192,17 +216,17 @@ export function Leaderboard(p: Props) {
             <span className={'sync-dot' + (catalog?.issues.length ? ' caution' : '')} />
             <strong>
               {catalog?.syncing
-                ? '正在更新模型库'
+                ? t('正在更新模型库', 'Updating library')
                 : catalog?.offline
-                  ? '本地缓存'
+                  ? t('本地缓存', 'Local cache')
                   : catalog?.auto
-                    ? '每日自动更新'
-                    : '手动更新'}
+                    ? t('每日自动更新', 'Daily updates')
+                    : t('手动更新', 'Manual updates')}
             </strong>
             {catalog?.directoryAt && (
               <time dateTime={catalog.directoryAt}>
-                目录 {shortDate(catalog.directoryAt)}
-                {catalog.source === 'github' ? ' · GitHub 备用' : ''}
+                {t('目录', 'Catalog')} {shortDate(catalog.directoryAt)}
+                {catalog.source === 'github' ? t(' · GitHub 备用', ' · GitHub backup') : ''}
               </time>
             )}
           </div>
@@ -218,23 +242,23 @@ export function Leaderboard(p: Props) {
       </div>
       {catalog?.issues.map((text) => (
         <small key={text} className="catalog-warning">
-          {text}
+          {systemText(text)}
         </small>
       ))}
-      <div className="catalog-tabs" role="group" aria-label="模型范围">
-        {tabs.map((t) => (
+      <div className="catalog-tabs" role="group" aria-label={t('模型范围', 'Model views')}>
+        {tabs.map((id) => (
           <button
-            key={t}
-            aria-pressed={view === t}
-            disabled={t === '智能榜' && !ranked.length}
+            key={id}
+            aria-pressed={view === id}
+            disabled={id === '智能榜' && !ranked.length}
             onClick={() => {
-              setTab(t)
+              setTab(id)
               more(40)
               search('')
             }}
           >
-            {t}
-            <span>{counts[t]}</span>
+            {tabNames[id]}
+            <span>{counts[id]}</span>
           </button>
         ))}
       </div>
@@ -243,37 +267,47 @@ export function Leaderboard(p: Props) {
           <Search />
           <input
             type="search"
-            aria-label="搜索模型或厂商"
+            aria-label={t('搜索模型或厂商', 'Search models and providers')}
             value={query}
             onChange={(e) => {
               search(e.target.value)
               more(40)
             }}
-            placeholder="搜索模型、厂商或 ID"
+            placeholder={t('搜索模型、厂商或 ID', 'Search models, providers or IDs')}
           />
         </label>
         {!isRank && view !== '停用提醒' && (
-          <select className="lib-sort" aria-label="排序" value={order} onChange={(e) => sort(e.target.value)}>
-            <option value="new">最新上架</option>
-            <option value="score">评分优先</option>
-            <option value="cost">输入价格最低</option>
-            <option value="name">按名称</option>
+          <select
+            className="lib-sort"
+            aria-label={t('排序', 'Sort')}
+            value={order}
+            onChange={(e) => sort(e.target.value)}
+          >
+            <option value="new">{t('最新上架', 'Newest')}</option>
+            <option value="score">{t('评分优先', 'Highest score')}</option>
+            <option value="cost">{t('输入价格最低', 'Lowest input price')}</option>
+            <option value="name">{t('按名称', 'Name')}</option>
           </select>
         )}
         {!mineOnly && (
           <label className="rank-unify">
             <input type="checkbox" checked={unified} onChange={(e) => routeAll(e.target.checked)} />
             <i />
-            统一用 OpenRouter
+            {t('统一用 OpenRouter', 'Use OpenRouter')}
           </label>
         )}
       </div>
       {!mineOnly && unified && (
         <div className="rank-disclosure">
-          <span>支持 OpenRouter 的模型将通过该平台转发。其他模型保留原渠道，执行前请核对。</span>
+          <span>
+            {t(
+              '支持 OpenRouter 的模型将通过该平台转发。其他模型保留原渠道，执行前请核对。',
+              'Supported models will use OpenRouter. Others keep their current provider. Check each route before running.',
+            )}
+          </span>
           {routerClient && !available(routerClient) && (
             <button className="text" onClick={() => configure(routerClient, routerClient.models[0])}>
-              配置密钥
+              {t('配置密钥', 'Set up key')}
             </button>
           )}
         </div>
@@ -281,36 +315,55 @@ export function Leaderboard(p: Props) {
       <small className="catalog-caption">
         {isRank
           ? catalog?.version
-            ? '按官方 API 返回的综合智能指数排序，未核实的渠道仅展示。'
-            : '按 OpenRouter 提供的综合智能指数排序，仅覆盖有评分的版本。可在同步设置中连接官方榜单。'
+            ? t(
+                '按官方 API 返回的综合智能指数排序，未核实的渠道仅展示。',
+                'Ranked by the official Intelligence Index. Unverified routes are shown for reference only.',
+              )
+            : t(
+                '按 OpenRouter 提供的综合智能指数排序，仅覆盖有评分的版本。可在同步设置中连接官方榜单。',
+                'Ranked by Intelligence Index scores from OpenRouter. Only scored versions appear. Connect to the official rankings in Sync settings.',
+              )
           : view === '停用提醒'
-            ? '仅展示已下架或未来 30 天内到期的 OpenRouter 渠道。独立的官方接口不受影响。'
+            ? t(
+                '仅展示已下架或未来 30 天内到期的 OpenRouter 渠道。独立的官方接口不受影响。',
+                'OpenRouter routes that have retired or will retire within 30 days. Direct provider APIs are unaffected.',
+              )
             : mineOnly
-              ? '只显示本机已下载、账号已授权或本次连接成功调用过的模型。可用额度以服务商为准。'
-              : '价格为 OpenRouter 每百万输入 / 输出 token 的美元单价，缺失显示为 —。'}
+              ? t(
+                  '只显示本机已下载、账号已授权或本次连接成功调用过的模型。可用额度以服务商为准。',
+                  'Models downloaded locally, authorized by your account or used successfully during this session. Each provider sets its own usage limits.',
+                )
+              : t(
+                  '价格为 OpenRouter 每百万输入 / 输出 token 的美元单价，缺失显示为 —。',
+                  'OpenRouter prices in USD per million input / output tokens. A dash indicates unavailable pricing.',
+                )}
       </small>
       <div className="rank-list">
         <div className="rank-grid rank-header" aria-hidden="true">
-          <span>{isRank ? '排名' : '厂商'}</span>
-          <span>模型</span>
-          <span>智能指数</span>
-          <span>调用渠道</span>
-          <span>连接</span>
-          <span>选择</span>
+          <span>{isRank ? t('排名', 'Rank') : t('厂商', 'Vendor')}</span>
+          <span>{t('模型', 'Model')}</span>
+          <span>{t('智能指数', 'Index')}</span>
+          <span>{t('调用渠道', 'Route')}</span>
+          <span>{t('连接', 'Access')}</span>
+          <span>{t('选择', 'Select')}</span>
         </div>
         {filtered.slice(0, pageSize).map((m) => {
           const { uid, rank, name, client, step, manual, ready } = m
           const index = indices.get(uid) ?? -1
           const picked = index !== -1
-          const routeName = manual ? 'Muse Code' : !m.provider ? '待核对' : sources[step.provider].name
-          const note = manual
-            ? '订阅专享 · 手动回填'
+          const routeName = manual
+            ? 'Muse Code'
             : !m.provider
-              ? '未核实精确版本'
+              ? t('待核对', 'Unverified')
+              : sources[step.provider].name
+          const note = manual
+            ? t('订阅专享 · 手动回填', 'Subscription only · Manual reply')
+            : !m.provider
+              ? t('未核实精确版本', 'Version unverified')
               : step.provider === 'subq'
-                ? '需提前体验权限'
+                ? t('需提前体验权限', 'Early access required')
                 : step.provider === 'deepseek' && m.router
-                  ? '官方滚动别名'
+                  ? t('官方滚动别名', 'Rolling alias')
                   : ''
           const url = m.slug
             ? 'https://artificialanalysis.ai/models/' + m.slug
@@ -349,7 +402,9 @@ export function Leaderboard(p: Props) {
                   {m.due && (!mineOnly || step.provider === 'openrouter') && (
                     <small className="expiry">
                       <CalendarClock />
-                      {m.retired ? 'OpenRouter 已停用' : 'OpenRouter 将于 ' + m.expires + ' 停用'}
+                      {m.retired
+                        ? t('OpenRouter 已停用', 'Retired on OpenRouter')
+                        : t(`OpenRouter 将于 ${m.expires} 停用`, `OpenRouter access ends ${m.expires}`)}
                     </small>
                   )}
                 </div>
@@ -366,7 +421,7 @@ export function Leaderboard(p: Props) {
                 {m.choices.length > 1 && (!unified || mineOnly) ? (
                   <>
                     <select
-                      aria-label={name + ' 调用渠道'}
+                      aria-label={t(name + ' 调用渠道', 'Route for ' + name)}
                       value={step.provider}
                       onChange={(e) => setRoute(uid, e.target.value as Provider)}
                     >
@@ -384,42 +439,49 @@ export function Leaderboard(p: Props) {
               </div>
               <div className="rank-access">
                 {!m.usable ? (
-                  <small>{m.provider ? '已停用' : '待接入'}</small>
+                  <small>{m.provider ? t('已停用', 'Retired') : t('待接入', 'Pending')}</small>
                 ) : manual ? (
                   <a className="text" href={sources.museManual.url} {...linkProps}>
-                    订阅说明
+                    {t('订阅说明', 'Plans')}
                     <ArrowUpRight />
                   </a>
                 ) : m.unlisted ? (
-                  <small title="服务商的账号清单中未发现此 ID，请核实权限。">未列出</small>
+                  <small
+                    title={t(
+                      '服务商的账号清单中未发现此 ID，请核实权限。',
+                      'This ID is missing from the provider’s account list. Check your access.',
+                    )}
+                  >
+                    {t('未列出', 'Unlisted')}
+                  </small>
                 ) : ready ? (
                   <span className="rank-ready">
                     <i />
                     {mineOnly
                       ? step.provider === 'ollama'
-                        ? '已下载'
-                        : '已确认'
+                        ? t('已下载', 'Downloaded')
+                        : t('已确认', 'Verified')
                       : client?.status === 'configured'
-                        ? '已配置'
+                        ? t('已配置', 'Configured')
                         : client?.status === 'installed'
-                          ? '已安装'
-                          : '已连接'}
+                          ? t('已安装', 'Installed')
+                          : t('已连接', 'Connected')}
                   </span>
                 ) : client && isCloud(step.provider) ? (
                   <button
                     className="text"
-                    aria-label={'配置 ' + name}
+                    aria-label={t('配置 ', 'Set up ') + name}
                     onClick={() => configure(client, step.model)}
                   >
                     <KeyRound />
-                    配置
+                    {t('配置', 'Set up')}
                   </button>
                 ) : (
-                  <span>未连接</span>
+                  <span>{t('未连接', 'Not connected')}</span>
                 )}
               </div>
               <button
-                aria-label={'选择 ' + name}
+                aria-label={t('选择 ', 'Select ') + name}
                 disabled={!picked && !m.usable}
                 aria-pressed={picked}
                 className="rank-pick"
@@ -433,12 +495,15 @@ export function Leaderboard(p: Props) {
         {!filtered.length && (
           <div className="rank-empty">
             {query
-              ? '没有符合条件的模型。'
+              ? t('没有符合条件的模型。', 'No matching models.')
               : view === '我的模型'
-                ? '暂未确认可用模型。连接账号或下载本地模型后会自动更新。'
+                ? t(
+                    '暂未确认可用模型。连接账号或下载本地模型后会自动更新。',
+                    'No verified models yet. Connect an account or download a local model to update this list.',
+                  )
                 : view === '停用提醒'
-                  ? '暂无即将停用的模型。'
-                  : '暂无模型。'}
+                  ? t('暂无即将停用的模型。', 'No upcoming retirements.')
+                  : t('暂无模型。', 'No models yet.')}
             <button
               className="text"
               onClick={() => {
@@ -446,27 +511,30 @@ export function Leaderboard(p: Props) {
                 search('')
               }}
             >
-              显示全部
+              {t('显示全部', 'Show all')}
             </button>
           </div>
         )}
       </div>
       {filtered.length > pageSize && (
         <button className="outline lib-more" onClick={() => more((n) => n + 40)}>
-          查看更多（{pageSize} / {filtered.length}）
+          {t(`查看更多（${pageSize} / ${filtered.length}）`, `Show more (${pageSize} of ${filtered.length})`)}
         </button>
       )}
       <small className="rank-footer">
-        可选择多款模型参与任务。评测档位仅供参考，任务沿用调用渠道的推理设置。
+        {t(
+          '可选择多款模型参与任务。评测档位仅供参考，任务沿用调用渠道的推理设置。',
+          'Select multiple models to work together. Benchmark settings are for reference. Each model uses the reasoning settings of its selected route.',
+        )}
       </small>
       {selection.length > 0 && (
         <div className="rank-tray">
           <div className="rank-selected">
-            <strong>已选 {selection.length} 款</strong>
+            <strong>{t(`已选 ${selection.length} 款`, `${selection.length} selected`)}</strong>
             {selected.map((m, i) => (
               <button
                 key={m.uid}
-                aria-label={'移除 ' + m.name}
+                aria-label={t('移除 ', 'Remove ') + m.name}
                 title={i + 1 + '. ' + m.name + ' · ' + sources[m.step.provider].name}
                 onClick={() => toggle(m)}
               >
@@ -474,10 +542,10 @@ export function Leaderboard(p: Props) {
                 <X />
               </button>
             ))}
-            {pending > 0 && <small>{pending} 个待连接</small>}
+            {pending > 0 && <small>{t(`${pending} 个待连接`, `${pending} to connect`)}</small>}
             {selection.length !== selected.length && (
               <button className="text" onClick={() => setSelection(selected.map((m) => m.uid))}>
-                清除失效项
+                {t('清除失效项', 'Remove unavailable')}
               </button>
             )}
           </div>
@@ -486,16 +554,16 @@ export function Leaderboard(p: Props) {
               <>
                 <button className="outline" onClick={() => submit('relay')}>
                   <Workflow />
-                  模型接力
+                  {t('模型接力', 'Relay')}
                 </button>
                 <button className="primary" onClick={() => submit('parallel')}>
                   <Split />
-                  并行协作
+                  {t('并行协作', 'Team')}
                 </button>
               </>
             ) : (
               <button className="primary" onClick={() => submit('single')}>
-                单模型任务
+                {t('单模型任务', 'Single')}
                 <ArrowRight />
               </button>
             )}

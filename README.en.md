@@ -1,0 +1,77 @@
+# Concentus
+
+[简体中文](README.md) · **English**
+
+Connect the AI tools you already use on your computer. Ask models to discuss a problem, compare their independent answers, or let the next model continue a long draft.
+
+[Download the latest release](https://github.com/Riro-deddo/Concentus/releases/latest) · [License](LICENSE)
+
+![A team task with separate controls for the lead, reviewer, discussion and call budget](docs/workbench-en.png)
+
+## Start locally
+
+1. Install [Node.js](https://nodejs.org/) 22.12 or later. Download and extract `Concentus-0.12.0.zip` from [Releases](https://github.com/Riro-deddo/Concentus/releases/latest). The automatically generated source archives require a build.
+2. On Windows, double-click `start.cmd`. On macOS or Linux, run `node server/index.mjs --open` in the extracted folder. Keep the terminal open. Press Ctrl+C to stop the service.
+3. Open [the workspace](http://127.0.0.1:43121/) and select **My models**. Choose a connected model or add a connection. To explore without using account credits, choose **Offline demo** and then **Start demo**.
+4. Enter a prompt under **New task**. The plus button inserts UTF-8 text files. Select a mode and models, then use the arrow to check the providers and call count before confirming.
+
+When upgrading, stop the old service before launching the new one. Keep the same browser profile and port to retain history, presets and language preferences. Set the `PORT` environment variable before launch if you need a different port.
+
+## Switch languages
+
+Choose **English** or **中文** at the top right, or open **Settings → Language**. The first visit uses the first supported language in your browser’s preferences. The workspace remembers your choice locally. Switching languages keeps your draft, connections and running task intact.
+
+A task keeps the coordination instructions it started with. For team discussions and relays, models are asked to answer in the requested language, or in the language of the original prompt if you do not specify one. Changing the interface leaves user text and model replies untouched. Markdown exports use the current interface language for headings and system labels.
+
+## Choose how to work
+
+| Mode | What happens |
+| --- | --- |
+| Single | One model answers the task. |
+| Compare | Models answer independently. Read the replies side by side. |
+| Team | The lead assigns perspectives or subtasks. The reviewer checks the work and produces the final result. |
+| Relay | Each model continues unfinished work when the previous model approaches its output limit. The relay stops once the task is complete. |
+
+**Live discussion** lets participants respond to completed messages while others are still writing. Participants can agree, pass, or add a new idea. Concentus filters repeated text. Models decide whether differently worded ideas add anything useful. Consensus requires explicit agreement on the same complete record from everyone. Silence and failed calls do not count as agreement.
+
+**Call budget** covers the opening, proposals, replies and final review. For example, a nine-model session with a budget of 14 allows one opening, nine proposals, three replies and one review. Votes, failures and manual steps count. A call budget does not cap fees or tokens. Leave it blank to calculate the maximum from the number of participants and their reply limits.
+
+**Relay budgets** limit output tokens per step where the provider supports it. Other providers rely on the model following instructions. The workspace cannot infer remaining account credit from this setting.
+
+Use **Presets** to save a model group, mode, roles and budget. You can include a prompt. **Recent** lists the last ten distinct multi-model setups. Restoring a setup never starts a task.
+
+## Connect models
+
+- **Clients** uses installed tools such as Codex CLI or Ollama. Sign in through the official client. Ollama uses locally downloaded models.
+- **Web** opens official websites such as DeepSeek, Doubao and Kimi in your browser. Sign in there, send the prompt and paste the full response back. Concentus does not read browser cookies or automate web chats.
+- **API** accepts provider keys for automatic calls. The local service holds keys in memory. Disconnect or stop the service to clear them.
+- **Accounts** supports local Open WebUI and Huawei Cloud Pangu IAM sign-in. Do not enter passwords for unrelated services.
+
+The model library updates daily by default. Rankings use available Artificial Analysis scores from OpenRouter or a personal scoring key. Coverage varies. You can disable online updates in the sync settings. Model visibility does not guarantee access, a successful call or sufficient quota.
+
+## Data and limits
+
+The service listens on the local loopback address. Cloud providers receive your prompt, inserted files and any shared work required by the selected mode. Open WebUI may also forward requests to cloud providers. Calls may incur charges. Stopping a task cannot recall content already sent.
+
+History is stored as plain text in the current browser. It keeps at most 20 tasks, possibly fewer if storage is limited. You can delete individual tasks or clear history. Clearing history clears Recent and keeps presets. Export important results before deleting them.
+
+One task runs at a time. Concurrency adjusts to available processors, free memory and provider feedback. The task prompt limit is 12,000 characters. Automated calls time out after five minutes. Manual steps wait for your reply.
+
+## Build from source
+
+```sh
+git clone https://github.com/Riro-deddo/Concentus.git
+cd Concentus
+npm ci
+npm run build
+npm test
+npm start
+```
+
+The React and TypeScript interface is built with Vite and served by Node.js. Tests use local fixtures, simulated providers and loopback connections.
+
+## Author and license
+
+[Riro-deddo](https://github.com/Riro-deddo) · Copyright © 2026 Riro-deddo
+
+See the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md).

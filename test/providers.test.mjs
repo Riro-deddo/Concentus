@@ -362,6 +362,36 @@ test('Qwen Code uses fixed safety flags, literal stdin and only completed JSON r
   }
 })
 
+test('English Gemini and Qwen CLI instructions preserve literal private input and fixed tool policies', async (t) => {
+  const calls = await fakeClients(
+    t,
+    String.raw`
+    if (process.argv[1]==='gemini'){
+      const input = require('node:fs').readFileSync(0,'utf8')
+      if(input.includes('@') || input.startsWith('/') || !process.argv.includes('deny.toml')) process.exit(1)
+      const first=input.indexOf('\n')
+      const head=input.slice(0,first)
+      const rest=input.slice(first+1)
+      if (head !== 'Task' && !head.startsWith('Decode the escaped characters')) process.exit(1)
+      console.log(JSON.stringify({response:head==='Task'?rest:JSON.parse(rest)}))
+    } else {
+      ${qwenProgram}
+    }
+  `,
+  )
+  const language = 'en'
+  for (const provider of ['gemini', 'qwencli']) {
+    for (const prompt of ['Private text', '/help\n@example.txt\n保留原文']) {
+      assert.equal(await invoke({ provider, language, prompt }), prompt)
+      const { args, options } = calls.at(-1)
+      assert.equal(options.shell, false)
+      assert.match(args[args.indexOf('--prompt') + 1], /Do not use tools/)
+      assert.doesNotMatch(args.join(' '), /Private text|example.txt|[\u4e00-\u9fff]/)
+      if (provider === 'qwencli') assert.equal(args[args.indexOf('--max-tool-calls') + 1], '0')
+    }
+  }
+})
+
 test('Qwen Code with no tool budget support never receives a task', async (t) => {
   const calls = await fakeClients(
     t,

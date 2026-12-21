@@ -250,3 +250,58 @@
     font-size: 0.92em;
   }
 }
+
+/* Keep provider names and control labels readable in compact English layouts. */
+:lang(en) .catalog-tabs {
+  max-width: 100%;
+}
+:lang(en) .catalog-tabs button {
+  padding-inline: clamp(0.45em, 0.8vw, 0.94em);
+  white-space: nowrap;
+}
+:lang(en) .sync-modal .sync-info b {
+  text-align: right;
+}
+:lang(en) .sync-modal #sync-options input {
+  flex: none;
+}
+:lang(en) .provider-grid .line {
+  flex-wrap: wrap;
+}
+:lang(en) .provider-grid .name {
+  flex-wrap: wrap;
+  row-gap: 0.45em;
+}
+:lang(en) .provider-grid .name .grow {
+  min-width: 8em;
+}
+@media (max-width: 560px) {
+  :lang(en) .catalog-tabs {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  :lang(en) .catalog-tabs button {
+    flex-direction: column;
+    gap: 0.14em;
+    padding-inline: 0;
+    font-size: clamp(11.5px, 3.42vw, 13px);
+  }
+  :lang(en) .sync-modal .sync-key .line {
+    flex-wrap: wrap;
+  }
+  :lang(en) .sync-modal .sync-key .line button {
+    width: 100%;
+  }
+}
+@media (max-width: 380px) {
+  :lang(en) .lib-sort {
+    max-width: 45%;
+    padding-inline: 0.3em;
+  }
+  :lang(en) .sync-actions button {
+    padding-inline: 0.55em;
+  }
+  :lang(en) .connection-list .name {
+    gap: 0.3em;
+  }
+}

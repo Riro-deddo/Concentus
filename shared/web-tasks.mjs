@@ -7,13 +7,38 @@ const isWeb = (step) => Object.hasOwn(web, step.provider)
 // that process is running without ever resubmitting an unsuccessful paid request.
 export const exceedsLegacyCapacity = (spec) => spec.steps.length > 6
 
-export async function runMixed(spec, signal, update, stream, handoff, supportsDiscussions = true) {
+export async function runMixed(
+  spec,
+  signal,
+  update,
+  stream,
+  handoff,
+  supportsDiscussions = true,
+  supportsLanguage = true,
+) {
   signal.throwIfAborted()
   // Decide before dispatch. Never replay a potentially paid request on an error or a dropped connection.
+  const localEnglish = spec.language === 'en' && !supportsLanguage
+  if (localEnglish && spec.demo && !spec.team && !spec.tokenLimit) {
+    const { sampleAnswer } = await import('./sample-task.mjs')
+    let previous = ''
+    for (const [index] of spec.steps.entries()) {
+      signal.throwIfAborted()
+      const output = sampleAnswer(spec, index, spec.mode === 'relay' ? previous : '')
+      update(index, { status: 'done', output })
+      previous = output
+    }
+    return
+  }
   const legacyBatch = !supportsDiscussions && exceedsLegacyCapacity(spec)
   if (legacyBatch && spec.tokenLimit && !spec.demo && spec.steps.some((step) => !isWeb(step)))
     throw Error('请重启新版服务以便设置每棒的 Token 上限。')
-  if (!supportsDiscussions && (spec.team?.rounds || (legacyBatch && (spec.team || spec.tokenLimit)))) {
+  // For older services keep automatic token-limited relays native. A single
+  // browser handoff does not enforce provider token limits.
+  if (
+    (localEnglish && (spec.team || (spec.tokenLimit && (spec.demo || spec.steps.every(isWeb))))) ||
+    (!supportsDiscussions && (spec.team?.rounds || (legacyBatch && (spec.team || spec.tokenLimit))))
+  ) {
     const { browserDiscussion } = await import('./browser-discussion.mjs')
     return browserDiscussion(spec, signal, update, stream, handoff)
   }
@@ -33,7 +58,17 @@ export async function runMixed(spec, signal, update, stream, handoff, supportsDi
     const steps = spec.steps.map((step) =>
       isWeb(step) ? { provider: 'codex', model: '', instruction: step.instruction } : step,
     )
-    return stream({ mode: spec.mode, prompt: spec.prompt, steps, demo: true }, signal, update)
+    return stream(
+      {
+        mode: spec.mode,
+        prompt: spec.prompt,
+        steps,
+        demo: true,
+        ...(spec.language && { language: spec.language }),
+      },
+      signal,
+      update,
+    )
   }
 
   async function manual(index, prompt) {
@@ -59,6 +94,7 @@ export async function runMixed(spec, signal, update, stream, handoff, supportsDi
       return { provider, model, instruction: '' }
     })
     const request = { mode: steps.length === 1 ? 'single' : 'parallel', steps, prompt, demo: false }
+    if (spec.language) request.language = spec.language
     if (spec.mode === 'relay') request.handoff = true
 
     // A failed stream should not undo completed siblings or settle pending web steps.

@@ -1,3 +1,4 @@
+import { locale, systemText, t } from './i18n'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
   ArrowDown,
@@ -34,15 +35,19 @@ function CopyButton({ text }: { text: string }) {
       onClick={async () => {
         try {
           await navigator.clipboard.writeText(text)
-          set('已复制')
+          set('copied')
         } catch {
-          set('请手动复制')
+          set('manual')
         }
         setTimeout(() => set(''), 1600)
       }}
     >
-      {state === '已复制' ? <Check /> : <Copy />}
-      {state || '复制'}
+      {state === 'copied' ? <Check /> : <Copy />}
+      {state === 'copied'
+        ? t('已复制', 'Copied')
+        : state === 'manual'
+          ? t('请手动复制', 'Copy manually')
+          : t('复制', 'Copy')}
     </button>
   )
 }
@@ -51,17 +56,23 @@ export function completionLabel(run: Run) {
   const results = run.results
   const done = results.filter((r) => r.status === 'done').length
   const final = results.findIndex((r) => r.final && r.status === 'done')
-  if (run.tokenLimit && final >= 0) return '第 ' + (final + 1) + ' 棒完成'
-  if (results.some((r) => r.status === 'stopped')) return '已停止'
+  if (run.tokenLimit && final >= 0) return t('第 ', 'Step ') + (final + 1) + t(' 棒完成', ' completed')
+  if (results.some((r) => r.status === 'stopped')) return t('已停止', 'Stopped')
   if (run.team?.live && final >= 0) {
     // An unused response slot with no new peer message is a normal end of discussion.
     const missing = results.some((r) => r.status === 'error' || (r.status === 'skipped' && !r.note))
-    return missing ? '已检验 · 部分发言缺失' : '已完成检验'
+    return missing
+      ? t('已检验 · 部分发言缺失', 'Reviewed · Some replies missing')
+      : t('已完成检验', 'Review complete')
   }
-  if (run.team?.rounds && final >= 0 && done < results.length) return '已检验 · 部分发言缺失'
-  if (run.team && final >= 0) return done === results.length ? '已完成检验' : '部分报告缺失'
-  if (run.team || run.tokenLimit) return '未完成'
-  return done + ' / ' + results.length + ' 完成'
+  if (run.team?.rounds && final >= 0 && done < results.length)
+    return t('已检验 · 部分发言缺失', 'Reviewed · Some replies missing')
+  if (run.team && final >= 0)
+    return done === results.length
+      ? t('已完成检验', 'Review complete')
+      : t('部分报告缺失', 'Some reports missing')
+  if (run.team || run.tokenLimit) return t('未完成', 'Incomplete')
+  return done + ' / ' + results.length + t(' 完成', ' complete')
 }
 
 function Prompt({ text }: { text: string }) {
@@ -69,12 +80,13 @@ function Prompt({ text }: { text: string }) {
   return long ? (
     <details className="user-message">
       <summary>
-        原始任务<span>{text.slice(0, 100)}</span>
+        {t('原始任务', 'Original task')}
+        <span>{text.slice(0, 100)}</span>
       </summary>
       <pre>{text}</pre>
     </details>
   ) : (
-    <pre className="user-message" aria-label="原始任务">
+    <pre className="user-message" aria-label={t('原始任务', 'Original task')}>
       {text}
     </pre>
   )
@@ -82,23 +94,30 @@ function Prompt({ text }: { text: string }) {
 
 function roleName(run: Run, index: number, item: Result) {
   if (run.team) {
-    if (index === run.results.length - 1) return item.final ? '检验与汇总' : '检验'
+    if (index === run.results.length - 1)
+      return item.final ? t('检验与汇总', 'Review and synthesis') : t('检验', 'Review')
     if (run.team.rounds) {
-      if (index === 0) return item.note ? '默认讨论方向' : '主模型开场'
+      if (index === 0)
+        return item.note ? t('默认讨论方向', 'Default perspectives') : t('主模型开场', 'Opening')
       return
     }
-    if (index === 0) return item.note ? '默认分工' : '主模型分工'
-    return '子任务 ' + index
+    if (index === 0) return item.note ? t('默认分工', 'Default assignments') : t('主模型分工', 'Assignments')
+    return t('子任务 ', 'Subtask ') + index
   }
-  if (run.mode === 'relay') return '第 ' + (index + 1) + ' 棒' + (item.final ? ' · 最终结果' : '')
+  if (run.mode === 'relay')
+    return (
+      t('第 ', 'Step ') + (index + 1) + t(' 棒', '') + (item.final ? t(' · 最终结果', ' · Final answer') : '')
+    )
 }
 
 function usage(item: Result, limit: number) {
-  const tokens = item.outputTokens?.toLocaleString('zh-CN')
-  const budget = limit.toLocaleString('zh-CN')
+  const tokens = item.outputTokens?.toLocaleString(locale())
+  const budget = limit.toLocaleString(locale())
   return [
-    tokens && '本棒输出 ' + tokens + ' Token',
-    item.limitApplied ? '输出上限 ' + budget + ' Token' : '提示预算 ' + budget + ' Token',
+    tokens && t('本棒输出 ', 'Output · ') + tokens + t(' Token', ' tokens'),
+    item.limitApplied
+      ? t('输出上限 ', 'Output limit · ') + budget + t(' Token', ' tokens')
+      : t('提示预算 ', 'Requested limit · ') + budget + t(' Token', ' tokens'),
   ]
     .filter(Boolean)
     .join(' · ')
@@ -133,26 +152,33 @@ function Turn({ run, index, step, active, replies }: TurnProps) {
           <h3 title={display(step)}>{live ? modelName(step) : display(step)}</h3>
           {target && (
             <small className="reply-target" title={modelName(target)}>
-              回复 #{item.replyTo}
+              {t('回复 #', 'Reply to #')}
+              {item.replyTo}
             </small>
           )}
         </div>
         {speaking ? (
           <span className="speaking-status">
             <i />
-            {index === 0 ? '正在开场' : index === run.results.length - 1 ? '正在检验' : '正在发言'}
+            {index === 0
+              ? t('正在开场', 'Opening')
+              : index === run.results.length - 1
+                ? t('正在检验', 'Reviewing')
+                : t('正在发言', 'Writing')}
           </span>
         ) : live && item.status === 'done' && item.output && !item.final ? (
           <CopyButton text={item.output} />
         ) : (
-          <span className={'status ' + item.status}>{next ? '已交接' : stateNames[item.status]}</span>
+          <span className={'status ' + item.status}>
+            {next ? t('已交接', 'Handed off') : stateNames[item.status]}
+          </span>
         )}
       </div>
       {role && (
         <div className="turn-role">
           <b>{role}</b>
           {!!run.team?.rounds && item.final && (
-            <small className="discussion-key" aria-label="发言人编号">
+            <small className="discussion-key" aria-label={t('发言人编号', 'Participants')}>
               {run.steps.map((s, i) => (
                 <span key={i} title={display(s)}>
                   #{i + 1} {modelName(s)}
@@ -176,10 +202,10 @@ function Turn({ run, index, step, active, replies }: TurnProps) {
       {item.status === 'running' && !live && (
         <p className="waiting">
           <i className="spinner" />
-          等待结果…
+          {t('等待结果…', 'Waiting for a reply…')}
         </p>
       )}
-      {item.error && <p className="error">{item.error}</p>}
+      {item.error && <p className="error">{systemText(item.error)}</p>}
       {item.output && (
         <>
           <pre className="turn-text">{item.output}</pre>
@@ -188,8 +214,12 @@ function Turn({ run, index, step, active, replies }: TurnProps) {
       )}
       {(item.note || next) && (
         <div className="turn-note">
-          {next && <b>交给 {modelName(next)}</b>}
-          {item.note}
+          {next && (
+            <b>
+              {t('交给', 'Next up')} {modelName(next)}
+            </b>
+          )}
+          {item.note && systemText(item.note)}
         </div>
       )}
     </article>
@@ -197,6 +227,13 @@ function Turn({ run, index, step, active, replies }: TurnProps) {
 }
 
 type DiscussionProps = { run: Run; active: boolean; render: (index: number) => ReactNode }
+
+function discussionCount(proposals: number, replies: number) {
+  return t(
+    `${proposals} 份提案 · ${replies} 条回应`,
+    `${proposals} ${proposals === 1 ? 'proposal' : 'proposals'} · ${replies} ${replies === 1 ? 'reply' : 'replies'}`,
+  )
+}
 
 function LiveDiscussion({ run, active, render }: DiscussionProps) {
   const feed = useRef<HTMLDivElement>(null)
@@ -261,18 +298,16 @@ function LiveDiscussion({ run, active, render }: DiscussionProps) {
     <div className="discussion live-discussion">
       <div className="discussion-heading">
         <MessagesSquare />
-        <b>实时讨论</b>
-        <small>
-          {spoken.length - replies} 份提案 · {replies} 条回应
-        </small>
+        <b>{t('实时讨论', 'Live discussion')}</b>
+        <small>{discussionCount(spoken.length - replies, replies)}</small>
       </div>
       {!active && final && (
-        <div className="discussion-tabs" role="group" aria-label="查看实时讨论">
+        <div className="discussion-tabs" role="group" aria-label={t('查看实时讨论', 'View live discussion')}>
           <button aria-pressed={!transcript} onClick={() => setShowAll(false)}>
-            检验结果
+            {t('检验结果', 'Final review')}
           </button>
           <button aria-pressed={transcript} onClick={() => setShowAll(true)}>
-            全部发言
+            {t('全部发言', 'Transcript')}
           </button>
         </div>
       )}
@@ -281,13 +316,13 @@ function LiveDiscussion({ run, active, render }: DiscussionProps) {
           {active && !messages.length && (
             <p className="waiting">
               <i className="spinner" />
-              等待主模型开场…
+              {t('等待主模型开场…', 'Waiting for the lead model…')}
             </p>
           )}
           {messages.filter((i) => !handoffs.includes(i)).map(render)}
           {handoffs.length > 0 && <div className="live-handoffs">{handoffs.map(render)}</div>}
           {[...skipped].map((note) => (
-            <small key={note}>{note}</small>
+            <small key={note}>{note && systemText(note)}</small>
           ))}
         </div>
       ) : (
@@ -306,7 +341,7 @@ function LiveDiscussion({ run, active, render }: DiscussionProps) {
           }}
         >
           <ArrowDown />
-          {handoffs.length ? '查看待回填' : '跟随最新发言'}
+          {handoffs.length ? t('查看待回填', 'View pending replies') : t('跟随最新发言', 'Follow latest')}
         </button>
       )}
     </div>
@@ -314,9 +349,11 @@ function LiveDiscussion({ run, active, render }: DiscussionProps) {
 }
 
 function stageState(items: Result[]) {
-  if (items.some((r) => r.status === 'handoff')) return '待回填'
-  if (items.some((r) => r.status === 'error')) return '有错误'
-  if (items.some((r) => r.status === 'skipped' || r.status === 'stopped')) return '未完成'
+  if (items.some((r) => r.status === 'handoff'))
+    return { id: 'handoff', label: t('待回填', 'Awaiting reply') }
+  if (items.some((r) => r.status === 'error')) return { id: 'error', label: t('有错误', 'Error') }
+  if (items.some((r) => r.status === 'skipped' || r.status === 'stopped'))
+    return { id: 'incomplete', label: t('未完成', 'Incomplete') }
 }
 
 function Discussion({ run, active, render }: DiscussionProps) {
@@ -327,8 +364,12 @@ function Discussion({ run, active, render }: DiscussionProps) {
   const rounds = Math.min(3, run.team?.rounds ?? 0)
   const stages = Array.from({ length: rounds + 2 }, (_, i) => {
     const last = i === rounds + 1
-    const label = last ? '检验结果' : i ? '第 ' + i + ' 轮讨论' : '初始提案'
-    const short = last ? '检验' : i ? '第' + i + '轮' : '提案'
+    const label = last
+      ? t('检验结果', 'Final review')
+      : i
+        ? t('第 ', 'Round ') + i + t(' 轮讨论', '')
+        : t('初始提案', 'Initial proposals')
+    const short = last ? t('检验', 'Review') : i ? t('第', 'R') + i + t('轮', '') : t('提案', 'Proposals')
     const start = last ? review : i ? i * size + 1 : 0
     const end = last ? review + 1 : (i + 1) * size + 1
     const items = run.results.slice(start, end)
@@ -344,12 +385,14 @@ function Discussion({ run, active, render }: DiscussionProps) {
     <div className="discussion">
       <div className="discussion-heading">
         <MessagesSquare />
-        <b>模型交流记录</b>
-        <small>
-          {done(1, size + 1)} 份提案 · {done(size + 1, review)} 条回应
-        </small>
+        <b>{t('模型交流记录', 'Discussion log')}</b>
+        <small>{discussionCount(done(1, size + 1), done(size + 1, review))}</small>
       </div>
-      <div className="discussion-tabs" role="group" aria-label="按阶段查看讨论">
+      <div
+        className="discussion-tabs"
+        role="group"
+        aria-label={t('按阶段查看讨论', 'View discussion stages')}
+      >
         {stages.map(({ i, label, short, indices, state }) => (
           <button
             key={i}
@@ -357,8 +400,8 @@ function Discussion({ run, active, render }: DiscussionProps) {
             aria-label={label}
             aria-pressed={current === i}
             aria-current={active && latest === i ? 'step' : undefined}
-            title={state ? label + ' · ' + state : label}
-            data-state={state}
+            title={state ? label + ' · ' + state.label : label}
+            data-state={state?.id}
             onClick={() => pin(active && i === latest ? undefined : i)}
           >
             <span>{label}</span>
@@ -366,13 +409,13 @@ function Discussion({ run, active, render }: DiscussionProps) {
           </button>
         ))}
         <button aria-pressed={current === -1} onClick={() => pin(-1)}>
-          全部
+          {t('全部', 'All')}
         </button>
       </div>
       {active && !started.length && (
         <p className="waiting">
           <i className="spinner" />
-          等待主模型开场…
+          {t('等待主模型开场…', 'Waiting for the lead model…')}
         </p>
       )}
       {started.map(({ i, label, indices }) => {
@@ -397,7 +440,7 @@ function Discussion({ run, active, render }: DiscussionProps) {
             {current === -1 && <h2 className="discussion-stage">{label}</h2>}
             {repeated ? (
               <p className={first.status === 'error' ? 'error' : undefined}>
-                {first.error || first.note || stateNames[first.status]}
+                {systemText(first.error || first.note || stateNames[first.status])}
               </p>
             ) : (
               indices.map(render)
@@ -413,16 +456,24 @@ function recordSummary(run: Run) {
   const { team, steps, results } = run
   if (team) {
     const count = results.slice(1, -1).filter((r) => r.status === 'done').length
-    const plan = results[0].note ? '采用默认分工' : modelName(steps[team.lead]) + ' 分工'
-    return [plan, count + ' 份报告', modelName(steps[team.reviewer]) + ' 检验'].join(' · ')
+    const plan = results[0].note
+      ? t('采用默认分工', 'Default assignments')
+      : modelName(steps[team.lead]) + t(' 分工', ' assigned tasks')
+    return [
+      plan,
+      count + t(' 份报告', count === 1 ? ' report' : ' reports'),
+      modelName(steps[team.reviewer]) + t(' 检验', ' reviews'),
+    ].join(' · ')
   }
   if (!run.tokenLimit) return ''
   const count = results.filter((r) => r.continued).length
   const skipped = results.filter((r) => r.status === 'skipped').length
   return [
-    '每棒预算 ' + run.tokenLimit.toLocaleString('zh-CN') + ' Token',
-    count ? '交接 ' + count + ' 次' : results.some((r) => r.final) && '无需交接',
-    skipped > 0 && skipped + ' 棒已跳过',
+    t('每棒预算 ', 'Per step · ') + run.tokenLimit.toLocaleString(locale()) + t(' Token', ' tokens'),
+    count
+      ? t('交接 ', 'Handoffs · ') + count + t(' 次', '')
+      : results.some((r) => r.final) && t('无需交接', 'No handoff needed'),
+    skipped > 0 && skipped + t(' 棒已跳过', skipped === 1 ? ' step skipped' : ' steps skipped'),
   ]
     .filter(Boolean)
     .join(' · ')
@@ -470,21 +521,21 @@ export function Results({
         {active ? (
           <button className="danger" onClick={stop}>
             <Square />
-            停止执行
+            {t('停止执行', 'Stop')}
           </button>
         ) : (
           <div className="tools">
             <button onClick={edit}>
               <Pencil />
-              重新编辑
+              {t('重新编辑', 'Edit task')}
             </button>
             <button onClick={saveFlow}>
               <BookmarkPlus />
-              保存为常用组合
+              {t('保存为常用组合', 'Save as preset')}
             </button>
             <button onClick={() => exportRun(run)}>
               <Download />
-              导出
+              {t('导出', 'Export')}
             </button>
           </div>
         )}
@@ -492,14 +543,20 @@ export function Results({
       <div className="conversation-state" role="status">
         {active
           ? waiting
-            ? '等待回填回复'
+            ? t('等待回填回复', 'Awaiting your reply')
             : limit
-              ? '正在执行'
-              : '正在执行 · 已完成 ' + count + ' / ' + rows.length
+              ? t('正在执行', 'Running')
+              : t('正在执行 · 已完成 ', 'Running · Completed ') + count + ' / ' + rows.length
           : completionLabel(run)}
-        {limit && ' · ' + (run.demo ? '模拟 ' : '已用 ') + attempted + ' / ' + limit + ' 次'}
-        {inFlight > 1 && ' · ' + inFlight + ' 个模型并发中'}
-        {run.demo && ' · 离线演练（未调用模型）'}
+        {limit &&
+          ' · ' +
+            (run.demo ? t('模拟 ', 'Simulated ') : t('已用 ', 'Used ')) +
+            attempted +
+            ' / ' +
+            limit +
+            t(' 次', ' calls')}
+        {inFlight > 1 && ' · ' + inFlight + t(' 个模型并发中', ' models running')}
+        {run.demo && t(' · 离线演练（未调用模型）', ' · Offline demo (no models called)')}
       </div>
       <Prompt text={run.prompt} />
       {run.team?.live ? (
@@ -511,7 +568,7 @@ export function Results({
           <details key={run.id} className="exchange" open={active || final < 0}>
             <summary>
               <ChevronRight />
-              <b>{run.team ? '模型交流记录' : '接力记录'}</b>
+              <b>{run.team ? t('模型交流记录', 'Discussion log') : t('接力记录', 'Relay log')}</b>
               <small>{recordSummary(run)}</small>
             </summary>
             <div className="exchange-log">{rows.map((step, i) => (i === final ? null : turn(step, i)))}</div>

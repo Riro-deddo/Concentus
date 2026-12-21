@@ -1,3 +1,4 @@
+import { t, systemText } from './i18n'
 import { useEffect, useRef, useState } from 'react'
 import { Trash2 } from 'lucide-react'
 import {
@@ -10,7 +11,7 @@ import {
 } from '../shared/saved-flows.mjs'
 import type { Draft } from './Composer'
 import { ComboSettings, type ComboSources } from './ComboSettings'
-import { callBudgetError } from './TaskControls'
+import { callBudgetError, roundCount, tokensPerStep } from './TaskControls'
 import { policyLabels } from './catalog'
 import { defaultRounds, labels, modelName, sources } from './data'
 import { Modal } from './ui'
@@ -27,18 +28,19 @@ function Summary({ flow }: { flow: SavedFlow }) {
   const team = flow.mode === 'parallel' && !flow.compare
   return (
     <div className="flow-summary">
-      <b>{team ? '并行协作' : labels[flow.mode]}</b>
+      <b>{team ? t('并行协作', 'Team') : labels[flow.mode]}</b>
+      {team && ' · '}
       {team &&
         (flow.live
-          ? ' · 实时讨论 · 每人最多回应 ' +
-            flow.rounds +
-            ' 次 · 调用预算' +
-            (flow.callBudget ? ' ' + flow.callBudget + ' 次' : '自动')
+          ? t(
+              `实时讨论 · 每人最多回应 ${flow.rounds} 次 · 调用预算${flow.callBudget ? ' ' + flow.callBudget + ' 次' : '自动'}`,
+              `Live discussion · Up to ${flow.rounds} ${flow.rounds === 1 ? 'reply' : 'replies'} per model · ${flow.callBudget ? flow.callBudget + ' calls' : 'Auto budget'}`,
+            )
           : flow.rounds
-            ? ' · 讨论 ' + flow.rounds + ' 轮'
-            : ' · 仅分工')}
-      {flow.demo && ' · 离线演练'}
-      {flow.tokenLimit && ' · 每棒 ' + flow.tokenLimit.toLocaleString('zh-CN') + ' Token'}
+            ? roundCount(flow.rounds, true)
+            : t('仅分工', 'Split only'))}
+      {flow.demo && t(' · 离线演练', ' · Offline demo')}
+      {flow.tokenLimit && ' · ' + tokensPerStep(flow.tokenLimit)}
       {flow.steps.map((s, i) => (
         <div key={i}>
           <span>
@@ -48,8 +50,8 @@ function Summary({ flow }: { flow: SavedFlow }) {
             {s.policy && s.policy !== 'fixed' && ' · ' + policyLabels[s.policy]}
             {s.policy === 'value' && ' ≤ $' + s.budget}
           </span>
-          {team && flow.lead === i && <strong>主模型</strong>}
-          {team && (flow.reviewer ?? flow.lead) === i && <strong>检验</strong>}
+          {team && flow.lead === i && <strong>{t('主模型', 'Lead')}</strong>}
+          {team && (flow.reviewer ?? flow.lead) === i && <strong>{t('检验', 'Reviewer')}</strong>}
         </div>
       ))}
     </div>
@@ -111,11 +113,16 @@ function FlowEditor({
   }
   if (removing && flow)
     return (
-      <Modal title="删除组合？" close={close}>
-        <p>将从此浏览器移除「{flow.name}」。已执行的任务和历史记录会保留。</p>
+      <Modal title={t('删除组合？', 'Delete preset?')} close={close}>
+        <p>
+          {t(
+            `将从此浏览器移除「${flow.name}」。已执行的任务和历史记录会保留。`,
+            `Remove “${flow.name}” from this browser? Completed tasks and history will stay.`,
+          )}
+        </p>
         {error && (
           <p role="alert" className="error">
-            {error}
+            {systemText(error)}
           </p>
         )}
         <div className="actions">
@@ -126,16 +133,25 @@ function FlowEditor({
               setError('')
             }}
           >
-            取消
+            {t('取消', 'Cancel')}
           </button>
           <button className="outline danger" onClick={() => write(true)}>
-            确认删除
+            {t('确认删除', 'Delete preset')}
           </button>
         </div>
       </Modal>
     )
   return (
-    <Modal title={manage ? '管理组合' : configure ? '新建常用组合' : '保存为常用组合'} close={close}>
+    <Modal
+      title={
+        manage
+          ? t('管理组合', 'Manage preset')
+          : configure
+            ? t('新建常用组合', 'New preset')
+            : t('保存为常用组合', 'Save as preset')
+      }
+      close={close}
+    >
       <form
         className={'flow-editor' + (configure ? ' combo-editor' : '')}
         onSubmit={(e) => {
@@ -144,21 +160,28 @@ function FlowEditor({
         }}
       >
         <label>
-          组合名称
+          {t('组合名称', 'Preset name')}
           <input
             ref={field}
             required
             maxLength={48}
             value={name}
             autoComplete="off"
-            placeholder="输入组合名称"
+            placeholder={t('输入组合名称', 'Enter a preset name')}
             onChange={(e) => {
               setName(e.target.value)
               setError('')
             }}
           />
         </label>
-        {original && !manage && <small>沿用原名会更新组合，换个名称可保存为副本。</small>}
+        {original && !manage && (
+          <small>
+            {t(
+              '沿用原名会更新组合，换个名称可保存为副本。',
+              'Keep the name to update this preset, or choose a new name to save a copy.',
+            )}
+          </small>
+        )}
         {configure && (
           <ComboSettings
             clients={clients}
@@ -172,11 +195,11 @@ function FlowEditor({
         )}
         <div className="prompt-label">
           <label htmlFor="combo-prompt">
-            提示词 <span>可选</span>
+            {t('提示词', 'Prompt')} <span>{t('可选', 'Optional')}</span>
           </label>
           {!configure && flow.prompt.trim() && flow.prompt !== prompt && (
             <button type="button" className="text" onClick={() => setPrompt(flow.prompt)}>
-              使用当前提示词
+              {t('使用当前提示词', 'Use current prompt')}
             </button>
           )}
         </div>
@@ -185,20 +208,36 @@ function FlowEditor({
           rows={configure ? 2 : 4}
           maxLength={12000}
           value={prompt}
-          placeholder="留空只保存模型配置"
+          placeholder={t('留空只保存模型配置', 'Leave blank to save only the setup')}
           onChange={(e) => setPrompt(e.target.value)}
         />
         {!configure && (
           <>
             <Summary flow={flow} />
-            <small>仅保存在此浏览器。留空时只保存模型和执行设置。</small>
+            <small>
+              {t(
+                '仅保存在此浏览器。留空时只保存模型和执行设置。',
+                'Saved in this browser. Leave blank to save just the setup.',
+              )}
+            </small>
           </>
         )}
-        {configure && draft.demo && <small>离线演练组合 · 载入后不会调用真实模型。</small>}
-        {configure && !validBudget && <small className="error">每棒输出预算应为 256 至 32768 的整数。</small>}
+        {configure && draft.demo && (
+          <small>
+            {t('离线演练组合 · 载入后不会调用真实模型。', 'Offline demo preset · No real models are called.')}
+          </small>
+        )}
+        {configure && !validBudget && (
+          <small className="error">
+            {t(
+              '每棒输出预算应为 256 至 32768 的整数。',
+              'Enter a whole number from 256 to 32,768 tokens per step.',
+            )}
+          </small>
+        )}
         {error && (
           <p role="alert" className="error">
-            {error}
+            {systemText(error)}
           </p>
         )}
         <div className="actions">
@@ -212,14 +251,20 @@ function FlowEditor({
               }}
             >
               <Trash2 />
-              删除
+              {t('删除', 'Delete')}
             </button>
           )}
           <button type="button" className="outline" onClick={close}>
-            取消
+            {t('取消', 'Cancel')}
           </button>
           <button className="primary" disabled={!canSave} type="submit">
-            {manage ? '保存修改' : update ? '更新组合' : original ? '另存为副本' : '保存'}
+            {manage
+              ? t('保存修改', 'Save changes')
+              : update
+                ? t('更新组合', 'Update preset')
+                : original
+                  ? t('另存为副本', 'Save a copy')
+                  : t('保存', 'Save')}
           </button>
         </div>
       </form>
@@ -243,7 +288,7 @@ export function useFlowLibrary(
   }, [])
   function saveFlow(draft: Draft, original?: SavedFlow, onSaved?: Editor['onSaved']) {
     try {
-      const flow = snapshotFlow(draft, original?.name ?? '新组合', original?.id)
+      const flow = snapshotFlow(draft, original?.name ?? t('新组合', 'New preset'), original?.id)
       setEditor({ flow, original, onSaved })
     } catch (e) {
       notify((e as Error).message)
@@ -255,20 +300,36 @@ export function useFlowLibrary(
     const latest = readFlows(sources)
     const replacing = original && (!next || next.id === original.id)
     if (replacing && latest.find((f) => f.id === original.id)?.updatedAt !== original.updatedAt)
-      throw Error('组合已在其他页面更改，请关闭后重新打开。')
+      throw Error(
+        t(
+          '组合已在其他页面更改，请关闭后重新打开。',
+          'This preset changed in another tab. Close and reopen it.',
+        ),
+      )
     const others = latest.filter((f) => !replacing || f.id !== original.id)
     if (next && others.some((f) => f.name.toLowerCase() === next.name.toLowerCase()))
-      throw Error('已有同名组合，请换个名称。')
+      throw Error(t('已有同名组合，请换个名称。', 'A preset already uses this name. Choose another name.'))
     const updated = next ? [next, ...others] : others
     try {
       persistFlows(updated)
     } catch {
-      throw Error('浏览器无法保存更改，请检查本地存储权限与剩余空间。')
+      throw Error(
+        t(
+          '浏览器无法保存更改，请检查本地存储权限与剩余空间。',
+          'Could not save changes. Check browser storage permissions and available space.',
+        ),
+      )
     }
     setFlows(updated)
     setEditor(undefined)
     if (next) editor.onSaved?.(next)
-    notify(next ? (replacing ? '已更新组合' : '已保存到「常用组合」') : '已删除组合')
+    notify(
+      next
+        ? replacing
+          ? t('已更新组合', 'Preset updated')
+          : t('已保存到「常用组合」', 'Preset saved')
+        : t('已删除组合', 'Preset deleted'),
+    )
   }
   return {
     flows,

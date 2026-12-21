@@ -1,5 +1,7 @@
 # Concentus · 和声
 
+**简体中文** · [English](README.en.md)
+
 用已有账号把 AI 网页版、本机客户端、私有模型和国内外 API 放到同一个工作台。可以让多个模型围绕同一个问题提出方案、互相回应，再由指定模型检验汇总。长任务接近输出上限时，下一棒可以接着已有内容续写。
 
 [下载免构建版](https://github.com/Riro-deddo/Concentus/releases/latest) · [模型库与智能榜](#模型库与智能榜) · [接入账号](#接入账号) · [设计与同类项目](docs/design.md) · [许可](LICENSE)
@@ -8,10 +10,18 @@
 
 ## 先跑一次
 
-1. 准备 [Node.js](https://nodejs.org/) 22.12 或更高版本，推荐使用 24 LTS。到 [Releases](https://github.com/Riro-deddo/Concentus/releases/latest) 下载 `Concentus-0.11.0.zip`，解压到本机。GitHub 自动生成的 Source code 压缩包需要自行构建。升级前请先停止旧版服务。
+1. 准备 [Node.js](https://nodejs.org/) 22.12 或更高版本，推荐使用 24 LTS。到 [Releases](https://github.com/Riro-deddo/Concentus/releases/latest) 下载 `Concentus-0.12.0.zip`，解压到本机。GitHub 自动生成的 Source code 压缩包需要自行构建。升级前请先停止旧版服务。
 2. Windows 双击 `start.cmd`，macOS 或 Linux 在解压目录运行 `node server/index.mjs --open`。默认地址为 <http://127.0.0.1:43121>，保留终端窗口，按 Ctrl+C 停止。
 3. 点侧栏「我的模型」打开模型连接页，直接选用可用的型号，或在「网页版」「API」「账号」「客户端」连接后点「选用」。也可以点「离线演练」，回到任务页点「开始演练」，用本地示例试跑，不调用模型。
 4. 在「新建任务」输入内容，或点加号插入 UTF-8 文本。点输入框里的模式和模型按钮设置任务，点击向上箭头预览调用次数与发送范围。桌面端 Enter 发送，Shift+Enter 换行，也可以用 Ctrl+Enter。真实调用需要确认。
+
+## 切换语言
+
+点击右上角的 **English** 或 **中文**，也可以在「设置 → 语言」里切换。首次打开会按浏览器的语言偏好选择简体中文或英文。手动选择保存在当前浏览器，刷新后仍然生效。
+
+切换语言无需重新加载页面，草稿、组合、模型连接和正在进行的任务都会保留。主持、讨论和接力的系统指令沿用任务开始时的语言。模型会收到指示，优先使用你指定的语言答复，未指定时沿用原始任务的语言。原文、附件和模型回复不会自动翻译。导出时，标题和系统说明使用当前界面语言。
+
+升级后请重启本地服务，旧服务可能仍然使用中文接力指令或依次调用模型。
 
 ## 常用组合和最近
 

@@ -1,3 +1,4 @@
+import { t, systemText } from './i18n'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { ArrowUp, BookmarkPlus, ChevronDown, Plus, Trash2 } from 'lucide-react'
 import {
@@ -76,9 +77,9 @@ function Editor({
       ? !isCloud(provider)
       : /^[a-z0-9][a-z0-9_.:/-]{0,127}(?:\[1m\])?$/i.test(model.trim())
   return (
-    <Modal title={original ? '模型设置' : '添加模型'} close={close}>
+    <Modal title={original ? t('模型设置', 'Model settings') : t('添加模型', 'Add model')} close={close}>
       <label>
-        模型来源
+        {t('模型来源', 'Provider')}
         <select
           value={provider}
           onChange={(e) => {
@@ -97,11 +98,15 @@ function Editor({
       </label>
       {!isWeb(provider) && (
         <label>
-          {provider === 'pangu' ? '模型部署 ID' : '模型 ID'}
+          {provider === 'pangu' ? t('模型部署 ID', 'Deployment ID') : t('模型 ID', 'Model ID')}
           {fromList(provider) ? (
             <select value={valid ? model : ''} onChange={(e) => setModel(e.target.value)}>
               {!valid && (
-                <option value="">{client?.models.length ? '请选择模型' : '请先连接并获取模型'}</option>
+                <option value="">
+                  {client?.models.length
+                    ? t('请选择模型', 'Choose a model')
+                    : t('请先连接并获取模型', 'Connect to load models')}
+                </option>
               )}
               {client?.models.map((m) => (
                 <option key={m}>{m}</option>
@@ -109,7 +114,11 @@ function Editor({
             </select>
           ) : (
             <input
-              placeholder={isCloud(provider) ? '输入平台提供的模型 ID' : '留空使用客户端默认模型'}
+              placeholder={
+                isCloud(provider)
+                  ? t('输入平台提供的模型 ID', 'Enter the provider’s model ID')
+                  : t('留空使用客户端默认模型', 'Leave blank for the client default')
+              }
               list={isCloud(provider) || client?.verifiedModels?.length ? 'model-ids' : undefined}
               autoComplete="off"
               value={model}
@@ -126,11 +135,15 @@ function Editor({
           ))}
         </datalist>
       )}
-      {model && !valid && <p className="error">请选用当前账号支持的模型 ID。</p>}
+      {model && !valid && (
+        <p className="error">
+          {t('请选用当前账号支持的模型 ID。', 'Choose a model ID available to this account.')}
+        </p>
+      )}
       {!isWeb(provider) && !fromList(provider) && (
         <>
           <label>
-            选模策略
+            {t('选模策略', 'Model selection')}
             <select value={policy} onChange={(e) => setPolicy(e.target.value as keyof typeof policyLabels)}>
               {Object.entries(policyLabels).map(([id, label]) => (
                 <option key={id} value={id}>
@@ -141,7 +154,7 @@ function Editor({
           </label>
           {policy === 'value' && (
             <label>
-              单价上限（美元）
+              {t('单价上限（美元）', 'Price limit (USD)')}
               <input
                 type="number"
                 min={0}
@@ -154,34 +167,55 @@ function Editor({
           <small className="policy-help">
             {
               {
-                fixed: '始终使用指定的模型 ID。服务商的滚动别名可能更新。',
-                latest: '仅在相同渠道和系列中跟随可确认的新版本。请先选定具体模型。',
-                smart: '在已配置的云端账号和已登录的官方客户端中选择指数最高的可用候选。',
-                value:
+                fixed: t(
+                  '始终使用指定的模型 ID。服务商的滚动别名可能更新。',
+                  'Always use this model ID. Providers may change which version an alias points to.',
+                ),
+                latest: t(
+                  '仅在相同渠道和系列中跟随可确认的新版本。请先选定具体模型。',
+                  'Choose a model first. Use newer verified versions from the same provider and model family.',
+                ),
+                smart: t(
+                  '在已配置的云端账号和已登录的官方客户端中选择指数最高的可用候选。',
+                  'Use the highest-scoring model available through connected cloud accounts and signed-in clients.',
+                ),
+                value: t(
                   '按 OpenRouter 每百万输入与每百万输出的合计单价筛选，优先高分。上限不代表实际任务费用。',
-                domestic: '只在已配置的国内直连 API 中选择评分最高的候选。',
+                  'Rank models by score after filtering on the combined OpenRouter price for 1M input and 1M output tokens. Actual task costs vary.',
+                ),
+                domestic: t(
+                  '只在已配置的国内直连 API 中选择评分最高的候选。',
+                  'Use the highest-scoring model available through a connected API in China.',
+                ),
               }[policy]
             }
           </small>
-          {policy !== 'fixed' && <small>执行前会列出最终渠道和模型 ID，确认后生效。</small>}
+          {policy !== 'fixed' && (
+            <small>
+              {t(
+                '执行前会列出最终渠道和模型 ID，确认后生效。',
+                'You can review the provider and model ID before confirming the run.',
+              )}
+            </small>
+          )}
         </>
       )}
       <p>{sources[provider].hint}</p>
       <div className="line">
-        <span className="muted">{client?.detail}</span>
+        <span className="muted">{client?.detail && systemText(client.detail)}</span>
         <button className="text" onClick={() => connect(provider)}>
-          管理连接
+          {t('管理连接', 'Manage connections')}
         </button>
       </div>
       <div className="actions">
         {original && (
           <button className="danger left" onClick={remove}>
             <Trash2 />
-            移除
+            {t('移除', 'Remove')}
           </button>
         )}
         <button className="outline" onClick={close}>
-          取消
+          {t('取消', 'Cancel')}
         </button>
         <button
           className="primary"
@@ -196,7 +230,7 @@ function Editor({
             })
           }
         >
-          {original ? '保存' : '添加并选择'}
+          {original ? t('保存', 'Save') : t('添加并选择', 'Add and select')}
         </button>
       </div>
     </Modal>
@@ -241,37 +275,53 @@ export function Composer({ draft, patch, clients, start, saveFlow, connect, busy
     patch({ selected: [...selected, id] })
   }
   async function attach(f: File) {
-    if (f.size > 48000) return notify('文件过大，请选取所需段落。')
+    if (f.size > 48000)
+      return notify(t('文件过大，请选取所需段落。', 'File too large. Try adding just the passages you need.'))
     try {
       const text = new TextDecoder('utf-8', { fatal: true }).decode(await f.arrayBuffer())
       if (!text.trim() || text.includes('\0')) throw Error()
       const next = [input.current?.value, text].filter(Boolean).join('\n\n')
-      if (next.length > 12000) return notify('加入文件后将超过 12000 字符，请缩短内容。')
+      if (next.length > 12000)
+        return notify(
+          t(
+            '加入文件后将超过 12000 字符，请缩短内容。',
+            'Adding this file would exceed the 12,000-character limit. Shorten the text first.',
+          ),
+        )
       patch({ prompt: next })
-      notify('文本已加入任务，可直接编辑。')
+      notify(t('文本已加入任务，可直接编辑。', 'File text added. You can edit it here.'))
     } catch {
-      notify('请添加非空的 UTF-8 文本文件。')
+      notify(t('请添加非空的 UTF-8 文本文件。', 'Choose a nonempty UTF-8 text file.'))
     }
   }
 
-  const action = busy ? '执行中' : demo ? '开始演练' : '开始执行'
+  const addTextLabel = t('添加文本文件', 'Add text file')
+  const saveLabel = t('保存为常用组合', 'Save as preset')
+  const action = busy
+    ? t('执行中', 'Running')
+    : demo
+      ? t('开始演练', 'Start demo')
+      : t('开始执行', 'Run task')
   return (
     <div className="task-home">
-      <h1>今天想完成什么？</h1>
+      <h1>{t('今天想完成什么？', 'What would you like to do today?')}</h1>
       {demo && (
         <button className="tag" onClick={() => patch({ demo: false })}>
-          离线演练 · 退出
+          {t('离线演练 · 退出', 'Exit offline demo')}
         </button>
       )}
       {outdated && (
         <p className="error" role="alert">
-          本机服务仍是旧版，请重新运行新版 start.cmd 以启用协作与接力。
+          {t(
+            '本机服务仍是旧版，请重新运行新版 start.cmd 以启用协作与接力。',
+            'Start the latest local service with start.cmd to enable Team and Relay.',
+          )}
         </p>
       )}
       <div className="composer">
         <textarea
-          aria-label="任务描述"
-          placeholder="输入任务，或添加文件…"
+          aria-label={t('任务描述', 'Task description')}
+          placeholder={t('输入任务，或添加文件…', 'Describe a task or add a file…')}
           rows={1}
           value={prompt}
           maxLength={12000}
@@ -307,8 +357,8 @@ export function Composer({ draft, patch, clients, start, saveFlow, connect, busy
           />
           <button
             className="attach-text"
-            aria-label="添加文本文件"
-            title="添加文本文件"
+            aria-label={addTextLabel}
+            title={addTextLabel}
             onClick={() => file.current?.click()}
           >
             <Plus />
@@ -316,8 +366,11 @@ export function Composer({ draft, patch, clients, start, saveFlow, connect, busy
           <ModeSelect draft={draft} change={changeMode} />
           <button
             className="select-models"
-            aria-label={'选择参与模型，已选 ' + steps.length + ' 个'}
-            title={steps.map(display).join(' ／ ') || '选择参与模型'}
+            aria-label={t(
+              '选择参与模型，已选 ' + steps.length + ' 个',
+              'Choose models, ' + steps.length + ' selected',
+            )}
+            title={steps.map(display).join(t(' ／ ', ' / ')) || t('选择参与模型', 'Choose models')}
             onClick={() => choose(true)}
           >
             <span className="mini-logos">
@@ -329,26 +382,28 @@ export function Composer({ draft, patch, clients, start, saveFlow, connect, busy
               {steps.length === 1 && mode === 'single'
                 ? modelName(steps[0])
                 : steps.length
-                  ? steps.length + ' 个模型'
-                  : '选择模型'}
+                  ? t(steps.length + ' 个模型', steps.length === 1 ? '1 model' : steps.length + ' models')
+                  : t('选择模型', 'Choose models')}
             </span>
             <ChevronDown className="down" />
           </button>
           {prompt.length >= 10800 && <small className="near-cap">{prompt.length} / 12000</small>}
           <button
             className="save-flow"
-            aria-label="保存为常用组合"
-            title="保存为常用组合"
+            aria-label={saveLabel}
+            title={saveLabel}
             disabled={invalidBudget}
             onClick={saveFlow}
           >
             <BookmarkPlus />
-            <span>保存为常用组合</span>
+            <span>{saveLabel}</span>
           </button>
           <button
             className="send-task"
             aria-label={action}
-            title={action + ' · Enter 发送，Shift+Enter 换行'}
+            title={
+              action + t(' · Enter 发送，Shift+Enter 换行', ' · Enter to send, Shift+Enter for a new line')
+            }
             disabled={busy || !clients.length || invalidBudget}
             onClick={start}
           >

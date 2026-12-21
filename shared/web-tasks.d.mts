@@ -8,4 +8,5 @@ export function runMixed(
   request: typeof stream,
   handoff: (index: number, prompt: string) => Promise<string | null>,
   supportsDiscussions?: boolean,
+  supportsLanguage?: boolean,
 ): Promise<void>

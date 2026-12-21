@@ -1,3 +1,4 @@
+import { systemText, t } from './i18n'
 import openai from '@lobehub/icons-static-svg/icons/openai.svg'
 import agy from '@lobehub/icons-static-svg/icons/antigravity-color.svg'
 import gemini from '@lobehub/icons-static-svg/icons/gemini-color.svg'
@@ -59,20 +60,44 @@ const logos = {
   google: gemini,
 }
 export const cloud = Object.fromEntries(
-  (Object.keys(catalog) as Cloud[]).map((id) => [id, { ...catalog[id], logo: logos[id] }]),
+  (Object.keys(catalog) as Cloud[]).map((id) => [
+    id,
+    {
+      ...catalog[id],
+      logo: logos[id],
+      get name() {
+        return systemText(catalog[id].name)
+      },
+      get hint() {
+        return systemText(catalog[id].hint)
+      },
+    },
+  ]),
 ) as Record<Cloud, (typeof catalog)[Cloud] & { logo: string }>
 const accounts = {
   openwebui: {
     name: 'Open WebUI',
     logo: webui,
     url: 'https://docs.openwebui.com/reference/api/users/',
-    hint: '用本机 Open WebUI 的邮箱和密码登录，自动获取该账号可用的模型。',
+    get hint() {
+      return t(
+        '用本机 Open WebUI 的邮箱和密码登录，自动获取该账号可用的模型。',
+        'Sign in to Open WebUI on this computer to load the models available to your account.',
+      )
+    },
   },
   pangu: {
-    name: '华为云盘古',
+    get name() {
+      return t('华为云盘古', 'Huawei Cloud Pangu')
+    },
     logo: huawei,
     url: 'https://support.huaweicloud.com/api-pangulm/pangulm_05_0009.html',
-    hint: '用华为云 IAM 用户登录，调用西南-贵阳一已部署的盘古文本对话服务。',
+    get hint() {
+      return t(
+        '用华为云 IAM 用户登录，调用西南-贵阳一已部署的盘古文本对话服务。',
+        'Sign in with Huawei Cloud IAM to use your deployed Pangu chat service in CN Southwest (Guiyang 1).',
+      )
+    },
   },
 }
 export function isCloud(id: Provider): id is Cloud {
@@ -99,21 +124,39 @@ function siteSource(id: Web) {
       name: 'Muse Wonder Full',
       url,
       logo: meta,
-      hint: '需有 Muse Code 的 Power Usage 或 Maximum Usage 订阅。在客户端选择 Wonder Full，复制任务并回填回答。',
+      get hint() {
+        return t(
+          '需有 Muse Code 的 Power Usage 或 Maximum Usage 订阅。在客户端选择 Wonder Full，复制任务并回填回答。',
+          'Requires a Power Usage or Maximum Usage subscription to Muse Code. Select Wonder Full in the client, send the task and paste the reply here.',
+        )
+      },
     }
   return {
-    name: cloud[api].name + ' 网页版',
+    get name() {
+      return cloud[api].name + t(' 网页版', ' web')
+    },
     url,
     logo: logos[api],
-    hint: '在官网选择模型并发送任务，然后将回复粘贴回工作台。无需 API Key。',
+    get hint() {
+      return t(
+        '在官网选择模型并发送任务，然后将回复粘贴回工作台。无需 API Key。',
+        'Select a model on the provider’s website, send your task and paste the reply here. No API key needed.',
+      )
+    },
   }
 }
 export const webClients: Client[] = manualIds.map((id) => ({
   id,
-  name: siteSource(id).name,
+  get name() {
+    return siteSource(id).name
+  },
   models: [],
   status: 'web',
-  detail: id === 'museManual' ? '在 Muse Code 中手动发送' : '登录状态由浏览器管理',
+  get detail() {
+    return id === 'museManual'
+      ? t('在 Muse Code 中手动发送', 'Send manually in Muse Code')
+      : t('登录状态由浏览器管理', 'Your browser manages sign-in')
+  },
 }))
 export const sources = {
   ...cloud,
@@ -127,42 +170,66 @@ export const sources = {
     logo: openai,
     installUrl: 'https://learn.chatgpt.com/docs/codex/cli',
     url: 'https://developers.openai.com/codex/cli/',
-    hint: '使用 ChatGPT 账号连接 Codex CLI。',
+    get hint() {
+      return t('使用 ChatGPT 账号连接 Codex CLI。', 'Connect the Codex CLI with your ChatGPT account.')
+    },
   },
   qwencli: {
     name: 'Qwen Code',
     logo: qwen,
     installUrl: 'https://qwenlm.github.io/qwen-code-docs/zh/users/quickstart/',
     url: 'https://qwenlm.github.io/qwen-code-docs/en/users/configuration/auth/',
-    hint: '支持 chat.qwen.ai 的 Plus 和 Pro 订阅，用量按客户端当前配置结算。',
+    get hint() {
+      return t(
+        '支持 chat.qwen.ai 的 Plus 和 Pro 订阅，用量按客户端当前配置结算。',
+        'Supports Plus and Pro subscriptions at chat.qwen.ai. Usage is billed according to your client settings.',
+      )
+    },
   },
   agy: {
     name: 'Antigravity',
     logo: agy,
     installUrl: 'https://antigravity.google/docs/getting-started/?tab=cli',
     url: 'https://antigravity.google/docs/cli/overview/',
-    hint: '使用 Google 个人账号连接 Antigravity CLI。',
+    get hint() {
+      return t(
+        '使用 Google 个人账号连接 Antigravity CLI。',
+        'Connect the Antigravity CLI with your personal Google account.',
+      )
+    },
   },
   gemini: {
     name: 'Gemini CLI',
     logo: gemini,
     installUrl: 'https://geminicli.com/docs/get-started/installation/',
     url: 'https://geminicli.com/docs/get-started/authentication/',
-    hint: '适用于受支持的企业授权。个人账号请使用 Antigravity。',
+    get hint() {
+      return t(
+        '适用于受支持的企业授权。个人账号请使用 Antigravity。',
+        'For supported enterprise accounts. For personal accounts, use Antigravity.',
+      )
+    },
   },
   claude: {
     name: 'Claude Code',
     logo: claude,
     installUrl: 'https://code.claude.com/docs/zh-CN/quickstart',
     url: 'https://code.claude.com/docs/en/setup',
-    hint: '使用 Claude Code 已授权的模型。',
+    get hint() {
+      return t('使用 Claude Code 已授权的模型。', 'Use the models authorized in Claude Code.')
+    },
   },
   ollama: {
     name: 'Ollama',
     logo: ollama,
     installUrl: 'https://ollama.com/download',
     url: 'https://ollama.com/download',
-    hint: '仅使用本机已下载的模型，无需登录。',
+    get hint() {
+      return t(
+        '仅使用本机已下载的模型，无需登录。',
+        'Use models downloaded to this computer. No sign-in needed.',
+      )
+    },
   },
 }
 export type Provider = keyof typeof sources
@@ -190,6 +257,7 @@ export type Slot = Step & {
 }
 export type Spec = {
   mode: Mode
+  language?: 'zh' | 'en'
   prompt: string
   steps: Step[]
   demo: boolean
@@ -216,13 +284,33 @@ export type Result = {
 export type Run = Spec & { id: string; time: number; results: Result[]; hiddenFromRecent?: boolean }
 export type View = 'compose' | 'history' | 'connect' | 'results' | 'guide'
 export const pages = {
-  compose: '新建任务',
-  history: '搜索任务',
-  connect: '模型连接',
-  results: '执行结果',
-  guide: '使用指南',
+  get compose() {
+    return t('新建任务', 'New task')
+  },
+  get history() {
+    return t('搜索任务', 'Search tasks')
+  },
+  get connect() {
+    return t('模型连接', 'Connections')
+  },
+  get results() {
+    return t('执行结果', 'Results')
+  },
+  get guide() {
+    return t('使用指南', 'Guide')
+  },
 }
-export const labels = { single: '单模型', parallel: '并行对比', relay: '模型接力' }
+export const labels = {
+  get single() {
+    return t('单模型', 'Single')
+  },
+  get parallel() {
+    return t('并行对比', 'Compare')
+  },
+  get relay() {
+    return t('模型接力', 'Relay')
+  },
+}
 export const defaultRounds = 2
 export function runRows({ team, steps }: Spec): Step[] {
   if (!team) return steps
@@ -231,40 +319,79 @@ export function runRows({ team, steps }: Spec): Step[] {
   return [...rows, steps[team.reviewer]]
 }
 function exportStage(run: Run, index: number) {
-  if (!run.team) return '第 ' + (index + 1) + ' 步'
-  if (index === run.results.length - 1) return '检验与汇总'
-  if (!run.team.rounds) return index === 0 ? '主模型分工' : '子任务 ' + index
-  if (index === 0) return '主模型开场'
+  if (!run.team) return t('第 ', 'Step ') + (index + 1) + t(' 步', '')
+  if (index === run.results.length - 1) return t('检验与汇总', 'Review and synthesis')
+  if (!run.team.rounds)
+    return index === 0 ? t('主模型分工', 'Task assignment') : t('子任务 ', 'Subtask ') + index
+  if (index === 0) return t('主模型开场', 'Opening')
   const round = Math.floor((index - 1) / run.steps.length)
   const participant = ((index - 1) % run.steps.length) + 1
   if (run.team.live) {
     const { replyTo } = run.results[index]
-    return '#' + participant + (replyTo ? ' 回复 #' + replyTo : round ? ' 讨论' : ' 提案')
+    return (
+      '#' +
+      participant +
+      (replyTo
+        ? t(' 回复 #', ' responds to #') + replyTo
+        : round
+          ? t(' 讨论', ' discussion')
+          : t(' 提案', ' proposal'))
+    )
   }
-  return (round ? '第 ' + round + ' 轮讨论' : '初始提案') + ' · #' + participant
+  return (
+    (round ? t('第 ', 'Round ') + round + t(' 轮讨论', '') : t('初始提案', 'Initial proposals')) +
+    ' · #' +
+    participant
+  )
 }
 export function runTitle(spec: Spec) {
-  if (spec.team?.live) return '并行协作 · 实时讨论'
-  if (spec.team) return '并行协作'
-  if (spec.mode === 'relay' && !spec.tokenLimit) return '分步改写（旧版）'
+  if (spec.team?.live) return t('并行协作 · 实时讨论', 'Team · Live discussion')
+  if (spec.team) return t('并行协作', 'Team')
+  if (spec.mode === 'relay' && !spec.tokenLimit) return t('分步改写（旧版）', 'Sequential rewrite (legacy)')
   return labels[spec.mode]
 }
 export const statuses = {
-  web: '手动操作',
-  ready: '已连接',
-  login: '待登录',
-  installed: '已安装',
-  missing: '未连接',
-  configured: '已配置',
+  get web() {
+    return t('手动操作', 'Manual')
+  },
+  get ready() {
+    return t('已连接', 'Connected')
+  },
+  get login() {
+    return t('待登录', 'Sign in')
+  },
+  get installed() {
+    return t('已安装', 'Installed')
+  },
+  get missing() {
+    return t('未连接', 'Not connected')
+  },
+  get configured() {
+    return t('已配置', 'Configured')
+  },
 }
 export const stateNames = {
-  handoff: '待回填',
-  waiting: '等待中',
-  running: '执行中',
-  done: '已完成',
-  error: '失败',
-  skipped: '已跳过',
-  stopped: '已停止',
+  get handoff() {
+    return t('待回填', 'Awaiting reply')
+  },
+  get waiting() {
+    return t('等待中', 'Waiting')
+  },
+  get running() {
+    return t('执行中', 'Running')
+  },
+  get done() {
+    return t('已完成', 'Complete')
+  },
+  get error() {
+    return t('失败', 'Failed')
+  },
+  get skipped() {
+    return t('已跳过', 'Skipped')
+  },
+  get stopped() {
+    return t('已停止', 'Stopped')
+  },
 }
 export function slot(provider: Provider, model = '', instruction = ''): Slot {
   return { provider, model, instruction, id: crypto.randomUUID() }
@@ -325,10 +452,13 @@ export function display(step: Step) {
 }
 export function fallback(i: number, length: number) {
   return !i
-    ? '给出初稿，供后续步骤完善。'
+    ? t('给出初稿，供后续步骤完善。', 'Prepare a first draft for the next steps.')
     : i === length - 1
-      ? '核对原始任务，修正并给出最终答案。'
-      : '检查并改进上一棒的答案。'
+      ? t(
+          '核对原始任务，修正并给出最终答案。',
+          'Check the original task, make corrections and deliver the final answer.',
+        )
+      : t('检查并改进上一棒的答案。', 'Review and improve the previous answer.')
 }
 
 export async function api(path: string, body?: object, signal?: AbortSignal) {
@@ -338,7 +468,7 @@ export async function api(path: string, body?: object, signal?: AbortSignal) {
     body: body && JSON.stringify(body),
     signal,
   })
-  if (!response.ok) throw Error((await response.json()).error || '请求失败')
+  if (!response.ok) throw Error(systemText((await response.json()).error || t('请求失败', 'Request failed')))
   return response
 }
 
@@ -364,7 +494,8 @@ export async function stream(
   let buffer = ''
   while (true) {
     const { done, value } = await reader.read()
-    if (done) throw replyError ?? Error('服务连接已中断。')
+    if (done)
+      throw replyError ?? Error(t('服务连接已中断。', 'Connection to the local service was interrupted.'))
     buffer += value
     const lines = buffer.split('\n')
     buffer = lines.pop()!
@@ -439,11 +570,11 @@ export function exportRun(run: Run) {
       '## ' + stage + ' · ' + display(s),
       role,
       r.assignment,
-      r.note,
-      r.outputTokens !== undefined && '输出 Token 数 ' + r.outputTokens,
-      r.final && '### 最终答复',
+      r.note && systemText(r.note),
+      r.outputTokens !== undefined && t('输出 Token 数 ', 'Output tokens · ') + r.outputTokens,
+      r.final && t('### 最终答复', '### Final answer'),
       r.output,
-      r.error,
+      r.error && systemText(r.error),
       !r.output && !r.error && stateNames[r.status],
     ]
       .filter(Boolean)
@@ -454,12 +585,13 @@ export function exportRun(run: Run) {
     brand +
     ' · ' +
     runTitle(run) +
-    (run.demo ? ' · 离线演练' : '') +
+    (run.demo ? t(' · 离线演练', ' · Offline demo') : '') +
     '\n\n' +
     [
       run.prompt,
-      run.team?.callBudget && '总调用预算 ' + run.team.callBudget + ' 次',
-      run.tokenLimit && '每棒输出预算 ' + run.tokenLimit + ' Token',
+      run.team?.callBudget && t('总调用预算 ', 'Call budget · ') + run.team.callBudget + t(' 次', ' calls'),
+      run.tokenLimit &&
+        t('每棒输出预算 ', 'Output budget per step · ') + run.tokenLimit + t(' Token', ' tokens'),
       ...items,
     ]
       .filter(Boolean)

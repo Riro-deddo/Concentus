@@ -1,3 +1,4 @@
+import { systemText, t } from './i18n'
 import { useState, type FormEvent } from 'react'
 import { ArrowUpRight, RefreshCw, Settings2, KeyRound, ShieldCheck } from 'lucide-react'
 import { Modal } from './ui'
@@ -17,30 +18,30 @@ export function CatalogControls({
 }) {
   const [open, setOpen] = useState(false)
   const [pending, setPending] = useState(false)
-  const [error, setError] = useState('')
+  const [errors, setErrors] = useState<string[]>([])
   const busy = pending || catalog.syncing
   async function send(body: { action: string; [k: string]: unknown }) {
     if (busy) return
     setPending(true)
-    setError('')
+    setErrors([])
     try {
       const data: Catalog = await (await api('catalog', body)).json()
       change(data)
       if (body.action === 'settings') {
         setOpen(false)
-        notify('同步设置已保存。')
+        notify(t('同步设置已保存。', 'Sync settings saved.'))
       } else if (body.action === 'clearKey') {
-        if (data.issues.length) setError(data.issues.join(' '))
-        notify('已断开本次会话的官方评分连接。')
+        if (data.issues.length) setErrors(data.issues)
+        notify(t('已断开本次会话的官方评分连接。', 'Official ratings disconnected for this session.'))
       } else if (!data.issues.length) {
         setOpen(false)
-        notify('模型库和智能榜已更新。')
-      } else setError(data.issues.join(' '))
+        notify(t('模型库和智能榜已更新。', 'Model library and rankings updated.'))
+      } else setErrors(data.issues)
       if (body.action !== 'clearKey') refresh()
     } catch (e) {
       const message = (e as Error).message
-      if (open) setError(message)
-      else notify(message)
+      if (open) setErrors([message])
+      else notify(systemText(message))
     } finally {
       setPending(false)
     }
@@ -58,12 +59,12 @@ export function CatalogControls({
         <button
           className="outline"
           onClick={() => {
-            setError('')
+            setErrors([])
             setOpen(true)
           }}
         >
           <Settings2 />
-          同步设置
+          {t('同步设置', 'Sync settings')}
         </button>
         <button
           className="outline"
@@ -71,42 +72,45 @@ export function CatalogControls({
           onClick={() => void send({ action: 'refresh' })}
         >
           <RefreshCw className={busy ? 'spin' : ''} />
-          {busy ? '同步中…' : '立即更新'}
+          {busy ? t('同步中…', 'Syncing…') : t('立即更新', 'Sync now')}
         </button>
       </div>
       {open && (
         <Modal
-          title="模型同步设置"
+          title={t('模型同步设置', 'Model sync settings')}
           close={() => {
             if (!pending) setOpen(false)
           }}
         >
           <div className="sync-modal">
             <p>
-              目录和评分每天更新。更新失败时保留缓存，约一小时后重试。
-              {catalog.offline && '已通过启动环境禁用目录联网。'}
+              {t(
+                '目录和评分每天更新。更新失败时保留缓存，约一小时后重试。',
+                'The catalog and scores update daily. If an update fails, Concentus keeps the cached data and retries in about an hour. ',
+              )}
+              {catalog.offline &&
+                t('已通过启动环境禁用目录联网。', 'Online updates are disabled at startup.')}
             </p>
             <div className="sync-info">
               <div>
-                目录更新 <b>{shortDate(catalog.directoryAt)}</b>
+                {t('目录更新', 'Catalog updated')} <b>{shortDate(catalog.directoryAt)}</b>
               </div>
               <div>
-                评分更新 <b>{shortDate(catalog.ratingsAt)}</b>
+                {t('评分更新', 'Scores updated')} <b>{shortDate(catalog.ratingsAt)}</b>
               </div>
               <div>
-                下次检查 <b>{catalog.nextAt ? shortDate(catalog.nextAt) : '已关闭'}</b>
+                {t('下次检查', 'Next check')}{' '}
+                <b>{catalog.nextAt ? shortDate(catalog.nextAt) : t('已关闭', 'Off')}</b>
               </div>
               <div>
-                上次变化{' '}
+                {t('上次变化', 'Last changes')}{' '}
                 <b>
                   {catalog.changes
-                    ? '新增 ' +
-                      catalog.changes.added +
-                      ' · 移除 ' +
-                      catalog.changes.removed +
-                      ' · 调价 ' +
-                      catalog.changes.prices
-                    : '暂无记录'}
+                    ? t(
+                        `新增 ${catalog.changes.added} · 移除 ${catalog.changes.removed} · 调价 ${catalog.changes.prices}`,
+                        `${catalog.changes.added} added · ${catalog.changes.removed} removed · ${catalog.changes.prices} repriced`,
+                      )
+                    : t('暂无记录', 'No data yet')}
                 </b>
               </div>
             </div>
@@ -125,9 +129,14 @@ export function CatalogControls({
             >
               <label>
                 <input type="checkbox" name="auto" defaultChecked={catalog.auto} disabled={catalog.offline} />
-                每日自动更新目录和评分
+                {t('每日自动更新目录和评分', 'Update catalog and scores daily')}
               </label>
-              <small>从 OpenRouter 获取公开模型和评分。目录不可用时会尝试 GitHub 备用清单。</small>
+              <small>
+                {t(
+                  '从 OpenRouter 获取公开模型和评分。目录不可用时会尝试 GitHub 备用清单。',
+                  'Fetch public listings and scores from OpenRouter. If the catalog is unavailable, use the backup list on GitHub.',
+                )}
+              </small>
               {catalog.iconSync && (
                 <>
                   <label>
@@ -137,21 +146,27 @@ export function CatalogControls({
                       defaultChecked={catalog.iconSync.enabled}
                       disabled={catalog.offline}
                     />
-                    自动补全厂商图标
+                    {t('自动补全厂商图标', 'Fetch provider logos')}
                     <span className="icon-count">
                       {catalog.iconSync.active
-                        ? '获取中…'
+                        ? t('获取中…', 'Loading…')
                         : catalog.iconSync.cached
-                          ? '已缓存 ' + catalog.iconSync.cached
+                          ? t('已缓存 ' + catalog.iconSync.cached, catalog.iconSync.cached + ' cached')
                           : ''}
                     </span>
                   </label>
                   <small>
-                    新厂商优先从官网取图，缓存在本机，失败后自动重试。
+                    {t(
+                      '新厂商优先从官网取图，缓存在本机，失败后自动重试。',
+                      'Prefer logos from official websites. Save them locally and retry failed downloads automatically. ',
+                    )}
                     {catalog.iconSync.pending > 0 &&
                       !catalog.iconSync.active &&
-                      '待补全 ' + catalog.iconSync.pending + ' 家。'}
-                    {catalog.iconSync.issue}
+                      t(
+                        '待补全 ' + catalog.iconSync.pending + ' 家。',
+                        catalog.iconSync.pending + ' pending. ',
+                      )}
+                    {catalog.iconSync.issue && systemText(catalog.iconSync.issue)}
                   </small>
                 </>
               )}
@@ -162,14 +177,22 @@ export function CatalogControls({
                   defaultChecked={catalog.accounts}
                   disabled={catalog.offline}
                 />
-                自动查询账号模型
+                {t('自动查询账号模型', 'Discover account models')}
               </label>
-              <small>通过官方客户端或已连接的 API 查询模型列表。只在本机内存保留结果，不发送测试任务。</small>
+              <small>
+                {t(
+                  '通过官方客户端或已连接的 API 查询模型列表。只在本机内存保留结果，不发送测试任务。',
+                  'Request model lists from official clients and connected APIs. Results stay in local memory. No test tasks are sent.',
+                )}
+              </small>
             </form>
             <div className="sync-key">
-              <strong>Artificial Analysis 官方评分</strong>
+              <strong>{t('Artificial Analysis 官方评分', 'Official Artificial Analysis scores')}</strong>
               <small>
-                可选。使用自己的 Key 在本地获取更完整的智能指数。评分仅供个人或内部使用，不上传 GitHub。
+                {t(
+                  '可选。使用自己的 Key 在本地获取更完整的智能指数。评分仅供个人或内部使用，不上传 GitHub。',
+                  'Optionally, use your own key to access more Intelligence Index scores locally. Scores are for personal or internal use only and are never uploaded to GitHub.',
+                )}
               </small>
               <a
                 href="https://artificialanalysis.ai/data-api"
@@ -177,20 +200,23 @@ export function CatalogControls({
                 rel="noreferrer"
                 className="text"
               >
-                获取评分密钥
+                {t('获取评分密钥', 'Get a ratings key')}
                 <ArrowUpRight />
               </a>
               {catalog.keyType ? (
                 <div className="line">
                   <span>
-                    <ShieldCheck /> {catalog.keyType === 'env' ? '来自环境变量' : '本次会话已配置'}
+                    <ShieldCheck />{' '}
+                    {catalog.keyType === 'env'
+                      ? t('来自环境变量', 'From environment')
+                      : t('本次会话已配置', 'Connected for this session')}
                   </span>
                   <button
                     className="text danger"
                     disabled={busy || catalog.offline}
                     onClick={() => void send({ action: 'clearKey' })}
                   >
-                    断开并清除
+                    {t('断开并清除', 'Disconnect and clear')}
                   </button>
                 </div>
               ) : (
@@ -198,7 +224,7 @@ export function CatalogControls({
                   <input
                     type="password"
                     aria-label="Artificial Analysis API Key"
-                    placeholder="粘贴个人 API Key"
+                    placeholder={t('粘贴个人 API Key', 'Paste your API key')}
                     autoComplete="off"
                     minLength={8}
                     maxLength={4096}
@@ -207,23 +233,28 @@ export function CatalogControls({
                   />
                   <button className="outline" disabled={busy || catalog.offline}>
                     <KeyRound />
-                    连接并同步
+                    {t('连接并同步', 'Connect and sync')}
                   </button>
                 </form>
               )}
-              <small>界面填写的密钥仅保留至服务停止。无人值守可在启动前设置环境变量 CONCENTUS_AA_KEY。</small>
+              <small>
+                {t(
+                  '界面填写的密钥仅保留至服务停止。无人值守可在启动前设置环境变量 CONCENTUS_AA_KEY。',
+                  'Keys entered here are cleared when the server stops. For unattended sync, set CONCENTUS_AA_KEY before startup.',
+                )}
+              </small>
             </div>
-            {error && (
+            {errors.length > 0 && (
               <p className="error" role="alert">
-                {error}
+                {errors.map((issue) => systemText(issue)).join(' ')}
               </p>
             )}
             <div className="actions">
               <button className="outline" disabled={pending} onClick={() => setOpen(false)}>
-                关闭
+                {t('关闭', 'Close')}
               </button>
               <button form="sync-options" className="primary" disabled={busy || catalog.offline}>
-                保存设置
+                {t('保存设置', 'Save settings')}
               </button>
             </div>
           </div>

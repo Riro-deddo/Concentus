@@ -1,13 +1,25 @@
+import { notices } from './run-messages.mjs'
+import { translator } from './language.mjs'
+
 const agree = '<concentus-agree/>'
 const pass = '<concentus-pass/>'
 
-export const replyPolicy = [
-  '先检查全部记录。只有发现新依据、遗漏、反例或具体改进时才发言，不能换句话重复原有观点。',
-  '只有当记录中的建议可以合并为同一方案、你全部赞同、所有问题均已解决且没有任何补充时，才只输出 ' +
-    agree +
-    '。',
-  '如果没有新的观点但仍有保留，只输出 ' + pass + '。不要在正文中附带标记。',
-].join('\n')
+export function replyPolicy(t) {
+  return [
+    t(
+      '先检查全部记录。只有发现新依据、遗漏、反例或具体改进时才发言，不能换句话重复原有观点。',
+      'Read the full discussion first. Speak only if you can offer new evidence, an omission, a counterexample or a specific improvement. Avoid restating earlier points.',
+    ),
+    t(
+      `只有当记录中的建议可以合并为同一方案、你全部赞同、所有问题均已解决且没有任何补充时，才只输出 ${agree}。`,
+      `Return only ${agree} if the suggestions form a coherent plan, you endorse it in full, all questions are resolved and you have nothing to add.`,
+    ),
+    t(
+      `如果没有新的观点但仍有保留，只输出 ${pass}。不要在正文中附带标记。`,
+      `If you have no new ideas but still have reservations, return only ${pass}. Do not include either marker in a normal reply.`,
+    ),
+  ].join('\n')
+}
 
 const controls = /<concentus-(?:agree|pass)\s*\/?>/gi
 
@@ -35,13 +47,14 @@ function contentKey(text) {
   return text
     .normalize('NFKC')
     .trim()
-    .replace(/^回应\s*#\s*\d+[\s,:、。]*/u, '')
+    .replace(/^(?:回应|reply(?: to)?)\s*#\s*\d+[\s,:、。—]*/iu, '')
     .replace(/\s+/gu, ' ')
     .replace(/[。.!！]+$/u, '')
     .trim()
 }
 
-export function livePolicy(team, count, prompt) {
+export function livePolicy(team, count, prompt, language) {
+  const t = translator(language)
   const budget = team.callBudget
   // Reserve every proposal, the opening and the final review before allowing
   // any paid responses. Reservations are never returned for failed attempts.
@@ -77,16 +90,18 @@ export function livePolicy(team, count, prompt) {
       let note
       if (body === agree && current && !prompt.includes(agree)) {
         approvals.add(speaker.id)
-        note = '已确认当前方案。'
+        note = t(...notices.confirmed)
       } else if (
         body === pass ||
-        /^(?:同意|赞同|无异议|无补充|没有新观点|暂无补充|同上|[Aa]greed?)$/u.test(key)
+        /^(?:同意|赞同|无异议|无补充|没有新观点|暂无补充|同上|(?:i )?agree|agreed|no objections?|nothing to add|no new (?:ideas?|points?)|same here)$/iu.test(
+          key,
+        )
       ) {
-        note = '暂无新观点。'
+        note = t(...notices.pass)
       } else if (body === agree || /^<concentus-(?:agree|pass)/i.test(answer.text)) {
-        note = '未确认最新完整方案。'
+        note = t(...notices.outdated)
       } else if (!key || published.has(key)) {
-        note = '已略过重复观点。'
+        note = t(...notices.duplicate)
       } else {
         published.add(key)
         approvals.clear()
@@ -97,15 +112,16 @@ export function livePolicy(team, count, prompt) {
     },
     summary(exhausted, review) {
       const reason = this.unanimous
-        ? '全体已达成共识。'
+        ? t(...notices.agreement)
         : !review
-          ? '没有有效提案。'
+          ? t(...notices.noProposals)
           : !this.remaining
-            ? '已达到调用预算。'
+            ? t(...notices.budget)
             : exhausted
-              ? '已达到每人回应上限。'
-              : '没有新的观点。'
-      return reason + '共调用 ' + (review ? used : used - 1) + ' / ' + budget + ' 次。'
+              ? t(...notices.replyLimit)
+              : t(...notices.quiet)
+      const calls = review ? used : used - 1
+      return reason + t(`共调用 ${calls} / ${budget} 次。`, ` Used ${calls} of ${budget} calls.`)
     },
   }
 }

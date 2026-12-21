@@ -17,6 +17,7 @@
   --soft-shadow: 0 6px 26px #0003;
 }
 .task-home h1 {
+  text-wrap: balance;
   font-size: clamp(30px, 2.9vw, 46px);
   color: var(--ink);
   letter-spacing: -0.018em;
@@ -203,7 +204,8 @@
 }
 .mode-menu {
   position: absolute;
-  z-index: 2;
+  /* The preset notification must not intercept choices on a short screen. */
+  z-index: 6;
   left: calc(var(--control) + 12px);
   top: calc(100% + 10px);
   width: min(344px, 100%);
@@ -450,6 +452,7 @@
     padding-inline: 14px;
   }
   .task-home h1 {
+    text-wrap: balance;
     font-size: 27px;
   }
   .composer {
@@ -555,6 +558,9 @@
   }
 }
 @media (max-width: 435px) {
+  .mode-menu button {
+    padding-block: 8px;
+  }
   .mini-logos,
   .mode-trigger > svg:first-child {
     display: none;

@@ -62,6 +62,7 @@ export function createApp(clients = createConnections(), library) {
     discussions: true,
     liveDiscussion: true,
     adaptiveDiscussion: true,
+    languages: ['zh', 'en'],
     canLogin: !!loginTarget(),
     ...(library && { catalog: library.snapshot() }),
   })

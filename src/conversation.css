@@ -167,10 +167,10 @@
   top: 4px;
   background: var(--blue);
 }
-.discussion-tabs button[data-state='有错误']::after {
+.discussion-tabs button[data-state='error']::after {
   background: var(--red);
 }
-.discussion-tabs button[data-state='未完成']::after {
+.discussion-tabs button[data-state='incomplete']::after {
   background: var(--muted);
 }
 .discussion-tabs span + span {

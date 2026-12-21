@@ -1,3 +1,4 @@
+import { locale, t, systemText } from './i18n'
 import { useEffect, useId, useRef, useState } from 'react'
 import { maxCalls, validateBudget } from '../shared/budget.mjs'
 import {
@@ -28,25 +29,43 @@ import { policyLabels } from './catalog'
 import type { Draft } from './Composer'
 
 type Patch = (change: Partial<Draft>) => void
-export const executionModes = [
-  ['single', '单模型', Sparkles, '交给一个模型独立完成'],
-  ['parallel', '并行协作', MessagesSquare, '各自提案，互相讨论，由指定模型检验汇总'],
-  ['compare', '并行对比', Columns2, '同一任务分别作答，保留各自的结果'],
-  ['relay', '模型接力', Workflow, '接近每棒 Token 预算且未完成时再交接'],
-] as const
+export function executionModes() {
+  return [
+    ['single', t('单模型', 'Single'), Sparkles, t('交给一个模型独立完成', 'One model handles the task.')],
+    [
+      'parallel',
+      t('并行协作', 'Team'),
+      MessagesSquare,
+      t('各自提案，互相讨论，由指定模型检验汇总', 'Discuss proposals, then review the result.'),
+    ],
+    [
+      'compare',
+      t('并行对比', 'Compare'),
+      Columns2,
+      t('同一任务分别作答，保留各自的结果', 'Compare independent answers.'),
+    ],
+    [
+      'relay',
+      t('模型接力', 'Relay'),
+      Workflow,
+      t('接近每棒 Token 预算且未完成时再交接', 'Hand off unfinished work near the token limit.'),
+    ],
+  ] as const
+}
 
 export function ModeSelect({
   draft,
   change,
 }: {
   draft: Draft
-  change: (next: (typeof executionModes)[number][0]) => void
+  change: (next: ReturnType<typeof executionModes>[number][0]) => void
 }) {
   const [open, setOpen] = useState(false)
   const wrap = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const current = draft.mode === 'parallel' && draft.compare ? 'compare' : draft.mode
-  const [, label, Icon] = executionModes.find(([key]) => key === current)!
+  const modes = executionModes()
+  const [, label, Icon] = modes.find(([key]) => key === current)!
   useEffect(() => {
     if (!open) return
     const close = (e: PointerEvent) => {
@@ -73,7 +92,7 @@ export function ModeSelect({
         ref={trigger}
         className="mode-trigger"
         aria-expanded={open}
-        title="选择执行模式"
+        title={t('选择执行模式', 'Choose run mode')}
         onClick={() => setOpen(!open)}
       >
         <Icon />
@@ -81,8 +100,8 @@ export function ModeSelect({
         <ChevronDown className="down" />
       </button>
       {open && (
-        <div className="mode-menu" role="group" aria-label="执行模式">
-          {executionModes.map(([key, title, Symbol, detail]) => (
+        <div className="mode-menu" role="group" aria-label={t('执行模式', 'Run mode')}>
+          {modes.map(([key, title, Symbol, detail]) => (
             <button
               key={key}
               aria-pressed={key === current}
@@ -117,13 +136,20 @@ function Role({
   review?: boolean
   patch: Patch
 }) {
-  const name = review ? '检验模型' : '主模型'
+  const followLead = t('跟随主模型', 'Use lead')
+  const name = review ? t('检验模型', 'Reviewer') : t('主模型', 'Lead model')
   return (
     <label className="role-switch">
-      {review ? '检验' : '主模型'}
-      <span title={current ? display(current) : '主模型负责检验与汇总'}>
+      {review ? t('检验', 'Reviewer') : t('主模型', 'Lead')}
+      <span
+        title={
+          current
+            ? display(current)
+            : t('主模型负责检验与汇总', 'The lead model reviews and combines the results')
+        }
+      >
         {current && <ModelLogo model={current} />}
-        <b>{current ? modelName(current) : '跟随主模型'}</b>
+        <b>{current ? modelName(current) : followLead}</b>
         <ChevronDown className="down" />
         <select
           value={current?.id ?? ''}
@@ -132,7 +158,7 @@ function Role({
             patch(review ? { reviewer: e.target.value || undefined } : { lead: e.target.value })
           }
         >
-          {review && <option value="">跟随主模型</option>}
+          {review && <option value="">{followLead}</option>}
           {steps.map((s, i) => (
             <option key={s.id} value={s.id}>
               {i + 1}. {modelName(s)} · {sources[s.provider].name}
@@ -142,6 +168,10 @@ function Role({
       </span>
     </label>
   )
+}
+
+export function roundCount(n: number, showLabel = false) {
+  return t((showLabel ? '讨论 ' : '') + n + ' 轮', n === 1 ? '1 round' : n + ' rounds')
 }
 
 export function DiscussionSelect({
@@ -155,27 +185,27 @@ export function DiscussionSelect({
 }) {
   return (
     <select
-      aria-label="讨论方式"
+      aria-label={t('讨论方式', 'Discussion mode')}
       value={live && rounds ? 'live-' + rounds : String(rounds)}
       onChange={({ target }) =>
         change({ live: target.value.startsWith('live-'), rounds: Number(target.value.replace('live-', '')) })
       }
     >
-      <optgroup label="实时讨论 · 每人最多回应">
+      <optgroup label={t('实时讨论 · 每人最多回应', 'Live discussion · max replies per model')}>
         {[1, 2, 3].map((n) => (
           <option key={n} value={'live-' + n}>
-            实时 {n} 次
+            {t(`实时 ${n} 次`, `Live · ${n}`)}
           </option>
         ))}
       </optgroup>
-      <optgroup label="等齐后再讨论">
+      <optgroup label={t('等齐后再讨论', 'Wait for everyone each round')}>
         {[1, 2, 3].map((n) => (
           <option key={n} value={n}>
-            讨论 {n} 轮
+            {roundCount(n, true)}
           </option>
         ))}
       </optgroup>
-      <option value="0">仅分工</option>
+      <option value="0">{t('仅分工', 'Split only')}</option>
     </select>
   )
 }
@@ -198,7 +228,7 @@ export function callBudgetError(draft: Draft) {
       draft.selected.length,
     )
   } catch (e) {
-    return (e as Error).message
+    return systemText((e as Error).message)
   }
 }
 
@@ -209,15 +239,18 @@ export function CallBudget({ draft, patch }: { draft: Draft; patch: Patch }) {
   const count = draft.selected.length
   const maximum = maxCalls(count, draft.rounds ?? defaultRounds)
   const error = callBudgetError(draft)
-  const details = `含开场、${count} 份提案和检验，至少 ${count + 2} 次。留空自动计算，当前最多调用 ${maximum} 次。`
+  const details = t(
+    `含开场、${count} 份提案和检验，至少 ${count + 2} 次。留空自动计算，当前最多调用 ${maximum} 次。`,
+    `At least ${count + 2} calls for the opening, ${count} proposals and review. Leave blank for the automatic limit of ${maximum}.`,
+  )
   return (
     <>
       <label className="call-budget" title={details}>
-        调用预算
+        {t('调用预算', 'Budget')}
         <span>
           <input
             type="number"
-            aria-label="总调用预算"
+            aria-label={t('总调用预算', 'Call budget')}
             aria-describedby={help}
             aria-invalid={!!error}
             min={count + 2}
@@ -237,17 +270,25 @@ export function CallBudget({ draft, patch }: { draft: Draft; patch: Patch }) {
               })
             }
           />
-          次
+          {t('次', 'calls')}
         </span>
       </label>
       <small id={help} className={'budget-hint' + (error ? ' error' : '')} aria-live="polite">
         {error ||
           (focused || (draft.callBudget ?? 0) > maximum
             ? details
-            : '有新观点才发言，不发言也计一次调用。达成共识或仅剩一次调用时开始检验。')}
+            : t(
+                '有新观点才发言，不发言也计一次调用。达成共识或仅剩一次调用时开始检验。',
+                'Models share only new ideas. Passing uses a call. Review starts when everyone agrees or one call remains.',
+              ))}
       </small>
     </>
   )
+}
+
+export function tokensPerStep(limit: number) {
+  const formatted = limit.toLocaleString(locale())
+  return t(`每棒 ${formatted} Token`, `${formatted} tokens per step`)
 }
 
 export function Roles({
@@ -265,11 +306,12 @@ export function Roles({
   const limit = draft.tokenLimit ?? 4096
   const rounds = draft.rounds ?? defaultRounds
   const [value, setValue] = useState(String(limit))
+  const threshold = Math.floor(Number(value) * 0.85) || 0
   if (draft.mode === 'single' || (draft.mode === 'parallel' && draft.compare)) return null
   if (steps.length < 2)
     return (
       <button className="text" onClick={choose}>
-        请选择至少两个模型
+        {t('请选择至少两个模型', 'Choose at least two models')}
       </button>
     )
   if (draft.mode === 'parallel')
@@ -278,9 +320,20 @@ export function Roles({
         <Role steps={steps} current={steps.find((s) => s.id === draft.lead) ?? steps[0]} patch={patch} />
         <Role steps={steps} current={steps.find((s) => s.id === draft.reviewer)} review patch={patch} />
         <label className="role-switch discuss-switch">
-          讨论
-          <span title="实时讨论时，有新观点再回应。次数是每个模型最多可回应的次数。也可等齐后逐轮讨论。">
-            <b>{!rounds ? '仅分工' : draft.live === false ? rounds + ' 轮' : '实时 · ' + rounds + ' 次'}</b>
+          {t('讨论', 'Discussion')}
+          <span
+            title={t(
+              '实时讨论时，有新观点再回应。次数是每个模型最多可回应的次数。也可等齐后逐轮讨论。',
+              'In live discussions, models reply only with new ideas. Choose a reply limit per model or wait for everyone each round.',
+            )}
+          >
+            <b>
+              {!rounds
+                ? t('仅分工', 'Split only')
+                : draft.live === false
+                  ? roundCount(rounds)
+                  : t(`实时 · ${rounds} 次`, `Live · ${rounds}`)}
+            </b>
             <ChevronDown className="down" />
             <DiscussionSelect rounds={rounds} live={draft.live} change={patch} />
           </span>
@@ -291,7 +344,7 @@ export function Roles({
   return (
     <>
       <div className="role-bar relay-bar">
-        <button onClick={choose} title="调整接力顺序">
+        <button onClick={choose} title={t('调整接力顺序', 'Reorder relay')}>
           <span>{steps.map(modelName).join(' → ')}</span>
           <ChevronDown className="down" />
         </button>
@@ -300,15 +353,20 @@ export function Roles({
             setValue(String(limit))
             showBudget(true)
           }}
-          title="设置每棒输出预算"
+          title={t('设置每棒输出预算', 'Set the token limit per step')}
         >
-          每棒 {limit.toLocaleString('zh-CN')} Token
+          {tokensPerStep(limit)}
           <ChevronDown className="down" />
         </button>
       </div>
-      <small className="handoff-hint">任务完成即停止。接近预算且未完成时，交给下一棒续写。</small>
+      <small className="handoff-hint">
+        {t(
+          '任务完成即停止。接近预算且未完成时，交给下一棒续写。',
+          'The relay stops when the task is complete. Near the token limit, the next model takes over unfinished work.',
+        )}
+      </small>
       {budgetOpen && (
-        <Modal title="接力预算" close={() => showBudget(false)}>
+        <Modal title={t('接力预算', 'Relay budget')} close={() => showBudget(false)}>
           <form
             onSubmit={(event) => {
               event.preventDefault()
@@ -317,7 +375,7 @@ export function Roles({
             }}
           >
             <label>
-              每棒输出 Token 数
+              {t('每棒输出 Token 数', 'Output tokens per step')}
               <input
                 type="number"
                 required
@@ -329,18 +387,23 @@ export function Roles({
               />
             </label>
             <p>
-              可设 256 至 32,768。接近 {Math.floor(Number(value) * 0.85) || 0} Token
-              时，若任务未完成，模型应留出空间交代进度和待办。若接口报告截断，下一棒会接着已有正文继续。
+              {t(
+                `可设 256 至 32,768。接近 ${threshold} Token 时，若任务未完成，模型应留出空间交代进度和待办。若接口报告截断，下一棒会接着已有正文继续。`,
+                `Choose 256 to 32,768 tokens. At about ${threshold.toLocaleString(locale())} tokens, a model with work left should summarize its progress and next steps. If the API cuts off the response, the next model continues the draft.`,
+              )}
             </p>
             <small>
-              这是单次输出预算，无法代表账号剩余额度。支持上限的接口会收到限制，命令行客户端和网页依靠模型按提示交接。
+              {t(
+                '这是单次输出预算，无法代表账号剩余额度。支持上限的接口会收到限制，命令行客户端和网页依靠模型按提示交接。',
+                'This limit applies to one response. Your account quota is separate. Supported APIs receive the limit directly. Other clients and websites rely on models following the handoff instructions.',
+              )}
             </small>
             <div className="actions">
               <button type="button" className="outline" onClick={() => showBudget(false)}>
-                取消
+                {t('取消', 'Cancel')}
               </button>
               <button className="primary" type="submit">
-                保存
+                {t('保存', 'Save')}
               </button>
             </div>
           </form>
@@ -376,14 +439,18 @@ export function ModelPicker({ draft, clients, toggle, edit, connect, close, patc
   const order = (s: Slot) => indices.get(s.id) ?? Infinity
   if (relay) list.sort((a, b) => order(a) - order(b))
   return (
-    <Modal title={relay ? '接力顺序' : '参与模型'} close={close}>
+    <Modal title={relay ? t('接力顺序', 'Relay order') : t('参与模型', 'Models')} close={close}>
       <div className="choose-list">
         <div className="line">
           <small>
-            {mode === 'single' ? '选择一个模型' : relay ? '按顺序续写，可用箭头调整' : '至少选择 2 个模型'}
+            {mode === 'single'
+              ? t('选择一个模型', 'Choose one model')
+              : relay
+                ? t('按顺序续写，可用箭头调整', 'Use the arrows to reorder models')
+                : t('至少选择 2 个模型', 'Choose at least two models')}
           </small>
           <button className="text" onClick={() => edit('new')}>
-            添加模型
+            {t('添加模型', 'Add model')}
           </button>
         </div>
         {slots.length > 6 && (
@@ -391,8 +458,8 @@ export function ModelPicker({ draft, clients, toggle, edit, connect, close, patc
             <Search />
             <input
               type="search"
-              placeholder="搜索已连接的模型"
-              aria-label="搜索模型"
+              placeholder={t('搜索已连接的模型', 'Search models')}
+              aria-label={t('搜索模型', 'Search models')}
               value={search}
               onChange={(e) => searchFor(e.target.value)}
             />
@@ -407,7 +474,11 @@ export function ModelPicker({ draft, clients, toggle, edit, connect, close, patc
             const policy = s.policy && s.policy !== 'fixed' ? policyLabels[s.policy] : undefined
             return (
               <div className="pick-row" key={s.id}>
-                <button aria-label={'选择 ' + display(s)} aria-pressed={i >= 0} onClick={() => toggle(s.id)}>
+                <button
+                  aria-label={t('选择 ', 'Select ') + display(s)}
+                  aria-pressed={i >= 0}
+                  onClick={() => toggle(s.id)}
+                >
                   <i>{i >= 0 && (relay ? i + 1 : <Check />)}</i>
                   <ModelLogo model={s} />
                   <span>
@@ -415,12 +486,12 @@ export function ModelPicker({ draft, clients, toggle, edit, connect, close, patc
                     <small>
                       {policy ||
                         (isWeb(s.provider)
-                          ? '手动回填'
+                          ? t('手动回填', 'Manual reply')
                           : !ready
-                            ? '待连接'
+                            ? t('待连接', 'Not connected')
                             : s.model
                               ? source
-                              : '客户端默认模型')}
+                              : t('客户端默认模型', 'Client default'))}
                     </small>
                   </span>
                 </button>
@@ -428,7 +499,7 @@ export function ModelPicker({ draft, clients, toggle, edit, connect, close, patc
                   <>
                     <button
                       className="icon"
-                      aria-label={'上移 ' + display(s)}
+                      aria-label={t('上移 ', 'Move up ') + display(s)}
                       disabled={i === 0}
                       onClick={() => move(i, -1)}
                     >
@@ -436,7 +507,7 @@ export function ModelPicker({ draft, clients, toggle, edit, connect, close, patc
                     </button>
                     <button
                       className="icon"
-                      aria-label={'下移 ' + display(s)}
+                      aria-label={t('下移 ', 'Move down ') + display(s)}
                       disabled={i === selected.length - 1}
                       onClick={() => move(i, 1)}
                     >
@@ -446,8 +517,8 @@ export function ModelPicker({ draft, clients, toggle, edit, connect, close, patc
                 )}
                 <button
                   className="icon"
-                  title="模型设置"
-                  aria-label={'设置 ' + display(s)}
+                  title={t('模型设置', 'Model settings')}
+                  aria-label={t('设置 ', 'Settings for ') + display(s)}
                   onClick={() => edit(s.id)}
                 >
                   <Settings2 />
@@ -455,14 +526,21 @@ export function ModelPicker({ draft, clients, toggle, edit, connect, close, patc
               </div>
             )
           })}
-          {!list.length && <p>没有匹配的模型，可添加模型或前往模型库。</p>}
+          {!list.length && (
+            <p>
+              {t(
+                '没有匹配的模型，可添加模型或前往模型库。',
+                'No matches. Add a model or open the model library.',
+              )}
+            </p>
+          )}
         </div>
         <div className="actions">
           <button className="text left" onClick={connect}>
-            模型库与连接
+            {t('模型库与连接', 'Model library')}
           </button>
           <button className="primary" onClick={close}>
-            完成（{selected.length}）
+            {t(`完成（${selected.length}）`, `Done (${selected.length})`)}
           </button>
         </div>
       </div>

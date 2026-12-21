@@ -1,3 +1,4 @@
+import { language, systemText, t, useLanguage } from './i18n'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { maxCalls, validateBudget } from '../shared/budget.mjs'
@@ -79,6 +80,7 @@ const initial: Draft = {
 const narrow = () => window.matchMedia('(max-width: 850px)').matches
 
 function App() {
+  const uiLanguage = useLanguage()
   const [view, show] = useState<View>('compose')
   const [target, setTarget] = useState<Provider>()
   const [mineVisit, setMineVisit] = useState(0)
@@ -106,6 +108,9 @@ function App() {
   const [draftReplies, setReplies] = useState<Record<number, string>>({})
   const pendingReplies = useRef(new Map<number, (value: string | null) => void>())
   const [message, setMessage] = useState('')
+  useEffect(() => {
+    setMessage('')
+  }, [uiLanguage])
   const [review, setReview] = useState<Spec | null>(null)
   const timer = useRef(0)
   const controller = useRef<AbortController | null>(null)
@@ -116,12 +121,13 @@ function App() {
   const [watching, setWatching] = useState(false)
   const [supportsWorkflows, setSupportsWorkflows] = useState(false)
   const [supportsDiscussions, setSupportsDiscussions] = useState(false)
+  const [englishService, setEnglishService] = useState(false)
   const [adaptive, setAdaptive] = useState(false)
   const [flowId, setFlowId] = useState<string>()
   const [undo, setUndo] = useState<{ draft: Draft; flowId?: string }>()
   const notify = useCallback((msg: string) => {
     setUndo(undefined)
-    setMessage(msg)
+    setMessage(systemText(msg))
     clearTimeout(timer.current)
     timer.current = window.setTimeout(() => {
       setMessage('')
@@ -160,6 +166,7 @@ function App() {
         setSupportsWorkflows(data.workflows === true)
         setSupportsDiscussions(data.discussions === true)
         setAdaptive(data.adaptiveDiscussion === true)
+        setEnglishService(data.languages?.includes('en') === true)
         const list = [...data.clients, ...webClients]
         setClients(list)
         setCatalog(data.catalog)
@@ -168,8 +175,11 @@ function App() {
         if (manual)
           notify(
             list.some((c: Client) => c.discoveryError)
-              ? '已刷新，部分账号清单暂时不可用。'
-              : '已刷新客户端和模型列表。',
+              ? t(
+                  '已刷新，部分账号清单暂时不可用。',
+                  'Refreshed. Some account model lists are temporarily unavailable.',
+                )
+              : t('已刷新客户端和模型列表。', 'Clients and models refreshed.'),
           )
         const first = !seeded.current
         seeded.current = true
@@ -189,7 +199,13 @@ function App() {
         setWatching(false)
         revision.current = undefined
         setClients([])
-        if (reason !== 'change') notify('无法连接本地服务，请检查启动窗口后刷新。')
+        if (reason !== 'change')
+          notify(
+            t(
+              '无法连接本地服务，请检查启动窗口后刷新。',
+              'Cannot reach the local service. Check the launcher window and refresh.',
+            ),
+          )
       } finally {
         if (ticket === scan.current) {
           scanning.current = false
@@ -294,7 +310,7 @@ function App() {
       mode: ids.length === 1 ? 'single' : draft.mode,
     })
     nav('compose')
-    notify('已选择 ' + sources[provider].name)
+    notify(t('已选择 ', 'Selected ') + sources[provider].name)
   }
   function useRanked(steps: Step[], mode: Mode, compare = false) {
     const group = steps.map(
@@ -324,8 +340,14 @@ function App() {
     )
     notify(
       mode === 'parallel'
-        ? '已选择三个网页版，分别回填即可对比。'
-        : '已安排三棒，回填未完成的交接内容后继续。',
+        ? t(
+            '已选择三个网页版，分别回填即可对比。',
+            'Three web providers selected. Paste their replies here to compare.',
+          )
+        : t(
+            '已安排三棒，回填未完成的交接内容后继续。',
+            'Three relay steps selected. Paste each unfinished response to continue.',
+          ),
     )
   }
   function demo() {
@@ -337,7 +359,12 @@ function App() {
       demo: true,
       slots,
       selected: ids.length >= count ? ids : slots.slice(0, count).map((s) => s.id),
-      prompt: draft.prompt || '为周末读书会拟一个主题和讨论问题。',
+      prompt:
+        draft.prompt ||
+        t(
+          '为周末读书会拟一个主题和讨论问题。',
+          'Suggest a theme and discussion question for a weekend book club.',
+        ),
     })
     setReview(null)
     nav('compose')
@@ -364,14 +391,24 @@ function App() {
     setDraft(draftFromRun(run))
     setFlowId(undefined)
     if (run.mode === 'relay' && !run.tokenLimit)
-      notify('已切换到按 Token 预算续写，旧版分步要求只在历史中保留。')
+      notify(
+        t(
+          '已切换到按 Token 预算续写，旧版分步要求只在历史中保留。',
+          'Switched to token-based relay. Previous step instructions are still in History.',
+        ),
+      )
     nav('compose')
   }
   function save(runs: Run[]) {
     try {
       setHistory(saveHistory(runs))
     } catch {
-      notify('无法写入浏览器历史，请导出重要结果。')
+      notify(
+        t(
+          '无法写入浏览器历史，请导出重要结果。',
+          'Unable to save history. Export any results you want to keep.',
+        ),
+      )
     }
   }
   function confirmRemoval() {
@@ -387,7 +424,9 @@ function App() {
     try {
       setHistory(writeHistory(next))
     } catch {
-      return notify('无法更新浏览器历史，未保存更改。')
+      return notify(
+        t('无法更新浏览器历史，未保存更改。', 'Unable to update history. Your changes were not saved.'),
+      )
     }
     if (removal.kind === 'history' && current && (!removal.run || current.id === removal.run.id)) {
       setCurrent(null)
@@ -396,11 +435,11 @@ function App() {
     notify(
       removal.kind === 'recent'
         ? removal.flow
-          ? '已从最近移除'
-          : '已清空最近组合'
+          ? t('已从最近移除', 'Removed from recent setups')
+          : t('已清空最近组合', 'Recent setups cleared')
         : removal.run
-          ? '已删除记录'
-          : '已清空历史记录',
+          ? t('已删除记录', 'Task deleted')
+          : t('已清空历史记录', 'History cleared'),
     )
   }
   async function run(spec: Spec) {
@@ -464,9 +503,10 @@ function App() {
         stream,
         handoff,
         adaptive || (!spec.team?.live && supportsDiscussions && !exceedsLegacyCapacity(spec)),
+        englishService,
       )
     } catch (e) {
-      const error = cancel.signal.aborted ? '已手动停止。' : (e as Error).message
+      const error = cancel.signal.aborted ? t('已手动停止。', 'Stopped manually.') : (e as Error).message
       task = {
         ...task,
         results: task.results.map((r) =>
@@ -495,11 +535,17 @@ function App() {
     if (controller.current || review || document.querySelector('dialog[open]')) return
     if (!draft.prompt.trim() || draft.prompt.length > 12000) {
       document.querySelector<HTMLTextAreaElement>('.composer textarea')?.focus()
-      return notify('请输入 1 到 12000 个字符的任务描述。')
+      return notify(
+        t('请输入 1 到 12000 个字符的任务描述。', 'Enter a task between 1 and 12,000 characters.'),
+      )
     }
     const steps = draft.selected.map((id) => draft.slots.find((s) => s.id === id)!)
     if (steps.length < (draft.mode === 'single' ? 1 : 2))
-      return notify(draft.mode === 'single' ? '请选择一个模型。' : '请至少选择两个模型。')
+      return notify(
+        draft.mode === 'single'
+          ? t('请选择一个模型。', 'Choose one model.')
+          : t('请至少选择两个模型。', 'Select at least two models.'),
+      )
     const items = withAccounts(catalog?.items ?? builtins, clients)
     const selected: Step[] = []
     const notes: string[] = []
@@ -513,10 +559,18 @@ function App() {
           resolved.provider === 'openrouter' &&
           items.some((m) => m.router === resolved.model && inactive(m, new Date().toISOString().slice(0, 10)))
         )
-          throw Error(resolved.model + ' 已下架或到期，请更换模型。')
+          throw Error(
+            resolved.model +
+              t(' 已下架或到期，请更换模型。', ' is no longer available. Choose another model.'),
+          )
         if (s.policy && s.policy !== 'fixed')
           notes.push(
-            '第 ' + (selected.length + 1) + ' 步 · ' + policyLabels[s.policy] + '　' + display(resolved),
+            t('第 ', 'Step ') +
+              (selected.length + 1) +
+              t(' 步 · ', ' · ') +
+              policyLabels[s.policy] +
+              '　' +
+              display(resolved),
           )
         selected.push(resolved)
       }
@@ -524,9 +578,15 @@ function App() {
       return notify((e as Error).message)
     }
     if (new Set(selected.map((s) => s.provider + '|' + s.model)).size < selected.length)
-      notes.push('有多个步骤选中了同一模型，将分别调用并计费。')
+      notes.push(
+        t(
+          '有多个步骤选中了同一模型，将分别调用并计费。',
+          'The same model appears more than once. Each call is billed separately.',
+        ),
+      )
     setReviewNote(notes)
     const spec: Spec = {
+      language: language(),
       mode: draft.mode,
       demo: draft.demo,
       prompt: draft.prompt.trim(),
@@ -554,7 +614,12 @@ function App() {
     }
     if (spec.mode === 'relay') spec.tokenLimit = draft.tokenLimit ?? 4096
     if ((spec.team || spec.tokenLimit) && !supportsWorkflows)
-      return notify('本机服务需要更新，请重新运行新版 start.cmd。')
+      return notify(
+        t(
+          '本机服务需要更新，请重新运行新版 start.cmd。',
+          'Restart the local service with the new start.cmd to continue.',
+        ),
+      )
     if (
       !adaptive &&
       spec.tokenLimit &&
@@ -562,7 +627,12 @@ function App() {
       !spec.demo &&
       spec.steps.some((step) => !isWeb(step.provider))
     )
-      return notify('旧服务无法为这组接力设置 Token 上限。请重启新版服务后执行。')
+      return notify(
+        t(
+          '旧服务无法为这组接力设置 Token 上限。请重启新版服务后执行。',
+          'Restart the updated service to enforce the token limit for this relay.',
+        ),
+      )
     if (spec.demo) void run(spec)
     else setReview(spec)
   }
@@ -593,6 +663,7 @@ function App() {
   const only = review?.steps.filter((s) => !missing.includes(s)) || []
   const calls = review ? runRows(review) : []
   // Reserve opening, proposals and review before counting optional replies in each channel.
+  const legacyEnglish = review?.language === 'en' && !englishService
   const fixed = review?.team?.live ? [calls[0], ...review.steps, calls[calls.length - 1]] : calls
   const budget = Math.min(review?.team?.callBudget ?? calls.length, calls.length)
   const manual = calls.filter((s) => isWeb(s.provider)).length
@@ -600,7 +671,13 @@ function App() {
   const manualCount = Math.min(manual, budget - fixed.length + fixedManual)
   const autoCount = Math.min(calls.length - manual, budget - fixedManual)
   function openRun(run: Run) {
-    if (active) return notify('任务执行中，结束后可查看历史详情。')
+    if (active)
+      return notify(
+        t(
+          '任务执行中，结束后可查看历史详情。',
+          'A task is running. You can view previous tasks when it finishes.',
+        ),
+      )
     setCurrent(run)
     nav('results')
   }
@@ -623,7 +700,16 @@ function App() {
           ),
       )
     replaceDraft(next, flow.id)
-    notify(unavailable ? '组合已载入，部分模型需重新连接或更换。' : '已载入「' + flow.name + '」')
+    notify(
+      unavailable
+        ? t(
+            '组合已载入，部分模型需重新连接或更换。',
+            'Preset loaded. Some models need to be reconnected or replaced.',
+          )
+        : t('已载入「', 'Loaded “') +
+            (flow.id.startsWith('recent:') ? systemText(flow.name) : flow.name) +
+            t('」', '”'),
+    )
     setUndo({ draft, flowId })
   }
   function newTask() {
@@ -635,7 +721,7 @@ function App() {
       slots: draft.slots.map((s) => ({ ...s, instruction: '' })),
     })
     if (draft.prompt || draft.demo || flowId) {
-      notify('已新建任务')
+      notify(t('已新建任务', 'New task created'))
       setUndo({ draft, flowId })
     } else if (undo) {
       setMessage('')
@@ -750,11 +836,27 @@ function App() {
         />
       )}
       {review && (
-        <Modal title={missing.length ? '还有模型未连接' : '确认执行'} close={() => setReview(null)}>
+        <Modal
+          title={
+            missing.length ? t('还有模型未连接', 'Some models are unavailable') : t('确认执行', 'Confirm run')
+          }
+          close={() => setReview(null)}
+        >
           {missing.length ? (
             <>
-              <p>{missing.map(display).join('、')} 尚不可用。请先连接，或返回任务页改选已连接的模型。</p>
-              <p>也可以先用离线演练查看流程，不会调用模型或消耗额度。</p>
+              <p>
+                {missing.map(display).join(t('、', ', '))}{' '}
+                {t(
+                  '尚不可用。请先连接，或返回任务页改选已连接的模型。',
+                  ' unavailable. Connect first or return and choose other models.',
+                )}
+              </p>
+              <p>
+                {t(
+                  '也可以先用离线演练查看流程，不会调用模型或消耗额度。',
+                  'You can also try an offline demo without calling any models or using credits.',
+                )}
+              </p>
               {only.length === 1 && (
                 <button
                   className="text"
@@ -762,18 +864,24 @@ function App() {
                     const id = draft.selected[review.steps.indexOf(only[0])]
                     patch({ mode: 'single', selected: [id] })
                     setReviewNote([])
-                    setReview({ prompt: review.prompt, demo: false, mode: 'single', steps: only })
+                    setReview({
+                      language: review.language,
+                      prompt: review.prompt,
+                      demo: false,
+                      mode: 'single',
+                      steps: only,
+                    })
                   }}
                 >
-                  仅用 {display(only[0])} 执行
+                  {t('仅用', 'Run with')} {display(only[0])} {t('执行', 'only')}
                 </button>
               )}
               <div className="actions">
                 <button className="outline" onClick={demo}>
-                  离线演练
+                  {t('离线演练', 'Offline demo')}
                 </button>
                 <button className="primary" onClick={() => connect(missing[0].provider)}>
-                  模型连接
+                  {t('模型连接', 'Connections')}
                 </button>
               </div>
             </>
@@ -781,94 +889,179 @@ function App() {
             <>
               {review.team && (
                 <div className="run-plan">
-                  <span>{review.team.rounds ? '主模型开场' : '主模型分工'}</span>
+                  <span>
+                    {review.team.rounds ? t('主模型开场', 'Opening') : t('主模型分工', 'Task assignment')}
+                  </span>
                   <b>{display(review.steps[review.team.lead])}</b>
-                  <span>{review.team.rounds ? '各自提案' : '并行执行'}</span>
-                  <b>{review.steps.map(display).join('、')}</b>
+                  <span>
+                    {review.team.rounds ? t('各自提案', 'Proposals') : t('并行执行', 'In parallel')}
+                  </span>
+                  <b>{review.steps.map(display).join(t('、', ', '))}</b>
                   {!!review.team.rounds && (
                     <>
-                      <span>{review.team.live ? '实时讨论' : '相互讨论'}</span>
+                      <span>
+                        {review.team.live ? t('实时讨论', 'Live discussion') : t('相互讨论', 'Discussion')}
+                      </span>
                       <b>
                         {review.team.live
-                          ? '每人最多回应 ' + review.team.rounds + ' 次，整场最多 ' + budget + ' 次调用'
-                          : review.team.rounds + ' 轮，每轮每个模型回应一次'}
+                          ? t('每人最多回应 ', 'Up to ') +
+                            review.team.rounds +
+                            t(
+                              ' 次，整场最多 ',
+                              review.team.rounds === 1 ? ' reply per model and ' : ' replies per model and ',
+                            ) +
+                            budget +
+                            t(' 次调用', ' calls in total')
+                          : review.team.rounds +
+                            t(
+                              ' 轮，每轮每个模型回应一次',
+                              review.team.rounds === 1
+                                ? ' round, one reply per model'
+                                : ' rounds, one reply per model per round',
+                            )}
                       </b>
                     </>
                   )}
-                  <span>检验与汇总</span>
+                  <span>{t('检验与汇总', 'Final review')}</span>
                   <b>{display(review.steps[review.team.reviewer])}</b>
                 </div>
               )}
               {review.team?.live && (
                 <p>
-                  仅发布新观点。全员同意、没有新观点或用尽讨论预算后，进入最终检验。预算含开场和检验，表态、跳过和失败也各占一次。
+                  {t(
+                    '仅发布新观点。全员同意、没有新观点或用尽讨论预算后，进入最终检验。预算含开场和检验，表态、跳过和失败也各占一次。',
+                    'Only new ideas are shared. Review starts when everyone agrees, no one has more to add or the discussion budget runs out. The opening, review, votes, skipped requests and failures all count toward the limit.',
+                  )}
                 </p>
               )}
               {review.team?.live && autoCount > 0 && (
                 <p>
-                  {!adaptive
-                    ? '兼容模式下自动模型依次调用，发言完成后立即显示。启动新版服务可同时调用多个模型。'
+                  {!adaptive || legacyEnglish
+                    ? t(
+                        '兼容模式下自动模型依次调用，发言完成后立即显示。启动新版服务可同时调用多个模型。',
+                        'The older service runs models one at a time and shows each reply when complete. Restart the updated service for concurrent calls.',
+                      )
                     : review.steps.every((s) => isWeb(s.provider) || s.provider === 'codex')
-                      ? '工作台会自动调节并发数。Codex 在发言完成后整条显示回复。'
-                      : '工作台会自动调节并发数。支持流式输出的接口会逐段显示，其他模型完成后整条显示。'}
+                      ? t(
+                          '工作台会自动调节并发数。Codex 在发言完成后整条显示回复。',
+                          'Concurrency adjusts automatically. Codex replies appear when complete.',
+                        )
+                      : t(
+                          '工作台会自动调节并发数。支持流式输出的接口会逐段显示，其他模型完成后整条显示。',
+                          'Concurrency adjusts automatically. Supported providers stream replies as they are written. Other replies appear when complete.',
+                        )}
                 </p>
               )}
               {review.team &&
                 !review.team.live &&
-                !adaptive &&
-                (exceedsLegacyCapacity(review) || (!!review.team.rounds && !supportsDiscussions)) &&
+                (legacyEnglish ||
+                  (!adaptive &&
+                    (exceedsLegacyCapacity(review) || (!!review.team.rounds && !supportsDiscussions)))) &&
                 autoCount > 0 && (
                   <p>
-                    当前服务为兼容模式，同一轮的自动模型依次发言，彼此只看到前几轮的内容。重启新版服务后可同时发言。
+                    {t(
+                      '当前服务为兼容模式，同一轮的自动模型依次发言，彼此只看到前几轮的内容。重启新版服务后可同时发言。',
+                      'The older service calls one model at a time. Models see only previous rounds. Restart the updated service for concurrent calls.',
+                    )}
                   </p>
                 )}
+              {legacyEnglish && review.tokenLimit && autoCount > 0 && (
+                <p>
+                  Restart the updated local service for English relay instructions. The current service still
+                  uses Chinese handoff instructions.
+                </p>
+              )}
               {review.tokenLimit && (
                 <p>
-                  每棒输出预算 {review.tokenLimit}{' '}
-                  Token。任务完成即停止。支持限额的接口会设置输出上限，其他客户端和网页依靠模型主动交接，可能超过预算。
+                  {t('每棒输出预算', 'Output budget per step ·')} {review.tokenLimit}{' '}
+                  {t(
+                    'Token。任务完成即停止。支持限额的接口会设置输出上限，其他客户端和网页依靠模型主动交接，可能超过预算。',
+                    'tokens. The relay ends when the task is complete. Supported APIs enforce the limit. Other clients and web models follow instructions and may exceed it.',
+                  )}
                 </p>
               )}
               {manualCount > 0 && (
                 <p>
-                  {(review.tokenLimit || !!review.team?.rounds) && '最多 '}
+                  {(review.tokenLimit || !!review.team?.rounds) && t('最多 ', 'Up to ')}
                   {manualCount}{' '}
                   {review.steps.some((s) => s.provider === 'museManual')
-                    ? '个步骤需在官网或 Muse Code 手动发送并回填。'
-                    : '个网页步骤由你在官网发送，再将回复粘贴回来。工作台不会读取网页登录信息或自动发送。'}
+                    ? t(
+                        '个步骤需在官网或 Muse Code 手动发送并回填。',
+                        manualCount === 1
+                          ? ' step requires manual submission on the website or in Muse Code. Paste the reply here.'
+                          : ' steps require manual submission on the website or in Muse Code. Paste each reply here.',
+                      )
+                    : t(
+                        '个网页步骤由你在官网发送，再将回复粘贴回来。工作台不会读取网页登录信息或自动发送。',
+                        (manualCount === 1 ? ' web step requires' : ' web steps require') +
+                          ' you to send the task and paste the reply. Concentus never reads your sign-in details or sends messages on your behalf.',
+                      )}
                 </p>
               )}
-              {autoCount > 0 && <p>最多发起 {autoCount} 次自动调用，可能消耗账号额度或产生 API 费用。</p>}
+              {autoCount > 0 && (
+                <p>
+                  {t('最多发起', 'Up to')} {autoCount}{' '}
+                  {t(
+                    '次自动调用，可能消耗账号额度或产生 API 费用。',
+                    autoCount === 1
+                      ? 'automatic call may use account credits or incur API charges.'
+                      : 'automatic calls may use account credits or incur API charges.',
+                  )}
+                </p>
+              )}
               {reviewNote.map((text) => (
                 <small key={text}>{text}</small>
               ))}
               {review.steps.some((s) => s.provider === 'openrouter') && (
-                <p>OpenRouter 会把任务转发给模型服务商。单价上限用于筛选，实际费用取决于用量和供应商。</p>
+                <p>
+                  {t(
+                    'OpenRouter 会把任务转发给模型服务商。单价上限用于筛选，实际费用取决于用量和供应商。',
+                    'OpenRouter forwards the task to model providers. Price caps filter models. Actual charges depend on usage and provider rates.',
+                  )}
+                </p>
               )}
               {!review.team && (
                 <p className="summary">
-                  {review.steps.map(display).join(review.mode === 'relay' ? ' → ' : ' ／ ')}
+                  {review.steps.map(display).join(review.mode === 'relay' ? ' → ' : ' / ')}
                 </p>
               )}
               <p>
-                执行时会发送任务全文。{review.mode === 'relay' && '后续模型还会收到已有正文和交接进度。'}
+                {t('执行时会发送任务全文。', 'Each call includes the full task. ')}
+                {review.mode === 'relay' &&
+                  t(
+                    '后续模型还会收到已有正文和交接进度。',
+                    'Later models also receive the draft and handoff notes. ',
+                  )}
                 {review.team &&
                   (review.team.live
-                    ? '完整发言会共享给后续发言的模型和检验模型。长文会节选。'
+                    ? t(
+                        '完整发言会共享给后续发言的模型和检验模型。长文会节选。',
+                        'Completed messages are shared with subsequent speakers and the reviewer. Long messages may be shortened. ',
+                      )
                     : review.team.rounds
-                      ? '提案和每轮发言会在参与模型间共享，最后交给检验模型汇总。过长的内容会节选。'
-                      : '主模型也参与并行。分工会发给各参与者，检验模型会收到分工和各方报告。')}
+                      ? t(
+                          '提案和每轮发言会在参与模型间共享，最后交给检验模型汇总。过长的内容会节选。',
+                          'Proposals and replies are shared with participants and the reviewer. Long messages may be shortened. ',
+                        )
+                      : t(
+                          '主模型也参与并行。分工会发给各参与者，检验模型会收到分工和各方报告。',
+                          'The lead also completes a subtask. Each participant gets their own assignment. The reviewer receives all assignments and reports. ',
+                        ))}
                 {review.steps.some(
                   (s) => !isWeb(s.provider) && s.provider !== 'ollama' && s.provider !== 'openwebui',
-                ) && '云端模型将收到所选内容。'}
+                ) && t('云端模型将收到所选内容。', 'Cloud models receive the selected content. ')}
                 {review.steps.some((s) => s.provider === 'openwebui') &&
-                  '本机 Open WebUI 也可能将内容转发到云端。'}
+                  t(
+                    '本机 Open WebUI 也可能将内容转发到云端。',
+                    'Local Open WebUI may also forward content to cloud services.',
+                  )}
               </p>
               <div className="actions">
                 <button className="outline" onClick={() => setReview(null)}>
-                  取消
+                  {t('取消', 'Cancel')}
                 </button>
                 <button className="primary" onClick={() => run(review)}>
-                  确认执行
+                  {t('确认执行', 'Confirm run')}
                 </button>
               </div>
             </>
@@ -880,16 +1073,21 @@ function App() {
           title={
             removal.kind === 'recent'
               ? removal.flow
-                ? '从最近移除这个组合？'
-                : '清空最近组合？'
+                ? t('从最近移除这个组合？', 'Remove this setup from Recent?')
+                : t('清空最近组合？', 'Clear recent setups?')
               : removal.run
-                ? '删除这条记录？'
-                : '清空所有历史记录？'
+                ? t('删除这条记录？', 'Delete this task?')
+                : t('清空所有历史记录？', 'Clear all history?')
           }
           close={() => askRemoval(undefined)}
         >
           {removal.kind === 'recent' ? (
-            <p>历史记录和常用组合会保留。下次使用后，搭配会重新出现在「最近」中。</p>
+            <p>
+              {t(
+                '历史记录和常用组合会保留。下次使用后，搭配会重新出现在「最近」中。',
+                'Your history and presets will stay intact. The setup will return to Recent next time you use it.',
+              )}
+            </p>
           ) : (
             <>
               {removal.run && (
@@ -898,15 +1096,23 @@ function App() {
                   {removal.run.prompt.length > 100 && '…'}
                 </p>
               )}
-              <p>删除后无法恢复。{!removal.run && '「最近」也会清空。'}常用组合和已导出的文件不受影响。</p>
+              <p>
+                {t('删除后无法恢复。', 'This cannot be undone. ')}
+                {!removal.run && t('「最近」也会清空。', 'Recent setups will also be cleared. ')}
+                {t('常用组合和已导出的文件不受影响。', 'Presets and exported files will stay intact.')}
+              </p>
             </>
           )}
           <div className="actions">
             <button className="outline" onClick={() => askRemoval(undefined)}>
-              取消
+              {t('取消', 'Cancel')}
             </button>
             <button className="outline danger" onClick={confirmRemoval}>
-              {removal.kind === 'recent' ? (removal.flow ? '确认移除' : '确认清空') : '确认删除'}
+              {removal.kind === 'recent'
+                ? removal.flow
+                  ? t('确认移除', 'Remove')
+                  : t('确认清空', 'Clear')
+                : t('确认删除', 'Delete')}
             </button>
           </div>
         </Modal>
@@ -923,7 +1129,7 @@ function App() {
                 setMessage('')
               }}
             >
-              撤销
+              {t('撤销', 'Undo')}
             </button>
           )}
         </div>

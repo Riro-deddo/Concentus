@@ -1,3 +1,4 @@
+import { t, systemText } from './i18n'
 import { useState } from 'react'
 import { ArrowUpRight, Download, LogIn, Plus } from 'lucide-react'
 import { api, sources, statuses, type Client, type Provider } from './data'
@@ -14,12 +15,17 @@ const external = { target: '_blank', rel: 'noreferrer' }
 
 function clientHint({ id, status, models }: Client) {
   if (id === 'ollama') {
-    if (status === 'missing') return '如已安装，请启动本机 Ollama 服务。'
-    if (status === 'installed') return '在 Ollama 中下载模型后即可选用。'
+    if (status === 'missing')
+      return t('如已安装，请启动本机 Ollama 服务。', 'If Ollama is installed, start it on this computer.')
+    if (status === 'installed')
+      return t('在 Ollama 中下载模型后即可选用。', 'Download a model in Ollama to use it here.')
     return models.join(' · ')
   }
   if (id === 'qwencli' && (status === 'installed' || status === 'login'))
-    return '在客户端输入 /auth，选择 Qwen Account with Subscription。'
+    return t(
+      '在客户端输入 /auth，选择 Qwen Account with Subscription。',
+      'Enter /auth in the client and choose Qwen Account with Subscription.',
+    )
   return sources[id].hint
 }
 
@@ -32,10 +38,17 @@ export function ClientList({ clients, canLogin, use: select, notify }: Props) {
     setFailed(undefined)
     try {
       const { terminal } = await (await api('login', { provider: id })).json()
-      notify(terminal ? '请回到启动和声的终端完成登录。' : '请在 ' + sources[id].name + ' 中完成登录。')
+      notify(
+        terminal
+          ? t(
+              '请回到启动和声的终端完成登录。',
+              'Finish signing in from the terminal where you started Concentus.',
+            )
+          : t('请在 ' + sources[id].name + ' 中完成登录。', `Finish signing in to ${sources[id].name}.`),
+      )
     } catch (e) {
       setFailed(id)
-      notify((e as Error).message)
+      notify(systemText((e as Error).message))
     } finally {
       setOpening(undefined)
     }
@@ -52,7 +65,12 @@ export function ClientList({ clients, canLogin, use: select, notify }: Props) {
         const ready = status === 'ready'
         const unknown = !local && status === 'installed'
         const needsModel = local && status === 'installed'
-        const label = missing && !local ? '未安装' : needsModel ? '暂无模型' : statuses[status]
+        const label =
+          missing && !local
+            ? t('未安装', 'Not installed')
+            : needsModel
+              ? t('暂无模型', 'No models')
+              : statuses[status]
         return (
           <article key={id} aria-label={source.name}>
             <Logo id={id} />
@@ -62,20 +80,26 @@ export function ClientList({ clients, canLogin, use: select, notify }: Props) {
             </div>
             <div className="client-hint">
               {ready && !local && client.verifiedModels?.length
-                ? '已确认 ' + client.verifiedModels.length + ' 款模型，详见「我的模型」。'
+                ? t(
+                    `已确认 ${client.verifiedModels.length} 款模型，详见「我的模型」。`,
+                    `${client.verifiedModels.length} verified ${client.verifiedModels.length === 1 ? 'model' : 'models'} available in My models.`,
+                  )
                 : clientHint(client)}
               {unknown && (
                 <div>
-                  无法确认登录状态。已登录可直接
+                  {t(
+                    '无法确认登录状态。已登录可直接',
+                    'Sign-in status unknown. If you’re signed in, choose ',
+                  )}
                   <button className="text" onClick={() => select(id)}>
-                    选用
+                    {t('选用', 'Use')}
                   </button>
-                  。
+                  {t('。', '.')}
                 </div>
               )}
               {failed === id && !missing && !ready && (
                 <a className="text" href={source.url} {...external}>
-                  查看官方登录指引
+                  {t('查看官方登录指引', 'View sign-in guide')}
                 </a>
               )}
             </div>
@@ -83,27 +107,36 @@ export function ClientList({ clients, canLogin, use: select, notify }: Props) {
               {ready ? (
                 <button className="primary" onClick={() => select(id)}>
                   <Plus />
-                  选用
+                  {t('选用', 'Use')}
                 </button>
               ) : missing || needsModel ? (
                 <a
                   className="outline"
                   href={needsModel ? 'https://ollama.com/library' : source.installUrl}
-                  title={needsModel ? '打开 Ollama 模型库' : '打开 ' + source.name + ' 官方安装页'}
+                  title={
+                    needsModel
+                      ? t('打开 Ollama 模型库', 'Open the Ollama model library')
+                      : t('打开 ' + source.name + ' 官方安装页', `Open the ${source.name} installation page`)
+                  }
                   {...external}
                 >
                   <Download />
-                  {needsModel ? '下载模型' : '安装'}
+                  {needsModel ? t('下载模型', 'Get models') : t('安装', 'Install')}
                 </a>
               ) : canLogin ? (
                 <button className="outline" disabled={!!opening} onClick={() => login(id)}>
                   <LogIn />
-                  {opening === id ? '打开中…' : '登录'}
+                  {opening === id ? t('打开中…', 'Opening…') : t('登录', 'Sign in')}
                 </button>
               ) : (
-                <a className="outline" href={source.url} title="查看官方登录指引" {...external}>
+                <a
+                  className="outline"
+                  href={source.url}
+                  title={t('查看官方登录指引', 'View sign-in guide')}
+                  {...external}
+                >
                   <ArrowUpRight />
-                  登录指引
+                  {t('登录指引', 'Sign-in guide')}
                 </a>
               )}
             </div>
