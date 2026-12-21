@@ -213,7 +213,7 @@ export type Run = Spec & { id: string; time: number; results: Result[] }
 export type View = 'compose' | 'history' | 'connect' | 'results' | 'guide'
 export const pages = {
   compose: '新建任务',
-  history: '任务历史',
+  history: '搜索任务',
   connect: '模型连接',
   results: '执行结果',
   guide: '使用指南',
@@ -227,23 +227,6 @@ export function runTitle(spec: Spec) {
   if (spec.mode === 'relay' && !spec.tokenLimit) return '分步改写（旧版）'
   return labels[spec.mode]
 }
-export const templates = [
-  {
-    label: '灵感发散',
-    mode: 'parallel',
-    text: '请围绕以下主题提出 5 个不同方向的创意。每个创意用一句话说明亮点，再给出一个可以立即动手的验证步骤。\n\n主题：',
-  },
-  {
-    label: '交叉审阅',
-    mode: 'parallel',
-    text: '请审阅以下方案，区分已知事实和待验证的假设，给出能落地的修改建议。\n\n方案：',
-  },
-  {
-    label: '长文续写',
-    mode: 'relay',
-    text: '请根据以下素材续写长文，沿用原文的口吻和结构，从已有内容的结尾继续。不要重复已有段落或编造来源。\n\n素材：',
-  },
-] as const
 export const statuses = {
   web: '手动操作',
   ready: '已连接',
@@ -374,7 +357,14 @@ const historyKey = 'concentus:history:v1'
 export function readHistory(): Run[] {
   try {
     const value = JSON.parse(localStorage.getItem(historyKey) || '[]')
-    return Array.isArray(value) ? value : []
+    if (!Array.isArray(value)) return []
+    return value.filter(
+      (r) =>
+        typeof r?.prompt === 'string' &&
+        Number.isFinite(r.time) &&
+        Array.isArray(r.steps) &&
+        Array.isArray(r.results),
+    )
   } catch {
     return []
   }

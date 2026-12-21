@@ -394,7 +394,7 @@ pre {
   .shade {
     position: fixed;
     display: block;
-    inset: 0;
+    inset: 0 0 0 var(--nav);
     background: #08183155;
     z-index: 2;
   }

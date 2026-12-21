@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Check, ChevronRight, Copy, Download, Pencil, Square } from 'lucide-react'
+import { BookmarkPlus, Check, ChevronRight, Copy, Download, Pencil, Square } from 'lucide-react'
 import {
   display,
   exportRun,
@@ -169,12 +169,14 @@ export function Results({
   active,
   stop,
   edit,
+  saveFlow,
   ...replies
 }: {
   run: Run
   active: boolean
   stop: () => void
   edit: () => void
+  saveFlow: () => void
 } & Replies) {
   const rows = runRows(run)
   const collaborative = !!(run.team || run.tokenLimit)
@@ -200,6 +202,10 @@ export function Results({
             <button onClick={edit}>
               <Pencil />
               重新编辑
+            </button>
+            <button onClick={saveFlow}>
+              <BookmarkPlus />
+              保存为工作流
             </button>
             <button onClick={() => exportRun(run)}>
               <Download />

@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { runMixed } from '../shared/web-tasks.mjs'
+import { restoreFlow, type SavedFlow } from '../shared/saved-flows.mjs'
+import { useFlowLibrary } from './Flows'
 import { chooseModel } from '../shared/policy.mjs'
 import { builtins, withAccounts, policyLabels, inactive, type Catalog } from './catalog'
 import {
   api,
-  available,
   display,
   fromList,
   isCloud,
@@ -22,7 +23,6 @@ import {
   slot,
   sources,
   stream,
-  templates,
   type Client,
   type Provider,
   type Run,
@@ -42,6 +42,7 @@ import './web.css'
 import './leaderboard.css'
 import './catalog.css'
 import './composer.css'
+import './flows.css'
 
 const initial: Draft = { prompt: '', mode: 'parallel', slots: [], selected: [], demo: false }
 const narrow = () => window.matchMedia('(max-width: 850px)').matches
@@ -49,6 +50,7 @@ const narrow = () => window.matchMedia('(max-width: 850px)').matches
 function App() {
   const [view, show] = useState<View>('compose')
   const [target, setTarget] = useState<Provider>()
+  const [mineVisit, setMineVisit] = useState(0)
   const [menu, setMenu] = useState(!narrow())
   const [dark, setDark] = useState(() => localStorage.getItem('concentus:theme') === 'dark')
   const [clients, setClients] = useState<Client[]>([])
@@ -73,12 +75,20 @@ function App() {
   const scan = useRef(0)
   const scanning = useRef(false)
   const [watching, setWatching] = useState(false)
-  const [workflows, setWorkflows] = useState(false)
+  const [supportsWorkflows, setSupportsWorkflows] = useState(false)
+  const [flowId, setFlowId] = useState<string>()
+  const [undo, setUndo] = useState<{ draft: Draft; flowId?: string }>()
   const notify = useCallback((msg: string) => {
+    setUndo(undefined)
     setMessage(msg)
     clearTimeout(timer.current)
-    timer.current = window.setTimeout(() => setMessage(''), 3800)
+    timer.current = window.setTimeout(() => {
+      setMessage('')
+      setUndo(undefined)
+    }, 5200)
   }, [])
+  const library = useFlowLibrary(notify)
+  const selectedFlow = library.flows.find((f) => f.id === flowId)
   function nav(page: View) {
     if (page === 'results' && active) setCurrent(null)
     show(page)
@@ -86,6 +96,10 @@ function App() {
     window.scrollTo(0, 0)
   }
   function patch(change: Partial<Draft>) {
+    if (undo) {
+      setUndo(undefined)
+      setMessage('')
+    }
     setDraft((old) => ({ ...old, ...change }))
   }
   const refresh = useCallback(
@@ -102,7 +116,7 @@ function App() {
         if (ticket !== scan.current) return
         revision.current = data.revision
         setWatching(!!data.revision)
-        setWorkflows(data.workflows === true)
+        setSupportsWorkflows(data.workflows === true)
         const list = [...data.clients, ...webClients]
         setClients(list)
         setCatalog(data.catalog)
@@ -283,23 +297,10 @@ function App() {
     setReview(null)
     nav('compose')
   }
-  function template(i: number) {
-    const t = templates[i]
-    const selected = [...draft.selected]
-    for (const s of draft.slots) {
-      if (selected.length >= 2) break
-      if (!selected.includes(s.id) && (draft.demo || available(clients.find((c) => c.id === s.provider))))
-        selected.push(s.id)
-    }
-    const existing = templates.find((t) => draft.prompt.startsWith(t.text))
-    const text = existing ? draft.prompt.slice(existing.text.length).trimStart() : draft.prompt
-    patch({ mode: t.mode, compare: false, prompt: t.text + (text ? '\n' + text : ''), selected })
-    nav('compose')
-  }
-  function edit(run: Run) {
+  function draftFromRun(run: Run): Draft {
     const slots = run.steps.map((s) => slot(s.provider, s.model, s.instruction))
     const selected = slots.map((s) => s.id)
-    patch({
+    return {
       prompt: run.prompt,
       mode: run.mode,
       demo: run.demo,
@@ -309,7 +310,11 @@ function App() {
       lead: run.team && slots[run.team.lead].id,
       reviewer: run.team && run.team.reviewer !== run.team.lead ? slots[run.team.reviewer].id : undefined,
       tokenLimit: run.tokenLimit,
-    })
+    }
+  }
+  function edit(run: Run) {
+    setDraft(draftFromRun(run))
+    setFlowId(undefined)
     if (run.mode === 'relay' && !run.tokenLimit)
       notify('已切换到按 Token 预算续写，旧版分步要求只在历史中保留。')
     nav('compose')
@@ -324,6 +329,7 @@ function App() {
   async function run(spec: Spec) {
     if (controller.current) return
     setReview(null)
+    setUndo(undefined)
     setMessage('')
     const cancel = new AbortController()
     controller.current = cancel
@@ -429,7 +435,7 @@ function App() {
       spec.team = { lead, reviewer: reviewer < 0 ? lead : reviewer }
     }
     if (spec.mode === 'relay') spec.tokenLimit = draft.tokenLimit ?? 4096
-    if ((spec.team || spec.tokenLimit) && !workflows)
+    if ((spec.team || spec.tokenLimit) && !supportsWorkflows)
       return notify('本机服务需要更新，请重新运行新版 start.cmd。')
     if (spec.demo) void run(spec)
     else setReview(spec)
@@ -445,8 +451,9 @@ function App() {
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   })
-  const connect = (provider?: Provider) => {
+  const connect = (provider?: Provider, mineOnly = false) => {
     setTarget(provider)
+    setMineVisit((index) => (mineOnly ? index + 1 : 0))
     setReview(null)
     nav('connect')
     void refresh()
@@ -461,11 +468,48 @@ function App() {
   const calls = review ? runRows(review) : []
   const manualCount = calls.filter((s) => isWeb(s.provider)).length
   const autoCount = calls.length - manualCount
-  function newTask() {
-    if (view === 'results' || view === 'history') {
-      patch({ prompt: '', demo: false, slots: draft.slots.map((s) => ({ ...s, instruction: '' })) })
-    }
+  function openRun(run: Run) {
+    if (active) return notify('任务执行中，结束后可查看历史详情。')
+    setCurrent(run)
+    nav('results')
+  }
+  function replaceDraft(next: Draft, id?: string) {
+    setDraft({ ...next, slots: reconcileSlots(next.slots, next.selected, clients) })
+    setFlowId(id)
     nav('compose')
+  }
+  function loadFlow(flow: SavedFlow) {
+    const next = restoreFlow(flow)
+    if (!next.prompt.trim() && view === 'compose') next.prompt = draft.prompt
+    const unavailable =
+      !next.demo &&
+      next.slots.some(
+        (s) =>
+          (!s.policy || s.policy === 'fixed') &&
+          !routeAvailable(
+            s,
+            clients.find((c) => c.id === s.provider),
+          ),
+      )
+    replaceDraft(next, flow.id)
+    notify(unavailable ? '工作流已载入，部分模型需重新连接或更换。' : '已载入「' + flow.name + '」')
+    setUndo({ draft, flowId })
+  }
+  function newTask() {
+    if (view === 'guide' || view === 'connect') return nav('compose')
+    replaceDraft({
+      ...draft,
+      prompt: '',
+      demo: false,
+      slots: draft.slots.map((s) => ({ ...s, instruction: '' })),
+    })
+    if (draft.prompt || draft.demo || flowId) {
+      notify('已新建任务')
+      setUndo({ draft, flowId })
+    } else if (undo) {
+      setMessage('')
+      setUndo(undefined)
+    }
   }
   const shell = (
     <Shell
@@ -479,8 +523,21 @@ function App() {
         localStorage.setItem('concentus:theme', dark ? 'light' : 'dark')
         setDark(!dark)
       }}
-      nav={(page) => (page === 'connect' ? connect() : page === 'compose' ? newTask() : nav(page))}
-      template={template}
+      nav={(page) =>
+        page === 'connect' ? connect(undefined, true) : page === 'compose' ? newTask() : nav(page)
+      }
+      history={history}
+      openRun={openRun}
+      currentId={current?.id}
+      flows={library.flows}
+      selectedFlow={selectedFlow}
+      loadFlow={loadFlow}
+      manageFlow={(flow) =>
+        library.manage(flow, (saved) => {
+          if (flow.id === flowId && draft.prompt === flow.prompt && saved.prompt !== flow.prompt)
+            patch({ prompt: saved.prompt })
+        })
+      }
     >
       {view === 'compose' && (
         <Composer
@@ -488,14 +545,17 @@ function App() {
           patch={patch}
           clients={clients}
           start={start}
+          saveFlow={() => library.saveFlow(draft, selectedFlow, (f) => setFlowId(f.id))}
           connect={connect}
           busy={!!active}
           notify={notify}
-          outdated={!!online && !workflows}
+          outdated={!!online && !supportsWorkflows}
         />
       )}
       {view === 'connect' && (
         <Connections
+          key={mineVisit}
+          mine={mineVisit > 0}
           catalog={catalog}
           change={setCatalog}
           loading={loading}
@@ -519,18 +579,7 @@ function App() {
         />
       )}
       {view === 'guide' && <Guide connect={() => connect()} demo={demo} />}
-      {view === 'history' && (
-        <History
-          runs={history}
-          save={save}
-          create={newTask}
-          select={(r) => {
-            if (active) return notify('任务执行中，结束后可查看历史详情。')
-            setCurrent(r)
-            nav('results')
-          }}
-        />
-      )}
+      {view === 'history' && <History runs={history} save={save} create={newTask} select={openRun} />}
       {view === 'results' && result && (
         <Results
           run={result}
@@ -540,6 +589,7 @@ function App() {
           active={!!active}
           stop={() => controller.current?.abort()}
           edit={() => edit(result)}
+          saveFlow={() => library.saveFlow(draftFromRun(result))}
         />
       )}
       {review && (
@@ -630,9 +680,21 @@ function App() {
           )}
         </Modal>
       )}
+      {library.dialog}
       {message && (
         <div role="status" className="toast">
           {message}
+          {undo && (
+            <button
+              onClick={() => {
+                replaceDraft(undo.draft, undo.flowId)
+                setUndo(undefined)
+                setMessage('')
+              }}
+            >
+              撤销
+            </button>
+          )}
         </div>
       )}
     </Shell>

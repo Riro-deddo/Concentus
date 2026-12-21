@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { ArrowUp, ChevronDown, Plus, Trash2 } from 'lucide-react'
+import { ArrowUp, BookmarkPlus, ChevronDown, Plus, Trash2 } from 'lucide-react'
 import {
   available,
   display,
@@ -35,6 +35,7 @@ type Props = {
   patch: (data: Partial<Draft>) => void
   clients: Client[]
   start: () => void
+  saveFlow: () => void
   connect: (provider?: Provider) => void
   busy: boolean
   outdated: boolean
@@ -198,7 +199,7 @@ function Editor({
   )
 }
 
-export function Composer({ draft, patch, clients, start, connect, busy, notify, outdated }: Props) {
+export function Composer({ draft, patch, clients, start, saveFlow, connect, busy, notify, outdated }: Props) {
   const { prompt, mode, slots, selected, demo } = draft
   const steps = selected.map((id) => slots.find((s) => s.id === id)!)
   const [editing, edit] = useState<string | null>(null)
@@ -323,6 +324,10 @@ export function Composer({ draft, patch, clients, start, connect, busy, notify, 
             <ChevronDown className="down" />
           </button>
           {prompt.length >= 10800 && <small className="near-cap">{prompt.length} / 12000</small>}
+          <button className="save-flow" aria-label="保存为工作流" title="保存为工作流" onClick={saveFlow}>
+            <BookmarkPlus />
+            <span>保存为工作流</span>
+          </button>
           <button
             className="send-task"
             aria-label={action}

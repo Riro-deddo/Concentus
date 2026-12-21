@@ -141,7 +141,8 @@ small {
   --good: #70d89e;
   --red: #ff8e88;
 }
-.dark :is(.logo.codex, .logo.openai, .logo.xai, .logo.ollama, .logo.openwebui, .logo.mono, .bottom img) {
+.dark
+  :is(.logo.codex, .logo.openai, .logo.xai, .logo.ollama, .logo.openwebui, .logo.mono, .settings-list img) {
   filter: invert(1);
 }
 .dark .logo.moonshot {
@@ -180,7 +181,7 @@ aside {
   letter-spacing: -0.035em;
   height: var(--bar);
   flex-shrink: 0;
-  margin-bottom: 1.05em;
+  margin-bottom: 0.56em;
 }
 .wordmark img {
   width: 1.12em;
@@ -192,8 +193,8 @@ nav {
 aside button,
 aside a {
   padding: 0 0.76em;
-  font-size: 1.07em;
-  min-height: 2.84em;
+  font-size: 1em;
+  min-height: 2.72em;
   justify-content: flex-start;
   gap: 0.94em;
   width: 100%;
@@ -218,31 +219,123 @@ aside .active svg,
 aside button:hover svg {
   color: inherit;
 }
-.nav-label {
+.side-scroll {
+  flex: 1;
+  min-height: 88px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  margin-top: 1.3em;
+  padding: 0 3px;
+}
+.side-scroll nav {
+  gap: 2px;
+  grid-template-columns: minmax(0, 1fr);
+  padding-bottom: 1em;
+}
+.side-scroll button {
+  min-width: 0;
+  font-size: 0.92em;
+  min-height: 2.55em;
+  gap: 0.65em;
+  border-radius: 8px;
+}
+.side-scroll span,
+header b {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.side-scroll .nav-label {
   color: var(--muted);
-  font-size: 0.88em;
-
-  padding: 1.26em 0.5em 0.6em;
-  margin-top: 1.45em;
+  font-size: 0.85em;
+  font-weight: 550;
+  gap: 0.4em;
+}
+.nav-label svg {
+  width: 1em;
+  height: 1em;
+  color: inherit;
+}
+.nav-label[aria-expanded='false'] svg {
+  transform: rotate(-90deg);
+}
+.recent-group small {
+  font-size: 0.78em;
+  margin: 0.65em 0 0.24em 0.9em;
+}
+.recent-group + .recent-group {
+  margin-top: 0.55em;
+}
+.flow-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 36px;
+  align-items: center;
+  border-radius: 9px;
+}
+.flow-row:hover,
+.flow-row:focus-within {
+  background: var(--select);
+}
+.flow-row svg {
+  width: 1.13em;
+  height: 1.13em;
+}
+.flow-row .flow-more {
+  padding: 0;
+  justify-content: center;
+  color: var(--muted);
+}
+.flow-more svg {
+  color: inherit;
 }
 .bottom {
   margin-top: auto;
-  padding: 2em 0 1.4em;
+  padding: 0.55em 0 0.92em;
 }
-.bottom img {
-  width: 1.34em;
-  opacity: 0.85;
+.settings-list {
+  display: grid;
+  gap: 0.3em;
+  margin: 1.3em -0.5em -0.35em;
 }
-.bottom a,
-.bottom button {
-  font-size: 0.98em;
+.settings-list :is(button, a) {
+  justify-content: flex-start;
+  gap: 0.85em;
+  padding: 0.9em 0.6em;
+  border-radius: 10px;
+  font-size: 0.95em;
 }
-.bottom a {
-  border-radius: 0;
-  margin-top: 0.45em;
-  padding-top: 0.74em;
+.settings-list img {
+  width: 1.25em;
 }
-
+.settings-list :is(button, a):hover {
+  background: var(--side);
+  color: var(--ink);
+}
+.settings-list svg:last-child,
+.settings-list i {
+  margin-left: auto;
+  color: var(--muted);
+}
+.settings-list i {
+  width: 38px;
+  border-radius: 20px;
+  padding: 3px;
+  background: var(--border);
+}
+.settings-list i:before {
+  content: '';
+  display: block;
+  width: 16px;
+  height: 16px;
+  background: white;
+  border-radius: 50%;
+}
+.settings-list [aria-checked='true'] i {
+  background: var(--blue-hover);
+}
+.settings-list [aria-checked='true'] i:before {
+  margin-left: auto;
+}
 header {
   height: var(--bar);
   display: flex;
@@ -258,6 +351,7 @@ header b {
   font-weight: 600;
 }
 .service {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   margin-left: auto;

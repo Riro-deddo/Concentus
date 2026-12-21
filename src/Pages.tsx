@@ -1,7 +1,9 @@
-import { useState } from 'react'
-import { ArrowUpRight, Clock, FlaskConical, RefreshCw, Trash2 } from 'lucide-react'
+import { useRef, useState } from 'react'
+import { ArrowUpRight, Clock, FlaskConical, RefreshCw, Search, Trash2, X } from 'lucide-react'
+import { groupHistory, searchHistory } from '../shared/history-search.mjs'
 import {
   category,
+  display,
   modelName,
   runTitle,
   type Client,
@@ -18,6 +20,7 @@ import type { Catalog } from './catalog'
 import { WebAccounts } from './Web'
 import { completionLabel } from './Results'
 import './conversation.css'
+import './history.css'
 
 export { Results } from './Results'
 
@@ -29,6 +32,7 @@ const connectionLabels = [
 ] as const
 
 type ConnectionProps = {
+  mine?: boolean
   catalog?: Catalog
   change: (catalog: Catalog) => void
   clients: Client[]
@@ -116,7 +120,7 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
     <div className="guide task-guide">
       <h1>使用指南</h1>
       <p>
-        在「模型连接」里选用模型。回到「新建任务」输入要求，需要时点加号添加文本。选择模式和参与模型，再点发送箭头。确认前可以核对模型
+        在侧栏点「我的模型」查看可用模型。回到「新建任务」输入要求，需要时点加号添加文本。选择模式和参与模型，再点发送箭头。确认前可以核对模型
         ID、调用渠道和次数。
       </p>
       <div className="actions">
@@ -154,6 +158,13 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
       <p>
         在结果页展开「模型交流记录」或「接力记录」，可查看分工、各模型的报告或接力进度。点击「导出」保存原始任务和结果。
       </p>
+      <h2>复用工作流和查找历史</h2>
+      <p>
+        在新建任务或结果页点「保存为工作流」，给常用的提示词和模型组合起个名字。下次从侧栏「工作流」中选择，就能恢复模式、参与模型、分工设置或接力预算。载入后可以修改，任务不会自动执行。
+      </p>
+      <p>
+        在侧栏点「搜索任务」，输入任务描述、模型名称或回答里的关键词，即可查找历史记录。工作流和历史记录都保存在当前浏览器里，清空历史不会删除工作流。
+      </p>
       <h2>模型与账号</h2>
       <p>
         <b>模型库</b>　默认每日更新。智能榜选取有评分的前 30 款，默认评分来自 OpenRouter 收录的 Artificial
@@ -190,8 +201,8 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
       </p>
       <p>
         本机同一时间运行一个任务。手动步骤会等待你回填，每次自动调用最长等待 5
-        分钟。在执行页点停止，或关闭、刷新页面即可中止任务。已发出的内容无法撤回。
-        历史记录仅保存在此浏览器，最多 20 条，空间不足时会更早移除旧记录。
+        分钟。在执行页点停止，或关闭、刷新页面即可中止任务。已发出的内容无法撤回。 历史记录最多保留最近 20
+        条，空间不足时会更早移除旧记录。
       </p>
       <p>
         <a className="text" href="https://github.com/Riro-deddo/Concentus" target="_blank" rel="noreferrer">
@@ -202,6 +213,9 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
     </div>
   )
 }
+
+const recentTime = new Intl.DateTimeFormat('zh-CN', { timeStyle: 'short' })
+const olderTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' })
 
 export function History({
   runs,
@@ -215,11 +229,23 @@ export function History({
   create: () => void
 }) {
   const [removing, set] = useState<string | null>(null)
+  const [query, setQuery] = useState('')
+  const field = useRef<HTMLInputElement>(null)
+  const { matches, excerpts } = searchHistory(runs, query, (run) => [
+    runTitle(run),
+    run.demo ? '离线演练' : '',
+    ...run.steps.map(modelName),
+    ...run.steps.map(display),
+  ])
+  function clearQuery() {
+    setQuery('')
+    field.current?.focus()
+  }
   return (
     <div className="task-history">
       <div className="line">
-        <h1>任务历史</h1>
-        {runs.length > 0 && (
+        <h1>搜索任务</h1>
+        {runs.length > 0 && !query.trim() && (
           <button className="danger" onClick={() => set('*')}>
             <Trash2 />
             清空历史
@@ -228,23 +254,67 @@ export function History({
       </div>
       {runs.length ? (
         <>
-          <p>仅保存在当前浏览器，最多保留最近 20 条。</p>
-          {runs.map((r) => (
-            <div className="history-row" key={r.id}>
-              <button className="history-item" onClick={() => select(r)}>
-                <b>{r.prompt}</b>
-                <small>
-                  {r.demo && '离线演练 · '}
-                  {runTitle(r)} · {new Date(r.time).toLocaleString('zh-CN')} ·{' '}
-                  {r.steps.map(modelName).join(' / ')}
-                </small>
-                <span>{completionLabel(r)}</span>
+          <div className="history-search" role="search">
+            <Search />
+            <input
+              ref={field}
+              type="search"
+              autoFocus
+              autoComplete="off"
+              placeholder="搜索任务、模型或回答"
+              aria-label="搜索任务、模型或回答"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            {query && (
+              <button className="icon" aria-label="清除搜索" onClick={clearQuery}>
+                <X />
               </button>
-              <button className="icon" aria-label="删除记录" onClick={() => set(r.id)}>
-                <Trash2 />
+            )}
+          </div>
+          <small role="status">
+            {query.trim() ? '找到 ' + matches.length + ' 条记录' : '仅保存在当前浏览器，最多保留最近 20 条。'}
+          </small>
+          {groupHistory(matches).map(({ label, runs: entries }) => (
+            <section key={label}>
+              <h2>{label}</h2>
+              {entries.map((r) => {
+                const excerpt = excerpts.get(r)
+                return (
+                  <div className="history-row" key={r.id}>
+                    <button className="history-item" onClick={() => select(r)}>
+                      <b>{r.prompt}</b>
+                      {excerpt && (
+                        <small className="history-excerpt">
+                          {excerpt.before}
+                          <mark>{excerpt.match}</mark>
+                          {excerpt.after}
+                        </small>
+                      )}
+                      <small>
+                        {(label === '更早' ? olderTime : recentTime).format(r.time)} ·{' '}
+                        {r.demo && '离线演练 · '}
+                        {runTitle(r)} · {r.steps.map(modelName).join(' / ')}
+                      </small>
+                      <span>{completionLabel(r)}</span>
+                    </button>
+                    <button className="icon" aria-label="删除记录" onClick={() => set(r.id)}>
+                      <Trash2 />
+                    </button>
+                  </div>
+                )
+              })}
+            </section>
+          ))}
+          {!matches.length && (
+            <div className="empty">
+              <Search />
+              <h3>没有找到相关任务</h3>
+              <button className="text" onClick={clearQuery}>
+                查看全部记录
               </button>
             </div>
-          ))}
+          )}
         </>
       ) : (
         <div className="empty">

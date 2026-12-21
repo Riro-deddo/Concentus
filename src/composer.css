@@ -157,11 +157,35 @@
   font-size: 12px;
   white-space: nowrap;
 }
-.near-cap + .send-task {
+.compose-tools .save-flow {
+  margin-left: auto;
+  padding-inline: 0.56em;
+  color: var(--muted);
+  font-size: 0.92em;
+  gap: 0.46em;
+}
+.compose-tools .save-flow:hover {
+  color: var(--ink);
+  background: var(--tint);
+}
+.save-flow svg {
+  width: 1.38em;
+  height: 1.38em;
+}
+.near-cap + .save-flow {
   margin-left: 0;
 }
+@media (max-width: 1120px) {
+  .save-flow span {
+    display: none;
+  }
+  .compose-tools .save-flow {
+    padding-inline: 0;
+    width: var(--control);
+    font-size: 1em;
+  }
+}
 .compose-tools .send-task {
-  margin-left: auto;
   height: calc(var(--control) + 3px);
   width: calc(var(--control) + 3px);
   color: var(--paper);
@@ -398,7 +422,7 @@
     bottom: 105%;
     font-size: 11px;
   }
-  .near-cap + .send-task {
+  .near-cap + .save-flow {
     margin-left: auto;
   }
   .mode-menu {
@@ -442,7 +466,7 @@
     font-size: 12px;
   }
 }
-@media (max-width: 385px) {
+@media (max-width: 435px) {
   .mini-logos,
   .mode-trigger > svg:first-child {
     display: none;
@@ -455,6 +479,19 @@
   }
   .role-bar {
     column-gap: 15px;
+  }
+}
+@media (max-width: 360px) {
+  .compose-tools {
+    gap: 4px;
+    --control: 32px;
+  }
+  .select-models,
+  .mode-trigger {
+    padding-inline: 6px;
+  }
+  .select-models .down {
+    display: none;
   }
 }
 @media (max-height: 640px) {

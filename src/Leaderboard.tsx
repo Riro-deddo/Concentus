@@ -30,6 +30,7 @@ const linkProps = { target: '_blank', rel: 'noopener noreferrer' }
 const boardURL = 'https://artificialanalysis.ai/leaderboards/models'
 const tabs = ['智能榜', '全部模型', '我的模型', '停用提醒'] as const
 type Props = {
+  mine?: boolean
   clients: Client[]
   refresh: () => void
   update: (client: Client) => void
@@ -56,7 +57,7 @@ function metadata(m: Item) {
 export function Leaderboard(p: Props) {
   const { clients, refresh, update, notify, useRanked, catalog, change } = p
   const [query, search] = useState('')
-  const [tab, setTab] = useState<(typeof tabs)[number]>('智能榜')
+  const [tab, setTab] = useState<(typeof tabs)[number]>(p.mine ? '我的模型' : '智能榜')
   const [unified, routeAll] = useState(false)
   const [order, sort] = useState('new')
   const [pageSize, more] = useState(40)

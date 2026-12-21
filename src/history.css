@@ -1,0 +1,69 @@
+.task-history > .line .danger {
+  font-size: 0.9em;
+  gap: 0.4em;
+}
+.history-search {
+  display: flex;
+  align-items: center;
+  gap: 0.7em;
+  margin: 1.3em 0 0.65em;
+  min-height: 48px;
+  padding: 0 0.65em 0 1em;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  color: var(--muted);
+  box-shadow: var(--shadow);
+}
+.history-search:focus-within {
+  border-color: var(--blue);
+}
+.history-search input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  outline: none;
+  color: var(--ink);
+  background: none;
+  font-size: 16px;
+  height: 44px;
+}
+.history-search input::-webkit-search-cancel-button {
+  display: none;
+}
+.task-history section h2 {
+  color: var(--muted);
+  font-size: 0.9em;
+  font-weight: 500;
+  margin-bottom: 0.35em;
+}
+.task-history .history-row:last-child {
+  border-bottom: none;
+}
+.task-history .history-item {
+  row-gap: 0.3em;
+  padding: 0.9em 0;
+}
+.task-history .history-item b {
+  font-weight: 550;
+}
+.task-history .history-item:has(.history-excerpt) span {
+  grid-row-end: 4;
+}
+.history-excerpt {
+  color: var(--sub);
+}
+.history-excerpt mark {
+  background: var(--select);
+  color: var(--blue);
+}
+.task-history .history-row .icon {
+  width: 36px;
+  height: 36px;
+  color: var(--muted);
+  font-size: 0.9em;
+}
+.task-history .danger:hover:not(:disabled),
+.task-history .history-row .icon:hover:not(:disabled) {
+  color: var(--red);
+}
