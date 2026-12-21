@@ -128,8 +128,33 @@ test('validate names, prompt length, model count, missing slots and duplicate se
   assert.throws(() => snapshotFlow({ ...draft, mode: 'single' }, max), /模型/)
   const slots = Array.from({ length: 7 }, (_, i) => ({ ...draft.slots[0], id: String(i) }))
   const selected = slots.map((s) => s.id)
-  assert.throws(() => snapshotFlow({ ...draft, slots, selected }, max), /模型/)
+  assert.equal(snapshotFlow({ ...draft, slots, selected }, max).steps.length, 7)
   assert.equal(snapshotFlow({ ...draft, slots, selected: selected.slice(1) }, max).steps.length, 6)
+})
+
+test('large live combinations keep explicit budgets and validate them against participant count', () => {
+  const slots = Array.from({ length: 32 }, (_, i) => ({ ...draft.slots[0], id: String(i), model: 'm-' + i }))
+  const base = {
+    ...draft,
+    slots,
+    selected: slots.map((s) => s.id),
+    lead: '17',
+    reviewer: '31',
+    rounds: 2,
+    live: true,
+  }
+  for (const callBudget of [undefined, 34, 75, 200]) {
+    const saved = snapshotFlow({ ...base, callBudget }, '团队')
+    const [flow] = readFlows(sources, { getItem: () => JSON.stringify([saved]) })
+    const restored = restoreFlow(flow)
+    assert.equal(restored.selected.length, 32)
+    assert.equal(restored.lead, restored.selected[17])
+    assert.equal(restored.reviewer, restored.selected[31])
+    assert.equal(restored.callBudget, callBudget)
+  }
+  for (const callBudget of [0, -1, 33, 34.1, '72', NaN, Number.MAX_SAFE_INTEGER + 1])
+    assert.throws(() => snapshotFlow({ ...base, callBudget }, '团队'), /预算/)
+  assert.equal(snapshotFlow({ ...base, live: false, callBudget: 36 }, '逐轮').callBudget, undefined)
 })
 
 test('store and reload workflows independently of task history, without a count cutoff', () => {

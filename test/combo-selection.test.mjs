@@ -39,11 +39,11 @@ test('mode changes never select implicitly and retain valid roles and budget', (
   assert.deepEqual(comboMode(replacement, 'parallel').selected, ['b'])
 })
 
-test('participant changes clear stale roles and enforce six without blocking removal', () => {
+test('participant changes can cross six and still clear stale roles', () => {
   assert.equal(comboToggle(draft, 'missing'), draft)
-  const six = ['d', 'e', 'f'].reduce(comboToggle, draft)
-  assert.equal(comboToggle(six, 'g'), six)
-  const next = comboToggle(comboToggle(six, 'c'), 'g')
+  const seven = ['d', 'e', 'f', 'g'].reduce(comboToggle, draft)
+  assert.deepEqual(seven.selected, ['c', 'a', 'b', 'd', 'e', 'f', 'g'])
+  const next = comboToggle(seven, 'c')
   assert.deepEqual(next.selected, ['a', 'b', 'd', 'e', 'f', 'g'])
   assert.equal(next.reviewer, undefined)
   assert.equal(next.lead, 'b')
@@ -52,6 +52,21 @@ test('participant changes clear stale roles and enforce six without blocking rem
   assert.equal(restored.reviewer, undefined)
   assert.equal(comboToggle(comboToggle(next, 'b'), 'b').lead, undefined)
   assert.deepEqual(draft.selected, ['c', 'a', 'b'])
+})
+
+test('large groups keep order, roles and an explicit total budget across collaboration modes', () => {
+  const slots = Array.from({ length: 32 }, (_, i) => ({ id: String(i), provider: 'codex', model: 'm' + i }))
+  const base = { ...draft, slots, selected: [], live: true, rounds: 2, callBudget: 48 }
+  const ids = slots.map((s) => s.id)
+  const group = { ...ids.reduce(comboToggle, base), lead: '31', reviewer: '19' }
+  const compared = comboMode(group, 'compare')
+  const relay = comboMove(comboMode(compared, 'relay'), 31, -1)
+  const team = comboMode(relay, 'parallel')
+  assert.deepEqual(compared.selected, ids)
+  assert.deepEqual(team.selected, [...ids.slice(0, -2), '31', '30'])
+  assert.equal(team.callBudget, 48)
+  assert.equal(team.lead, '31')
+  assert.equal(team.reviewer, '19')
 })
 
 test('relay moves are bounded, and role IDs follow their models after reordering and saving', () => {

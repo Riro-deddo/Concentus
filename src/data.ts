@@ -194,11 +194,12 @@ export type Spec = {
   steps: Step[]
   demo: boolean
   handoff?: boolean
-  team?: { lead: number; reviewer: number; rounds?: number; live?: boolean }
+  team?: { lead: number; reviewer: number; rounds?: number; live?: boolean; callBudget?: number }
   tokenLimit?: number
 }
 export type Result = {
   status: 'waiting' | 'running' | 'done' | 'error' | 'skipped' | 'stopped' | 'handoff'
+  attempted?: boolean
   sequence?: number
   replyTo?: number
   delta?: string
@@ -348,13 +349,15 @@ export async function stream(
   handoff?: (index: number, prompt: string) => Promise<string | null>,
 ) {
   // An older server must reject the new route instead of silently running independent calls.
-  const path = spec.team?.live
-    ? 'live'
-    : spec.team?.rounds
-      ? 'discussion'
-      : spec.team || spec.tokenLimit
-        ? 'workflow'
-        : 'run'
+  const path = spec.team?.callBudget
+    ? 'live-budget'
+    : spec.team?.live
+      ? 'live'
+      : spec.team?.rounds
+        ? 'discussion'
+        : spec.team || spec.tokenLimit
+          ? 'workflow'
+          : 'run'
   const response = await api(path, spec, signal)
   const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader()
   let replyError: unknown
@@ -410,7 +413,18 @@ export function writeHistory(runs: Run[]) {
 }
 export function exportRun(run: Run) {
   const rows = runRows(run)
-  const indices = rows.map((_, i) => i)
+  // Unused reply slots share the same stop reason as the review. Keep actual
+  // votes, failed calls and the final row, without exporting placeholder turns.
+  const indices = rows.flatMap((_, i) => {
+    const item = run.results[i]
+    return run.team?.callBudget &&
+      i > run.steps.length &&
+      i < rows.length - 1 &&
+      !item.attempted &&
+      (item.status === 'skipped' || item.status === 'stopped')
+      ? []
+      : [i]
+  })
   if (run.team?.live) {
     const order = (i: number) =>
       !i ? 0 : i === rows.length - 1 ? Infinity : (run.results[i].sequence ?? rows.length)
@@ -442,7 +456,12 @@ export function exportRun(run: Run) {
     runTitle(run) +
     (run.demo ? ' · 离线演练' : '') +
     '\n\n' +
-    [run.prompt, run.tokenLimit && '每棒输出预算 ' + run.tokenLimit + ' Token', ...items]
+    [
+      run.prompt,
+      run.team?.callBudget && '总调用预算 ' + run.team.callBudget + ' 次',
+      run.tokenLimit && '每棒输出预算 ' + run.tokenLimit + ' Token',
+      ...items,
+    ]
       .filter(Boolean)
       .join('\n\n')
   const a = document.createElement('a')

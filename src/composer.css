@@ -247,7 +247,7 @@
   min-width: 0;
   max-width: 48%;
 }
-.role-bar > * + *:before {
+.role-bar > * + :where(label, button):before {
   content: '';
   width: 1px;
   height: 1.32em;
@@ -286,6 +286,54 @@
 }
 .role-switch > span:focus-within {
   outline: 2px solid var(--blue);
+}
+.call-budget > span {
+  display: flex;
+  align-items: center;
+  gap: 0.4em;
+}
+.call-budget > span input[aria-invalid='true'] {
+  border-color: var(--red);
+}
+.budget-hint {
+  grid-column: 1 / -1;
+}
+.role-bar:has(.call-budget) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, max-content)) auto auto;
+  gap: 6px 1em;
+}
+.role-bar:has(.call-budget) > * {
+  max-width: 100%;
+}
+.role-bar:has(.call-budget) label {
+  gap: 0.45em;
+}
+.role-bar:has(.call-budget) label:before {
+  margin-right: 0.55em;
+}
+.role-bar .call-budget {
+  display: flex;
+  align-items: center;
+  color: var(--sub);
+  white-space: nowrap;
+}
+.role-bar .call-budget input {
+  width: 4em;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink);
+  padding: 0.35em 0.1em;
+  text-align: center;
+  font-weight: 500;
+}
+.role-bar .call-budget input::placeholder {
+  color: var(--muted);
+}
+.role-bar .budget-hint {
+  font-size: 0.89em;
+  text-wrap: balance;
 }
 .handoff-hint {
   font-size: 13px;
@@ -344,7 +392,8 @@
   display: grid;
   place-items: center;
   flex: none;
-  width: 20px;
+  min-width: 20px;
+  padding-inline: 2px;
   height: 20px;
   font-size: 13px;
   font-style: normal;
@@ -383,6 +432,18 @@
   color: var(--ink);
   font-weight: 550;
   overflow-wrap: anywhere;
+}
+@media (max-width: 1050px) {
+  .role-bar:has(.call-budget) {
+    grid-template-columns: repeat(2, minmax(0, 17em));
+    justify-items: center;
+  }
+  .role-bar:has(.call-budget) .discuss-switch {
+    grid-column: auto;
+  }
+  .role-bar:has(.call-budget) label:before {
+    display: none;
+  }
 }
 @media (max-width: 680px) {
   .page-compose {
@@ -463,6 +524,16 @@
   .role-bar .discuss-switch {
     grid-column: 1 / -1;
   }
+  .role-bar:has(.call-budget) {
+    column-gap: 6px;
+  }
+  .role-bar:has(.call-budget) label {
+    gap: 3px;
+  }
+  .role-bar .call-budget input {
+    font-size: 16px;
+    width: 3.4em;
+  }
   .role-bar .discuss-switch::before {
     display: none;
   }
@@ -503,9 +574,11 @@
     gap: 4px;
     --control: 32px;
   }
-  .select-models,
   .mode-trigger {
     padding-inline: 6px;
+  }
+  .select-models {
+    padding-inline: 4px;
   }
   .select-models .down {
     display: none;

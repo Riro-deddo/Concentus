@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { runMixed } from '../shared/web-tasks.mjs'
+import { maxCalls, validateBudget } from '../shared/budget.mjs'
+import { exceedsLegacyCapacity, runMixed } from '../shared/web-tasks.mjs'
 import { hideRecent } from '../shared/recent-combinations.mjs'
 import { restoreFlow, snapshotFlow, type SavedFlow } from '../shared/saved-flows.mjs'
 import { useFlowLibrary } from './Flows'
@@ -60,6 +61,7 @@ function sameSetup(a: SavedFlow, b: SavedFlow) {
     a.reviewer === b.reviewer &&
     (a.rounds ?? 0) === (b.rounds ?? 0) &&
     !!a.live === !!b.live &&
+    a.callBudget === b.callBudget &&
     a.tokenLimit === b.tokenLimit &&
     JSON.stringify(a.steps) === JSON.stringify(b.steps)
   )
@@ -114,7 +116,7 @@ function App() {
   const [watching, setWatching] = useState(false)
   const [supportsWorkflows, setSupportsWorkflows] = useState(false)
   const [supportsDiscussions, setSupportsDiscussions] = useState(false)
-  const [supportsLive, setSupportsLive] = useState(false)
+  const [adaptive, setAdaptive] = useState(false)
   const [flowId, setFlowId] = useState<string>()
   const [undo, setUndo] = useState<{ draft: Draft; flowId?: string }>()
   const notify = useCallback((msg: string) => {
@@ -157,7 +159,7 @@ function App() {
         setWatching(!!data.revision)
         setSupportsWorkflows(data.workflows === true)
         setSupportsDiscussions(data.discussions === true)
-        setSupportsLive(data.liveDiscussion === true)
+        setAdaptive(data.adaptiveDiscussion === true)
         const list = [...data.clients, ...webClients]
         setClients(list)
         setCatalog(data.catalog)
@@ -284,7 +286,7 @@ function App() {
         )
       )
     })
-    const ids = draft.mode === 'single' || isWeb(provider) ? [s.id] : [...selected.slice(0, 5), s.id]
+    const ids = draft.mode === 'single' || isWeb(provider) ? [s.id] : [...selected, s.id]
     patch({
       slots: existing ? draft.slots : [...draft.slots, s],
       selected: ids,
@@ -353,6 +355,7 @@ function App() {
       lead: run.team && slots[run.team.lead].id,
       rounds: run.team ? (run.team.rounds ?? 0) : defaultRounds,
       live: run.team ? !!run.team.live : true,
+      callBudget: run.team?.callBudget,
       reviewer: run.team && run.team.reviewer !== run.team.lead ? slots[run.team.reviewer].id : undefined,
       tokenLimit: run.tokenLimit,
     }
@@ -460,7 +463,7 @@ function App() {
         update,
         stream,
         handoff,
-        spec.team?.live ? supportsLive : supportsDiscussions,
+        adaptive || (!spec.team?.live && supportsDiscussions && !exceedsLegacyCapacity(spec)),
       )
     } catch (e) {
       const error = cancel.signal.aborted ? '已手动停止。' : (e as Error).message
@@ -468,7 +471,11 @@ function App() {
         ...task,
         results: task.results.map((r) =>
           ['running', 'waiting', 'handoff'].includes(r.status)
-            ? { status: cancel.signal.aborted ? 'stopped' : 'error', error }
+            ? {
+                status: cancel.signal.aborted ? 'stopped' : 'error',
+                error,
+                attempted: r.status !== 'waiting',
+              }
             : r,
         ),
       }
@@ -533,12 +540,29 @@ function App() {
         lead,
         reviewer: reviewer < 0 ? lead : reviewer,
         rounds,
-        ...(rounds && draft.live !== false && { live: true }),
+        ...(rounds &&
+          draft.live !== false && {
+            live: true,
+            callBudget: draft.callBudget ?? maxCalls(steps.length, rounds),
+          }),
+      }
+      try {
+        validateBudget(spec.team, steps.length)
+      } catch (error) {
+        return notify((error as Error).message)
       }
     }
     if (spec.mode === 'relay') spec.tokenLimit = draft.tokenLimit ?? 4096
     if ((spec.team || spec.tokenLimit) && !supportsWorkflows)
       return notify('本机服务需要更新，请重新运行新版 start.cmd。')
+    if (
+      !adaptive &&
+      spec.tokenLimit &&
+      exceedsLegacyCapacity(spec) &&
+      !spec.demo &&
+      spec.steps.some((step) => !isWeb(step.provider))
+    )
+      return notify('旧服务无法为这组接力设置 Token 上限。请重启新版服务后执行。')
     if (spec.demo) void run(spec)
     else setReview(spec)
   }
@@ -568,8 +592,13 @@ function App() {
   const result = active || current
   const only = review?.steps.filter((s) => !missing.includes(s)) || []
   const calls = review ? runRows(review) : []
-  const manualCount = calls.filter((s) => isWeb(s.provider)).length
-  const autoCount = calls.length - manualCount
+  // Reserve opening, proposals and review before counting optional replies in each channel.
+  const fixed = review?.team?.live ? [calls[0], ...review.steps, calls[calls.length - 1]] : calls
+  const budget = Math.min(review?.team?.callBudget ?? calls.length, calls.length)
+  const manual = calls.filter((s) => isWeb(s.provider)).length
+  const fixedManual = fixed.filter((s) => isWeb(s.provider)).length
+  const manualCount = Math.min(manual, budget - fixed.length + fixedManual)
+  const autoCount = Math.min(calls.length - manual, budget - fixedManual)
   function openRun(run: Run) {
     if (active) return notify('任务执行中，结束后可查看历史详情。')
     setCurrent(run)
@@ -761,7 +790,7 @@ function App() {
                       <span>{review.team.live ? '实时讨论' : '相互讨论'}</span>
                       <b>
                         {review.team.live
-                          ? '每人最多回应 ' + review.team.rounds + ' 次，有新发言就可以接话'
+                          ? '每人最多回应 ' + review.team.rounds + ' 次，整场最多 ' + budget + ' 次调用'
                           : review.team.rounds + ' 轮，每轮每个模型回应一次'}
                       </b>
                     </>
@@ -770,20 +799,29 @@ function App() {
                   <b>{display(review.steps[review.team.reviewer])}</b>
                 </div>
               )}
+              {review.team?.live && (
+                <p>
+                  仅发布新观点。全员同意、没有新观点或用尽讨论预算后，进入最终检验。预算含开场和检验，表态、跳过和失败也各占一次。
+                </p>
+              )}
               {review.team?.live && autoCount > 0 && (
                 <p>
-                  {!supportsLive
+                  {!adaptive
                     ? '兼容模式下自动模型依次调用，发言完成后立即显示。启动新版服务可同时调用多个模型。'
                     : review.steps.every((s) => isWeb(s.provider) || s.provider === 'codex')
-                      ? 'Codex 在发言完成后整条显示回复。'
-                      : '支持流式输出的接口会边生成边显示。其他模型在发言完成后显示。'}
+                      ? '工作台会自动调节并发数。Codex 在发言完成后整条显示回复。'
+                      : '工作台会自动调节并发数。支持流式输出的接口会逐段显示，其他模型完成后整条显示。'}
                 </p>
               )}
-              {!!review.team?.rounds && !review.team.live && !supportsDiscussions && autoCount > 0 && (
-                <p>
-                  当前服务为兼容模式，同一轮的自动模型依次发言，彼此只看到前几轮的内容。重启新版服务后可同时发言。
-                </p>
-              )}
+              {review.team &&
+                !review.team.live &&
+                !adaptive &&
+                (exceedsLegacyCapacity(review) || (!!review.team.rounds && !supportsDiscussions)) &&
+                autoCount > 0 && (
+                  <p>
+                    当前服务为兼容模式，同一轮的自动模型依次发言，彼此只看到前几轮的内容。重启新版服务后可同时发言。
+                  </p>
+                )}
               {review.tokenLimit && (
                 <p>
                   每棒输出预算 {review.tokenLimit}{' '}

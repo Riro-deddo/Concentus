@@ -21,7 +21,6 @@ export function comboToggle(draft, id) {
       draft,
       draft.selected.filter((key) => key !== id),
     )
-  if (draft.selected.length >= 6) return draft
   return withSelection(draft, [...draft.selected, id])
 }
 

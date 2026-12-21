@@ -220,7 +220,11 @@ function LiveDiscussion({ run, active, render }: DiscussionProps) {
   const spoken = messages.filter((i) => i > 0 && i < review && run.results[i].status === 'done')
   const replies = spoken.filter((i) => i > run.steps.length).length
   const transcript = active || !final || (showAll ?? !following)
-  const skipped = new Set(run.results.filter((r) => r.status === 'skipped' && r.note).map((r) => r.note))
+  const skipped = new Set(
+    run.results
+      .filter((r) => r.status === 'skipped' && r.note && (!run.team?.callBudget || r.attempted || !final))
+      .map((r) => r.note),
+  )
 
   useLayoutEffect(() => {
     // Start a long final answer at the top unless the reader chose to stay in the discussion.
@@ -445,6 +449,13 @@ export function Results({
   const final = run.results.findIndex((r) => r.final && r.status === 'done')
   const waiting = run.results.some((r) => r.status === 'handoff')
   const count = run.results.filter((r) => r.status === 'done').length
+  const inFlight =
+    active && run.mode === 'parallel' ? run.results.filter((r) => r.status === 'running').length : 0
+  const limit = run.team?.callBudget
+  const attempted =
+    limit &&
+    run.results.filter((r) => r.attempted ?? ['running', 'handoff', 'done', 'error'].includes(r.status))
+      .length
   function turn(step: Step, index: number) {
     return <Turn key={index} run={run} index={index} step={step} active={active} replies={replies} />
   }
@@ -482,8 +493,12 @@ export function Results({
         {active
           ? waiting
             ? '等待回填回复'
-            : '正在执行 · 已完成 ' + count + ' / ' + rows.length
+            : limit
+              ? '正在执行'
+              : '正在执行 · 已完成 ' + count + ' / ' + rows.length
           : completionLabel(run)}
+        {limit && ' · ' + (run.demo ? '模拟 ' : '已用 ') + attempted + ' / ' + limit + ' 次'}
+        {inFlight > 1 && ' · ' + inFlight + ' 个模型并发中'}
         {run.demo && ' · 离线演练（未调用模型）'}
       </div>
       <Prompt text={run.prompt} />

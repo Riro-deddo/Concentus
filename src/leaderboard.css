@@ -263,7 +263,9 @@
   font-size: 0.88em;
 }
 .rank-pick {
-  width: 1.5em;
+  min-width: 1.5em;
+  width: max-content;
+  padding-inline: 0.1em;
   height: 1.5em;
   justify-self: center;
   font-size: 0.94em;
@@ -278,7 +280,7 @@
 .rank-pick:hover {
   border-color: var(--blue);
 }
-.rank-pick[aria-pressed='true'] {
+.rank-row .rank-pick[aria-pressed='true'] {
   color: white;
   background: #0756ed;
   border-color: #0756ed;
@@ -304,6 +306,10 @@
   justify-content: space-between;
   margin-bottom: 1em;
 }
+main:has(.rank-tray) .toast {
+  top: 1em;
+  bottom: auto;
+}
 .rank-selected,
 .rank-buttons {
   gap: 0.8em;
@@ -311,6 +317,13 @@
 .rank-selected {
   flex-wrap: wrap;
   --logo: 1.36em;
+  max-height: min(7em, 22dvh);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding: 0.45em 0.6em 0.25em 0;
+}
+.rank-buttons {
+  flex-shrink: 0;
 }
 .rank-selected button {
   position: relative;
@@ -329,9 +342,6 @@
   }
   .rank-channel {
     margin: 0;
-  }
-  .rank-buttons {
-    flex-shrink: 0;
   }
   .rank-tools {
     gap: 1em;

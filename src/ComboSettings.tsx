@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { ArrowDown, ArrowUp, Check, Search, X } from 'lucide-react'
 import { comboMode, comboMove, comboToggle } from '../shared/combo-selection.mjs'
 import type { Draft } from './Composer'
-import { executionModes, DiscussionSelect } from './TaskControls'
+import { CallBudget, executionModes, DiscussionSelect } from './TaskControls'
 import { ModelLogo } from './ModelLogo'
 import { policyLabels } from './catalog'
 import {
@@ -60,8 +60,11 @@ export function ComboSettings({ draft, change, clients, custom }: Props) {
   const single = draft.mode === 'single'
   const relay = draft.mode === 'relay'
   const team = draft.mode === 'parallel' && !draft.compare
-  const selected = draft.selected.map((id) => rows.find((s) => s.id === id)!)
-  const atLimit = !single && selected.length >= 6
+  const byId = new Map(rows.map((s) => [s.id, s]))
+  const selectedIds = new Set(draft.selected)
+  const selected = draft.selected.map((id) => byId.get(id)!)
+  const counts = new Map<string, number>()
+  for (const s of selected) counts.set(modelName(s), (counts.get(modelName(s)) ?? 0) + 1)
   const needle = query.trim().toLowerCase()
   const matches = rows.filter(
     (s) => !needle || (display(s) + ' ' + modelName(s)).toLowerCase().includes(needle),
@@ -73,7 +76,7 @@ export function ComboSettings({ draft, change, clients, custom }: Props) {
   function roleOptions() {
     return selected.map((s, i) => {
       const name = modelName(s)
-      const repeated = selected.some((other) => other.id !== s.id && modelName(other) === name)
+      const repeated = counts.get(name)! > 1
       return (
         <option key={s.id} value={s.id} title={display(s)}>
           {repeated ? i + 1 + '. ' + name + ' · ' + sources[s.provider].name : name}
@@ -104,7 +107,7 @@ export function ComboSettings({ draft, change, clients, custom }: Props) {
       <div className="combo-pool-heading">
         <b>参与模型</b>
         <small>
-          {single ? '单选' : '已选 ' + selected.length + ' / 6' + (selected.length < 2 ? ' · 至少 2 个' : '')}
+          {single ? '单选' : '已选 ' + selected.length + ' 个' + (selected.length < 2 ? ' · 至少 2 个' : '')}
         </small>
         <div className="combo-query">
           <Search />
@@ -123,7 +126,7 @@ export function ComboSettings({ draft, change, clients, custom }: Props) {
       </div>
       <div className="combo-pool" role="group" aria-label="参与模型">
         {matches.map((s) => {
-          const checked = draft.selected.includes(s.id)
+          const checked = selectedIds.has(s.id)
           const policy = s.policy && s.policy !== 'fixed' ? policyLabels[s.policy] : undefined
           const client = clients.find((c) => c.id === s.provider)
           const hint =
@@ -134,7 +137,6 @@ export function ComboSettings({ draft, change, clients, custom }: Props) {
               type="button"
               key={s.id}
               aria-pressed={checked}
-              disabled={atLimit && !checked}
               aria-label={'选择 ' + display(s) + (policy ? ' · ' + policy : '')}
               title={display(s)}
               onClick={() => toggle(s.id)}
@@ -196,6 +198,7 @@ export function ComboSettings({ draft, change, clients, custom }: Props) {
           <label>
             主模型
             <select
+              aria-label="主模型"
               value={draft.lead ?? selected[0]?.id ?? ''}
               disabled={!selected.length}
               onChange={(e) => change({ ...draft, lead: e.target.value })}
@@ -207,6 +210,7 @@ export function ComboSettings({ draft, change, clients, custom }: Props) {
           <label>
             检验模型
             <select
+              aria-label="检验模型"
               value={draft.reviewer ?? ''}
               disabled={!selected.length}
               onChange={(e) => change({ ...draft, reviewer: e.target.value || undefined })}
@@ -223,6 +227,7 @@ export function ComboSettings({ draft, change, clients, custom }: Props) {
               change={(value) => change({ ...draft, ...value })}
             />
           </label>
+          <CallBudget draft={draft} patch={(value) => change({ ...draft, ...value })} />
         </div>
       )}
       {relay && (

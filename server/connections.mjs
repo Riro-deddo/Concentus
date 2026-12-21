@@ -46,7 +46,8 @@ async function readAnswer(response, key, provider, tokenLimit, onDelta, signal) 
       const data = await readJson(response).catch(() => null)
       if (data?.error?.code === 'context_length_exceeded') return relayResult('', true, undefined, false)
     } else await response.body?.cancel().catch(() => {})
-    throw Error(apiErrors[response.status] || '模型服务请求失败，状态码 ' + response.status + '。')
+    const { status } = response
+    throw Object.assign(Error(apiErrors[status] || '模型服务请求失败，状态码 ' + status + '。'), { status })
   }
   // Some compatible endpoints accept stream=true but return their ordinary JSON response.
   if (onDelta && !response.headers.get('content-type')?.includes('application/json'))

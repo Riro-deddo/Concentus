@@ -1,3 +1,5 @@
+import { validateBudget } from './budget.mjs'
+
 export const flowKey = 'concentus:flows:v1'
 
 // Keep only reusable routing choices. A discovered slot can contain transient metadata.
@@ -50,11 +52,8 @@ export function cleanFlow(input, providers) {
   if (typeof prompt !== 'string' || prompt.length > 12000) throw Error('任务描述最多 12000 个字符。')
   if (!['single', 'parallel', 'relay'].includes(mode) || typeof demo !== 'boolean')
     throw Error('执行模式无效。')
-  if (
-    !Array.isArray(steps) ||
-    (mode === 'single' ? steps.length !== 1 : steps.length < 2 || steps.length > 6)
-  )
-    throw Error(mode === 'single' ? '请选择一个模型。' : '请选择 2 到 6 个模型。')
+  if (!Array.isArray(steps) || (mode === 'single' ? steps.length !== 1 : steps.length < 2))
+    throw Error(mode === 'single' ? '请选择一个模型。' : '请至少选择两个模型。')
   const flow = {
     id,
     name: name.trim(),
@@ -78,7 +77,10 @@ export function cleanFlow(input, providers) {
         flow.rounds = rounds
       }
       if (live !== undefined && typeof live !== 'boolean') throw Error('请重新选择讨论方式。')
-      if (live && rounds) flow.live = true
+      if (live && rounds) {
+        flow.live = true
+        if (input.callBudget !== undefined) flow.callBudget = validateBudget(input, steps.length)
+      }
     }
   }
   if (mode === 'relay') {
@@ -107,6 +109,7 @@ export function snapshotFlow(draft, name, id = crypto.randomUUID()) {
     reviewer: review < 0 ? undefined : review,
     rounds,
     live,
+    callBudget: draft.callBudget,
     tokenLimit: tokenLimit ?? 4096,
   })
 }
@@ -126,6 +129,7 @@ export function restoreFlow(flow) {
     // Loading a pre-discussion combination must not add calls or share reports with peers.
     rounds: mode === 'parallel' && !compare ? (rounds ?? 0) : undefined,
     live: mode === 'parallel' && !compare ? live === true : undefined,
+    callBudget: flow.callBudget,
     tokenLimit,
   }
 }

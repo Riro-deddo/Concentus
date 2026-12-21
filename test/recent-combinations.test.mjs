@@ -199,6 +199,22 @@ test('damaged records are ignored without hiding valid combinations or exposing 
   assert.equal(choices[0].tokenLimit, 512)
 })
 
+test('recent discussions preserve the call cap and separate otherwise identical configurations', () => {
+  function live(time, callBudget) {
+    const record = discussion(time, 2)
+    record.team = { ...record.team, live: true, callBudget }
+    return record
+  }
+  const flows = recentCombinations([live(1, 4), live(2, 7), live(3, 4), live(4, 3)], providers)
+  assert.deepEqual(
+    flows.map((f) => [f.updatedAt, restoreFlow(f).callBudget]),
+    [
+      [3, 4],
+      [2, 7],
+    ],
+  )
+})
+
 test('ten distinct combinations are retained after deduplication, not ten tasks', () => {
   const history = Array.from({ length: 16 }, (_, i) => relay(i, 512 + i))
   history.push(relay(16, 527), relay(17, 527))

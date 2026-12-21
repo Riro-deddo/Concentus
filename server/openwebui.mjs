@@ -90,7 +90,7 @@ export function createWebUI({
           session?.token === token
         )
           session.denied.add(payload.model)
-        throw new WebUIError('Open WebUI 请求失败，请检查本机服务和账号权限。')
+        throw Object.assign(new WebUIError('Open WebUI 请求失败，请检查本机服务和账号权限。'), { status })
       }
       const data = await readJson(body, limit)
       combined.throwIfAborted()
@@ -98,7 +98,8 @@ export function createWebUI({
     } catch (error) {
       if (error instanceof WebUIError) throw error
       if (signal?.aborted) throw new WebUIError('Open WebUI 请求已取消。')
-      if (deadline.aborted) throw new WebUIError('Open WebUI 请求超时。')
+      if (deadline.aborted)
+        throw Object.assign(new WebUIError('Open WebUI 请求超时。'), { code: 'ETIMEDOUT' })
       throw new WebUIError('无法连接本机 Open WebUI，请检查服务和端口。')
     }
   }

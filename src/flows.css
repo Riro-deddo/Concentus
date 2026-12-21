@@ -3,6 +3,13 @@
   font-size: 0.86em;
   font-weight: 400;
 }
+.combo-recent .recent-live {
+  white-space: normal;
+  text-wrap: balance;
+  word-break: keep-all;
+  word-spacing: -0.08em;
+  overflow-wrap: anywhere;
+}
 .prompt-label {
   display: flex;
   justify-content: space-between;
@@ -40,6 +47,9 @@
   font-size: 0.88em;
   border-radius: var(--radius);
   color: var(--sub);
+  max-height: 28dvh;
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 .flow-summary b {
   color: var(--ink);
@@ -219,6 +229,12 @@ dialog:has(.combo-editor) {
   font-size: 0.81em;
   gap: 6px;
   margin-top: calc(9px - var(--combo-gap));
+  max-height: min(108px, 18dvh);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.combo-chosen.ordered {
+  max-height: min(148px, 24dvh);
 }
 .combo-chosen > div {
   max-width: 100%;
@@ -252,6 +268,21 @@ dialog:has(.combo-editor) {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr)) 7.25em;
   gap: 0.9em;
+}
+.combo-roles:has(.call-budget) {
+  grid-template-columns: repeat(2, minmax(0, 1fr)) 6.6em 6.2em;
+  gap: 0.6em;
+}
+.combo-roles .call-budget > span {
+  margin-top: 0.5em;
+  font-size: 0.96em;
+}
+.combo-roles .call-budget input {
+  min-width: 0;
+  margin-top: 0;
+  padding-inline: 0.45em;
+  color: var(--ink);
+  font-size: 1em;
 }
 .combo-roles select {
   overflow: hidden;
@@ -297,23 +328,25 @@ dialog:has(.combo-editor) {
   .combo-modes svg {
     display: none;
   }
-  .combo-roles {
+  .combo-roles,
+  .combo-roles:has(.call-budget) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
   }
-  .combo-rounds {
+  .combo-roles:not(:has(.call-budget)) .combo-rounds {
     grid-column: 1 / -1;
     display: flex;
     align-items: center;
     justify-content: space-between;
   }
-  .combo-rounds select {
+  .combo-roles:not(:has(.call-budget)) .combo-rounds select {
     margin: 0;
     width: calc(50% - 4px);
   }
   .combo-editor input,
   .combo-editor textarea,
-  .combo-editor select {
+  .combo-editor select,
+  .combo-roles .call-budget input {
     font-size: 16px;
   }
   .combo-pool button {

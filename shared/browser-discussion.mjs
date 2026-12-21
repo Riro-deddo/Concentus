@@ -1,18 +1,14 @@
 import web from './web.json' with { type: 'json' }
+import { createScheduler } from './concurrency.mjs'
+import { sampleTask } from './sample-task.mjs'
 import { workflow } from './workflow.mjs'
 import { sampleDiscussion } from './sample-discussion.mjs'
 
 // Older servers can serve the new UI before a restart, but accept only one automatic request at a time.
 // Reuse their single-step handoff transport for longer transcripts. The shared workflow owns round boundaries.
 export function browserDiscussion(spec, signal, update, stream, handoff) {
-  let queue = Promise.resolve()
-  // An older server serializes calls. Mark a speaker active only when their call starts.
-  const queued = new Map()
-  function begin(index) {
-    signal.throwIfAborted()
-    if (queued.has(index)) update(index, queued.get(index))
-    queued.delete(index)
-  }
+  const { steps, demo } = spec
+  const schedule = createScheduler({ steps, signal, demo, ...(demo ? {} : { maxConcurrent: 1 }) })
   async function automatic(step, prompt) {
     signal.throwIfAborted()
     let reply
@@ -29,28 +25,19 @@ export function browserDiscussion(spec, signal, update, stream, handoff) {
   }
   return workflow(spec, {
     signal,
+    schedule,
     emit({ index, ...item }) {
-      if (spec.team.live && !spec.demo && item.status === 'running') queued.set(index, item)
-      else update(index, item)
+      update(index, item)
     },
     async call({ index, stepIndex, prompt, replyTo }) {
       if (spec.demo) {
-        const wait = spec.team.live ? 460 + ((index + spec.steps.length - 1) % spec.steps.length) * 220 : 450
+        const wait = 400 + (((index + steps.length - 1) % steps.length) % 5) * 105
         await new Promise((resolve) => setTimeout(resolve, wait))
-        return sampleDiscussion(spec, index, replyTo)
+        return spec.team?.rounds ? sampleDiscussion(spec, index, replyTo) : sampleTask(spec, index)
       }
-      const step = spec.steps[stepIndex]
-      if (Object.hasOwn(web, step.provider)) {
-        begin(index)
-        return handoff(index, prompt)
-      }
-      const result = queue.then(() => {
-        begin(index)
-        return automatic(step, prompt)
-      })
-      // Return the rejection to the workflow, but keep the queue available for the other speakers.
-      queue = result.catch(() => {})
-      return result
+      const step = steps[stepIndex]
+      if (Object.hasOwn(web, step.provider)) return handoff(index, prompt)
+      return automatic(step, prompt)
     },
   })
 }

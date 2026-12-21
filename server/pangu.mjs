@@ -85,7 +85,8 @@ export function createPangu({ fetchImpl = globalThis.fetch } = {}) {
         await body?.cancel()
         if (response.redirected || (status >= 300 && status < 400))
           throw new PanguError('已拒绝华为云重定向。')
-        if (status === 429) throw new PanguError('华为云请求过于频繁，请稍后再试。')
+        if (status === 429)
+          throw Object.assign(new PanguError('华为云请求过于频繁，请稍后再试。'), { status })
         if (login)
           throw new PanguError('IAM 登录失败，请核对账号名、子用户名和密码。暂不支持需要 MFA 的 API 登录。')
         if (status === 401) {
@@ -93,7 +94,7 @@ export function createPangu({ fetchImpl = globalThis.fetch } = {}) {
           throw new PanguError('华为云会话已失效，请重新登录。')
         }
         if (status === 403 || status === 404) active.verified = false
-        throw new PanguError('盘古调用失败，请检查部署 ID、推理权限和任务长度。')
+        throw Object.assign(new PanguError('盘古调用失败，请检查部署 ID、推理权限和任务长度。'), { status })
       }
       const data = await readJson(body)
       combined.throwIfAborted()
@@ -101,7 +102,8 @@ export function createPangu({ fetchImpl = globalThis.fetch } = {}) {
     } catch (error) {
       if (error instanceof PanguError) throw error
       if (signal.aborted) throw new PanguError('华为云请求已取消。')
-      if (deadline.aborted) throw new PanguError('华为云请求超时，请稍后再试。')
+      if (deadline.aborted)
+        throw Object.assign(new PanguError('华为云请求超时，请稍后再试。'), { code: 'ETIMEDOUT' })
       throw new PanguError('无法连接华为云，请检查网络。')
     }
   }

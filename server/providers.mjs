@@ -305,7 +305,9 @@ async function ollama(path, signal, payload, onDelta) {
   })
   if (!response.ok) {
     await response.body?.cancel()
-    throw new ProviderError('Ollama 请求失败，请检查模型与本地服务。')
+    throw Object.assign(new ProviderError('Ollama 请求失败，请检查模型与本地服务。'), {
+      status: response.status,
+    })
   }
   if (onDelta && !response.headers.get('content-type')?.includes('application/json'))
     return readOllamaStream(response.body, onDelta, signal)
@@ -461,7 +463,11 @@ async function askCli(id, model, prompt, signal, tokenLimit) {
   })
   if (id === 'codex' && tokenLimit) return codexTurn(output, code)
   if (code !== 0) {
-    throw new ProviderError(name + ' 运行失败，请在「模型连接」检查登录状态，并核对版本、模型和额度。')
+    // Never inspect stderr for quota details. Slow this client down on a failed process exit.
+    throw Object.assign(
+      new ProviderError(name + ' 运行失败，请在「模型连接」检查登录状态，并核对版本、模型和额度。'),
+      { code: 'ECLIEXIT' },
+    )
   }
   function finish(text, limited = false) {
     if (typeof text !== 'string' || (!limited && !text.trim())) throw new ProviderError('模型没有返回文本。')

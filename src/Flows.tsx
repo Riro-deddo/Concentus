@@ -10,6 +10,7 @@ import {
 } from '../shared/saved-flows.mjs'
 import type { Draft } from './Composer'
 import { ComboSettings, type ComboSources } from './ComboSettings'
+import { callBudgetError } from './TaskControls'
 import { policyLabels } from './catalog'
 import { defaultRounds, labels, modelName, sources } from './data'
 import { Modal } from './ui'
@@ -29,7 +30,10 @@ function Summary({ flow }: { flow: SavedFlow }) {
       <b>{team ? '并行协作' : labels[flow.mode]}</b>
       {team &&
         (flow.live
-          ? ' · 实时讨论 · 每人最多回应 ' + flow.rounds + ' 次'
+          ? ' · 实时讨论 · 每人最多回应 ' +
+            flow.rounds +
+            ' 次 · 调用预算' +
+            (flow.callBudget ? ' ' + flow.callBudget + ' 次' : '自动')
           : flow.rounds
             ? ' · 讨论 ' + flow.rounds + ' 轮'
             : ' · 仅分工')}
@@ -91,7 +95,7 @@ function FlowEditor({
     field.current?.focus()
     field.current?.select()
   }, [removing])
-  const canSave = !!name.trim() && (!configure || (enoughModels && validBudget))
+  const canSave = !!name.trim() && (!configure || (enoughModels && validBudget && !callBudgetError(draft)))
   function write(remove = false) {
     try {
       if (remove) return commit(null)

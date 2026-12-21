@@ -231,6 +231,7 @@ test('maps upstream errors without exposing responses, partial text or credentia
     await service.connect(key)
     await assert.rejects(service.invoke(task), (error) => {
       assert.match(error.message, expected)
+      if (typeof value === 'number') assert.equal(error.status, value)
       assert.doesNotMatch(error.message, /test-secret|private-content/)
       return true
     })
@@ -405,6 +406,7 @@ test('parallel and relay execution keep keys separate and pass only the intended
     const running = execute(spec, {
       invoke: service.invoke,
       signal: new AbortController().signal,
+      resources: () => ({ cores: 2 }),
       emit: (event) => events.push(event),
     })
     assert.equal(service.calls.length, mode === 'parallel' ? 2 : 1)

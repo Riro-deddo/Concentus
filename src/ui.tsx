@@ -106,19 +106,20 @@ function RecentRow({
       : flow.reviewer === flow.lead
         ? names[flow.lead] + ' 主导并检验'
         : names[flow.reviewer!] + ' 检验'
-  const mode = flow.live
-    ? '实时讨论 · ' + flow.rounds + ' 次'
-    : flow.rounds
-      ? flow.name + ' · ' + flow.rounds + ' 轮'
-      : flow.name
-  const hint = [steps.map(display).join(separator), mode, roles || detail].join(' · ')
+  const mode = flow.rounds ? flow.name + ' · ' + flow.rounds + ' 轮' : flow.name
+  const summary = flow.live
+    ? '实时 · ' + steps.length + ' 个模型 · 预算 ' + (flow.callBudget ? flow.callBudget + ' 次' : '自动')
+    : mode + ' · ' + detail
+  const hint = [
+    flow.live ? summary + ' · 每人最多回应 ' + flow.rounds + ' 次' : mode,
+    roles || detail,
+    steps.map(display).join(separator),
+  ].join(' · ')
   return (
     <div className="combo-recent">
       <button title={hint} aria-label={'使用最近组合 ' + hint} onClick={load}>
         <span>{title}</span>
-        <small>
-          {mode} · {detail}
-        </small>
+        <small className={flow.live ? 'recent-live' : undefined}>{summary}</small>
       </button>
       <button className="flow-more" title="加入常用组合" aria-label={'加入常用组合 ' + hint} onClick={save}>
         <BookmarkPlus />

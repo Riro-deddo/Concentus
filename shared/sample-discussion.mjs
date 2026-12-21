@@ -2,7 +2,10 @@ export function sampleDiscussion({ steps, team }, index, replyTo) {
   const angles = ['空间体验', '新读者参与', '现场互动', '时间安排', '所需材料', '邀请方式']
   if (!index)
     return JSON.stringify({
-      tasks: steps.map((_, i) => ({ id: i + 1, task: '从' + angles[i] + '出发，设计一场城市读书会。' })),
+      tasks: steps.map((_, i) => ({
+        id: i + 1,
+        task: '从' + (angles[i] ?? `第 ${i + 1} 站的路线设计`) + '出发，设计一场城市读书会。',
+      })),
     })
   const rounds = [
     [
@@ -39,8 +42,12 @@ export function sampleDiscussion({ steps, team }, index, replyTo) {
     ],
   ]
   const phase = Math.floor((index - 1) / steps.length)
-  if (!phase) return rounds[0][index - 1]
+  if (!phase)
+    return (
+      rounds[0][index - 1] ?? `第 ${index} 站建议在地图上留一块空白，让读者画出一个想象的地标并写下出处。`
+    )
   if (phase <= team.rounds) {
+    if (team.live && team.callBudget && phase > 1) return '<concentus-agree/>'
     if (team.live && steps.length > 2 && phase > 1) {
       const ideas = [
         '我把路线图放在入口，大家到场就可以贴出自己的第一站。',
@@ -50,11 +57,21 @@ export function sampleDiscussion({ steps, team }, index, replyTo) {
         '空白书签还可以记下相邻两站共同的关键词。',
         '邀请函上加一句「没带书也可以来，挑一站听听别人的故事」。',
       ]
-      return '回应 #' + replyTo + '，' + (phase === 2 ? ideas[replyTo - 1] : rounds[phase][replyTo - 1])
+      return (
+        '回应 #' +
+        replyTo +
+        '，' +
+        (phase === 2 ? ideas[(replyTo - 1) % ideas.length] : rounds[phase][(replyTo - 1) % angles.length])
+      )
     }
     // Odd rounds address a peer's idea; even rounds revisit the speaker's own idea.
     const topic = phase % 2 ? replyTo - 1 : (index - 1) % steps.length
-    return '回应 #' + replyTo + '，' + rounds[phase][topic]
+    return (
+      '回应 #' +
+      replyTo +
+      '，' +
+      (rounds[phase][topic] ?? `第 ${topic + 1} 站可以附上页码，方便下一位读者找到相同的段落。`)
+    )
   }
   return [
     '离线演练 · 书里的一座城',

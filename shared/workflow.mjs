@@ -1,9 +1,13 @@
+import { validateBudget } from './budget.mjs'
+import { livePolicy, publicStream, replyPolicy } from './live-policy.mjs'
+
 // Keep the same orchestration for automatic calls and tasks including a web handoff.
 // Only caller-selected model indices are routable. Model output is always data.
 const maxContext = 64_000
 const omitted = '\n[…中间内容已省略…]\n'
 function excerpt(text, limit) {
   if (text.length <= limit) return text
+  if (limit <= omitted.length) return text.slice(0, limit).replace(/[\ud800-\udbff]$/, '')
   const head = Math.floor((limit - omitted.length) / 4)
   const first = text.slice(0, head).replace(/[\ud800-\udbff]$/, '')
   const last = text.slice(-(limit - omitted.length - head)).replace(/^[\udc00-\udfff]/, '')
@@ -29,7 +33,7 @@ const fallbackAngles = [
 ]
 
 function readPlan(text, count) {
-  if (text.length > 16_000) return
+  if (text.length > Math.max(16_000, count * 1200)) return
   let body = text.trim()
   if (body.startsWith('```') && body.endsWith('```'))
     body = body
@@ -117,89 +121,167 @@ async function discuss({ prompt, team }, proposals, cap, request, skip) {
 // spreads the attention evenly when several proposals arrive together.
 function freshPeer(speaker, speakers) {
   const distance = (peer) => (peer.id - speaker.id + speakers.length) % speakers.length
-  return speakers
-    .filter((peer) => peer !== speaker && peer.last?.sequence > speaker.seen)
-    .sort(
-      (a, b) =>
-        a.addressed - b.addressed ||
-        Number(b.last.replyTo === speaker.id) - Number(a.last.replyTo === speaker.id) ||
-        distance(a) - distance(b),
-    )[0]
+  const priority = (a, b) =>
+    a.addressed - b.addressed ||
+    Number(b.last.replyTo === speaker.id) - Number(a.last.replyTo === speaker.id) ||
+    distance(a) - distance(b)
+  let first
+  for (const peer of speakers) {
+    if (peer !== speaker && peer.last?.sequence > speaker.seen && (!first || priority(peer, first) < 0))
+      first = peer
+  }
+  return first
 }
 
-async function liveDiscussion({ prompt, team }, tasks, cap, propose, request, skip) {
+async function liveDiscussion({ prompt, team }, tasks, cap, propose, request, skip, partialPlan) {
   const messages = []
   const speakers = tasks.map((task, i) => ({ id: i + 1, task, turns: 0, seen: 0, addressed: 0 }))
-  const pending = new Map()
+  const policy = team.callBudget && livePolicy(team, speakers.length, prompt)
+  const pending = new Set()
   const row = (speaker, turn) => turn * speakers.length + speaker.id
+  let proposalsLeft = speakers.length
+  let shortened = false
 
-  async function speak(speaker, peer) {
+  async function speak(speaker) {
     const { id } = speaker
     const index = row(speaker, speaker.turns++)
-    // Only finished messages are shared. A peer who finishes while this speaker is
-    // still writing is eligible for a reply the moment this call returns.
-    speaker.seen = messages.length
-    if (peer) peer.addressed++
-    const answer = peer
-      ? await request({
-          index,
-          stepIndex: id - 1,
-          replyTo: peer.id,
-          prompt: [
-            '原始任务\n' + prompt,
-            `你是 #${id}。请回应 #${peer.id} 的第 ${peer.last.sequence} 条发言。记录按完成顺序排列，sequence 是发言序号，id 是发言人编号，replyTo 是回应对象。`,
-            `用「回应 #${peer.id}」开头，具体回答对方的问题或质疑，给出补充依据、反例或改进建议，说明你愿意怎样调整方案。`,
-            '只写你本人的简短发言。有人可能还在撰写，不能代替他人发言，不要虚构共识或分歧。',
-            reference + '\n' + JSON.stringify({ messages }),
-          ].join('\n\n'),
-        })
-      : await propose(id - 1)
-    pending.delete(speaker)
-    if (!answer) {
-      speaker.failed = true
-      return
+    const opening = index <= speakers.length
+    let peer
+    let complete
+    // Capture a snapshot only when the scheduler actually grants a slot. A queued
+    // participant must not spend a call on a stale prompt prepared minutes earlier.
+    function prepare() {
+      peer = freshPeer(speaker, speakers)
+      if (peer) peer.addressed++
+      speaker.seen = messages.length
+      complete = !partialPlan && !shortened && speakers.every((s) => s.proposed && !s.failed)
+      return {
+        ...(peer && { replyTo: peer.id }),
+        prompt: [
+          '原始任务\n' + prompt,
+          '你是 #' +
+            id +
+            '。' +
+            (peer
+              ? '请回应 #' + peer.id + ' 的第 ' + peer.last.sequence + ' 条发言。'
+              : '请核对最新的整体方案。') +
+            '记录按完成顺序排列，sequence 是发言序号，id 是发言人编号，replyTo 是回应对象。',
+          ...(policy ? [replyPolicy] : []),
+          ...(peer
+            ? [
+                '发言时用「回应 #' +
+                  peer.id +
+                  '」开头，具体回答对方的问题或质疑，给出补充依据、反例或改进建议，说明你愿意怎样调整方案。',
+              ]
+            : []),
+          '只写你本人的简短发言。有人可能还在撰写，不能代替他人发言，不要虚构共识或分歧。',
+          reference + '\n' + JSON.stringify({ messages }),
+        ].join('\n\n'),
+      }
     }
-    const sequence = messages.length + 1
-    speaker.last = {
-      id,
-      sequence,
-      ...(peer ? { replyTo: peer.id, seenThrough: speaker.seen } : { task: speaker.task }),
-      ...contribution(answer, cap, sequence),
+    function publish(answer) {
+      const kind = policy?.filter(speaker, answer, complete && speaker.seen === messages.length)
+      if (opening) {
+        speaker.proposed = kind !== 'silent'
+        if (!speaker.proposed) speaker.failed = true
+      }
+      if (kind && kind !== 'publish') return
+      const sequence = messages.length + 1
+      speaker.last = {
+        id,
+        sequence,
+        ...(opening
+          ? { task: speaker.task }
+          : { ...(peer && { replyTo: peer.id }), seenThrough: speaker.seen }),
+        ...contribution(answer, cap, sequence),
+      }
+      shortened ||= speaker.last.shortened
+      messages.push(speaker.last)
     }
-    messages.push(speaker.last)
+    const answer = opening
+      ? await propose(id - 1, publish)
+      : await request({ index, stepIndex: id - 1, prepare }, undefined, publish)
+    if (!answer) speaker.failed = true
+    if (opening) proposalsLeft--
   }
 
-  for (const speaker of speakers) pending.set(speaker, speak(speaker))
-  while (pending.size) {
-    await Promise.race(pending.values())
-    for (const speaker of speakers) {
-      if (pending.has(speaker) || speaker.failed || speaker.turns > team.rounds) continue
-      const peer = freshPeer(speaker, speakers)
-      if (peer) pending.set(speaker, speak(speaker, peer))
+  // A single wake-up per batch avoids attaching another Promise.race listener
+  // to every slow participant after each fast response.
+  await new Promise((resolve, reject) => {
+    let scheduled = false
+    let stopped = false
+    function fail(error) {
+      stopped = true
+      reject(error)
     }
-  }
-  // No active speaker can supply a new message. Settle any unused slots without
-  // spending another call on a repeated response or inventing a missing view.
+    function launch(speaker) {
+      pending.add(speaker)
+      speak(speaker).then(() => {
+        pending.delete(speaker)
+        if (scheduled || stopped) return
+        scheduled = true
+        queueMicrotask(dispatch)
+      }, fail)
+    }
+    function dispatch() {
+      scheduled = false
+      if (stopped) return
+      try {
+        if (!policy?.unanimous) {
+          for (const speaker of speakers) {
+            if (policy?.remaining === 0) break
+            if (pending.has(speaker) || speaker.failed || speaker.turns > team.rounds) continue
+            // Keep the last response available until all proposals have settled.
+            if (policy && proposalsLeft && (speaker.turns === team.rounds || messages.length < 2)) continue
+            // At most one of the messages since this speaker's last read can be their own.
+            const first = messages[speaker.seen]
+            const fresh = first && (first.id !== speaker.id || first.sequence < messages.length)
+            if (!fresh && !policy?.needsConfirmation(speaker, messages.length)) continue
+            policy?.reserve()
+            launch(speaker)
+          }
+        }
+        if (!pending.size) resolve()
+      } catch (error) {
+        fail(error)
+      }
+    }
+    for (const speaker of speakers) launch(speaker)
+  })
+  const summary = policy?.summary(
+    speakers.every((s) => s.turns > team.rounds),
+    messages.length > 0,
+  )
   for (const speaker of speakers) {
-    const reason = speaker.failed ? '该参与者未返回有效发言。' : '没有新的发言需要回应。'
+    const reason = speaker.failed ? '该参与者未返回有效发言。' : summary || '没有新的发言需要回应。'
     for (let j = speaker.turns; j <= team.rounds; j++) {
       const index = row(speaker, j)
       skip(index, index, reason)
     }
   }
-  const missing = speakers.filter((s) => !s.last).map((s) => s.id)
-  const interrupted = speakers.filter((s) => s.last && s.failed).map((s) => s.id)
+  const missing = speakers.filter((s) => !s.proposed).map((s) => s.id)
+  const interrupted = speakers.filter((s) => s.proposed && s.failed).map((s) => s.id)
   const note = [
+    summary,
     missing.length ? '未收到第 ' + missing.join('、') + ' 位参与者的提案。' : '',
     interrupted.length ? '部分参与者中途未能继续发言。' : '',
-    messages.some((m) => m.shortened) ? '较长的发言仅传递首尾节选。' : '',
+    shortened ? '较长的发言仅传递首尾节选。' : '',
   ].join('')
-  return { material: messages.length ? { messages, missing, interrupted } : null, note }
+  const material = messages.length
+    ? {
+        messages,
+        missing,
+        interrupted,
+        ...(summary && { unanimous: policy.unanimous, stop: summary }),
+      }
+    : null
+  return { material, note }
 }
 
 async function collaborate({ prompt, steps, team }, request, skip) {
   const count = steps.length
   const rounds = validateRounds(team.rounds)
+  validateBudget(team, count)
   if ((team.live !== undefined && typeof team.live !== 'boolean') || (team.live && !rounds))
     throw Error('实时讨论需设置每个模型回应 1 至 3 次。')
   const review = count * (rounds + 1) + 1
@@ -217,7 +299,12 @@ async function collaborate({ prompt, steps, team }, request, skip) {
   })
   if (!plan) return skip(1, review, '主模型未能下达任务。')
   const assigned = readPlan(plan.text, count)
-  const tasks = assigned ?? (rounds ? fallbackAngles : fallbackTasks).slice(0, count)
+  const defaults = rounds ? fallbackAngles : fallbackTasks
+  const tasks =
+    assigned ??
+    steps.map(
+      (_, i) => defaults[i] ?? '给出独立的第 ' + (i + 1) + ' 个实例。' + defaults[i % defaults.length],
+    )
   plan.finish({
     output: tasks.map((task, i) => i + 1 + '. ' + task).join('\n'),
     ...(!assigned && {
@@ -227,8 +314,14 @@ async function collaborate({ prompt, steps, team }, request, skip) {
     }),
   })
 
-  const cap = Math.floor(maxContext / (count * (rounds + 1)))
-  function propose(i) {
+  // Keep each full assignment locally and send it to its recipient. Sharing a
+  // thousand characters per assignment with every peer would crowd out the answers.
+  const sharedTasks = tasks.map((task) => excerpt(task, Math.floor(8000 / count)))
+  const partialPlan = tasks.some((task, i) => task !== sharedTasks[i])
+  const taskLength = sharedTasks.reduce((total, task) => total + task.length, 0)
+  const contributions = Math.min(count * (rounds + 1), (team.callBudget ?? Infinity) - 2)
+  const cap = Math.floor((maxContext - taskLength) / contributions)
+  function propose(i, publish) {
     const task = tasks[i]
     return request(
       {
@@ -247,11 +340,12 @@ async function collaborate({ prompt, steps, team }, request, skip) {
         ].join('\n\n'),
       },
       task,
+      publish,
     )
   }
   async function byRound() {
     const reports = await Promise.all(
-      tasks.map(async (task, i) => ({ id: i + 1, task, ...contribution(await propose(i), cap) })),
+      sharedTasks.map(async (task, i) => ({ id: i + 1, task, ...contribution(await propose(i), cap) })),
     )
     const missing = reports.filter((r) => r.missing).map((r) => r.id)
     if (missing.length === count) {
@@ -274,10 +368,11 @@ async function collaborate({ prompt, steps, team }, request, skip) {
     ].join('')
     return { material: rounds ? { proposals: reports, exchanges } : reports, note }
   }
-  const { material, note } = team.live
-    ? await liveDiscussion({ prompt, team }, tasks, cap, propose, request, skip)
+  const { material, note: outcome } = team.live
+    ? await liveDiscussion({ prompt, team }, sharedTasks, cap, propose, request, skip, partialPlan)
     : await byRound()
-  if (!material) return skip(review, review, '没有可供检验的有效报告。')
+  if (!material) return skip(review, review, outcome || '没有可供检验的有效报告。')
+  const note = outcome + (partialPlan ? '较长的分工仅共享节选。' : '')
   const reviewer = await request({
     index: review,
     stepIndex: team.reviewer,
@@ -295,6 +390,9 @@ async function collaborate({ prompt, steps, team }, request, skip) {
       ...(team.live
         ? [
             '按 sequence 查看实时发言，id 是参与者编号。每人回应时只读到 seenThrough 指向的发言。忽略缺失的观点，明确指出尚不能核实的内容。',
+            ...(team.callBudget
+              ? ['stop 是本地结束原因。只有 unanimous 为 true 时才能说全员明确同意。']
+              : []),
           ]
         : []),
       reference + '\n' + JSON.stringify(material),
@@ -395,9 +493,9 @@ async function continueTask({ prompt, steps, tokenLimit }, request, skip) {
   }
 }
 
-export async function workflow(spec, { call, signal, emit }) {
+export async function workflow(spec, { call, signal, emit, schedule = (_, run) => run() }) {
   const { mode, steps, team, tokenLimit } = spec
-  if (!Array.isArray(steps) || steps.length < 2 || steps.length > 6) throw Error('请选择 2 到 6 个模型。')
+  if (!Array.isArray(steps) || steps.length < 2) throw Error('请至少选择 2 个模型。')
   if (mode === 'parallel') {
     if (![team?.lead, team?.reviewer].every((i) => Number.isInteger(i) && i >= 0 && i < steps.length))
       throw Error('请从参与模型中选择主模型和检验模型。')
@@ -413,9 +511,11 @@ export async function workflow(spec, { call, signal, emit }) {
 
   async function liveCall(args, base) {
     let active = true
+    const send = (delta) => emit({ ...base, status: 'running', delta })
+    const publish =
+      team.callBudget && args.index <= steps.length * (team.rounds + 1) ? publicStream(send) : send
     function onDelta(delta) {
-      if (active && !signal.aborted && typeof delta === 'string' && delta)
-        emit({ ...base, status: 'running', delta })
+      if (active && !signal.aborted && typeof delta === 'string' && delta) publish(delta)
     }
     // A manual step or transport may still be pending when the user presses Stop.
     // Never let delayed text re-open an already settled row.
@@ -436,18 +536,23 @@ export async function workflow(spec, { call, signal, emit }) {
     }
   }
 
-  async function request(args, assignment) {
+  async function request({ prepare, ...args }, assignment, publish) {
     const base = {
       index: args.index,
       ...(assignment && { assignment }),
-      ...(team?.live && args.replyTo && { replyTo: args.replyTo }),
+      ...(team?.callBudget && { attempted: true }),
     }
     signal.throwIfAborted()
-    emit({ ...base, status: 'running' })
     let answer
     try {
-      signal.throwIfAborted()
-      answer = team?.live ? await liveCall(args, base) : await call(args)
+      answer = await schedule(args.stepIndex, async () => {
+        signal.throwIfAborted()
+        if (prepare) Object.assign(args, prepare())
+        if (team?.live && args.replyTo) base.replyTo = args.replyTo
+        emit({ ...base, status: 'running' })
+        signal.throwIfAborted()
+        return team?.live ? liveCall(args, base) : call(args)
+      })
     } catch (error) {
       signal.throwIfAborted()
       emit({ ...base, status: 'error', error: error?.message || '模型调用失败。' })
@@ -468,7 +573,7 @@ export async function workflow(spec, { call, signal, emit }) {
       emit({ ...base, status: 'error', error: limited === true ? '模型回复被截断。' : '模型没有返回文本。' })
       return
     }
-    return {
+    const result = {
       text,
       limited: limited === true,
       finish(result) {
@@ -482,6 +587,8 @@ export async function workflow(spec, { call, signal, emit }) {
         })
       },
     }
+    if (publish) publish(result)
+    return result
   }
 
   const run = mode === 'parallel' ? collaborate : continueTask

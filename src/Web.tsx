@@ -161,7 +161,10 @@ function forwarding({ team, mode, tokenLimit, steps }: Run, index: number) {
     const round = Math.floor((index - 1) / steps.length)
     if (team.live && round <= (team.rounds ?? 0))
       return {
-        note: '提交后，参与讨论的模型可立即回应这条发言。检验模型也会收到发言，长文可能只传递节选。',
+        note:
+          team.callBudget && round > 0
+            ? '请原样贴回模型的完整回复，包括同意或暂不发言的标记。表态也占用一次预算。'
+            : '提交后，参与讨论的模型可立即回应这条发言。检验模型也会收到发言，长文可能只传递节选。',
         skipNote: '跳过后，该模型将退出后续讨论。如果它负责检验，仍会收到汇总任务。',
       }
     if (round < (team.rounds ?? 0))

@@ -3,16 +3,31 @@ import { relayPrompt } from './relay.mjs'
 
 const isWeb = (step) => Object.hasOwn(web, step.provider)
 
+// v0.10 and earlier rejected larger batches. Keep the original page usable while
+// that process is running without ever resubmitting an unsuccessful paid request.
+export const exceedsLegacyCapacity = (spec) => spec.steps.length > 6
+
 export async function runMixed(spec, signal, update, stream, handoff, supportsDiscussions = true) {
   signal.throwIfAborted()
   // Decide before dispatch. Never replay a potentially paid request on an error or a dropped connection.
-  if (spec.team?.rounds && !supportsDiscussions) {
+  const legacyBatch = !supportsDiscussions && exceedsLegacyCapacity(spec)
+  if (legacyBatch && spec.tokenLimit && !spec.demo && spec.steps.some((step) => !isWeb(step)))
+    throw Error('请重启新版服务以便设置每棒的 Token 上限。')
+  if (!supportsDiscussions && (spec.team?.rounds || (legacyBatch && (spec.team || spec.tokenLimit)))) {
     const { browserDiscussion } = await import('./browser-discussion.mjs')
     return browserDiscussion(spec, signal, update, stream, handoff)
   }
   // A single stream keeps the plan and all concurrent reports in the same run.
   if (spec.team || spec.tokenLimit) return stream(spec, signal, update, handoff)
-  if (!spec.steps.some(isWeb)) return stream(spec, signal, update)
+  if (legacyBatch && spec.demo) {
+    for (const [index, step] of spec.steps.entries()) {
+      signal.throwIfAborted()
+      const offline = isWeb(step) ? { provider: 'codex', model: '', instruction: '' } : step
+      await stream({ ...spec, mode: 'single', steps: [offline] }, signal, (_, row) => update(index, row))
+    }
+    return
+  }
+  if (!legacyBatch && !spec.steps.some(isWeb)) return stream(spec, signal, update)
   if (spec.demo) {
     // The server rehearses locally; it never needs a web account or model ID.
     const steps = spec.steps.map((step) =>
@@ -91,6 +106,12 @@ export async function runMixed(spec, signal, update, stream, handoff, supportsDi
     if (isWeb(step)) jobs.push(manual(index, spec.prompt))
     else indices.push(index)
   }
-  if (indices.length) jobs.push(automatic(indices, spec.prompt))
+  if (indices.length) {
+    async function dispatch() {
+      if (!legacyBatch) return automatic(indices, spec.prompt)
+      for (const index of indices) await automatic([index], spec.prompt)
+    }
+    jobs.push(dispatch())
+  }
   await Promise.all(jobs)
 }

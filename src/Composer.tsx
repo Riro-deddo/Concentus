@@ -18,7 +18,7 @@ import {
 import { Modal } from './ui'
 import { ModelLogo } from './ModelLogo'
 import { policyLabels } from './catalog'
-import { ModeSelect, ModelPicker, Roles } from './TaskControls'
+import { callBudgetError, ModeSelect, ModelPicker, Roles } from './TaskControls'
 
 export type Draft = {
   prompt: string
@@ -31,6 +31,7 @@ export type Draft = {
   reviewer?: string
   live?: boolean
   rounds?: number
+  callBudget?: number
   tokenLimit?: number
 }
 type Props = {
@@ -204,7 +205,9 @@ function Editor({
 
 export function Composer({ draft, patch, clients, start, saveFlow, connect, busy, notify, outdated }: Props) {
   const { prompt, mode, slots, selected, demo } = draft
-  const steps = selected.map((id) => slots.find((s) => s.id === id)!)
+  const slotsById = new Map(slots.map((s) => [s.id, s]))
+  const steps = selected.map((id) => slotsById.get(id)!)
+  const invalidBudget = !!callBudgetError(draft)
   const [editing, edit] = useState<string | null>(null)
   const [choosing, choose] = useState(false)
   const file = useRef<HTMLInputElement>(null)
@@ -218,7 +221,7 @@ export function Composer({ draft, patch, clients, start, saveFlow, connect, busy
 
   function changeMode(key: Mode | 'compare') {
     const next = key === 'compare' ? 'parallel' : key
-    const ids = selected.slice(0, next === 'single' ? 1 : 6)
+    const ids = next === 'single' ? selected.slice(0, 1) : selected.slice()
     const count = next === 'single' ? 1 : 2
     for (const s of slots) {
       if (ids.length >= count) break
@@ -235,7 +238,6 @@ export function Composer({ draft, patch, clients, start, saveFlow, connect, busy
   function toggle(id: string) {
     if (mode === 'single') return patch({ selected: [id] })
     if (selected.includes(id)) return patch({ selected: selected.filter((s) => s !== id) })
-    if (selected.length >= 6) return notify('一次最多选择 6 个模型。')
     patch({ selected: [...selected, id] })
   }
   async function attach(f: File) {
@@ -288,7 +290,7 @@ export function Composer({ draft, patch, clients, start, saveFlow, connect, busy
               return
             if (window.matchMedia('(pointer: coarse)').matches) return
             e.preventDefault()
-            start()
+            if (!invalidBudget) start()
           }}
         />
         <div className="compose-tools">
@@ -333,7 +335,13 @@ export function Composer({ draft, patch, clients, start, saveFlow, connect, busy
             <ChevronDown className="down" />
           </button>
           {prompt.length >= 10800 && <small className="near-cap">{prompt.length} / 12000</small>}
-          <button className="save-flow" aria-label="保存为常用组合" title="保存为常用组合" onClick={saveFlow}>
+          <button
+            className="save-flow"
+            aria-label="保存为常用组合"
+            title="保存为常用组合"
+            disabled={invalidBudget}
+            onClick={saveFlow}
+          >
             <BookmarkPlus />
             <span>保存为常用组合</span>
           </button>
@@ -341,7 +349,7 @@ export function Composer({ draft, patch, clients, start, saveFlow, connect, busy
             className="send-task"
             aria-label={action}
             title={action + ' · Enter 发送，Shift+Enter 换行'}
-            disabled={busy || !clients.length}
+            disabled={busy || !clients.length || invalidBudget}
             onClick={start}
           >
             <ArrowUp />
@@ -375,7 +383,6 @@ export function Composer({ draft, patch, clients, start, saveFlow, connect, busy
           }}
           save={(s) => {
             if (editing === 'new') {
-              if (selected.length >= 6) return notify('最多选择 6 个模型，请先取消一个。')
               patch({ slots: [...slots, s], selected: mode === 'single' ? [s.id] : [...selected, s.id] })
             } else patch({ slots: slots.map((t) => (t.id === editing ? s : t)) })
             edit(null)

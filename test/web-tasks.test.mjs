@@ -134,6 +134,49 @@ test('legacy discussion serializes automatic calls and forwards peer replies to 
   assert.equal(results[10].final, true)
 })
 
+test('older servers accept budgeted large live groups via single requests with a reserved review', async () => {
+  const task = {
+    ...spec('parallel', ...Array(9).fill('codex')),
+    team: { lead: 7, reviewer: 8, rounds: 3, live: true, callBudget: 13 },
+  }
+  const calls = []
+  const { pending, results } = start(
+    task,
+    async (body, _, update) => {
+      assert.equal(body.steps.length, 1)
+      calls.push(body)
+      const n = calls.length
+      update(0, done(n === 1 ? 'fallback' : n === 13 ? '检验完毕' : '方向 ' + n + ' 的建议'))
+    },
+    blocked,
+    false,
+  )
+  await pending
+  assert.equal(calls.length, 13)
+  assert.equal(results.at(-1).output, '检验完毕')
+  assert.equal(results.at(-1).final, true)
+  assert.equal(results.filter(Boolean).length, 38)
+})
+
+test('large independent comparisons work on legacy services without resubmitting a failed call', async () => {
+  const calls = []
+  const task = spec('parallel', ...Array(8).fill('codex'), 'moonshotWeb')
+  const { pending, results } = start(
+    task,
+    async (body, _, update) => {
+      assert.equal(body.steps.length, 1)
+      if (calls.push(body) === 4) throw Error('network error')
+      update(0, done('答复'))
+    },
+    async () => '网页',
+    false,
+  )
+  await pending
+  assert.equal(calls.length, 8)
+  assert.equal(results[3].status, 'error')
+  assert.equal(results.at(-1).output, '网页')
+})
+
 test('aborting a legacy discussion prevents queued participants, replies and review from being billed', async () => {
   const task = { ...spec('parallel', 'codex', 'gemini'), team: { lead: 0, reviewer: 1, rounds: 1 } }
   const calls = []

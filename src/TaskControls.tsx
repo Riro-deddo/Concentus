@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
+import { maxCalls, validateBudget } from '../shared/budget.mjs'
 import {
   ArrowDown,
   ArrowUp,
@@ -179,6 +180,76 @@ export function DiscussionSelect({
   )
 }
 
+function liveGroup(draft: Draft) {
+  return (
+    draft.mode === 'parallel' &&
+    !draft.compare &&
+    draft.selected.length >= 2 &&
+    draft.live !== false &&
+    (draft.rounds ?? defaultRounds) > 0
+  )
+}
+
+export function callBudgetError(draft: Draft) {
+  if (!liveGroup(draft)) return
+  try {
+    validateBudget(
+      { live: true, rounds: draft.rounds ?? defaultRounds, callBudget: draft.callBudget },
+      draft.selected.length,
+    )
+  } catch (e) {
+    return (e as Error).message
+  }
+}
+
+export function CallBudget({ draft, patch }: { draft: Draft; patch: Patch }) {
+  const help = useId()
+  const [focused, setFocused] = useState(false)
+  if (!liveGroup(draft)) return null
+  const count = draft.selected.length
+  const maximum = maxCalls(count, draft.rounds ?? defaultRounds)
+  const error = callBudgetError(draft)
+  const details = `含开场、${count} 份提案和检验，至少 ${count + 2} 次。留空自动计算，当前最多调用 ${maximum} 次。`
+  return (
+    <>
+      <label className="call-budget" title={details}>
+        调用预算
+        <span>
+          <input
+            type="number"
+            aria-label="总调用预算"
+            aria-describedby={help}
+            aria-invalid={!!error}
+            min={count + 2}
+            step={1}
+            inputMode="numeric"
+            placeholder={String(maximum)}
+            value={draft.callBudget ?? ''}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+            onChange={({ target }) =>
+              patch({
+                callBudget: target.validity.badInput
+                  ? 0
+                  : target.value === ''
+                    ? undefined
+                    : target.valueAsNumber,
+              })
+            }
+          />
+          次
+        </span>
+      </label>
+      <small id={help} className={'budget-hint' + (error ? ' error' : '')} aria-live="polite">
+        {error ||
+          (focused || (draft.callBudget ?? 0) > maximum
+            ? details
+            : '有新观点才发言，不发言也计一次调用。达成共识或仅剩一次调用时开始检验。')}
+      </small>
+    </>
+  )
+}
+
 export function Roles({
   draft,
   steps,
@@ -208,12 +279,13 @@ export function Roles({
         <Role steps={steps} current={steps.find((s) => s.id === draft.reviewer)} review patch={patch} />
         <label className="role-switch discuss-switch">
           讨论
-          <span title="实时讨论时，有新发言就能回应。次数是每个模型最多可回应的次数。也可等齐后逐轮讨论。">
+          <span title="实时讨论时，有新观点再回应。次数是每个模型最多可回应的次数。也可等齐后逐轮讨论。">
             <b>{!rounds ? '仅分工' : draft.live === false ? rounds + ' 轮' : '实时 · ' + rounds + ' 次'}</b>
             <ChevronDown className="down" />
             <DiscussionSelect rounds={rounds} live={draft.live} change={patch} />
           </span>
         </label>
+        <CallBudget draft={draft} patch={patch} />
       </div>
     )
   return (
@@ -300,14 +372,15 @@ export function ModelPicker({ draft, clients, toggle, edit, connect, close, patc
   const list = slots.filter((s) =>
     [display(s), modelName(s)].join(' ').toLowerCase().includes(search.trim().toLowerCase()),
   )
-  const order = (s: Slot) => (selected.includes(s.id) ? selected.indexOf(s.id) : Infinity)
+  const indices = new Map(selected.map((id, i) => [id, i]))
+  const order = (s: Slot) => indices.get(s.id) ?? Infinity
   if (relay) list.sort((a, b) => order(a) - order(b))
   return (
     <Modal title={relay ? '接力顺序' : '参与模型'} close={close}>
       <div className="choose-list">
         <div className="line">
           <small>
-            {mode === 'single' ? '选择一个模型' : relay ? '按顺序续写，可用箭头调整' : '选择 2 至 6 个模型'}
+            {mode === 'single' ? '选择一个模型' : relay ? '按顺序续写，可用箭头调整' : '至少选择 2 个模型'}
           </small>
           <button className="text" onClick={() => edit('new')}>
             添加模型
@@ -327,7 +400,7 @@ export function ModelPicker({ draft, clients, toggle, edit, connect, close, patc
         )}
         <div className="pick-list">
           {list.map((s) => {
-            const i = selected.indexOf(s.id)
+            const i = indices.get(s.id) ?? -1
             const client = clients.find((c) => c.id === s.provider)
             const ready = routeAvailable(s, client)
             const source = sources[s.provider].name

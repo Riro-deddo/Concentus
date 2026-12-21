@@ -402,6 +402,46 @@ test(
   },
 )
 
+test('budget-aware HTTP route rejects unbounded runs and enforces one review for a large group', async (t) => {
+  const prompts = []
+  const post = await localApi(t, {
+    invoke: async ({ prompt, model }) => {
+      prompts.push(prompt)
+      return '答复 ' + model + ' / ' + prompts.length
+    },
+  })
+  const request = (callBudget) =>
+    post(
+      {
+        mode: 'parallel',
+        prompt: '讨论校园开放日',
+        steps: Array.from({ length: 9 }, (_, i) => ({ provider: 'codex', model: 'm-' + i })),
+        team: { lead: 3, reviewer: 8, live: true, rounds: 3, callBudget },
+      },
+      {},
+      '/api/live-budget',
+    )
+  for (const limit of [undefined, 10, '13', 11.5]) {
+    const res = await request(limit)
+    assert.equal(res.statusCode, 400)
+    res.resume()
+  }
+  assert.equal(prompts.length, 0)
+  const res = await request(14)
+  assert.equal(res.statusCode, 200)
+  const rows = []
+  for await (const line of createInterface({ input: res })) {
+    const event = JSON.parse(line)
+    if (!event.finished) rows[event.index] = event
+  }
+  assert.equal(prompts.length, 14)
+  assert.equal(prompts.filter((p) => p.includes('你负责最终检验')).length, 1)
+  assert.equal(rows.filter((r) => r.attempted).length, 14)
+  assert.equal(rows.at(-1).final, true)
+  assert.match(rows.at(-1).output, /m-8/)
+  assert.match(rows.at(-1).note, /调用预算/)
+})
+
 test('web replies belong to one stage only and reach the intended reviewer', { timeout: 6000 }, async (t) => {
   const prompts = []
   const post = await localApi(t, {

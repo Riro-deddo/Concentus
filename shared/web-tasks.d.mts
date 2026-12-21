@@ -1,5 +1,6 @@
 import type { Result, Spec, stream } from '../src/data'
 
+export function exceedsLegacyCapacity(spec: Spec): boolean
 export function runMixed(
   spec: Spec,
   signal: AbortSignal,

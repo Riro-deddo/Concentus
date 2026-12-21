@@ -149,9 +149,12 @@ export function Leaderboard(p: Props) {
             ? (b.score ?? -1) - (a.score ?? -1)
             : b.created - a.created,
     )
-  const selected = selection.flatMap((uid) =>
-    rows.filter((m) => m.uid === uid && (!mineOnly || (m.mine && m.choices.includes(routes[uid])))),
-  )
+  const byId = new Map(rows.map((m) => [m.uid, m]))
+  const indices = new Map(selection.map((uid, i) => [uid, i]))
+  const selected = selection.flatMap((uid) => {
+    const model = byId.get(uid)
+    return model && (!mineOnly || (model.mine && model.choices.includes(routes[uid]))) ? [model] : []
+  })
   const pending = selected.filter((m) => !m.ready).length
   const isRank = view === '智能榜'
   const currentTop = ranked[0]?.score || 100
@@ -161,7 +164,6 @@ export function Leaderboard(p: Props) {
   function toggle(row: (typeof rows)[number]) {
     if (selection.includes(row.uid)) return setSelection((ids) => ids.filter((id) => id !== row.uid))
     if (!row.usable) return
-    if (selection.length >= 6) return notify('一次最多选择 6 款模型。')
     setRoute(row.uid, row.step.provider)
     setSelection((ids) => [...ids, row.uid])
   }
@@ -298,7 +300,7 @@ export function Leaderboard(p: Props) {
         </div>
         {filtered.slice(0, pageSize).map((m) => {
           const { uid, rank, name, client, step, manual, ready } = m
-          const index = selection.indexOf(uid)
+          const index = indices.get(uid) ?? -1
           const picked = index !== -1
           const routeName = manual ? 'Muse Code' : !m.provider ? '待核对' : sources[step.provider].name
           const note = manual
@@ -455,12 +457,12 @@ export function Leaderboard(p: Props) {
         </button>
       )}
       <small className="rank-footer">
-        选择 1 至 6 款模型。评测档位仅供参考，任务沿用调用渠道的推理设置。
+        可选择多款模型参与任务。评测档位仅供参考，任务沿用调用渠道的推理设置。
       </small>
       {selection.length > 0 && (
         <div className="rank-tray">
           <div className="rank-selected">
-            <strong>已选 {selection.length} / 6</strong>
+            <strong>已选 {selection.length} 款</strong>
             {selected.map((m, i) => (
               <button
                 key={m.uid}
