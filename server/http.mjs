@@ -1,0 +1,114 @@
+import { createServer } from 'node:http'
+import { readFile } from 'node:fs/promises'
+import { execute, validate } from './engine.mjs'
+import * as providers from './providers.mjs'
+
+const types = { html: 'text/html', css: 'text/css', js: 'text/javascript', svg: 'image/svg+xml' }
+const maxBytes = 128 * 1024
+
+async function readBody(req) {
+  let size = 0
+  const chunks = []
+  for await (const chunk of req) {
+    size += chunk.length
+    if (size > maxBytes) throw Error('请求太大。')
+    chunks.push(chunk)
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString())
+  } catch {
+    throw Error('请求内容无效。')
+  }
+}
+
+export function createApp(clients = providers) {
+  let busy = false,
+    probing,
+    lastLogin = 0
+  const server = createServer(async (req, res) => {
+    const host = '127.0.0.1:' + req.socket.localPort
+    const { url, headers, method } = req
+    res.setHeader('Cache-Control', 'no-store')
+    res.setHeader('X-Content-Type-Options', 'nosniff')
+    res.setHeader('Referrer-Policy', 'no-referrer')
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'",
+    )
+    function json(code, data) {
+      res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' })
+      res.end(JSON.stringify(data))
+    }
+    if (
+      headers.host !== host ||
+      (headers.origin && headers.origin !== 'http://' + host) ||
+      (headers['sec-fetch-site'] && !['none', 'same-origin'].includes(headers['sec-fetch-site']))
+    )
+      return json(403, { error: '请从本机服务地址访问。' })
+
+    if (
+      method === 'GET' &&
+      (url === '/' || /^\/assets\/[a-zA-Z0-9_-]+\.(js|css|svg)$/.test(url) || url === '/mark.svg')
+    ) {
+      const path = url === '/' ? '/index.html' : url
+      const content = await readFile(new URL('../dist' + path, import.meta.url)).catch(() => null)
+      if (!content) return json(404, { error: '请先运行 npm run build。' })
+      res.writeHead(200, { 'Content-Type': types[path.split('.').pop()] + '; charset=utf-8' })
+      return res.end(content)
+    }
+
+    if (headers['x-local-client'] !== '1') return json(403, { error: '无效的客户端。' })
+    if (method === 'GET' && url === '/api/clients') {
+      try {
+        probing ??= clients.discover().finally(() => {
+          probing = null
+        })
+        return json(200, { clients: await probing, canLogin: process.platform === 'win32' })
+      } catch {
+        return json(503, { error: '检测失败，请稍后刷新。' })
+      }
+    }
+    if (method !== 'POST' || !['/api/run', '/api/login'].includes(url))
+      return json(404, { error: '地址无效。' })
+    if (headers.origin !== 'http://' + host || headers['content-type']?.split(';')[0] !== 'application/json')
+      return json(403, { error: '来源或内容类型不正确。' })
+
+    let body, spec
+    try {
+      body = await readBody(req)
+      if (url === '/api/run') spec = validate(body)
+    } catch (error) {
+      return json(400, { error: error.message })
+    }
+    if (url === '/api/login') {
+      if (Date.now() - lastLogin < 3000) return json(429, { error: '请稍后再试。' })
+      lastLogin = Date.now()
+      try {
+        await clients.openLogin(body?.provider)
+        return json(200, { ok: true })
+      } catch {
+        return json(400, { error: '无法打开登录窗口，请按指引手动登录。' })
+      }
+    }
+
+    if (busy) return json(409, { error: '本地已有任务执行中，请等它完成或先停止。' })
+    busy = true
+    const controller = new AbortController()
+    const cancel = () => controller.abort()
+    const emit = (event) => res.write(JSON.stringify(event) + '\n')
+    res.on('close', cancel)
+    server.once('shutdown', cancel)
+    res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8' })
+    try {
+      await execute(spec, { invoke: clients.invoke, signal: controller.signal, emit })
+      res.end('{"finished":true}\n')
+    } catch {
+      if (!res.destroyed) res.destroy()
+    } finally {
+      server.off('shutdown', cancel)
+      busy = false
+    }
+  })
+  return server
+}

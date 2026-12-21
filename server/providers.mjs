@@ -1,0 +1,372 @@
+import childProcess from 'node:child_process'
+import { access, constants, mkdtemp, rm, rmdir, writeFile } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
+import { delimiter, isAbsolute, join } from 'node:path'
+import { promisify } from 'node:util'
+
+const windows = process.platform === 'win32'
+const system32 = join(process.env.SystemRoot || 'C:\\Windows', 'System32')
+const execFile = promisify(childProcess.execFile)
+const limit = 1024 * 1024
+const modelName = /^[a-z0-9][a-z0-9_.:/-]{0,127}(?:\[1m\])?$/i
+class ProviderError extends Error {}
+
+const clients = {
+  codex: {
+    name: 'Codex',
+    status: ['login', 'status'],
+    login: 'codex login',
+    npm: '@openai/codex/bin/codex.js',
+    args: [
+      'exec',
+      '--ephemeral',
+      '--ignore-user-config',
+      '--skip-git-repo-check',
+      '--sandbox',
+      'read-only',
+      '--no-subagents',
+      '--disable',
+      'shell_tool',
+      '--disable',
+      'apps',
+      '--disable',
+      'plugins',
+      '--disable',
+      'hooks',
+      '-c',
+      'web_search="disabled"',
+      '--color',
+      'never',
+    ],
+  },
+  agy: {
+    name: 'Antigravity',
+    status: ['login', '--status'],
+    login: 'agy login',
+    // Strict requires approval even for reads. In headless mode the CLI denies them.
+    args: [
+      '--input-format',
+      'stream-json',
+      '--output-format',
+      'stream-json',
+      '--disable-slash-commands',
+      '--settings',
+      JSON.stringify({
+        toolPermission: 'strict',
+        agentMode: '',
+        allowNonWorkspaceAccess: false,
+        useG1Credits: false,
+      }),
+    ],
+  },
+  gemini: {
+    name: 'Gemini CLI',
+    login: 'gemini',
+    npm: '@google/gemini-cli/dist/index.js',
+    args: [
+      '--prompt',
+      '请按输入的要求直接回复文本，不使用工具。',
+      '--output-format',
+      'json',
+      '--extensions',
+      'none',
+      '--allowed-mcp-server-names',
+      'concentus-no-mcp',
+      '--approval-mode',
+      'default',
+      '--policy',
+      'deny.toml',
+    ],
+  },
+  claude: {
+    name: 'Claude Code',
+    status: ['auth', 'status'],
+    login: 'claude auth login',
+    npm: '@anthropic-ai/claude-code/cli.js',
+    args: [
+      '--print',
+      '--output-format',
+      'text',
+      '--safe-mode',
+      '--no-session-persistence',
+      '--tools',
+      '',
+      '--strict-mcp-config',
+      '--disallowedTools',
+      'mcp__*',
+      '--disable-slash-commands',
+    ],
+  },
+}
+
+async function exists(file, mode = constants.X_OK) {
+  return access(file, mode).then(
+    () => true,
+    () => false,
+  )
+}
+
+// Only resolve fixed program names. Never interpolate prompts into a shell or .cmd.
+async function locate(id) {
+  const dirs = (process.env.PATH || '').split(delimiter).map((s) => s.replace(/^"|"$/g, ''))
+  dirs.push(join(homedir(), '.local', 'bin'))
+  for (const dir of new Set(dirs.filter(isAbsolute))) {
+    const file = join(dir, id + (windows ? '.exe' : ''))
+    if (await exists(file)) return [file]
+    if (windows && clients[id].npm && (await exists(join(dir, id + '.cmd')))) {
+      const entry = join(dir, 'node_modules', clients[id].npm)
+      if (await exists(entry, constants.R_OK)) return [process.execPath, entry]
+    }
+  }
+  if (windows && id === 'codex') {
+    // The Microsoft Store app may install the CLI without adding it to PATH.
+    const ps = join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+    const query = 'Get-AppxPackage OpenAI.Codex | Select-Object -First 1 -ExpandProperty InstallLocation'
+    const result = await execFile(ps, ['-NoProfile', '-NonInteractive', '-Command', query], {
+      timeout: 3000,
+      maxBuffer: 8192,
+      windowsHide: true,
+    }).catch(() => null)
+    const root = result?.stdout.trim()
+    if (root && isAbsolute(root)) {
+      const file = join(root, 'app', 'resources', 'codex.exe')
+      if (await exists(file)) return [file]
+    }
+  }
+}
+
+function terminate(child) {
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return
+  if (windows) {
+    execFile(join(system32, 'taskkill.exe'), ['/PID', String(child.pid), '/T', '/F'], {
+      windowsHide: true,
+      timeout: 2000,
+    }).catch(() => child.kill('SIGKILL'))
+  } else {
+    try {
+      process.kill(-child.pid, 'SIGKILL')
+    } catch {
+      child.kill('SIGKILL')
+    }
+  }
+}
+
+function run([file, ...prefix], args, input, cwd, signal) {
+  return new Promise((resolve, reject) => {
+    signal.throwIfAborted()
+    const child = childProcess.spawn(file, [...prefix, ...args], {
+      cwd,
+      windowsHide: true,
+      detached: !windows,
+      shell: false,
+      stdio: ['pipe', 'pipe', 'ignore'],
+    })
+    const chunks = []
+    let size = 0,
+      failure
+    function stop(error) {
+      if (failure) return
+      failure = error
+      // Do not wait for a grandchild holding the other end of either pipe.
+      child.stdin.destroy()
+      child.stdout.destroy()
+      terminate(child)
+    }
+    const abort = () => stop(signal.reason)
+    signal.addEventListener('abort', abort, { once: true })
+    child.on('error', stop)
+    child.stdin.on('error', stop)
+    child.stdout.on('error', stop)
+    child.stdout.on('data', (chunk) => {
+      size += chunk.length
+      if (size > limit) stop(new ProviderError('模型输出超过 1 MiB，请缩短任务。'))
+      else chunks.push(chunk)
+    })
+    child.once('close', (code) => {
+      signal.removeEventListener('abort', abort)
+      if (failure) reject(failure)
+      else resolve({ code, output: Buffer.concat(chunks).toString('utf8').trim() })
+    })
+    child.stdin.end(input)
+  })
+}
+
+async function inTempDir(action) {
+  const cwd = await mkdtemp(join(tmpdir(), 'concentus-'))
+  try {
+    return await action(cwd)
+  } finally {
+    await rm(cwd, { recursive: true, force: true, maxRetries: 3 })
+  }
+}
+
+async function probe(id) {
+  const { name, status, login } = clients[id]
+  const info = { id, name, models: [] }
+  const command = await locate(id)
+  if (!command) return { ...info, status: 'missing', detail: '未检测到 ' + name + ' 客户端' }
+  if (status) {
+    try {
+      const { code } = await inTempDir((cwd) => run(command, status, '', cwd, AbortSignal.timeout(5000)))
+      if (code === 0) return { ...info, status: 'ready', detail: '已检测到客户端登录状态' }
+      if (code === 1) return { ...info, status: 'login', detail: '请在终端运行 ' + login + ' 登录' }
+    } catch {
+      /* An older or slow CLI may not support status checks. */
+    }
+  }
+  return { ...info, status: 'installed', detail: '已安装，登录状态待确认。可在终端运行 ' + login }
+}
+
+async function ollama(path, signal, payload) {
+  const response = await fetch('http://127.0.0.1:11434/api/' + path, {
+    redirect: 'error',
+    signal,
+    ...(payload && {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  })
+  if (!response.ok) {
+    await response.body?.cancel()
+    throw new ProviderError('Ollama 请求失败，请检查模型与本地服务。')
+  }
+  let size = 0
+  const chunks = []
+  for await (const chunk of response.body) {
+    size += chunk.length
+    if (size > limit) throw new ProviderError('Ollama 输出超过 1 MiB。')
+    chunks.push(chunk)
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'))
+}
+
+async function localModels(signal) {
+  const { models } = await ollama('tags', signal)
+  return models
+    .filter(
+      (m) =>
+        typeof m?.name === 'string' &&
+        modelName.test(m.name) &&
+        !m.remote_host &&
+        !m.remote_model &&
+        !/[:-]cloud(?:$|:)/i.test(m.name),
+    )
+    .map((m) => m.name)
+}
+
+async function probeOllama() {
+  const info = { id: 'ollama', name: 'Ollama' }
+  try {
+    const models = await localModels(AbortSignal.timeout(2500))
+    return {
+      ...info,
+      models,
+      status: models.length ? 'ready' : 'installed',
+      detail: models.length ? '发现 ' + models.length + ' 个本地模型' : '请先用 ollama pull 下载本地模型',
+    }
+  } catch {
+    return { ...info, models: [], status: 'missing', detail: '未连接到本机 Ollama 服务' }
+  }
+}
+
+export async function discover() {
+  return Promise.all([...Object.keys(clients).map(probe), probeOllama()])
+}
+
+// conhost gives the unmodified client its own interactive terminal. No shell,
+// arguments from the request, or input/output handles shared with this server.
+export async function openLogin(provider) {
+  if (typeof provider !== 'string' || !Object.hasOwn(clients, provider)) {
+    throw new ProviderError('此来源不支持客户端登录。')
+  }
+  const { name, login } = clients[provider]
+  if (!windows) throw new ProviderError('请在终端运行 ' + login + ' 登录。')
+  const command = await locate(provider)
+  if (!command) throw new ProviderError('未找到 ' + name + '，请先安装官方客户端。')
+  let cwd
+  try {
+    cwd = await mkdtemp(join(tmpdir(), 'concentus-login-'))
+    const args = ['--', ...command, ...login.split(' ').slice(1)]
+    const terminal = childProcess.spawn(join(system32, 'conhost.exe'), args, {
+      cwd,
+      detached: true,
+      shell: false,
+      stdio: 'ignore',
+      windowsHide: false,
+    })
+    // Only remove an empty directory. The user may continue working in Gemini.
+    terminal.once('close', () => rmdir(cwd).catch(() => {}))
+    await new Promise((resolve, reject) => {
+      terminal.once('error', reject)
+      terminal.once('spawn', resolve)
+    })
+    terminal.unref()
+  } catch {
+    if (cwd) await rmdir(cwd).catch(() => {})
+    throw new ProviderError('无法打开登录窗口，请在终端运行 ' + login + '。')
+  }
+}
+
+async function askCli(id, model, prompt, signal) {
+  const { args, name, login } = clients[id]
+  const command = await locate(id)
+  if (!command) throw new ProviderError('未找到 ' + name + '，请安装后刷新连接。')
+  const argv = model ? [...args, '--model', model] : [...args]
+  if (id === 'codex') argv.push('-')
+  let input = prompt
+  if (id === 'agy') input = JSON.stringify({ event: 'user', message: { content: prompt } }) + '\n'
+  const { code, output } = await inTempDir(async (cwd) => {
+    if (id === 'gemini') {
+      await writeFile(join(cwd, 'deny.toml'), '[[rule]]\ntoolName = "*"\ndecision = "deny"\npriority = 999\n')
+      // Gemini expands slash commands and @file references before applying
+      // tool policies. Preserve literals, including untrusted relay output.
+      input = prompt.includes('@')
+        ? '请处理以下 JSON 字符串中的任务，先还原转义字符。\n' +
+          JSON.stringify(prompt).replaceAll('@', '\\u0040')
+        : '任务内容\n' + prompt
+    }
+    return run(command, argv, input, cwd, signal)
+  })
+  if (code !== 0) {
+    throw new ProviderError(name + ' 运行失败，请检查版本、模型和额度，或运行 ' + login + ' 确认登录。')
+  }
+  if (id === 'gemini') return JSON.parse(output).response
+  if (id === 'agy') {
+    for (const line of output.split('\n')) {
+      const event = JSON.parse(line)
+      if (event.event === 'result' && event.result?.status === 'SUCCESS') return event.result.response
+    }
+    throw new ProviderError('Antigravity 未完成任务，请检查模型与账户额度。')
+  }
+  return output
+}
+
+export async function invoke({ provider, model = '', prompt, signal = AbortSignal.timeout(300_000) }) {
+  signal.throwIfAborted()
+  if (typeof model !== 'string' || (model && !modelName.test(model)))
+    throw new ProviderError('模型名称无效。')
+  if (typeof prompt !== 'string' || !prompt.trim()) throw new ProviderError('请输入任务内容。')
+  try {
+    let text
+    if (provider === 'ollama') {
+      if (!model || !(await localModels(signal)).includes(model)) {
+        throw new ProviderError('请选择 Ollama 中已下载的本地模型。')
+      }
+      const data = await ollama('chat', signal, {
+        model,
+        messages: [{ role: 'user', content: prompt }],
+        stream: false,
+      })
+      text = data.message?.content
+    } else if (typeof provider === 'string' && Object.hasOwn(clients, provider)) {
+      text = await askCli(provider, model, prompt, signal)
+    } else throw new ProviderError('不支持该模型来源。')
+    if (typeof text !== 'string' || !text.trim()) throw new ProviderError('模型没有返回文本。')
+    return text.trim()
+  } catch (error) {
+    signal.throwIfAborted()
+    if (error instanceof ProviderError) throw error
+    throw new ProviderError('无法调用模型，请确认客户端版本、登录状态和服务连接。')
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "name": "concentus",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Run tasks across your own local AI clients, independently, in parallel or as a relay.",
+  "type": "module",
+  "author": "Riro-deddo <222522835+Riro-deddo@users.noreply.github.com> (https://github.com/Riro-deddo)",
+  "license": "SEE LICENSE IN LICENSE",
+  "repository": "github:Riro-deddo/Concentus",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "build": "tsc --noEmit && vite build",
+    "start": "node server/index.mjs --open",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@lobehub/icons-static-svg": "1.107.0",
+    "lucide-react": "1.94.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "typescript": "7.1.2",
+    "vite": "8.4.5"
+  }
+}
