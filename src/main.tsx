@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { runMixed } from '../shared/web-tasks.mjs'
 import { hideRecent } from '../shared/recent-combinations.mjs'
-import { restoreFlow, type SavedFlow } from '../shared/saved-flows.mjs'
+import { restoreFlow, snapshotFlow, type SavedFlow } from '../shared/saved-flows.mjs'
 import { useFlowLibrary } from './Flows'
 import { chooseModel } from '../shared/policy.mjs'
 import { builtins, withAccounts, policyLabels, inactive, type Catalog } from './catalog'
@@ -48,6 +48,19 @@ import './composer.css'
 import './flows.css'
 
 type Removal = { kind: 'history'; run?: Run } | { kind: 'recent'; flow?: SavedFlow }
+
+// Ignore the saved title and prompt when deciding whether a live model selection was edited.
+function sameSetup(a: SavedFlow, b: SavedFlow) {
+  return (
+    a.mode === b.mode &&
+    a.demo === b.demo &&
+    a.compare === b.compare &&
+    a.lead === b.lead &&
+    a.reviewer === b.reviewer &&
+    a.tokenLimit === b.tokenLimit &&
+    JSON.stringify(a.steps) === JSON.stringify(b.steps)
+  )
+}
 
 const initial: Draft = { prompt: '', mode: 'parallel', slots: [], selected: [], demo: false }
 const narrow = () => window.matchMedia('(max-width: 850px)').matches
@@ -100,7 +113,7 @@ function App() {
       setUndo(undefined)
     }, 5200)
   }, [])
-  const library = useFlowLibrary(notify)
+  const library = useFlowLibrary(notify, clients, draft.slots)
   const selectedFlow = library.flows.find((f) => f.id === flowId)
   function nav(page: View) {
     if (page === 'results' && active) setCurrent(null)
@@ -578,13 +591,25 @@ function App() {
       loadFlow={loadFlow}
       addFlow={(recent) => {
         if (recent) library.saveFlow(restoreFlow(recent))
-        else if (view === 'results' && result) library.saveFlow(draftFromRun(result))
-        else library.saveFlow(draft, undefined, (f) => setFlowId(f.id))
+        else library.create()
       }}
       manageFlow={(flow) =>
         library.manage(flow, (saved) => {
-          if (flow.id === flowId && draft.prompt === flow.prompt && saved.prompt !== flow.prompt)
+          if (flow.id !== flowId) return
+          if (!sameSetup(flow, saved)) {
+            let unchanged = false
+            try {
+              unchanged = sameSetup(flow, snapshotFlow(draft, flow.name, flow.id))
+            } catch {
+              // An incomplete selection also belongs to the unsaved task.
+            }
+            if (!unchanged) return setFlowId(undefined)
+            const next = restoreFlow(saved)
+            if (draft.prompt !== flow.prompt) next.prompt = draft.prompt
+            patch({ ...next, slots: reconcileSlots(next.slots, next.selected, clients) })
+          } else if (draft.prompt === flow.prompt && saved.prompt !== flow.prompt) {
             patch({ prompt: saved.prompt })
+          }
         })
       }
     >

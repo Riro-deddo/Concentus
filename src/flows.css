@@ -59,6 +59,265 @@
   font-weight: 500;
   font-size: 0.91em;
 }
+dialog:has(.combo-editor) {
+  width: min(556px, 95%);
+  max-height: 94dvh;
+  scrollbar-width: thin;
+}
+.combo-editor {
+  --combo-gap: clamp(11px, 1.9vh, 17px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--combo-gap);
+  margin-top: var(--combo-gap);
+}
+.combo-editor label,
+.combo-editor .prompt-label,
+.combo-editor small,
+.combo-editor textarea {
+  margin-top: 0;
+}
+.combo-editor textarea {
+  margin-top: calc(7px - var(--combo-gap));
+  font-size: 0.92em;
+  padding-block: 0.52em;
+}
+.combo-editor input,
+.combo-editor select {
+  min-height: 38px;
+  padding: 0.5em 0.72em;
+  font-size: 0.96em;
+}
+.combo-modes {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-radius: 12px;
+  padding: 4px;
+  gap: 3px;
+  background: var(--side);
+}
+.combo-modes button {
+  gap: 0.4em;
+  font-size: 0.87em;
+  border-radius: 9px;
+  min-height: 36px;
+  color: var(--sub);
+}
+.combo-modes button[aria-pressed='true'] {
+  color: var(--blue);
+  background: var(--paper);
+  font-weight: 600;
+  box-shadow: 0 1px 4px #1118271a;
+}
+.combo-modes .lucide-git-fork {
+  transform: rotate(180deg);
+}
+.combo-pool-heading,
+.combo-query,
+.combo-chosen,
+.combo-chosen > div {
+  display: flex;
+  align-items: center;
+  gap: 0.55em;
+}
+.combo-pool-heading b {
+  font-size: 0.94em;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.combo-pool-heading small {
+  font-size: 0.79em;
+  white-space: nowrap;
+}
+.combo-query {
+  margin-left: auto;
+  max-width: 44%;
+  width: 170px;
+  min-width: 0;
+  gap: 6px;
+  padding-left: 9px;
+  font-size: 0.85em;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--muted);
+}
+.combo-query:focus-within {
+  border-color: var(--blue);
+}
+.combo-query input {
+  min-height: 31px;
+  margin: 0;
+  padding: 0 5px 0 0;
+  border: none;
+  outline: none;
+  color: var(--ink);
+  min-width: 0;
+}
+.combo-pool {
+  --logo: 21px;
+  margin-top: calc(8px - var(--combo-gap));
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 4px;
+  max-height: 174px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.combo-pool p {
+  text-align: center;
+  font-size: 0.9em;
+}
+.combo-pool button {
+  width: 100%;
+  min-height: 41px;
+  font-size: 0.9em;
+  border-radius: 8px;
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto 18px;
+  padding: 0.35em 0.65em;
+  text-align: left;
+}
+.combo-pool button:hover:not(:disabled) {
+  background: var(--side);
+  color: var(--ink);
+}
+.combo-pool button[aria-pressed='true'] {
+  background: var(--select);
+  color: var(--blue);
+}
+.combo-pool small {
+  font-size: 0.85em;
+}
+.combo-pool button span,
+.combo-chosen span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.combo-pool i {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+}
+.combo-pool button[aria-pressed='true'] i {
+  background: var(--blue);
+  color: var(--paper);
+  border-color: var(--blue);
+}
+.combo-pool i svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 2.5;
+}
+.combo-chosen {
+  flex-wrap: wrap;
+  font-size: 0.81em;
+  gap: 6px;
+  margin-top: calc(9px - var(--combo-gap));
+}
+.combo-chosen > div {
+  max-width: 100%;
+  padding: 3px 5px 3px 10px;
+  background: var(--side);
+  border-radius: 8px;
+  gap: 4px;
+  min-height: 30px;
+}
+.combo-chosen button {
+  color: var(--muted);
+  padding: 4px;
+  border-radius: 6px;
+}
+.combo-chosen button:hover:not(:disabled) {
+  background: var(--paper);
+}
+.combo-chosen.ordered > div {
+  width: 100%;
+  font-size: 1.07em;
+  gap: 7px;
+}
+.combo-chosen.ordered b {
+  color: var(--muted);
+  font-size: 0.9em;
+}
+.combo-chosen.ordered span {
+  margin-right: auto;
+}
+.combo-roles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.9em;
+}
+.combo-roles select {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-inline: 0.45em;
+}
+.combo-editor .combo-budget {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.combo-budget input {
+  width: 110px;
+  margin-top: 0;
+  margin-left: auto;
+}
+.combo-editor .actions {
+  position: sticky;
+  bottom: 0;
+  margin-top: 0;
+  background: var(--paper);
+  box-shadow: 0 10px 0 10px var(--paper);
+  padding-top: 4px;
+}
+@media (max-height: 810px) {
+  .combo-editor {
+    --combo-gap: 10px;
+  }
+  dialog:has(.combo-editor) .dialog-inner {
+    padding-block: 16px;
+  }
+  .combo-pool {
+    max-height: 133px;
+  }
+}
+@media (max-width: 520px) {
+  .combo-pool {
+    max-height: 142px;
+  }
+  .combo-editor {
+    font-size: 15px;
+  }
+  .combo-modes svg {
+    display: none;
+  }
+  .combo-roles {
+    gap: 8px;
+  }
+  .combo-editor input,
+  .combo-editor textarea,
+  .combo-editor select {
+    font-size: 16px;
+  }
+  .combo-pool button {
+    min-height: 44px;
+  }
+  .combo-chosen button {
+    padding: 7px;
+  }
+  .combo-pool-heading small {
+    white-space: normal;
+  }
+  .combo-query {
+    min-width: 112px;
+  }
+}
 .toast {
   display: flex;
   align-items: center;

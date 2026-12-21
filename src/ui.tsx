@@ -186,7 +186,7 @@ export function Shell(p: ShellProps) {
               <button
                 className="flow-more"
                 aria-label="新建常用组合"
-                title="将当前配置保存为常用组合"
+                title="新建常用组合"
                 onClick={() => {
                   setHideFlows(false)
                   p.addFlow()

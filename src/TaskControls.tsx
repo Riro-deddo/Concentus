@@ -18,7 +18,7 @@ import { policyLabels } from './catalog'
 import type { Draft } from './Composer'
 
 type Patch = (change: Partial<Draft>) => void
-const options = [
+export const executionModes = [
   ['single', '单模型', Sparkles, '交给一个模型独立完成'],
   ['parallel', '并行协作', GitFork, '主模型分工，成员并行，最后检验汇总'],
   ['compare', '并行对比', Columns2, '同一任务分别作答，保留各自的结果'],
@@ -30,13 +30,13 @@ export function ModeSelect({
   change,
 }: {
   draft: Draft
-  change: (next: (typeof options)[number][0]) => void
+  change: (next: (typeof executionModes)[number][0]) => void
 }) {
   const [open, setOpen] = useState(false)
   const wrap = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const current = draft.mode === 'parallel' && draft.compare ? 'compare' : draft.mode
-  const [, label, Icon] = options.find(([key]) => key === current)!
+  const [, label, Icon] = executionModes.find(([key]) => key === current)!
   useEffect(() => {
     if (!open) return
     const close = (e: PointerEvent) => {
@@ -72,7 +72,7 @@ export function ModeSelect({
       </button>
       {open && (
         <div className="mode-menu" role="group" aria-label="执行模式">
-          {options.map(([key, title, Symbol, detail]) => (
+          {executionModes.map(([key, title, Symbol, detail]) => (
             <button
               key={key}
               aria-pressed={key === current}
