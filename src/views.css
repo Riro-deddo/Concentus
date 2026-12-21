@@ -73,29 +73,31 @@ dialog .summary,
 }
 .connect-tabs {
   display: flex;
-  gap: 2em;
+  gap: clamp(18px, 2.1vw, 32px);
   border-bottom: 1px solid var(--line);
-  margin-top: 1.25em;
+  margin-top: 1em;
+  font-size: clamp(15px, 0.92em, 17px);
 }
 .connect-tabs button {
-  padding: 0.7em 0.16em 0.82em;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0.65em 0.15em;
   margin-bottom: -1px;
   border-bottom: 2px solid transparent;
-  font-weight: 600;
-  gap: 0.5em;
+  font-weight: 500;
   color: var(--muted);
 }
-.connect-tabs span {
-  font-size: 0.8em;
-  background: var(--tint);
-  padding: 0.1em 0.58em;
-  border-radius: 1em;
-}
 .connect-tabs button[aria-pressed='true'] {
+  font-weight: 600;
   color: var(--blue);
   border-color: currentColor;
 }
-.connect-tabs button[aria-pressed='true'] span,
+@media (max-width: 460px) {
+  .connect-tabs {
+    justify-content: space-between;
+    gap: 0;
+  }
+}
 .status.configured {
   color: var(--blue);
   background: var(--select);
@@ -194,19 +196,6 @@ dialog .summary,
   .provider-grid {
     grid-template-columns: minmax(0, 1fr);
     gap: 0.8em;
-  }
-  .connect-tabs {
-    gap: 0;
-    justify-content: space-between;
-    font-size: 0.9em;
-  }
-  .connect-tabs button {
-    gap: 0.25em;
-  }
-}
-@media (max-width: 370px) {
-  .connect-tabs span {
-    display: none;
   }
 }
 .connection-list article {

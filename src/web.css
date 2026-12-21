@@ -188,17 +188,6 @@
     margin-block: 0 0.9em;
     padding-top: 0.95em;
   }
-  .connect-tabs {
-    gap: 0.65em;
-    justify-content: space-between;
-    font-size: 0.88em;
-  }
-  .connect-tabs span {
-    display: none;
-  }
-  .connect-tabs button {
-    padding-inline: 0;
-  }
   .web-grid article {
     padding: 1.15em;
   }
@@ -213,10 +202,6 @@
   }
   .web-choices > * {
     flex-basis: 6em;
-  }
-  .connect-tabs {
-    font-size: 0.8em;
-    gap: 0.28em;
   }
   .outputs .name {
     gap: 0.5em;

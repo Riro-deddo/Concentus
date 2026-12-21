@@ -8,9 +8,9 @@
 
 ## 先跑一次
 
-1. 准备 [Node.js](https://nodejs.org/) 22.12 或更高版本，推荐使用 24 LTS。到 [Releases](https://github.com/Riro-deddo/Concentus/releases/latest) 下载 `Concentus-0.5.0.zip`，解压到本机。GitHub 自动生成的 Source code 压缩包需要自行构建。升级前请先停止旧版服务。
+1. 准备 [Node.js](https://nodejs.org/) 22.12 或更高版本，推荐使用 24 LTS。到 [Releases](https://github.com/Riro-deddo/Concentus/releases/latest) 下载 `Concentus-0.5.1.zip`，解压到本机。GitHub 自动生成的 Source code 压缩包需要自行构建。升级前请先停止旧版服务。
 2. Windows 双击 `start.cmd`，macOS 或 Linux 在解压目录运行 `node server/index.mjs --open`。默认地址为 <http://127.0.0.1:43121>，保留终端窗口，按 Ctrl+C 停止。
-3. 打开「模型连接」，从模型库选择模型，或在「网页版」「模型 API」「账号登录」「本机客户端」连接后点「选用」。也可以点「离线演练」，回到任务页点「开始演练」，用本地示例试跑，不调用模型。
+3. 打开「模型连接」，从模型库选择模型，或在「网页版」「API」「账号」「客户端」连接后点「选用」。也可以点「离线演练」，回到任务页点「开始演练」，用本地示例试跑，不调用模型。
 4. 在「新建任务」输入内容或添加 UTF-8 文本文件，勾选参与模型后按 Ctrl+Enter 或点击「开始执行」。确认接收内容的服务和执行顺序。网页版需要手动发送和回填。结果可复制或导出为 Markdown。
 
 ## 选择工作方式
@@ -75,7 +75,7 @@
 
 [Muse Wonder Full](https://dev.meta.ai/docs/muse-wonder) 仅限 Muse Code 的 Power Usage 或 Maximum Usage 订阅。选择手动回填，在客户端选中 Full，复制任务并把回答贴回工作台。普通 Wonder 可通过 Meta API 自动调用。
 
-工作台不读取浏览器 Cookie，不检测网页登录状态，也不会在后台代发或抓取回复。请遵守 [DeepSeek](https://cdn.deepseek.com/policies/zh-CN/deepseek-terms-of-use.html)、[豆包](https://www.doubao.com/legal/terms) 和 [Kimi](https://www.kimi.com/user/agreement/modelUse?version=v2) 的用户协议。需要自动调用时，可在这三家网页卡片上申请 API Key 并配置密钥，或进入「模型 API」。
+工作台不读取浏览器 Cookie，不检测网页登录状态，也不会在后台代发或抓取回复。请遵守 [DeepSeek](https://cdn.deepseek.com/policies/zh-CN/deepseek-terms-of-use.html)、[豆包](https://www.doubao.com/legal/terms) 和 [Kimi](https://www.kimi.com/user/agreement/modelUse?version=v2) 的用户协议。需要自动调用时，可在这三家网页卡片上申请 API Key 并配置密钥，或进入「API」。
 
 ### 模型 API
 
@@ -120,7 +120,7 @@
 | 来源 | 本机准备 | 注意事项 |
 | --- | --- | --- |
 | [Codex](https://developers.openai.com/codex/cli/) | `codex login` | 选择使用 ChatGPT 登录。调用使用只读、临时会话，忽略用户自定义配置，默认模型由客户端决定 |
-| [Qwen Code](https://qwenlm.github.io/qwen-code-docs/en/users/configuration/auth/) | 运行最新版 `qwen` 再输入 `/auth` | 有 chat.qwen.ai Plus 或 Pro 订阅时可选 Qwen Account with Subscription，在官方浏览器页面授权。实际调用使用客户端当前配置。国内百炼密钥另见「模型 API」 |
+| [Qwen Code](https://qwenlm.github.io/qwen-code-docs/en/users/configuration/auth/) | 运行最新版 `qwen` 再输入 `/auth` | 有 chat.qwen.ai Plus 或 Pro 订阅时可选 Qwen Account with Subscription，在官方浏览器页面授权。实际调用使用客户端当前配置。国内百炼密钥另见「API」 |
 | [Antigravity CLI](https://antigravity.google/docs/cli/reference/) | `agy login` | Google 个人账号优先选此项。若有多个可用模型，请填写该客户端支持的 ID |
 | [Gemini CLI](https://geminicli.com/docs/get-started/authentication/) | `gemini` | 面向仍受支持的企业授权等场景。个人账号请看 [Google 迁移公告](https://github.com/google-gemini/gemini-cli/discussions/28017) |
 | [Claude Code](https://code.claude.com/docs/en/setup) | `claude auth login` | 直接启动本机官方 CLI，使用该客户端已有的授权 |

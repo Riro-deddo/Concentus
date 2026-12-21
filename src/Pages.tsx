@@ -58,6 +58,13 @@ function CopyButton({ text }: { text: string }) {
   )
 }
 
+const connectionLabels = [
+  ['网页版', '网页版'],
+  ['模型 API', 'API'],
+  ['账号登录', '账号'],
+  ['本机客户端', '客户端'],
+] as const
+
 type ConnectionProps = {
   catalog?: Catalog
   change: (catalog: Catalog) => void
@@ -77,9 +84,10 @@ export function Connections(p: ConnectionProps) {
   const [tab, setTab] = useState<ReturnType<typeof category> | '智能榜'>(
     p.target ? category(p.target) : '智能榜',
   )
-  const sections = (['网页版', '模型 API', '账号登录', '本机客户端'] as const)
-    .map((label) => ({
+  const sections = connectionLabels
+    .map(([label, shortLabel]) => ({
       label,
+      shortLabel,
       clients: p.clients.filter((c) => category(c.id) === label),
     }))
     .filter((s) => s.clients.length)
@@ -103,12 +111,11 @@ export function Connections(p: ConnectionProps) {
       </div>
       <div className="connect-tabs" role="group" aria-label="连接方式">
         <button aria-pressed={tab === '智能榜'} onClick={() => setTab('智能榜')}>
-          模型库<span>Top 30</span>
+          模型库
         </button>
-        {sections.map(({ label, clients }) => (
-          <button key={label} aria-pressed={tab === label} onClick={() => setTab(label)}>
-            {label}
-            <span>{clients.filter((c) => c.id !== 'museManual').length}</span>
+        {sections.map(({ label, shortLabel }) => (
+          <button key={label} title={label} aria-pressed={tab === label} onClick={() => setTab(label)}>
+            {shortLabel}
           </button>
         ))}
       </div>
@@ -213,15 +220,15 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
         ID 和渠道为准。任务沿用所选服务的推理设置。
       </p>
       <p>
-        <b>模型 API</b>　到服务商官网获取 API Key，确认模型
+        <b>API</b>　到服务商官网获取 API Key，确认模型
         ID。密钥仅保留在本机服务内存中，首次执行成功后显示「已连接」。需要换密钥时先断开连接。关闭网页不会停止服务。
       </p>
       <p>
-        <b>账号登录</b>　使用华为云盘古 IAM 子用户或本机 Open WebUI
+        <b>账号</b>　使用华为云盘古 IAM 子用户或本机 Open WebUI
         的账号密码。密码仅用于换取会话，本机最多保留会话 15 分钟。请勿输入其他网站的密码。
       </p>
       <p>
-        <b>本机客户端</b>　使用 Codex 等官方客户端登录，重新检测后即可选用。Ollama 可调用本机已下载的模型。
+        <b>客户端</b>　使用本机的 Codex 等官方客户端登录，重新检测后即可选用。Ollama 可调用本机已下载的模型。
       </p>
       <div className="actions">
         <button className="primary" onClick={connect}>

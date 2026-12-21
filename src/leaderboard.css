@@ -324,9 +324,6 @@
   top: -0.48em;
 }
 @media (max-width: 1100px) {
-  .connect-tabs {
-    gap: 1.15em;
-  }
   .rank-grid {
     grid-template-columns: 6% minmax(0, 1fr) 13% 21% 12% 6%;
   }
@@ -341,17 +338,6 @@
   }
 }
 @media (max-width: 730px) {
-  .connect-tabs {
-    justify-content: space-between;
-    gap: 0.2em;
-    font-size: 0.9em;
-  }
-  .connect-tabs button {
-    gap: 0.26em;
-  }
-  .connect-tabs span {
-    display: none;
-  }
   .rank-tray {
     flex-wrap: wrap;
     bottom: 0.5em;
@@ -428,9 +414,6 @@
   }
 }
 @media (max-width: 460px) {
-  .connect-tabs {
-    font-size: 0.82em;
-  }
   .rank-grid {
     grid-template-columns: 1.52em minmax(0, 1fr) 5.1em 2em;
     padding-inline: 0.45em;
