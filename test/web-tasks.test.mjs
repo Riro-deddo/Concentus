@@ -1,0 +1,231 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { execute, validate } from '../server/engine.mjs'
+import { runMixed } from '../shared/web-tasks.mjs'
+
+const spec = (mode, ...providers) => ({
+  mode,
+  prompt: '研究问题',
+  demo: false,
+  steps: providers.map((provider) => ({ provider, model: '', instruction: '' })),
+})
+const done = (output) => ({ status: 'done', output })
+const blocked = () => assert.fail('Unexpected dispatch')
+
+function start(task, stream = blocked, handoff = blocked) {
+  const controller = new AbortController()
+  const results = []
+  const update = (index, result) => {
+    results[index] = result
+  }
+  const pending = runMixed(task, controller.signal, update, stream, handoff)
+  return { controller, pending, results }
+}
+
+test('ordinary tasks keep the existing stream contract, including ordinary demos', async () => {
+  for (const demo of [false, true]) {
+    const task = { ...spec('relay', 'codex', 'gemini'), demo }
+    let request
+    const { pending, results } = start(task, async (body, signal, update) => {
+      request = body
+      update(1, done('text'))
+    })
+    await pending
+    assert.equal(request, task)
+    assert.deepEqual(results[1], done('text'))
+  }
+})
+
+test('web demos use offline server rehearsal, never dispatch a provider or wait for handoff', async () => {
+  const task = { ...spec('parallel', 'doubaoWeb', 'codex'), demo: true }
+  task.steps[0].model = 'private-web-model'
+  let body
+  let count = 0
+  const { pending, results } = start(task, async (request, signal, update) => {
+    body = request
+    await execute(validate(request), {
+      signal,
+      invoke() {
+        count++
+      },
+      emit: ({ index, ...event }) => update(index, event),
+    })
+  })
+  await pending
+  assert.equal(body.demo, true)
+  assert.equal(body.steps[0].provider, 'codex')
+  assert.doesNotMatch(JSON.stringify(body), /doubaoWeb|private-web-model/)
+  assert.equal(task.steps[0].provider, 'doubaoWeb')
+  assert.equal(count, 0)
+  assert.equal(results.length, 2)
+  for (const row of results) assert.match(row.output, /离线演练/)
+})
+
+test('single and all-web tasks wait locally and allow individual skips', async () => {
+  const calls = []
+  const accept = async (index, prompt) => {
+    calls.push([index, prompt])
+    return index ? null : '第一份答案'
+  }
+  for (const task of [spec('single', 'moonshotWeb'), spec('parallel', 'deepseekWeb', 'doubaoWeb')]) {
+    const { pending, results } = start(task, blocked, accept)
+    await pending
+    assert.deepEqual(results[0], done('第一份答案'))
+    if (task.mode === 'parallel') assert.deepEqual(results[1], { status: 'skipped' })
+  }
+  assert.deepEqual(calls, [
+    [0, '研究问题'],
+    [0, '研究问题'],
+    [1, '研究问题'],
+  ])
+})
+
+test('parallel sends one compact automatic group, remaps events and waits for each web step independently', async () => {
+  const task = spec('parallel', 'deepseekWeb', 'codex', 'doubaoWeb', 'gemini')
+  task.steps[0].instruction = 'private-web'
+  task.steps[1].instruction = 'unused-role'
+  const calls = []
+  const replies = []
+  const { pending, results } = start(
+    task,
+    async (request, signal, update) => {
+      calls.push(request)
+      update(1, done('second'))
+      update(0, { status: 'running' })
+      update(0, done('first'))
+    },
+    (index) =>
+      new Promise((resolve) => {
+        replies[index] = resolve
+      }),
+  )
+  assert.equal(calls.length, 1)
+  assert.deepEqual(calls[0], spec('parallel', 'codex', 'gemini'))
+  assert.deepEqual(results[3], done('second'))
+  replies[2]('web-only')
+  replies[0](null)
+  await pending
+  assert.deepEqual(results, [{ status: 'skipped' }, done('first'), done('web-only'), done('second')])
+})
+
+test('parallel isolates transport failures and only uses single for one automatic participant', async () => {
+  const task = spec('parallel', 'deepseekWeb', 'codex', 'moonshotWeb')
+  let body
+  const { pending, results } = start(
+    task,
+    async (request) => {
+      body = request
+      throw Error('服务连接已中断。')
+    },
+    async (index) => {
+      if (index === 0) throw Error('网页处理失败。')
+      return '已完成'
+    },
+  )
+  await pending
+  assert.deepEqual(body, spec('single', 'codex'))
+  assert.deepEqual(
+    results.map((r) => r.status),
+    ['error', 'error', 'done'],
+  )
+  assert.equal(results[1].error, '服务连接已中断。')
+})
+
+test('a broken stream preserves finished siblings and cannot update a web slot', async () => {
+  const task = spec('parallel', 'codex', 'moonshotWeb', 'gemini')
+  const { pending, results } = start(
+    task,
+    async (_, signal, update) => {
+      update(1, done('已完成'))
+      update(2, done('越界'))
+      throw Error('offline')
+    },
+    async () => null,
+  )
+  await pending
+  assert.deepEqual(results, [{ status: 'error', error: 'offline' }, { status: 'skipped' }, done('已完成')])
+})
+
+test('relay forwards only the original task, current instruction and previous answer to the chosen provider', async () => {
+  const task = spec('relay', 'codex', 'moonshotWeb', 'gemini', 'doubaoWeb')
+  task.steps.forEach((s, i) => {
+    s.instruction = 'role_' + i
+  })
+  const calls = []
+  const { pending, results } = start(
+    task,
+    async (request, signal, update) => {
+      calls.push(request)
+      update(0, { status: 'running' })
+      update(0, done('answer_' + (calls.length - 1)))
+    },
+    async (index, prompt) => {
+      calls.push({ index, prompt })
+      return 'answer_' + index
+    },
+  )
+  await pending
+  assert.equal(calls.length, 4)
+  for (const [i, call] of calls.entries()) {
+    assert.ok(call.prompt.includes('研究问题') && call.prompt.includes('第 ' + (i + 1) + ' 步，共 4 步'))
+    if (i % 2) assert.equal(call.index, i)
+    else {
+      assert.equal(call.mode, 'single')
+      assert.equal(call.handoff, true)
+      assert.deepEqual(
+        call.steps.map((s) => s.provider),
+        [task.steps[i].provider],
+      )
+      assert.doesNotMatch(JSON.stringify(call), /moonshotWeb|doubaoWeb/)
+    }
+    for (let j = 0; j < calls.length; j++) {
+      assert.equal(JSON.stringify(call).includes('role_' + j), j === i)
+      assert.equal(JSON.stringify(call).includes('answer_' + j), j === i - 1)
+    }
+    assert.deepEqual(results[i], done('answer_' + i))
+  }
+})
+
+test('skips and failures stop the relay, including streams that close without an answer', async () => {
+  for (const skip of [true, false]) {
+    const { pending, results } = start(
+      spec('relay', 'deepseekWeb', 'codex', 'moonshotWeb'),
+      blocked,
+      async () => (skip ? null : ''),
+    )
+    await pending
+    assert.deepEqual(
+      results.map((r) => r.status),
+      [skip ? 'skipped' : 'error', 'skipped', 'skipped'],
+    )
+  }
+  for (const stream of [
+    async () => {},
+    async () => {
+      throw Error('offline')
+    },
+    async (_, signal, update) => update(0, { status: 'error', error: 'failed' }),
+  ]) {
+    const { pending, results } = start(spec('relay', 'codex', 'doubaoWeb', 'gemini'), stream)
+    await pending
+    assert.deepEqual(
+      results.map((r) => r.status),
+      ['error', 'skipped', 'skipped'],
+    )
+  }
+})
+
+test('cancellation rejects, discards late answers and prevents relay advancement', async () => {
+  const task = spec('relay', 'deepseekWeb', 'codex')
+  const calls = []
+  const { controller, pending, results } = start(
+    task,
+    async () => calls.push('automatic'),
+    async () => 'late',
+  )
+  controller.abort()
+  await assert.rejects(pending, { name: 'AbortError' })
+  assert.deepEqual(calls, [])
+  assert.deepEqual(results, [])
+  await assert.rejects(runMixed(task, controller.signal, blocked, blocked, blocked), { name: 'AbortError' })
+})

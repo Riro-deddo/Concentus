@@ -23,7 +23,7 @@ const platforms = {
   minimax: 'MiniMax 中国站',
 }
 
-function AuthForm({
+export function AuthForm({
   client,
   close,
   update,

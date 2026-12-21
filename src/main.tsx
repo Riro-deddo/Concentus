@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { runMixed } from '../shared/web-tasks.mjs'
 import {
   api,
   available,
   display,
   fromList,
   isCloud,
+  isWeb,
+  webClients,
+  webIds,
   category,
   initialSlots,
   readHistory,
@@ -17,6 +21,7 @@ import {
   type Client,
   type Provider,
   type Run,
+  type Result,
   type Spec,
   type View,
 } from './data'
@@ -25,6 +30,7 @@ import { Connections, Guide, History, Results } from './Pages'
 import { Modal, Shell } from './ui'
 import './style.css'
 import './views.css'
+import './web.css'
 
 const initial: Draft = { prompt: '', mode: 'parallel', slots: [], selected: [], demo: false }
 const narrow = () => window.matchMedia('(max-width: 850px)').matches
@@ -42,6 +48,8 @@ function App() {
   const [history, setHistory] = useState(readHistory)
   const [current, setCurrent] = useState<Run | null>(null)
   const [active, setActive] = useState<Run | null>(null)
+  const [draftReplies, setReplies] = useState<Record<number, string>>({})
+  const pendingReplies = useRef(new Map<number, (value: string | null) => void>())
   const [message, setMessage] = useState('')
   const [review, setReview] = useState<Spec | null>(null)
   const timer = useRef(0)
@@ -65,11 +73,12 @@ function App() {
     setLoading(true)
     try {
       const data = await (await api('clients')).json()
-      setClients(data.clients)
+      const list = [...data.clients, ...webClients]
+      setClients(list)
       setLogin(data.canLogin)
       setOnline(true)
       if (!seeded.current) {
-        const slots = initialSlots(data.clients)
+        const slots = initialSlots(list)
         setDraft((d) => ({
           ...d,
           slots,
@@ -128,9 +137,14 @@ function App() {
     const s = existing || slot(provider, c.models[0])
     const selected = draft.selected.filter((id) => {
       const current = draft.slots.find((t) => t.id === id)
-      return id !== s.id && available(clients.find((c) => c.id === current?.provider))
+      return (
+        id !== s.id &&
+        current &&
+        !isWeb(current.provider) &&
+        available(clients.find((c) => c.id === current.provider))
+      )
     })
-    const ids = draft.mode === 'single' ? [s.id] : [...selected.slice(0, 5), s.id]
+    const ids = draft.mode === 'single' || isWeb(provider) ? [s.id] : [...selected.slice(0, 5), s.id]
     patch({
       slots: existing ? draft.slots : [...draft.slots, s],
       selected: ids,
@@ -139,6 +153,19 @@ function App() {
     })
     nav('compose')
     notify('已选择 ' + sources[provider].name)
+  }
+  function webGroup(mode: 'parallel' | 'relay') {
+    const group = webIds.map((id) => draft.slots.find((s) => s.provider === id) ?? slot(id))
+    patch({
+      mode,
+      demo: false,
+      slots: [...group, ...draft.slots.filter((s) => !group.includes(s))],
+      selected: group.map((s) => s.id),
+    })
+    nav('compose')
+    notify(
+      mode === 'parallel' ? '已选择三个网页版，分别回填即可对比。' : '已安排三棒，可调整顺序和每步要求。',
+    )
   }
   function demo() {
     let slots = draft.slots.filter((s) => !fromList(s.provider) || s.model)
@@ -183,8 +210,10 @@ function App() {
   async function run(spec: Spec) {
     if (controller.current) return
     setReview(null)
+    setMessage('')
     const cancel = new AbortController()
     controller.current = cancel
+    setReplies({})
     let task: Run = {
       ...spec,
       time: Date.now(),
@@ -194,23 +223,44 @@ function App() {
     setCurrent(null)
     setActive(task)
     nav('results')
-    try {
-      await stream(spec, cancel.signal, (index, result) => {
-        task = { ...task, results: task.results.map((r, i) => (i === index ? result : r)) }
-        setActive(task)
+    function update(index: number, result: Result) {
+      if (controller.current !== cancel || cancel.signal.aborted) return
+      task = { ...task, results: task.results.map((r, i) => (i === index ? result : r)) }
+      setActive(task)
+    }
+    function handoff(index: number, webPrompt: string) {
+      return new Promise<string | null>((resolve, reject) => {
+        const { signal } = cancel
+        signal.throwIfAborted()
+        function abort() {
+          pendingReplies.current.delete(index)
+          reject(signal.reason)
+        }
+        signal.addEventListener('abort', abort, { once: true })
+        pendingReplies.current.set(index, (value) => {
+          pendingReplies.current.delete(index)
+          signal.removeEventListener('abort', abort)
+          resolve(value)
+        })
+        update(index, { status: 'handoff', webPrompt })
       })
+    }
+    try {
+      await runMixed(spec, cancel.signal, update, stream, handoff)
     } catch (e) {
       const error = cancel.signal.aborted ? '已手动停止。' : (e as Error).message
       task = {
         ...task,
         results: task.results.map((r) =>
-          ['running', 'waiting'].includes(r.status)
+          ['running', 'waiting', 'handoff'].includes(r.status)
             ? { status: cancel.signal.aborted ? 'stopped' : 'error', error }
             : r,
         ),
       }
     } finally {
       controller.current = null
+      pendingReplies.current.clear()
+      setReplies({})
       setCurrent(task)
       setActive(null)
       save([task, ...readHistory()])
@@ -259,6 +309,8 @@ function App() {
     }) || []
   const result = active || current
   const only = review?.steps.filter((s) => !missing.includes(s)) || []
+  const manualCount = review?.steps.filter((s) => isWeb(s.provider)).length ?? 0
+  const autoCount = (review?.steps.length ?? 0) - manualCount
   function newTask() {
     if (view === 'results' || view === 'history') {
       patch({ prompt: '', demo: false, slots: draft.slots.map((s) => ({ ...s, instruction: '' })) })
@@ -300,6 +352,7 @@ function App() {
           update={(c) => setClients((list) => list.map((item) => (item.id === c.id ? c : item)))}
           refresh={refresh}
           use={useClient}
+          webGroup={webGroup}
           demo={demo}
           notify={notify}
         />
@@ -320,6 +373,9 @@ function App() {
       {view === 'results' && result && (
         <Results
           run={result}
+          drafts={draftReplies}
+          setDraft={(index, value) => setReplies((old) => ({ ...old, [index]: value }))}
+          submit={(index, value) => pendingReplies.current.get(index)?.(value)}
           active={!!active}
           stop={() => controller.current?.abort()}
           edit={() => edit(result)}
@@ -354,14 +410,21 @@ function App() {
             </>
           ) : (
             <>
-              <p>将发起 {review.steps.length} 次模型调用，可能消耗账号额度或产生 API 费用。</p>
+              {manualCount > 0 && (
+                <p>
+                  {manualCount}{' '}
+                  个网页步骤由你在官网发送，再将回复粘贴回来。工作台不会读取网页登录信息或自动发送。
+                </p>
+              )}
+              {autoCount > 0 && <p>将发起 {autoCount} 次自动调用，可能消耗账号额度或产生 API 费用。</p>}
               <p className="summary">
                 {review.steps.map(display).join(review.mode === 'relay' ? ' → ' : ' ／ ')}
               </p>
               <p>
                 每个模型都会收到任务全文。{review.mode === 'relay' && '接力还会将上一棒的输出发给下一棒。'}
-                {review.steps.some((s) => s.provider !== 'ollama' && s.provider !== 'openwebui') &&
-                  '云端模型将收到所选内容。'}
+                {review.steps.some(
+                  (s) => !isWeb(s.provider) && s.provider !== 'ollama' && s.provider !== 'openwebui',
+                ) && '云端模型将收到所选内容。'}
                 {review.steps.some((s) => s.provider === 'openwebui') &&
                   '本机 Open WebUI 也可能将内容转发到云端。'}
               </p>

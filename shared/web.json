@@ -1,0 +1,5 @@
+{
+  "deepseekWeb": { "api": "deepseek", "url": "https://chat.deepseek.com/" },
+  "doubaoWeb": { "api": "doubao", "url": "https://www.doubao.com/chat/" },
+  "moonshotWeb": { "api": "moonshot", "url": "https://www.kimi.com/" }
+}

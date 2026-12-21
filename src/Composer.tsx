@@ -16,6 +16,7 @@ import {
   fallback,
   fromList,
   isCloud,
+  isWeb,
   labels,
   modes,
   slot,
@@ -88,28 +89,30 @@ function Editor({
           ))}
         </select>
       </label>
-      <label>
-        {provider === 'pangu' ? '模型部署 ID' : '模型 ID'}
-        {fromList(provider) ? (
-          <select value={valid ? model : ''} onChange={(e) => setModel(e.target.value)}>
-            {!valid && (
-              <option value="">{client?.models.length ? '请选择模型' : '请先连接并获取模型'}</option>
-            )}
-            {client?.models.map((m) => (
-              <option key={m}>{m}</option>
-            ))}
-          </select>
-        ) : (
-          <input
-            placeholder={isCloud(provider) ? '输入平台提供的模型 ID' : '留空使用客户端默认模型'}
-            list={isCloud(provider) ? 'model-ids' : undefined}
-            autoComplete="off"
-            value={model}
-            maxLength={132}
-            onChange={(e) => setModel(e.target.value)}
-          />
-        )}
-      </label>
+      {!isWeb(provider) && (
+        <label>
+          {provider === 'pangu' ? '模型部署 ID' : '模型 ID'}
+          {fromList(provider) ? (
+            <select value={valid ? model : ''} onChange={(e) => setModel(e.target.value)}>
+              {!valid && (
+                <option value="">{client?.models.length ? '请选择模型' : '请先连接并获取模型'}</option>
+              )}
+              {client?.models.map((m) => (
+                <option key={m}>{m}</option>
+              ))}
+            </select>
+          ) : (
+            <input
+              placeholder={isCloud(provider) ? '输入平台提供的模型 ID' : '留空使用客户端默认模型'}
+              list={isCloud(provider) ? 'model-ids' : undefined}
+              autoComplete="off"
+              value={model}
+              maxLength={132}
+              onChange={(e) => setModel(e.target.value)}
+            />
+          )}
+        </label>
+      )}
       {isCloud(provider) && (
         <datalist id="model-ids">
           {client?.models.map((m) => (
@@ -161,7 +164,11 @@ export function Composer({ draft, patch, clients, start, connect, busy, notify }
     else if (mode === 'single')
       ids.push(
         ...slots
-          .filter((s) => !ids.includes(s.id) && (demo || available(clients.find((c) => c.id === s.provider))))
+          .filter(
+            (s) =>
+              !ids.includes(s.id) &&
+              (demo || (!isWeb(s.provider) && available(clients.find((c) => c.id === s.provider)))),
+          )
           .slice(0, 2 - ids.length)
           .map((s) => s.id),
       )
@@ -262,9 +269,10 @@ export function Composer({ draft, patch, clients, start, connect, busy, notify }
           {slots.map((s) => {
             const checked = selected.includes(s.id)
             const client = clients.find((c) => c.id === s.provider)
-            const label =
-              s.model ||
-              (available(client) || demo ? '默认模型' : client?.status === 'login' ? '待登录' : '未连接')
+            const label = isWeb(s.provider)
+              ? '在官网发送'
+              : s.model ||
+                (available(client) || demo ? '默认模型' : client?.status === 'login' ? '待登录' : '未连接')
             return (
               <div className={'slot' + (checked ? ' checked' : '')} key={s.id}>
                 <button

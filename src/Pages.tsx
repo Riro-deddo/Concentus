@@ -18,6 +18,7 @@ import {
   display,
   exportRun,
   fallback,
+  isWeb,
   labels,
   sources,
   stateNames,
@@ -28,6 +29,7 @@ import {
 } from './data'
 import { Logo, Modal } from './ui'
 import { Accounts } from './Accounts'
+import { WebAccounts, WebReply, type Replies } from './Web'
 
 function CopyButton({ text }: { text: string }) {
   const [state, set] = useState('')
@@ -57,13 +59,14 @@ type ConnectionProps = {
   refresh: () => void
   loading: boolean
   use: (id: Provider) => void
+  webGroup: (mode: 'parallel' | 'relay') => void
   update: (client: Client) => void
   demo: () => void
   notify: (msg: string) => void
 }
 export function Connections(p: ConnectionProps) {
-  const [tab, setTab] = useState<ReturnType<typeof category>>(p.target ? category(p.target) : '国内 API')
-  const sections = (['国内 API', '账号登录', '本机客户端'] as const)
+  const [tab, setTab] = useState<ReturnType<typeof category>>(p.target ? category(p.target) : '网页版')
+  const sections = (['网页版', '国内 API', '账号登录', '本机客户端'] as const)
     .map((label) => ({
       label,
       clients: p.clients.filter((c) => category(c.id) === label),
@@ -97,11 +100,13 @@ export function Connections(p: ConnectionProps) {
           ))}
         </div>
       )}
-      {!p.loading && p.clients.length > 0 && sections.length === 1 && (
+      {!p.loading && p.clients.length > 0 && !p.clients.some((c) => c.id === 'openwebui') && (
         <p className="error">本机服务仍在运行旧版本。请关闭旧服务并重新启动 Concentus，然后刷新页面。</p>
       )}
       {!current ? (
         <p>{p.loading ? '正在检测连接…' : '未获取到连接信息，请重新检测。'}</p>
+      ) : current.label === '网页版' ? (
+        <WebAccounts {...p} />
       ) : current.label !== '本机客户端' ? (
         <Accounts
           key={current.label}
@@ -171,6 +176,15 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
       <h1>使用指南</h1>
       <h2>第一次使用</h2>
       <p>
+        <b>网页版</b>
+        　请在常用浏览器中打开和声，点击「打开官网」并登录。下次使用同一浏览器个人资料时，官网会沿用仍有效的登录状态。和声不会获取密码、Cookie
+        或网页内容。
+      </p>
+      <p>
+        选用网页版后，执行时点击「复制任务并打开官网」，在官网粘贴并发送，复制回答回到和声，核对后提交。接力时会自动整理下一棒任务。要自动收发，请用对应的
+        API Key。
+      </p>
+      <p>
         打开「模型连接」，选一种方式接入，再点「选用」。也可在任务页点「添加模型」，给同一账号配置不同的模型
         ID。
       </p>
@@ -216,7 +230,7 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
         也可能将内容发给云端。每个选中项会单独调用一次，可能消耗额度或产生费用。
       </p>
       <p>
-        本机同一时间运行一个任务，每步最长 5
+        本机同一时间运行一个任务，网页步骤可等待你回填，自动步骤最长 5
         分钟。可在执行页停止，关闭或刷新页面也会中止任务。停止无法撤回已发出的内容。最近 20
         条以内的历史仅保存在此浏览器，空间不足时会更早移除旧记录。
       </p>
@@ -312,17 +326,19 @@ export function Results({
   active,
   stop,
   edit,
+  ...replies
 }: {
   run: Run
   active: boolean
   stop: () => void
   edit: () => void
-}) {
+} & Replies) {
   const count = run.results.filter((r) => r.status === 'done').length
+  const waiting = run.results.some((r) => r.status === 'handoff')
   return (
     <>
       <div className="line">
-        <h1>{active ? '正在执行' : '执行结果'}</h1>
+        <h1>{active ? (waiting ? '等待网页回复' : '正在执行') : '执行结果'}</h1>
         {active ? (
           <button className="outline danger" onClick={stop}>
             <Square />
@@ -349,7 +365,14 @@ export function Results({
         <summary>原始任务</summary>
         <pre>{run.prompt}</pre>
       </details>
-      <div className={'outputs ' + run.mode} aria-live="polite">
+      <div
+        className={
+          'outputs ' +
+          run.mode +
+          (run.steps.length === 3 && run.steps.every((s) => isWeb(s.provider)) ? ' web-trio' : '')
+        }
+        aria-live="polite"
+      >
         {run.results.map((item, i) => {
           const s = run.steps[i]
           return (
@@ -366,6 +389,15 @@ export function Results({
               </div>
               {run.mode === 'relay' && (
                 <p className="role">{s.instruction || fallback(i, run.steps.length)}</p>
+              )}
+              {active && item.status === 'handoff' && item.webPrompt && isWeb(s.provider) && (
+                <WebReply
+                  {...replies}
+                  index={i}
+                  provider={s.provider}
+                  prompt={item.webPrompt}
+                  next={run.mode === 'relay' ? run.steps[i + 1] : undefined}
+                />
               )}
               {item.status === 'running' && (
                 <p className="waiting">

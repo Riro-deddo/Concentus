@@ -1,0 +1,9 @@
+import type { Result, Spec, stream } from '../src/data'
+
+export function runMixed(
+  spec: Spec,
+  signal: AbortSignal,
+  update: (index: number, result: Result) => void,
+  request: typeof stream,
+  handoff: (index: number, prompt: string) => Promise<string | null>,
+): Promise<void>

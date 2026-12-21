@@ -101,6 +101,27 @@ async function localApi(t, clients) {
     })
 }
 
+test('a mixed relay can carry a large previous reply to exactly one automatic model', async (t) => {
+  const invoke = t.mock.fn(async () => '已接收')
+  const post = await localApi(t, { invoke })
+  const spec = { ...task, prompt: '段'.repeat(50000), handoff: true }
+  const accepted = await post(spec)
+  assert.equal(accepted.statusCode, 200)
+  assert.match(await text(accepted), /已接收/)
+  assert.equal(invoke.mock.calls[0].arguments[0].prompt, spec.prompt)
+  for (const input of [
+    { ...spec, handoff: false },
+    { ...spec, mode: 'parallel', steps: [...spec.steps, ...spec.steps] },
+    { ...spec, prompt: '段'.repeat(400000) },
+    { ...spec, steps: [{ provider: 'deepseekWeb' }] },
+  ]) {
+    const result = await post(input)
+    assert.equal(result.statusCode, 400)
+    result.resume()
+  }
+  assert.equal(invoke.mock.callCount(), 1)
+})
+
 test('requests require the local host, origin, client marker and JSON', async (t) => {
   const invoke = t.mock.fn()
   const post = await localApi(t, { invoke })

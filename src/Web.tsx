@@ -1,0 +1,246 @@
+import { useRef, useState } from 'react'
+import {
+  ArrowUpRight,
+  ArrowRight,
+  ClipboardPaste,
+  Copy,
+  KeyRound,
+  Globe,
+  ShieldCheck,
+  Check,
+  Split,
+  Workflow,
+} from 'lucide-react'
+import { AuthForm } from './Accounts'
+import { Logo } from './ui'
+import {
+  available,
+  cloud,
+  display,
+  isWeb,
+  web,
+  webIds,
+  type Web,
+  type Step,
+  type Client,
+  type Provider,
+} from './data'
+
+type Props = {
+  clients: Client[]
+  use: (id: Provider) => void
+  webGroup: (mode: 'parallel' | 'relay') => void
+  update: (client: Client) => void
+  refresh: () => void
+  notify: (msg: string) => void
+}
+const linkProps = { target: '_blank', rel: 'noopener noreferrer' }
+export function WebAccounts(p: Props) {
+  const [editing, edit] = useState<Client | null>(null)
+  return (
+    <>
+      <p className="auth-intro">
+        在当前浏览器打开官网并登录。只要登录仍有效，再次打开就能继续使用，无需 API Key。
+      </p>
+      <div className="provider-grid web-grid">
+        {webIds.map((id) => {
+          const { api, url } = web[id]
+          const client = p.clients.find((c) => c.id === api)
+          const connected = available(client)
+          return (
+            <article key={id}>
+              <div className="name">
+                <Logo id={id} />
+                <div className="grow">
+                  <h3>{cloud[api].name}</h3>
+                  <small>{new URL(url).hostname}</small>
+                </div>
+              </div>
+              <div className="web-choices">
+                <a className="outline" href={url} {...linkProps}>
+                  打开官网 <ArrowUpRight />
+                </a>
+                <button className="primary" onClick={() => p.use(id)}>
+                  选用网页版
+                </button>
+              </div>
+              {client && (
+                <div className="key-row">
+                  <a href={cloud[api].url} {...linkProps}>
+                    <KeyRound />
+                    申请 API Key
+                    <ArrowUpRight />
+                  </a>
+                  {connected ? (
+                    <button className="text" onClick={() => p.use(api)}>
+                      选用 API
+                    </button>
+                  ) : (
+                    <button className="text" onClick={() => edit(client)}>
+                      配置密钥
+                    </button>
+                  )}
+                </div>
+              )}
+            </article>
+          )
+        })}
+      </div>
+      <div className="web-group">
+        <span>
+          <Globe /> 同时选用三个网页版
+        </span>
+        <button className="outline" onClick={() => p.webGroup('parallel')}>
+          <Split />
+          三家并行对比
+        </button>
+        <button className="outline" onClick={() => p.webGroup('relay')}>
+          <Workflow />
+          三家接力
+        </button>
+      </div>
+      <div className="web-help">
+        <h3>网页版如何参与任务</h3>
+        <ol>
+          <li>选用网页版，在任务页填写要求，确认执行。</li>
+          <li>点击「复制任务并打开官网」，在官网粘贴并发送。</li>
+          <li>把回答贴回和声，核对后提交。接力时会自动准备下一棒。</li>
+        </ol>
+        <small className="session-note">
+          <ShieldCheck />
+          登录由官网管理，和声不读取 Cookie 或自动收发。要全自动执行，请配置对应的 API Key。
+        </small>
+      </div>
+      {editing && (
+        <AuthForm
+          client={editing}
+          close={() => edit(null)}
+          update={p.update}
+          notify={p.notify}
+          refresh={p.refresh}
+        />
+      )}
+    </>
+  )
+}
+
+export type Replies = {
+  drafts: Record<number, string>
+  setDraft: (index: number, value: string) => void
+  submit: (index: number, value: string | null) => void
+}
+type ReplyProps = Replies & { provider: Web; prompt: string; index: number; next?: Step }
+
+export function WebReply({ drafts, setDraft, submit, provider, prompt, index, next }: ReplyProps) {
+  const { api, url } = web[provider]
+  const name = cloud[api].name
+  const reply = drafts[index] || ''
+  const field = useRef<HTMLTextAreaElement>(null)
+  const details = useRef<HTMLDetailsElement>(null)
+  const [copied, setCopied] = useState(false)
+  const [note, setNote] = useState('')
+  const [pasteError, setPasteError] = useState('')
+  const [skip, confirmSkip] = useState(false)
+  const limit = 1024 * 1024
+  const tooLarge = reply.length > limit / 4 && new TextEncoder().encode(reply).length > limit
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(prompt)
+      setCopied(true)
+      setNote('任务已复制。请在官网粘贴并发送。')
+    } catch {
+      if (details.current) details.current.open = true
+      setNote('浏览器未允许复制。请手动复制下方任务，在官网粘贴并发送。')
+    }
+  }
+  async function paste() {
+    try {
+      const value = await navigator.clipboard.readText()
+      if (!value.trim()) throw Error()
+      if (field.current && !field.current.value) setDraft(index, value)
+      setPasteError('')
+    } catch {
+      setPasteError('请在输入框中手动粘贴回复。')
+    }
+    field.current?.focus()
+  }
+  return (
+    <div className="handoff">
+      <div className="handoff-tools">
+        <a {...linkProps} href={url} className="primary" onClick={() => void copy()}>
+          {copied ? <Check /> : <Copy />}复制任务并打开官网
+          <ArrowUpRight />
+        </a>
+        <button className="text" onClick={copy}>
+          仅复制任务
+        </button>
+      </div>
+      <small role="status">{note || '请在 ' + name + ' 官网粘贴并发送，复制回答后回到这里。'}</small>
+      <details ref={details}>
+        <summary>查看本步任务</summary>
+        <pre>{prompt}</pre>
+        <a href={url} {...linkProps} className="text">
+          打开官网
+          <ArrowUpRight />
+        </a>
+      </details>
+      <div className="reply-label">
+        <label htmlFor={'reply-' + index}>{name} 的回复</label>
+        {!reply && (
+          <button className="text" onClick={paste}>
+            <ClipboardPaste />
+            粘贴回复
+          </button>
+        )}
+      </div>
+      <textarea
+        id={'reply-' + index}
+        ref={field}
+        value={reply}
+        onChange={(e) => {
+          setDraft(index, e.target.value)
+          setPasteError('')
+          confirmSkip(false)
+        }}
+        placeholder="把网页中的回答粘贴到这里，核对后再提交"
+      />
+      {(pasteError || tooLarge) && (
+        <small role="alert" className="error">
+          {tooLarge ? '回复超过 1 MiB，请缩短内容。' : pasteError}
+        </small>
+      )}
+      {next && (
+        <small className="handoff-next">
+          {isWeb(next.provider)
+            ? '提交后将为下一棒整理任务，仍需手动发送。'
+            : '提交后会将任务和这份回复自动发送给 ' + display(next) + '，可能产生费用。'}
+        </small>
+      )}
+      {skip ? (
+        <div className="skip-box">
+          <p>{next ? '跳过这一步将结束本次接力。' : '跳过后，本步不会记录回复。'}</p>
+          <button className="text" onClick={() => confirmSkip(false)}>
+            取消
+          </button>
+          <button className="danger" onClick={() => submit(index, null)}>
+            确认跳过
+          </button>
+        </div>
+      ) : (
+        <div className="actions">
+          <button className="muted left" onClick={() => confirmSkip(true)}>
+            跳过本步
+          </button>
+          <button
+            className="primary"
+            disabled={!reply.trim() || tooLarge}
+            onClick={() => submit(index, reply.trim())}
+          >
+            {next ? '提交回复并继续' : '提交回复'}
+            {next ? <ArrowRight /> : <Check />}
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}

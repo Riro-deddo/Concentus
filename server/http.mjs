@@ -6,20 +6,25 @@ import { ConnectionError } from './errors.mjs'
 
 const types = { html: 'text/html', css: 'text/css', js: 'text/javascript', svg: 'image/svg+xml' }
 const maxBytes = 128 * 1024
+// Up to 1 MiB of prior text plus instructions and JSON escaping, for a mixed relay only.
+const maxRelayBytes = 2 * 1024 * 1024 + maxBytes
 
 async function readBody(req) {
   let size = 0
   const chunks = []
   for await (const chunk of req) {
     size += chunk.length
-    if (size > maxBytes) throw Error('请求太大。')
+    if (size > (req.url === '/api/run' ? maxRelayBytes : maxBytes)) throw Error('请求太大。')
     chunks.push(chunk)
   }
+  let data
   try {
-    return JSON.parse(Buffer.concat(chunks).toString())
+    data = JSON.parse(Buffer.concat(chunks).toString())
   } catch {
     throw Error('请求内容无效。')
   }
+  if (size > maxBytes && data?.handoff !== true) throw Error('请求太大。')
+  return data
 }
 
 export function createApp(clients = createConnections()) {

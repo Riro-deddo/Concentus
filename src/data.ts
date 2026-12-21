@@ -15,8 +15,15 @@ import minimax from '@lobehub/icons-static-svg/icons/minimax-color.svg'
 import webui from '@lobehub/icons-static-svg/icons/openwebui.svg'
 import huawei from '@lobehub/icons-static-svg/icons/huaweicloud-color.svg'
 import catalog from '../shared/cloud.json'
+import sites from '../shared/web.json'
 
 export type Cloud = keyof typeof catalog
+export type Web = keyof typeof sites
+export const web = sites as Record<Web, { api: Cloud; url: string }>
+export const webIds = Object.keys(web) as Web[]
+export function isWeb(id: Provider): id is Web {
+  return Object.hasOwn(web, id)
+}
 const logos = { deepseek, zhipu, moonshot, qwen, doubao, siliconflow, hunyuan, qianfan, minimax }
 export const cloud = Object.fromEntries(
   (Object.keys(catalog) as Cloud[]).map((id) => [id, { ...catalog[id], logo: logos[id] }]),
@@ -42,13 +49,39 @@ export function fromList(id: Provider) {
   return id === 'ollama' || Object.hasOwn(accounts, id)
 }
 export function category(id: Provider) {
-  return isCloud(id) ? '国内 API' : Object.hasOwn(accounts, id) ? '账号登录' : '本机客户端'
+  return isWeb(id)
+    ? '网页版'
+    : isCloud(id)
+      ? '国内 API'
+      : Object.hasOwn(accounts, id)
+        ? '账号登录'
+        : '本机客户端'
 }
 
 export const brand = 'Concentus'
+function siteSource(id: Web) {
+  const { api, url } = web[id]
+  return {
+    name: cloud[api].name + ' 网页版',
+    url,
+    logo: logos[api],
+    hint: '在官网选择模型并发送任务，然后将回复粘贴回工作台。无需 API Key。',
+  }
+}
+export const webClients: Client[] = webIds.map((id) => ({
+  id,
+  name: siteSource(id).name,
+  models: [],
+  status: 'web',
+  detail: '登录状态由浏览器管理',
+}))
 export const sources = {
   ...cloud,
   ...accounts,
+  ...(Object.fromEntries(webIds.map((id) => [id, siteSource(id)])) as Record<
+    Web,
+    ReturnType<typeof siteSource>
+  >),
   codex: {
     name: 'Codex',
     logo: openai,
@@ -96,7 +129,7 @@ export type Provider = keyof typeof sources
 export type Client = {
   id: Provider
   name: string
-  status: 'missing' | 'installed' | 'login' | 'ready' | 'configured'
+  status: 'missing' | 'installed' | 'login' | 'ready' | 'configured' | 'web'
   origin?: string
   expiresAt?: number
   models: string[]
@@ -105,9 +138,10 @@ export type Client = {
 export type Mode = 'single' | 'parallel' | 'relay'
 export type Step = { provider: Provider; model: string; instruction: string }
 export type Slot = Step & { id: string }
-export type Spec = { mode: Mode; prompt: string; steps: Step[]; demo: boolean }
+export type Spec = { mode: Mode; prompt: string; steps: Step[]; demo: boolean; handoff?: boolean }
 export type Result = {
-  status: 'waiting' | 'running' | 'done' | 'error' | 'skipped' | 'stopped'
+  status: 'waiting' | 'running' | 'done' | 'error' | 'skipped' | 'stopped' | 'handoff'
+  webPrompt?: string
   output?: string
   error?: string
 }
@@ -143,6 +177,7 @@ export const templates = [
   },
 ] as const
 export const statuses = {
+  web: '官网操作',
   ready: '已连接',
   login: '待登录',
   installed: '已安装',
@@ -150,6 +185,7 @@ export const statuses = {
   configured: '已配置',
 }
 export const stateNames = {
+  handoff: '待回填',
   waiting: '等待中',
   running: '执行中',
   done: '已完成',
@@ -165,12 +201,16 @@ export function available(client?: Client) {
     client &&
     (fromList(client.id)
       ? client.models.length > 0 && (client.id === 'ollama' || client.status === 'ready')
-      : client.status === 'ready' || client.status === 'installed' || client.status === 'configured')
+      : client.status === 'ready' ||
+        client.status === 'installed' ||
+        client.status === 'configured' ||
+        client.status === 'web')
   )
 }
 export function initialSlots(clients: Client[]) {
   const sorted = [...clients].sort((a, b) => Number(!!available(b)) - Number(!!available(a)))
-  const preferred = new Set<Provider>(sorted.filter(available).map((c) => c.id))
+  const preferred = new Set<Provider>(sorted.filter((c) => !isWeb(c.id) && available(c)).map((c) => c.id))
+  if (!preferred.size) for (const client of clients) if (isWeb(client.id)) preferred.add(client.id)
   for (const id of ['codex', 'agy', 'claude'] as const) preferred.add(id)
   return [...preferred].slice(0, 3).map((id) => slot(id, clients.find((c) => c.id === id)?.models[0]))
 }
