@@ -12,19 +12,50 @@ import siliconflow from '@lobehub/icons-static-svg/icons/siliconcloud-color.svg'
 import hunyuan from '@lobehub/icons-static-svg/icons/hunyuan-color.svg'
 import qianfan from '@lobehub/icons-static-svg/icons/baiducloud-color.svg'
 import minimax from '@lobehub/icons-static-svg/icons/minimax-color.svg'
+import stepfun from '@lobehub/icons-static-svg/icons/stepfun-color.svg'
+import ling from '@lobehub/icons-static-svg/icons/ling-color.svg'
+import meta from '@lobehub/icons-static-svg/icons/meta-color.svg'
+import xai from '@lobehub/icons-static-svg/icons/grok.svg'
+import bedrock from '@lobehub/icons-static-svg/icons/bedrock-color.svg'
+import mistral from '@lobehub/icons-static-svg/icons/mistral-color.svg'
+import openrouter from '@lobehub/icons-static-svg/icons/openrouter-color.svg'
+import subq from './subq.svg'
 import webui from '@lobehub/icons-static-svg/icons/openwebui.svg'
 import huawei from '@lobehub/icons-static-svg/icons/huaweicloud-color.svg'
 import catalog from '../shared/cloud.json'
+import board from '../shared/leaderboard.json'
 import sites from '../shared/web.json'
 
 export type Cloud = keyof typeof catalog
 export type Web = keyof typeof sites
 export const web = sites as Record<Web, { api: Cloud; url: string }>
-export const webIds = Object.keys(web) as Web[]
+const manualIds = Object.keys(web) as Web[]
+export const webIds = manualIds.filter((id) => id !== 'museManual')
 export function isWeb(id: Provider): id is Web {
   return Object.hasOwn(web, id)
 }
-const logos = { deepseek, zhipu, moonshot, qwen, doubao, siliconflow, hunyuan, qianfan, minimax }
+const logos = {
+  deepseek,
+  zhipu,
+  moonshot,
+  qwen,
+  doubao,
+  siliconflow,
+  hunyuan,
+  qianfan,
+  minimax,
+  stepfun,
+  ling,
+  meta,
+  xai,
+  bedrock,
+  mistral,
+  openrouter,
+  subq,
+  openai,
+  anthropic: claude,
+  google: gemini,
+}
 export const cloud = Object.fromEntries(
   (Object.keys(catalog) as Cloud[]).map((id) => [id, { ...catalog[id], logo: logos[id] }]),
 ) as Record<Cloud, (typeof catalog)[Cloud] & { logo: string }>
@@ -52,7 +83,7 @@ export function category(id: Provider) {
   return isWeb(id)
     ? '网页版'
     : isCloud(id)
-      ? '国内 API'
+      ? '模型 API'
       : Object.hasOwn(accounts, id)
         ? '账号登录'
         : '本机客户端'
@@ -61,6 +92,13 @@ export function category(id: Provider) {
 export const brand = 'Concentus'
 function siteSource(id: Web) {
   const { api, url } = web[id]
+  if (id === 'museManual')
+    return {
+      name: 'Muse Wonder Full',
+      url,
+      logo: meta,
+      hint: '需有 Muse Code 的 Power Usage 或 Maximum Usage 订阅。在客户端选择 Wonder Full，复制任务并回填回答。',
+    }
   return {
     name: cloud[api].name + ' 网页版',
     url,
@@ -68,17 +106,17 @@ function siteSource(id: Web) {
     hint: '在官网选择模型并发送任务，然后将回复粘贴回工作台。无需 API Key。',
   }
 }
-export const webClients: Client[] = webIds.map((id) => ({
+export const webClients: Client[] = manualIds.map((id) => ({
   id,
   name: siteSource(id).name,
   models: [],
   status: 'web',
-  detail: '登录状态由浏览器管理',
+  detail: id === 'museManual' ? '在 Muse Code 中手动发送' : '登录状态由浏览器管理',
 }))
 export const sources = {
   ...cloud,
   ...accounts,
-  ...(Object.fromEntries(webIds.map((id) => [id, siteSource(id)])) as Record<
+  ...(Object.fromEntries(manualIds.map((id) => [id, siteSource(id)])) as Record<
     Web,
     ReturnType<typeof siteSource>
   >),
@@ -177,7 +215,7 @@ export const templates = [
   },
 ] as const
 export const statuses = {
-  web: '官网操作',
+  web: '手动操作',
   ready: '已连接',
   login: '待登录',
   installed: '已安装',
@@ -213,6 +251,29 @@ export function initialSlots(clients: Client[]) {
   if (!preferred.size) for (const client of clients) if (isWeb(client.id)) preferred.add(client.id)
   for (const id of ['codex', 'agy', 'claude'] as const) preferred.add(id)
   return [...preferred].slice(0, 3).map((id) => slot(id, clients.find((c) => c.id === id)?.models[0]))
+}
+export const clientsByProvider: Partial<Record<Provider, Provider[]>> = {
+  openai: ['codex'],
+  anthropic: ['claude'],
+  google: ['gemini', 'agy'],
+  qwen: ['qwencli'],
+}
+export function rankedModel({ provider, model }: Step) {
+  if (!model) return
+  return board.models.find((m) =>
+    provider === 'openrouter'
+      ? m.router === model
+      : m.model === model &&
+        (m.provider === provider || clientsByProvider[m.provider as Provider]?.includes(provider)),
+  )
+}
+export function modelName(step: Step) {
+  return rankedModel(step)?.name || step.model || sources[step.provider].name
+}
+export function modelLogo(step: Step) {
+  const provider = rankedModel(step)?.provider as Provider | undefined
+  if (provider === 'openrouter') return 'meta'
+  return provider || step.provider
 }
 export function display(step: Step) {
   return sources[step.provider].name + (step.model ? ' · ' + step.model : '')

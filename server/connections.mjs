@@ -1,4 +1,6 @@
 import catalog from '../shared/cloud.json' with { type: 'json' }
+import board from '../shared/leaderboard.json' with { type: 'json' }
+import { requestParts, answerText } from './protocols.mjs'
 import * as providers from './providers.mjs'
 import { createWebUI } from './openwebui.mjs'
 import { createPangu } from './pangu.mjs'
@@ -14,7 +16,7 @@ const apiErrors = {
   429: '请求过于频繁或额度已用完，请在服务商控制台查看。',
 }
 
-async function readAnswer(response, key) {
+async function readAnswer(response, key, provider) {
   if (!response.ok) {
     await response.body?.cancel().catch(() => {})
     throw Error(apiErrors[response.status] || '模型服务请求失败，状态码 ' + response.status + '。')
@@ -38,10 +40,10 @@ async function readAnswer(response, key) {
     throw Error('模型服务返回了无效的数据。')
   }
   const choice = data?.choices?.[0]
-  const answer = choice?.message?.content
   if (data?.error || data?.base_resp?.status_code || choice?.finish_reason === 'content_filter')
     throw Error('服务商拒绝了请求，请检查权限、额度和任务内容。')
   if (choice?.finish_reason === 'length') throw Error('模型回复被截断，请缩短任务后重试。')
+  const answer = answerText(provider, data)
   if (typeof answer !== 'string' || !answer.trim() || answer.includes(key))
     throw Error('服务商未返回可用的文本，请检查模型 ID 和调用权限。')
   return answer.trim()
@@ -60,7 +62,11 @@ export function createConnections({
     ['pangu', pangu],
   ])
   function info(id) {
-    const { name, models } = catalog[id]
+    const { name, models: presets } = catalog[id]
+    const models =
+      id === 'openrouter'
+        ? [...new Set([...presets, ...board.models.map((m) => m.router).filter(Boolean)])]
+        : presets
     const session = sessions.get(id)
     return {
       id,
@@ -115,19 +121,20 @@ export function createConnections({
     if (!session) throw Error('请先到「模型连接」配置 API Key。')
     let response
     try {
+      const { headers, body } = requestParts(provider, model, prompt, session.key)
       response = await fetchImpl(catalog[provider].endpoint, {
         method: 'POST',
         redirect: 'error',
         signal,
-        headers: { Authorization: 'Bearer ' + session.key, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }], stream: false }),
+        headers,
+        body: JSON.stringify(body),
       })
     } catch {
       signal?.throwIfAborted()
       throw Error('无法连接到模型服务，请检查网络。')
     }
     if (response.status === 401 && sessions.get(provider) === session) sessions.delete(provider)
-    const answer = await readAnswer(response, session.key)
+    const answer = await readAnswer(response, session.key, provider)
     session.verified = true
     return answer
   }

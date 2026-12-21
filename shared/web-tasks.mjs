@@ -21,11 +21,11 @@ export async function runMixed(spec, signal, update, stream, handoff) {
       signal.throwIfAborted()
       if (output === null) update(index, { status: 'skipped' })
       else if (typeof output === 'string' && output.trim()) update(index, { status: 'done', output })
-      else throw Error('没有收到网页回复。')
+      else throw Error('没有收到手动提交的回复。')
       return output
     } catch (error) {
       signal.throwIfAborted()
-      update(index, { status: 'error', error: error?.message || '未能接收网页回复。' })
+      update(index, { status: 'error', error: error?.message || '未能接收手动提交的回复。' })
       return null
     }
   }

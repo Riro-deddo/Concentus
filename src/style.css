@@ -143,7 +143,7 @@ small {
   --good: #70d89e;
   --red: #ff8e88;
 }
-.dark :is(.logo.codex, .logo.ollama, .logo.openwebui, .bottom img) {
+.dark :is(.logo.codex, .logo.openai, .logo.xai, .logo.ollama, .logo.openwebui, .bottom img) {
   filter: invert(1);
 }
 .dark .logo.moonshot {
@@ -510,6 +510,11 @@ input::placeholder {
 }
 .pick strong {
   transform: translateY(-0.62em);
+  margin-right: 1.5em;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .box {
   border: 1.5px solid var(--muted);

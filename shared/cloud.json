@@ -51,7 +51,7 @@
     "name": "腾讯混元",
     "url": "https://console.cloud.tencent.com/tokenhub/apikey",
     "hint": "使用腾讯云 TokenHub 新建的 API Key，旧版混元密钥需重新申请。",
-    "models": ["hy3"],
+    "models": ["hy3", "hy4"],
     "endpoint": "https://tokenhub.tencentmaas.com/v1/chat/completions",
     "docs": "https://cloud.tencent.com/document/product/1823/131382"
   },
@@ -70,5 +70,100 @@
     "models": ["MiniMax-M3.1-Flash", "MiniMax-M4", "MiniMax-M3"],
     "endpoint": "https://api.minimax.cn/v1/chat/completions",
     "docs": "https://platform.minimax.cn/docs/api-reference/text-openai-api"
+  },
+  "stepfun": {
+    "name": "阶跃星辰",
+    "url": "https://platform.stepfun.com/interface-key",
+    "hint": "在阶跃星辰开放平台创建 API Key，并开通 Step 5。",
+    "models": ["step-5"],
+    "endpoint": "https://api.stepfun.com/v1/chat/completions",
+    "docs": "https://platform.stepfun.com/docs/zh/guides/models/step-5"
+  },
+  "ling": {
+    "name": "百灵 Ling",
+    "url": "https://chat.ant-ling.com/open",
+    "hint": "请在百灵开放平台创建 API 令牌。模型 ID 区分大小写。",
+    "models": ["Ling-3.2-flash"],
+    "endpoint": "https://api.ant-ling.com/v1/chat/completions",
+    "docs": "https://developer.ant-ling.com/zh-CN/docs/api-reference/chat/openai"
+  },
+  "openai": {
+    "name": "OpenAI",
+    "url": "https://platform.openai.com/api-keys",
+    "hint": "使用 OpenAI 平台项目的 API Key。也可在榜单选择本机已登录的 Codex，具体模型权限取决于套餐。",
+    "models": ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra"],
+    "endpoint": "https://api.openai.com/v1/responses",
+    "docs": "https://developers.openai.com/api/docs/models"
+  },
+  "anthropic": {
+    "name": "Anthropic",
+    "url": "https://platform.claude.com/keys/api-keys",
+    "hint": "使用 Claude Console 中单个工作区的 API Key。模型权限取决于账号和组织设置。",
+    "models": [
+      "claude-opus-5-6",
+      "claude-fable-5-2",
+      "claude-sonnet-5-6",
+      "claude-opus-5-5",
+      "claude-sonnet-5-5",
+      "claude-haiku-5-5"
+    ],
+    "endpoint": "https://api.anthropic.com/v1/messages",
+    "docs": "https://platform.claude.com/docs/en/about-claude/models/overview"
+  },
+  "google": {
+    "name": "Gemini",
+    "url": "https://aistudio.google.com/apikey",
+    "hint": "使用 Google AI Studio 中已开通 Gemini API 的项目密钥。",
+    "models": ["gemini-4-neon", "gemini-4-carbon", "gemini-helium", "gemini-4-hydrogen"],
+    "endpoint": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+    "docs": "https://ai.google.dev/gemini-api/docs/openai"
+  },
+  "meta": {
+    "name": "Meta Muse",
+    "url": "https://dev.meta.ai/",
+    "hint": "使用 Meta Model API Key。Muse Wonder Full 仅在 Muse Code 特定订阅内提供，需手动回填。",
+    "models": ["muse-wonder-1.0", "muse-ember-1.1"],
+    "endpoint": "https://api.meta.ai/v1/chat/completions",
+    "docs": "https://dev.meta.ai/docs/protocols/chat-completions"
+  },
+  "subq": {
+    "name": "SubQ",
+    "url": "https://console.subq.ai/api-keys",
+    "hint": "使用 SubQ API Key。Savant 1.5 需要提前体验权限，请先核对控制台中可用的版本。",
+    "models": ["subq-savant-1.5"],
+    "endpoint": "https://api.subq.ai/v1/chat/completions",
+    "docs": "https://docs.subq.ai/using-the-api/models/"
+  },
+  "mistral": {
+    "name": "Mistral",
+    "url": "https://console.mistral.ai/api-keys",
+    "hint": "在 Mistral Studio 生成 API Key，并确认账号可以使用所选预览模型。",
+    "models": ["mistral-5-flash", "mistral-5-nano"],
+    "endpoint": "https://api.mistral.ai/v1/chat/completions",
+    "docs": "https://docs.mistral.ai/getting-started/quickstarts/studio/activate-and-generate-api-key"
+  },
+  "bedrock": {
+    "name": "Amazon Bedrock",
+    "url": "https://console.aws.amazon.com/bedrock",
+    "hint": "使用美国西部（俄勒冈）us-west-2 地域的 Bedrock API Key。Ergo 使用全球跨区域推理，数据可能在其他区域处理。",
+    "models": ["global.amazon.ergo-1.0"],
+    "endpoint": "https://bedrock-runtime.us-west-2.amazonaws.com/openai/v1/chat/completions",
+    "docs": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html"
+  },
+  "xai": {
+    "name": "Grok",
+    "url": "https://console.x.ai/team/default/api-keys",
+    "hint": "使用 xAI 开发者控制台为团队创建的 API Key。",
+    "models": ["grok-4.7"],
+    "endpoint": "https://api.grok.com/v1/chat/completions",
+    "docs": "https://docs.grok.com/developers/model-capabilities/legacy/chat-completions"
+  },
+  "openrouter": {
+    "name": "OpenRouter",
+    "url": "https://openrouter.ai/settings/keys",
+    "hint": "第三方聚合服务。所选任务将经 OpenRouter 转发至模型供应商，按该平台的价格与数据政策处理。仅填写 OpenRouter 的密钥。",
+    "models": ["meta/muse-glimmer-1.5"],
+    "endpoint": "https://openrouter.ai/api/v1/chat/completions",
+    "docs": "https://openrouter.ai/docs/quickstart"
   }
 }

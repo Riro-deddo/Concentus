@@ -1,6 +1,6 @@
 # Concentus · 和声
 
-用已有账号把 AI 网页版、本机客户端、私有模型和国内云端 API 放到同一个工作台。可以指定一个模型、并排看几份独立答案，也可以让下一个模型接着上一份答案完成任务。
+用已有账号把 AI 网页版、本机客户端、私有模型和国内外 API 放到同一个工作台。可以指定一个模型、并排看几份独立答案，也可以让下一个模型接着上一份答案完成任务。
 
 [下载免构建版](https://github.com/Riro-deddo/Concentus/releases/latest) · [接入账号](#接入账号) · [设计与同类项目](docs/design.md) · [许可](LICENSE)
 
@@ -8,9 +8,9 @@
 
 ## 先跑一次
 
-1. 准备 [Node.js](https://nodejs.org/) 22.12 或更高版本，推荐使用 24 LTS。到 [Releases](https://github.com/Riro-deddo/Concentus/releases/latest) 下载 `Concentus-0.3.0.zip`，解压到本机。GitHub 自动生成的 Source code 压缩包需要自行构建。升级前请先停止旧版服务。
+1. 准备 [Node.js](https://nodejs.org/) 22.12 或更高版本，推荐使用 24 LTS。到 [Releases](https://github.com/Riro-deddo/Concentus/releases/latest) 下载 `Concentus-0.4.0.zip`，解压到本机。GitHub 自动生成的 Source code 压缩包需要自行构建。升级前请先停止旧版服务。
 2. Windows 双击 `start.cmd`，macOS 或 Linux 在解压目录运行 `node server/index.mjs --open`。默认地址为 <http://127.0.0.1:43121>，保留终端窗口，按 Ctrl+C 停止。
-3. 打开「模型连接」，默认显示「网页版」。按[网页版步骤](#网页版)选用已有账号，或在「国内 API」「账号登录」「本机客户端」连接后点「选用」。也可以点「离线演练」，回到任务页点「开始演练」，用本地示例试跑，不调用模型。
+3. 打开「模型连接 → 智能榜」选择具体模型，或在「网页版」「模型 API」「账号登录」「本机客户端」连接后点「选用」。也可以点「离线演练」，回到任务页点「开始演练」，用本地示例试跑，不调用模型。
 4. 在「新建任务」输入内容或添加 UTF-8 文本文件，勾选参与模型后按 Ctrl+Enter 或点击「开始执行」。确认接收内容的服务和执行顺序。网页版需要手动发送和回填。结果可复制或导出为 Markdown。
 
 ## 选择工作方式
@@ -27,6 +27,18 @@
 
 ## 接入账号
 
+### 智能榜 Top 30
+
+![智能榜中查看模型分数、配置连接和选择调用渠道](docs/leaderboard.png)
+
+榜单采用 [Artificial Analysis 模型榜](https://artificialanalysis.ai/leaderboards/models) 2026-12-21 的 **Intelligence Index** 默认排序，取前 30 行，显示整数分数，同分沿用原顺序。点击模型名可查看该模型的评测。随版本发布的[本地快照](shared/leaderboard.json)无需联网加载，榜单变化后不会自动改动已有任务。Max、Xhigh 等是评测档位，运行时沿用服务或客户端的推理设置。
+
+1. 在任务页点「Top 30」，按名称、厂商或模型 ID 搜索。28 款支持服务商直连。已有登录的 Codex 或 Claude Code 可在对应行的「调用渠道」中选择。登录状态只代表客户端已连接，具体版本需账号有权限。
+2. 想共用一把密钥时，开启「统一用 OpenRouter」并配置 [OpenRouter 密钥](https://openrouter.ai/settings/keys)。可选 29 款，包括 [Muse Glimmer 1.5](https://openrouter.ai/meta/muse-glimmer-1.5)。选择这条渠道时，任务会经第三方转发给模型供应商，费用与数据处理规则由相应平台决定。调用失败时工作台不会自动切换渠道或模型。
+3. 勾选一款开始单模型任务，或选 2 至 6 款并行对比或按勾选顺序接力。在任务页仍可调整顺序和每一步的要求。确认执行前可核对实际渠道与模型 ID。
+
+**两个版本细节**　[Meta 的 Muse Wonder Full](https://dev.meta.ai/docs/muse-wonder) 只在 Muse Code 的 Power Usage 或 Maximum Usage 订阅中提供。第 13 名走手动回填，复制任务到客户端、选中 Full 并把回答贴回工作台。第 16 名普通 Wonder 有独立 API。[DeepSeek 官方别名](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/) `deepseek-flash` 在采集时对应 V4.1 Flash 1214，后续可能更新。
+
 ### 网页版
 
 ![在网页版连接页选择 DeepSeek、豆包或 Kimi](docs/web.png)
@@ -39,9 +51,9 @@ v0.3.0 新增 [DeepSeek](https://chat.deepseek.com/)、[豆包](https://www.doub
 
 等待回填没有五分钟限制。切换工作台页面会保留草稿，刷新或关闭工作台会清除未提交的内容。任务结束后，已提交的回复会随任务存入本机历史。
 
-工作台不读取浏览器 Cookie，不检测网页登录状态，也不会在后台代发或抓取回复。请遵守 [DeepSeek](https://cdn.deepseek.com/policies/zh-CN/deepseek-terms-of-use.html)、[豆包](https://www.doubao.com/legal/terms) 和 [Kimi](https://www.kimi.com/user/agreement/modelUse?version=v2) 的用户协议。需要自动调用时，可在这三家网页卡片上申请 API Key 并配置密钥，或进入「国内 API」。
+工作台不读取浏览器 Cookie，不检测网页登录状态，也不会在后台代发或抓取回复。请遵守 [DeepSeek](https://cdn.deepseek.com/policies/zh-CN/deepseek-terms-of-use.html)、[豆包](https://www.doubao.com/legal/terms) 和 [Kimi](https://www.kimi.com/user/agreement/modelUse?version=v2) 的用户协议。需要自动调用时，可在这三家网页卡片上申请 API Key 并配置密钥，或进入「模型 API」。
 
-### 国内 API
+### 模型 API
 
 点「获取密钥」前往服务商官网，用自己的账号登录并创建 API Key。回到工作台点「配置密钥」，粘贴密钥并选择默认模型，或输入账号已开通的模型 ID。聊天会员和 API 额度可能分开计费，请勿把聊天网站密码填入密钥框。
 
@@ -56,6 +68,17 @@ v0.3.0 新增 [DeepSeek](https://chat.deepseek.com/)、[豆包](https://www.doub
 | [腾讯混元](https://cloud.tencent.com/document/product/1823/131382) | 使用腾讯云 TokenHub 密钥 |
 | [百度千帆](https://cloud.baidu.com/doc/qianfan-api/s/wmwbl48n4) | 为千帆 ModelBuilder 创建密钥并授权 V2 应用 |
 | [MiniMax](https://platform.minimax.cn/docs/api-reference/text-openai-api) | 使用国内开放平台的按量付费密钥 |
+| [阶跃星辰](https://platform.stepfun.com/docs/zh/guides/models/step-5) | 使用国内开放平台密钥，确认已开通 Step 5 |
+| [百灵 Ling](https://developer.ant-ling.com/zh-CN/docs/api-reference/chat/openai) | 使用百灵平台 API 令牌，保留模型 ID 大小写 |
+| [OpenAI](https://developers.openai.com/api/docs/models) | 使用项目密钥，工作台调用 Responses API 并传入 `store: false` |
+| [Anthropic](https://platform.claude.com/docs/en/about-claude/models/overview) | 使用单工作区密钥，通过 Messages API 调用 |
+| [Google Gemini](https://ai.google.dev/gemini-api/docs/openai) | 使用 Google AI Studio 项目密钥 |
+| [Meta Muse](https://dev.meta.ai/docs/protocols/chat-completions) | 使用 Meta Model API 密钥，可选 Wonder 和 Ember |
+| [SubQ](https://docs.subq.ai/using-the-api/models/) | Savant 1.5 需提前体验权限 |
+| [Mistral](https://docs.mistral.ai/resources/release-notes/2026-12-17-mistral-5-nano-and-flash-public-preview) | 在 Mistral Studio 确认 Flash 和 Nano 预览权限 |
+| [Amazon Bedrock](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html) | 使用 us-west-2 的 Bedrock API Key，Ergo 通过全球跨区域推理处理 |
+| [Grok](https://docs.grok.com/developers/model-capabilities/legacy/chat-completions) | 使用 xAI 团队密钥 |
+| [OpenRouter](https://openrouter.ai/docs/quickstart) | 仅使用 OpenRouter 密钥，模型 ID 需保留厂商前缀 |
 
 「已配置」表示密钥已放入本机服务进程内存。首次执行时才请求对应厂商，成功后显示「已连接」。遇到 HTTP 401 会移除该密钥。预设 ID 仅供选择，实际可用性以你的账号为准。每家同时配置一组凭据，切换账号请先断开连接。
 

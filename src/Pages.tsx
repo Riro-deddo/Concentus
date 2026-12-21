@@ -20,15 +20,20 @@ import {
   fallback,
   isWeb,
   labels,
+  rankedModel,
+  modelLogo,
   sources,
   stateNames,
   statuses,
   type Client,
+  type Mode,
+  type Step,
   type Provider,
   type Run,
 } from './data'
 import { Logo, Modal } from './ui'
 import { Accounts } from './Accounts'
+import { Leaderboard, rankCount } from './Leaderboard'
 import { WebAccounts, WebReply, type Replies } from './Web'
 
 function CopyButton({ text }: { text: string }) {
@@ -60,13 +65,16 @@ type ConnectionProps = {
   loading: boolean
   use: (id: Provider) => void
   webGroup: (mode: 'parallel' | 'relay') => void
+  useRanked: (steps: Step[], mode: Mode) => void
   update: (client: Client) => void
   demo: () => void
   notify: (msg: string) => void
 }
 export function Connections(p: ConnectionProps) {
-  const [tab, setTab] = useState<ReturnType<typeof category>>(p.target ? category(p.target) : '网页版')
-  const sections = (['网页版', '国内 API', '账号登录', '本机客户端'] as const)
+  const [tab, setTab] = useState<ReturnType<typeof category> | '智能榜'>(
+    p.target ? category(p.target) : '智能榜',
+  )
+  const sections = (['网页版', '模型 API', '账号登录', '本机客户端'] as const)
     .map((label) => ({
       label,
       clients: p.clients.filter((c) => category(c.id) === label),
@@ -90,20 +98,23 @@ export function Connections(p: ConnectionProps) {
           重新检测
         </button>
       </div>
-      {sections.length > 1 && (
-        <div className="connect-tabs" role="group" aria-label="连接方式">
-          {sections.map(({ label, clients }) => (
-            <button key={label} aria-pressed={current?.label === label} onClick={() => setTab(label)}>
-              {label}
-              <span>{clients.length}</span>
-            </button>
-          ))}
-        </div>
-      )}
-      {!p.loading && p.clients.length > 0 && !p.clients.some((c) => c.id === 'openwebui') && (
+      <div className="connect-tabs" role="group" aria-label="连接方式">
+        <button aria-pressed={tab === '智能榜'} onClick={() => setTab('智能榜')}>
+          智能榜<span>Top {rankCount}</span>
+        </button>
+        {sections.map(({ label, clients }) => (
+          <button key={label} aria-pressed={tab === label} onClick={() => setTab(label)}>
+            {label}
+            <span>{clients.filter((c) => c.id !== 'museManual').length}</span>
+          </button>
+        ))}
+      </div>
+      {!p.loading && p.clients.length > 0 && !p.clients.some((c) => c.id === 'openrouter') && (
         <p className="error">本机服务仍在运行旧版本。请关闭旧服务并重新启动 Concentus，然后刷新页面。</p>
       )}
-      {!current ? (
+      {tab === '智能榜' ? (
+        <Leaderboard {...p} />
+      ) : !current ? (
         <p>{p.loading ? '正在检测连接…' : '未获取到连接信息，请重新检测。'}</p>
       ) : current.label === '网页版' ? (
         <WebAccounts {...p} />
@@ -189,7 +200,11 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
         ID。
       </p>
       <p>
-        <b>国内 API</b>　到服务商官网获取 API Key，确认模型
+        <b>智能榜 Top 30</b>　按 Artificial Analysis 综合智能指数排序。选择调用渠道并勾选模型，最多选 6
+        款。按勾选顺序接力，或并行对比。榜单分数来自指定评测配置，任务使用服务端或客户端的默认推理设置。
+      </p>
+      <p>
+        <b>模型 API</b>　到服务商官网获取 API Key，确认模型
         ID。密钥仅保留在本机服务内存中，首次执行成功后显示「已连接」。需要换密钥时先断开连接。关闭网页不会停止服务。
       </p>
       <p>
@@ -230,7 +245,7 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
         也可能将内容发给云端。每个选中项会单独调用一次，可能消耗额度或产生费用。
       </p>
       <p>
-        本机同一时间运行一个任务，网页步骤可等待你回填，自动步骤最长 5
+        本机同一时间运行一个任务，手动步骤可等待你回填，自动步骤最长 5
         分钟。可在执行页停止，关闭或刷新页面也会中止任务。停止无法撤回已发出的内容。最近 20
         条以内的历史仅保存在此浏览器，空间不足时会更早移除旧记录。
       </p>
@@ -276,7 +291,7 @@ export function History({
                 <b>{r.prompt}</b>
                 <small>
                   {new Date(r.time).toLocaleString('zh-CN')} · {labels[r.mode]} ·{' '}
-                  {r.steps.map((s) => sources[s.provider].name).join(' / ')}
+                  {r.steps.map((s) => rankedModel(s)?.name || sources[s.provider].name).join(' / ')}
                   {r.demo && ' · 离线演练'}
                 </small>
                 <span>
@@ -338,7 +353,15 @@ export function Results({
   return (
     <>
       <div className="line">
-        <h1>{active ? (waiting ? '等待网页回复' : '正在执行') : '执行结果'}</h1>
+        <h1>
+          {active
+            ? waiting
+              ? run.steps.some((s) => s.provider === 'museManual')
+                ? '等待回填回复'
+                : '等待网页回复'
+              : '正在执行'
+            : '执行结果'}
+        </h1>
         {active ? (
           <button className="outline danger" onClick={stop}>
             <Square />
@@ -369,7 +392,9 @@ export function Results({
         className={
           'outputs ' +
           run.mode +
-          (run.steps.length === 3 && run.steps.every((s) => isWeb(s.provider)) ? ' web-trio' : '')
+          (run.steps.length === 3 && run.steps.every((s) => isWeb(s.provider) && s.provider !== 'museManual')
+            ? ' web-trio'
+            : '')
         }
         aria-live="polite"
       >
@@ -379,7 +404,7 @@ export function Results({
             <article key={i}>
               <div className="line">
                 <div className="name">
-                  <Logo id={s.provider} />
+                  <Logo id={modelLogo(s)} />
                   <h3>
                     {run.mode === 'relay' && i + 1 + '. '}
                     {display(s)}

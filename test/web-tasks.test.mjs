@@ -80,6 +80,47 @@ test('single and all-web tasks wait locally and allow individual skips', async (
   ])
 })
 
+test('Wonder Full waits for a manual reply and never falls back to the Meta API', async () => {
+  const { pending, results } = start(spec('single', 'museManual'), blocked, async (index, prompt) => {
+    assert.equal(index, 0)
+    assert.equal(prompt, '研究问题')
+    return 'Wonder Full 回答'
+  })
+  await pending
+  assert.deepEqual(results, [done('Wonder Full 回答')])
+})
+
+test('the Muse Code turn of a relay waits for confirmation before passing on its answer', async () => {
+  const task = spec('relay', 'codex', 'museManual', 'gemini')
+  const requests = []
+  const handoff = Promise.withResolvers()
+  const reply = Promise.withResolvers()
+  const { pending, results } = start(
+    task,
+    async (request, signal, update) => {
+      requests.push(request)
+      update(0, done(requests.length === 1 ? '初稿内容' : '终稿内容'))
+    },
+    (index, prompt) => {
+      handoff.resolve({ index, prompt })
+      return reply.promise
+    },
+  )
+  const { index, prompt } = await handoff.promise
+  assert.equal(index, 1)
+  assert.match(prompt, /初稿内容/)
+  assert.equal(requests.length, 1)
+  reply.resolve('用户核对的回复')
+  await pending
+  assert.deepEqual(
+    requests.map((r) => r.steps[0].provider),
+    ['codex', 'gemini'],
+  )
+  assert.match(requests[1].prompt, /用户核对的回复/)
+  assert.doesNotMatch(requests[1].prompt, /初稿内容/)
+  assert.deepEqual(results, [done('初稿内容'), done('用户核对的回复'), done('终稿内容')])
+})
+
 test('parallel sends one compact automatic group, remaps events and waits for each web step independently', async () => {
   const task = spec('parallel', 'deepseekWeb', 'codex', 'doubaoWeb', 'gemini')
   task.steps[0].instruction = 'private-web'

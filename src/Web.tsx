@@ -9,6 +9,7 @@ import {
   ShieldCheck,
   Check,
   Split,
+  Terminal,
   Workflow,
 } from 'lucide-react'
 import { AuthForm } from './Accounts'
@@ -111,6 +112,21 @@ export function WebAccounts(p: Props) {
           登录由官网管理，和声不读取 Cookie 或自动收发。要全自动执行，请配置对应的 API Key。
         </small>
       </div>
+      <div className="web-group">
+        <span>
+          <Terminal /> Muse Wonder Full · 手动回填
+        </span>
+        <a className="outline" href={web.museManual.url} {...linkProps}>
+          订阅说明 <ArrowUpRight />
+        </a>
+        <button className="outline" onClick={() => p.use('museManual')}>
+          选用 Wonder Full
+        </button>
+      </div>
+      <small className="session-note">
+        需订阅 Muse Code 的 Power Usage 或 Maximum Usage 套餐。复制任务后，在客户端选择 Wonder Full
+        并发送，再将回答贴回和声。和声不会读取你的账号。
+      </small>
       {editing && (
         <AuthForm
           client={editing}
@@ -133,7 +149,11 @@ type ReplyProps = Replies & { provider: Web; prompt: string; index: number; next
 
 export function WebReply({ drafts, setDraft, submit, provider, prompt, index, next }: ReplyProps) {
   const { api, url } = web[provider]
-  const name = cloud[api].name
+  const muse = provider === 'museManual'
+  const name = muse ? 'Muse Wonder Full' : cloud[api].name
+  const instructions = muse
+    ? '请在已订阅的 Muse Code 客户端选择 Wonder Full，推理强度选 Max。粘贴并发送任务后，将回答贴回下方。'
+    : '请在 ' + name + ' 官网粘贴并发送，复制回答后回到这里。'
   const reply = drafts[index] || ''
   const field = useRef<HTMLTextAreaElement>(null)
   const details = useRef<HTMLDetailsElement>(null)
@@ -147,10 +167,11 @@ export function WebReply({ drafts, setDraft, submit, provider, prompt, index, ne
     try {
       await navigator.clipboard.writeText(prompt)
       setCopied(true)
-      setNote('任务已复制。请在官网粘贴并发送。')
+      setNote('任务已复制。')
     } catch {
+      setCopied(false)
       if (details.current) details.current.open = true
-      setNote('浏览器未允许复制。请手动复制下方任务，在官网粘贴并发送。')
+      setNote('浏览器未允许复制。请手动复制下方任务。')
     }
   }
   async function paste() {
@@ -167,22 +188,32 @@ export function WebReply({ drafts, setDraft, submit, provider, prompt, index, ne
   return (
     <div className="handoff">
       <div className="handoff-tools">
-        <a {...linkProps} href={url} className="primary" onClick={() => void copy()}>
-          {copied ? <Check /> : <Copy />}复制任务并打开官网
-          <ArrowUpRight />
-        </a>
-        <button className="text" onClick={copy}>
-          仅复制任务
-        </button>
+        {muse ? (
+          <button className="primary" onClick={copy}>
+            {copied ? <Check /> : <Copy />}复制任务
+          </button>
+        ) : (
+          <>
+            <a {...linkProps} href={url} className="primary" onClick={() => void copy()}>
+              {copied ? <Check /> : <Copy />}复制任务并打开官网
+              <ArrowUpRight />
+            </a>
+            <button className="text" onClick={copy}>
+              仅复制任务
+            </button>
+          </>
+        )}
       </div>
-      <small role="status">{note || '请在 ' + name + ' 官网粘贴并发送，复制回答后回到这里。'}</small>
+      <small role="status">{note + instructions}</small>
       <details ref={details}>
         <summary>查看本步任务</summary>
         <pre>{prompt}</pre>
-        <a href={url} {...linkProps} className="text">
-          打开官网
-          <ArrowUpRight />
-        </a>
+        {!muse && (
+          <a href={url} {...linkProps} className="text">
+            打开官网
+            <ArrowUpRight />
+          </a>
+        )}
       </details>
       <div className="reply-label">
         <label htmlFor={'reply-' + index}>{name} 的回复</label>
@@ -202,7 +233,9 @@ export function WebReply({ drafts, setDraft, submit, provider, prompt, index, ne
           setPasteError('')
           confirmSkip(false)
         }}
-        placeholder="把网页中的回答粘贴到这里，核对后再提交"
+        placeholder={
+          muse ? '粘贴 Wonder Full 的回答，核对后再提交' : '把网页中的回答粘贴到这里，核对后再提交'
+        }
       />
       {(pasteError || tooLarge) && (
         <small role="alert" className="error">

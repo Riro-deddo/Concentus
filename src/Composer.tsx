@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import {
   ArrowDown,
   ArrowUp,
+  ChartNoAxesColumn,
   Check,
   ChevronDown,
   CornerDownLeft,
@@ -19,6 +20,9 @@ import {
   isWeb,
   labels,
   modes,
+  rankedModel,
+  modelName,
+  modelLogo,
   slot,
   sources,
   type Client,
@@ -35,7 +39,7 @@ type Props = {
   patch: (data: Partial<Draft>) => void
   clients: Client[]
   start: () => void
-  connect: (provider: Provider) => void
+  connect: (provider?: Provider) => void
   busy: boolean
   notify: (msg: string) => void
 }
@@ -260,19 +264,30 @@ export function Composer({ draft, patch, clients, start, connect, busy, notify }
           <h2>
             参与模型 <span>已选 {steps.length}</span>
           </h2>
-          <button className="text" disabled={!clients.length} onClick={() => edit('new')}>
-            <Plus />
-            添加模型
-          </button>
+          <div className="model-links">
+            <button className="text" onClick={() => connect()}>
+              <ChartNoAxesColumn />
+              Top 30
+            </button>
+            <button className="text" disabled={!clients.length} onClick={() => edit('new')}>
+              <Plus />
+              添加模型
+            </button>
+          </div>
         </div>
         <div className="choices slots">
           {slots.map((s) => {
             const checked = selected.includes(s.id)
             const client = clients.find((c) => c.id === s.provider)
-            const label = isWeb(s.provider)
-              ? '在官网发送'
-              : s.model ||
-                (available(client) || demo ? '默认模型' : client?.status === 'login' ? '待登录' : '未连接')
+            const ranked = rankedModel(s)
+            const label = ranked
+              ? sources[s.provider].name + (!available(client) ? ' · 待连接' : '')
+              : isWeb(s.provider)
+                ? s.provider === 'museManual'
+                  ? '在 Muse Code 发送'
+                  : '在官网发送'
+                : s.model ||
+                  (available(client) || demo ? '默认模型' : client?.status === 'login' ? '待登录' : '未连接')
             return (
               <div className={'slot' + (checked ? ' checked' : '')} key={s.id}>
                 <button
@@ -281,8 +296,8 @@ export function Composer({ draft, patch, clients, start, connect, busy, notify }
                   aria-pressed={checked}
                   onClick={() => toggle(s.id)}
                 >
-                  <Logo id={s.provider} />
-                  <strong>{sources[s.provider].name}</strong>
+                  <Logo id={modelLogo(s)} />
+                  <strong title={display(s)}>{ranked?.name || sources[s.provider].name}</strong>
                   <i className="box">{checked && <Check />}</i>
                 </button>
                 <button
@@ -308,7 +323,7 @@ export function Composer({ draft, patch, clients, start, connect, busy, notify }
           {steps.map((s, i) => (
             <div key={s.id} className="step">
               <b title={display(s)}>
-                {i + 1}. {s.model || sources[s.provider].name}
+                {i + 1}. {modelName(s)}
               </b>
               <textarea
                 rows={1}

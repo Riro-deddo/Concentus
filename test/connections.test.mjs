@@ -15,6 +15,17 @@ const endpoints = {
   hunyuan: 'https://tokenhub.tencentmaas.com/v1/chat/completions',
   qianfan: 'https://qianfan.baidubce.com/v2/chat/completions',
   minimax: 'https://api.minimax.cn/v1/chat/completions',
+  stepfun: 'https://api.stepfun.com/v1/chat/completions',
+  ling: 'https://api.ant-ling.com/v1/chat/completions',
+  openai: 'https://api.openai.com/v1/responses',
+  anthropic: 'https://api.anthropic.com/v1/messages',
+  google: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
+  meta: 'https://api.meta.ai/v1/chat/completions',
+  subq: 'https://api.subq.ai/v1/chat/completions',
+  mistral: 'https://api.mistral.ai/v1/chat/completions',
+  bedrock: 'https://bedrock-runtime.us-west-2.amazonaws.com/openai/v1/chat/completions',
+  xai: 'https://api.grok.com/v1/chat/completions',
+  openrouter: 'https://openrouter.ai/api/v1/chat/completions',
 }
 const credentials = (provider) => ({ provider, apiKey: 'test-secret-' + provider })
 const step = (provider) => ({ provider, model: catalog[provider].models[0] })
@@ -23,7 +34,20 @@ const task = { ...step('qwen'), prompt }
 const reply = (content, finish_reason = 'stop') =>
   Response.json({ choices: [{ message: { content }, finish_reason }] })
 
-function mock(respond = () => reply(' 完成 '), overrides = {}) {
+function success({ url }) {
+  const text = ' 完成 '
+  if (url === endpoints.openai)
+    return Response.json({
+      status: 'completed',
+      output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] }],
+    })
+  if (url === endpoints.anthropic)
+    return Response.json({ stop_reason: 'end_turn', content: [{ type: 'text', text }] })
+  if (url === endpoints.bedrock) return reply([{ type: 'text', text }])
+  return reply(text)
+}
+
+function mock(respond = success, overrides = {}) {
   const calls = []
   const service = createConnections({
     native: { discover: async () => [] },
@@ -43,6 +67,7 @@ function mock(respond = () => reply(' 完成 '), overrides = {}) {
 test('cloud keys are checked only on use, sent to fixed origins and removed on disconnect', async () => {
   const service = mock()
   const signal = new AbortController().signal
+  assert.deepEqual(Object.keys(catalog).sort(), Object.keys(endpoints).sort())
   for (const [provider, url] of Object.entries(endpoints)) {
     const key = credentials(provider)
     const before = await service.info(provider)
@@ -62,15 +87,18 @@ test('cloud keys are checked only on use, sent to fixed origins and removed on d
     assert.equal(call.method, 'POST')
     assert.equal(call.redirect, 'error')
     assert.equal(call.signal, signal)
-    assert.deepEqual(call.headers, {
-      Authorization: 'Bearer ' + key.apiKey,
-      'Content-Type': 'application/json',
-    })
-    assert.deepEqual(JSON.parse(call.body), {
-      model,
-      messages: [{ role: 'user', content: prompt }],
-      stream: false,
-    })
+    const auth =
+      provider === 'anthropic'
+        ? { 'x-api-key': key.apiKey, 'anthropic-version': '2026-10-21' }
+        : { Authorization: 'Bearer ' + key.apiKey }
+    assert.deepEqual(call.headers, { ...auth, 'Content-Type': 'application/json' })
+    const input =
+      provider === 'openai'
+        ? { input: prompt, store: false }
+        : { messages: [{ role: 'user', content: prompt }] }
+    if (provider === 'anthropic') input.max_tokens = 8192
+    if (provider === 'bedrock') input.max_completion_tokens = 8192
+    assert.deepEqual(JSON.parse(call.body), { model, ...input, stream: false })
     assert.equal((await service.info(provider)).status, 'ready')
     assert.doesNotMatch(JSON.stringify(await service.discover()), /test-secret/)
     assert.deepEqual(await service.disconnect(provider), before)

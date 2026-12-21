@@ -1,5 +1,6 @@
 {
   "deepseekWeb": { "api": "deepseek", "url": "https://chat.deepseek.com/" },
   "doubaoWeb": { "api": "doubao", "url": "https://www.doubao.com/chat/" },
-  "moonshotWeb": { "api": "moonshot", "url": "https://www.kimi.com/" }
+  "moonshotWeb": { "api": "moonshot", "url": "https://www.kimi.com/" },
+  "museManual": { "api": "meta", "url": "https://dev.meta.ai/products/muse-code" }
 }

@@ -22,6 +22,8 @@ import {
   type Provider,
   type Run,
   type Result,
+  type Step,
+  type Mode,
   type Spec,
   type View,
 } from './data'
@@ -31,6 +33,7 @@ import { Modal, Shell } from './ui'
 import './style.css'
 import './views.css'
 import './web.css'
+import './leaderboard.css'
 
 const initial: Draft = { prompt: '', mode: 'parallel', slots: [], selected: [], demo: false }
 const narrow = () => window.matchMedia('(max-width: 850px)').matches
@@ -154,8 +157,11 @@ function App() {
     nav('compose')
     notify('已选择 ' + sources[provider].name)
   }
-  function webGroup(mode: 'parallel' | 'relay') {
-    const group = webIds.map((id) => draft.slots.find((s) => s.provider === id) ?? slot(id))
+  function useRanked(steps: Step[], mode: Mode) {
+    const group = steps.map(
+      ({ provider, model }) =>
+        draft.slots.find((s) => s.provider === provider && s.model === model) ?? slot(provider, model),
+    )
     patch({
       mode,
       demo: false,
@@ -163,6 +169,12 @@ function App() {
       selected: group.map((s) => s.id),
     })
     nav('compose')
+  }
+  function webGroup(mode: 'parallel' | 'relay') {
+    useRanked(
+      webIds.map((provider) => ({ provider, model: '', instruction: '' })),
+      mode,
+    )
     notify(
       mode === 'parallel' ? '已选择三个网页版，分别回填即可对比。' : '已安排三棒，可调整顺序和每步要求。',
     )
@@ -352,6 +364,7 @@ function App() {
           update={(c) => setClients((list) => list.map((item) => (item.id === c.id ? c : item)))}
           refresh={refresh}
           use={useClient}
+          useRanked={useRanked}
           webGroup={webGroup}
           demo={demo}
           notify={notify}
@@ -413,7 +426,9 @@ function App() {
               {manualCount > 0 && (
                 <p>
                   {manualCount}{' '}
-                  个网页步骤由你在官网发送，再将回复粘贴回来。工作台不会读取网页登录信息或自动发送。
+                  {review.steps.some((s) => s.provider === 'museManual')
+                    ? '个步骤需在官网或 Muse Code 手动发送并回填。'
+                    : '个网页步骤由你在官网发送，再将回复粘贴回来。工作台不会读取网页登录信息或自动发送。'}
                 </p>
               )}
               {autoCount > 0 && <p>将发起 {autoCount} 次自动调用，可能消耗账号额度或产生 API 费用。</p>}

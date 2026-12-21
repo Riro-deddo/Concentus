@@ -21,6 +21,17 @@ const platforms = {
   hunyuan: '腾讯云 TokenHub',
   qianfan: '百度智能云',
   minimax: 'MiniMax 中国站',
+  stepfun: '阶跃星辰开放平台',
+  ling: '蚂蚁集团',
+  anthropic: 'Claude Console',
+  openai: 'OpenAI Platform',
+  google: 'Google AI Studio',
+  meta: 'Meta Model API',
+  bedrock: 'AWS · us-west-2',
+  mistral: 'Mistral Studio',
+  xai: 'xAI',
+  subq: 'Subquadratic',
+  openrouter: '第三方聚合平台',
 }
 
 export function AuthForm({
@@ -89,6 +100,7 @@ export function AuthForm({
               默认模型 ID
               <input
                 name="model"
+                list={models.length > 8 ? 'auth-presets' : undefined}
                 autoComplete="off"
                 spellCheck={false}
                 value={model}
@@ -97,14 +109,22 @@ export function AuthForm({
                 required
               />
             </label>
-            <div className="presets">
-              {models.map((m) => (
-                <button type="button" key={m} aria-pressed={model === m} onClick={() => setModel(m)}>
-                  {model === m && <Check />}
-                  {m}
-                </button>
-              ))}
-            </div>
+            {models.length > 8 ? (
+              <datalist id="auth-presets">
+                {models.map((m) => (
+                  <option value={m} key={m} />
+                ))}
+              </datalist>
+            ) : (
+              <div className="presets">
+                {models.map((m) => (
+                  <button type="button" key={m} aria-pressed={model === m} onClick={() => setModel(m)}>
+                    {model === m && <Check />}
+                    {m}
+                  </button>
+                ))}
+              </div>
+            )}
             <small className="auth-note">
               仅保留在本机服务内存中。首次执行时发送给 {new URL(service.endpoint).hostname}{' '}
               验证，调用可能计费。
