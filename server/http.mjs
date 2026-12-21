@@ -1,4 +1,5 @@
 import { createServer } from 'node:http'
+import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { execute, validate } from './engine.mjs'
 import { createConnections } from './connections.mjs'
@@ -32,7 +33,27 @@ export function createApp(clients = createConnections(), library) {
   const attempts = new Map()
   let busy = false,
     probing,
+    forcing,
     lastLogin = 0
+  async function snapshot(force = false) {
+    const read = async () => clients.discover(force)
+    if (force)
+      forcing ??= read().finally(() => {
+        forcing = null
+      })
+    else if (!forcing)
+      probing ??= read().finally(() => {
+        probing = null
+      })
+    const list = await (forcing ?? probing)
+    const revision = createHash('sha256').update(JSON.stringify(list)).digest('hex')
+    return { clients: list, revision }
+  }
+  const state = (data) => ({
+    ...data,
+    canLogin: !!loginTarget(),
+    ...(library && { catalog: library.snapshot() }),
+  })
   const server = createServer(async (req, res) => {
     const host = '127.0.0.1:' + req.socket.localPort
     const { url, headers, method } = req
@@ -69,16 +90,10 @@ export function createApp(clients = createConnections(), library) {
     if (headers['x-local-client'] !== '1') return json(403, { error: '无效的客户端。' })
     if (library && method === 'GET' && url === '/api/publisher-icons') return json(200, library.images())
     if (library && method === 'GET' && url === '/api/catalog') return json(200, library.snapshot())
-    if (method === 'GET' && url === '/api/clients') {
+    if (method === 'GET' && (url === '/api/clients' || url === '/api/watch')) {
       try {
-        probing ??= clients.discover().finally(() => {
-          probing = null
-        })
-        return json(200, {
-          clients: await probing,
-          canLogin: !!loginTarget(),
-          ...(library && { catalog: library.snapshot() }),
-        })
+        const data = await snapshot()
+        return json(200, url === '/api/watch' ? { revision: data.revision } : state(data))
       } catch {
         return json(503, { error: '检测失败，请稍后刷新。' })
       }
@@ -88,6 +103,7 @@ export function createApp(clients = createConnections(), library) {
       ![
         '/api/run',
         '/api/login',
+        '/api/clients/refresh',
         '/api/connect',
         '/api/disconnect',
         ...(library ? ['/api/catalog'] : []),
@@ -103,6 +119,16 @@ export function createApp(clients = createConnections(), library) {
       if (url === '/api/run') spec = validate(body)
     } catch (error) {
       return json(400, { error: error.message })
+    }
+    if (url === '/api/clients/refresh') {
+      if (typeof body?.accounts !== 'boolean' || Object.keys(body).length !== 1)
+        return json(400, { error: '刷新参数无效。' })
+      try {
+        if (body.accounts && library?.discoverAccounts?.()) await clients.refreshModels(undefined, true)
+        return json(200, state(await snapshot(true)))
+      } catch {
+        return json(503, { error: '检测失败，请稍后刷新。' })
+      }
     }
     if (url === '/api/login') {
       if (Date.now() - lastLogin < 3000) return json(429, { error: '请稍后再试。' })

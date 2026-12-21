@@ -19,7 +19,10 @@ const library = createCatalog({
 })
 // Do not pass an optional data-service key to CLI subprocesses.
 delete process.env.CONCENTUS_AA_KEY
-const clients = createConnections({ routerModels: library.routerModels })
+const clients = createConnections({
+  routerModels: library.routerModels,
+  discoverAccounts: library.discoverAccounts,
+})
 const app = createApp(clients, library)
 app.on('error', (err) => {
   console.error(err.code === 'EADDRINUSE' ? '端口已被占用，请关闭旧服务或更换 PORT。' : err.message)

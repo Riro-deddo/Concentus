@@ -64,7 +64,9 @@ export function AuthForm({
         service
           ? data.client.discoveryError ||
               (data.client.accountModels
-                ? '已查询到 ' + data.client.accountModels.length + ' 个账号可见模型。'
+                ? '已读取 ' +
+                  data.client.accountModels.length +
+                  ' 个目录条目。「我的模型」只列出已确认权限的型号。'
                 : '密钥已配置，调用权限以执行结果为准。')
           : '已登录 ' + source.name,
       )
@@ -254,11 +256,13 @@ export function Accounts(p: Props) {
                     {isCloud(id) ? platforms[id] : id === 'pangu' ? 'IAM 用户登录' : '本机邮箱登录'}
                   </small>
                 </div>
-                {connected && <span className={'status ' + status}>{statuses[status]}</span>}
+                {(connected || status === 'ready') && (
+                  <span className={'status ' + status}>{statuses[status]}</span>
+                )}
               </div>
               {!isCloud(id) && (
                 <p>
-                  {connected ? client.detail : source.hint}
+                  {status === 'ready' ? client.detail : source.hint}
                   {client.expiresAt &&
                     ' 本机会话将于 ' +
                       new Date(client.expiresAt).toLocaleTimeString('zh-CN', {
@@ -274,13 +278,15 @@ export function Accounts(p: Props) {
                 </div>
               )}
               {client.accountModels && (
-                <small className="discovery-meta">账号可见 {client.accountModels.length} 款</small>
+                <small className="discovery-meta">
+                  目录收录 {client.accountModels.length} 款 · 已确认 {client.verifiedModels?.length ?? 0} 款
+                </small>
               )}
               {client.discoveryError && (
                 <small className="discovery-meta error">{client.discoveryError}</small>
               )}
               <div className="line">
-                {connected ? (
+                {connected || status === 'ready' ? (
                   <button className="muted" disabled={busy} onClick={() => disconnect(id)}>
                     断开连接
                   </button>

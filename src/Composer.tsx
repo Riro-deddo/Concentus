@@ -114,7 +114,7 @@ function Editor({
           ) : (
             <input
               placeholder={isCloud(provider) ? '输入平台提供的模型 ID' : '留空使用客户端默认模型'}
-              list={isCloud(provider) ? 'model-ids' : undefined}
+              list={isCloud(provider) || client?.verifiedModels?.length ? 'model-ids' : undefined}
               autoComplete="off"
               value={model}
               maxLength={132}
@@ -123,9 +123,9 @@ function Editor({
           )}
         </label>
       )}
-      {isCloud(provider) && (
+      {(isCloud(provider) || !!client?.verifiedModels?.length) && !fromList(provider) && (
         <datalist id="model-ids">
-          {client?.models.map((m) => (
+          {(isCloud(provider) ? client?.models : client?.verifiedModels)?.map((m) => (
             <option key={m} value={m} />
           ))}
         </datalist>

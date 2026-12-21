@@ -7,6 +7,7 @@ import { createWebUI } from './openwebui.mjs'
 import { createPangu } from './pangu.mjs'
 import { validModel } from './engine.mjs'
 import { ConnectionError } from './errors.mjs'
+import { createModelWatch } from './model-watch.mjs'
 
 const apiErrors = {
   400: '请求未被接受，请检查模型 ID 和文本长度。',
@@ -57,8 +58,16 @@ export function createConnections({
   pangu = createPangu(),
   fetchImpl = globalThis.fetch,
   routerModels = () => [],
+  discoverAccounts = () => true,
 } = {}) {
   const sessions = new Map()
+  const watch =
+    native.probeClients &&
+    native.probeOllama &&
+    createModelWatch({
+      probeClients: () => native.probeClients(discoverAccounts()),
+      probeOllama: native.probeOllama,
+    })
   const accounts = new Map([
     ['openwebui', webui],
     ['pangu', pangu],
@@ -66,7 +75,13 @@ export function createConnections({
   function info(id) {
     const { name, models: presets } = catalog[id]
     const session = sessions.get(id)
-    const models = new Set(session ? [session.model, ...(session.accountModels ?? [])] : [])
+    // Only the user-scoped OpenRouter endpoint filters by account guardrails.
+    // An ordinary /models listing or a configured default is not an entitlement.
+    const verified = new Set(session?.confirmed)
+    if (id === 'openrouter' && session?.accountModels && !session.discoveryError && discoverAccounts()) {
+      for (const model of session.accountModels) if (!session.denied.has(model)) verified.add(model)
+    }
+    const models = new Set(session ? [session.model, ...(session.accountModels ?? []), ...verified] : [])
     for (const model of presets) models.add(model)
     if (id === 'openrouter') {
       for (const route of routes.models) if (route.router) models.add(route.router)
@@ -76,6 +91,7 @@ export function createConnections({
       id,
       name,
       models: [...models],
+      verifiedModels: [...verified],
       canDiscover: canDiscover(id),
       ...(session?.accountModels && {
         accountModels: [...session.accountModels],
@@ -127,7 +143,13 @@ export function createConnections({
     if (typeof selected !== 'string' || !validModel.test(selected) || selected.includes(apiKey.trim()))
       throw new ConnectionError('请指定有效的模型 ID 或接入点 ID。')
     forget(provider)
-    sessions.set(provider, { key: apiKey.trim(), model: selected, verified: false })
+    sessions.set(provider, {
+      key: apiKey.trim(),
+      model: selected,
+      verified: false,
+      confirmed: new Set(),
+      denied: new Set(),
+    })
     return info(provider)
   }
   async function disconnect(provider) {
@@ -163,18 +185,38 @@ export function createConnections({
       throw Error('无法连接到模型服务，请检查网络。')
     }
     if (response.status === 401 && sessions.get(provider) === session) forget(provider)
-    const answer = await readAnswer(response, session.key, provider)
+    let answer
+    try {
+      answer = await readAnswer(response, session.key, provider)
+    } catch (error) {
+      if ([400, 403, 404].includes(response.status) || response.ok) {
+        session.confirmed.delete(model)
+        session.denied.add(model)
+      }
+      throw error
+    }
     session.verified = true
+    if (typeof model === 'string' && validModel.test(model) && !model.includes(session.key)) {
+      session.confirmed.add(model)
+      session.denied.delete(model)
+    }
     return answer
   }
   return {
     async clear() {
+      watch?.close()
       for (const id of sessions.keys()) forget(id)
       await Promise.allSettled(Array.from(accounts.values(), (a) => a.disconnect()))
     },
-    async discover() {
+    async discover(force = false) {
+      const [local] = await Promise.all([
+        watch ? watch.read(force) : native.discover(),
+        webui.refreshModels?.(force),
+      ])
       return [
-        ...(await native.discover()),
+        ...local.map((client) =>
+          client.id !== 'ollama' && !discoverAccounts() ? { ...client, verifiedModels: [] } : client,
+        ),
         ...Array.from(accounts.values(), (a) => a.info()),
         ...Object.keys(catalog).map(info),
       ]

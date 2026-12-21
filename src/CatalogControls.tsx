@@ -162,9 +162,9 @@ export function CatalogControls({
                   defaultChecked={catalog.accounts}
                   disabled={catalog.offline}
                 />
-                连接时发现账号可见模型
+                自动查询账号模型
               </label>
-              <small>使用已配置的密钥向对应服务商查询列表。仅在内存保留结果，不发送任务内容。</small>
+              <small>通过官方客户端或已连接的 API 查询模型列表。只在本机内存保留结果，不发送测试任务。</small>
             </form>
             <div className="sync-key">
               <strong>Artificial Analysis 官方评分</strong>

@@ -71,6 +71,19 @@ dialog .summary,
 .connection-list {
   margin-bottom: 1.4em;
 }
+.model-refresh {
+  display: flex;
+  align-items: center;
+  gap: 0.9em;
+}
+.model-refresh small {
+  font-size: 0.8em;
+}
+@media (max-width: 480px) {
+  .model-refresh small {
+    display: none;
+  }
+}
 .connect-tabs {
   display: flex;
   gap: clamp(18px, 2.1vw, 32px);

@@ -1,12 +1,19 @@
+import { createHmac } from 'node:crypto'
 import { request } from 'node:http'
 import { Readable } from 'node:stream'
 import { ConnectionError } from './errors.mjs'
 
 const modelId = /^[a-z0-9][a-z0-9_.:/-]{0,127}(?:\[1m\])?$/i
 const maxAge = 15 * 60_000
+const refreshInterval = 30_000
 const signIn = '/api/v1/auths/signin'
 const signOut = '/api/v1/auths/signout'
 class WebUIError extends ConnectionError {}
+
+// Detect exact echoes on later list requests without retaining login inputs.
+function fingerprint(token, value) {
+  return createHmac('sha256', token).update(value).digest('hex')
+}
 
 // Node fetch adds Sec-Fetch-Mode. Open WebUI treats those requests as browser
 // sessions (cookie only). Use the native HTTP client without redirects or cookies.
@@ -72,9 +79,16 @@ export function createWebUI({
         if (path === signIn && [400, 401, 422].includes(status))
           throw new WebUIError('Open WebUI 登录失败，请检查邮箱和密码。')
         if (status === 401) {
-          if (session?.token === token) forget()
+          if (!combined.aborted && session?.token === token) forget()
           throw new WebUIError('Open WebUI 会话已失效，请重新登录。')
         }
+        if (
+          (status === 403 || status === 404) &&
+          payload?.model &&
+          !combined.aborted &&
+          session?.token === token
+        )
+          session.denied.add(payload.model)
         throw new WebUIError('Open WebUI 请求失败，请检查本机服务和账号权限。')
       }
       const data = await readJson(body, limit)
@@ -123,15 +137,68 @@ export function createWebUI({
         ? '已连接本机 Open WebUI，短期会话到期后需重新登录。'
         : '使用本机 Open WebUI 的邮箱和密码登录。',
       models: active ? [...active.models] : [],
+      verifiedModels:
+        active && !active.discoveryError ? active.models.filter((id) => !active.denied.has(id)) : [],
+      ...(active?.discoveryError && { discoveryError: active.discoveryError }),
       origin,
       expiresAt: active?.until,
     }
   }
 
-  function activate(token, models, until) {
+  function activate(token, models, until, blocked) {
     if (until <= Date.now()) throw new WebUIError('Open WebUI 会话已过期，请重新登录。')
     const timer = setTimeout(() => void revoke(forget()), until - Date.now()).unref()
-    session = { token, models, until, timer, controller: new AbortController() }
+    session = {
+      token,
+      models,
+      until,
+      timer,
+      blocked,
+      controller: new AbortController(),
+      denied: new Set(),
+      lastCheck: Date.now(),
+    }
+  }
+
+  async function listModels(token, blocked, signal) {
+    const result = await call('/api/models', { token, signal, limit: 4 * 1024 * 1024 })
+    if (result?.error || !Array.isArray(result?.data)) throw new WebUIError('Open WebUI 模型列表格式无效。')
+    const models = new Set()
+    for (const item of result.data) {
+      const id = item?.id
+      if (
+        typeof id === 'string' &&
+        modelId.test(id) &&
+        !id.includes(token) &&
+        !blocked.has(fingerprint(token, id)) &&
+        item.is_active !== false &&
+        item.info?.is_active !== false
+      )
+        models.add(id)
+    }
+    return [...models]
+  }
+
+  async function refreshModels(force = false) {
+    const active = current()
+    if (!active) return
+    if (active.refreshing) return active.refreshing
+    if (!force && Date.now() - active.lastCheck < refreshInterval) return
+    active.lastCheck = Date.now()
+    active.refreshing = listModels(active.token, active.blocked, active.controller.signal)
+      .then((models) => {
+        if (current() !== active) return
+        active.models = models
+        delete active.discoveryError
+      })
+      .catch(() => {
+        if (current() === active)
+          active.discoveryError = '无法刷新 Open WebUI 模型列表，请检查服务和账号权限。'
+      })
+      .finally(() => {
+        delete active.refreshing
+      })
+    return active.refreshing
   }
 
   async function connect(credentials) {
@@ -168,23 +235,15 @@ export function createWebUI({
       )
       if (!Number.isFinite(until) || until <= Date.now())
         throw new WebUIError('Open WebUI 会话已过期，请重新登录。')
-      const result = await call('/api/models', { token, signal, limit: 4 * 1024 * 1024 })
-      const ids = Array.isArray(result?.data) ? result.data.map((item) => item?.id) : []
-      const models = [
-        ...new Set(
-          ids.filter(
-            (id) =>
-              typeof id === 'string' &&
-              modelId.test(id) &&
-              !id.includes(token) &&
-              id !== password &&
-              id !== login.refresh_token,
-          ),
-        ),
-      ]
+      const blocked = new Set(
+        [password, login.refresh_token]
+          .filter((value) => typeof value === 'string' && modelId.test(value))
+          .map((value) => fingerprint(token, value)),
+      )
+      const models = await listModels(token, blocked, signal)
       if (!models.length) throw new WebUIError('没有可用模型，请先在 Open WebUI 配置模型并检查账号权限。')
       if (signal.aborted) throw new WebUIError('Open WebUI 登录已取消。')
-      activate(token, models, until)
+      activate(token, models, until, blocked)
     } catch (error) {
       await revoke(token)
       if (error instanceof WebUIError) throw error
@@ -206,10 +265,12 @@ export function createWebUI({
       limit: 1024 * 1024,
     })
     const text = data?.choices?.[0]?.message?.content
-    if (typeof text !== 'string' || !text.trim() || text.includes(active.token))
+    if (data?.error) active.denied.add(model)
+    if (data?.error || typeof text !== 'string' || !text.trim() || text.includes(active.token))
       throw new WebUIError('Open WebUI 未返回有效文本。')
+    active.denied.delete(model)
     return text.trim()
   }
 
-  return { info, connect, disconnect, invoke }
+  return { info, connect, disconnect, invoke, refreshModels }
 }

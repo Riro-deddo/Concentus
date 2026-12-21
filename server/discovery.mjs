@@ -38,7 +38,7 @@ async function readPage(response, budget) {
   if (!response.ok) {
     await response.body?.cancel().catch(() => {})
     if (response.status === 401 || response.status === 403)
-      throw new DiscoveryError('账号无权查询模型列表，请检查密钥和权限。')
+      throw Object.assign(new DiscoveryError('账号无权查询模型列表，请检查密钥和权限。'), { denied: true })
     if (response.status === 429) throw new DiscoveryError('模型列表查询过于频繁，请稍后重试。')
     throw new DiscoveryError('服务商暂时无法提供模型列表。')
   }
@@ -146,11 +146,18 @@ export async function refreshAccount(provider, session, fetchImpl, force) {
   session.refreshing = list(provider, session.key, fetchImpl, signal)
     .then((ids) => {
       signal.throwIfAborted()
+      for (const id of session.confirmed ?? []) {
+        if (session.accountModels?.includes(id) && !ids.includes(id)) session.confirmed.delete(id)
+      }
       session.accountModels = ids
       session.discoveredAt = new Date().toISOString()
       delete session.discoveryError
     })
     .catch((error) => {
+      if (error?.denied) {
+        session.confirmed?.clear()
+        session.verified = false
+      }
       session.discoveryError =
         error instanceof DiscoveryError
           ? error.message

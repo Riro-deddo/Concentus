@@ -359,6 +359,7 @@ export function createCatalog({
   return {
     snapshot,
     images: () => iconCache?.images() ?? [],
+    discoverAccounts: () => state.accounts && !offline && !closed,
     action,
     refresh,
     routerModels: () =>
@@ -387,7 +388,10 @@ export function createCatalog({
       if (state.icons && state.auto && state.directory?.source === 'openrouter' && now() < due())
         void iconCache?.refresh(state.directory.models)
       void refresh()
-      interval = setInterval(() => void refresh(), 60000)
+      interval = setInterval(() => {
+        void refresh()
+        if (state.accounts && !closed) void modelsRefresh().catch(() => {})
+      }, 60000)
       interval.unref()
     },
     close() {

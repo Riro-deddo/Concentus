@@ -47,13 +47,18 @@ test('Pangu uses project-scoped IAM login and sends only the session to the pinn
   assert.equal(info.name, '华为云盘古')
   assert.equal(info.status, 'ready')
   assert.deepEqual(info.models, [account.model])
+  assert.deepEqual(info.verifiedModels, [])
   assert.doesNotMatch(JSON.stringify(info), /test-|1234567890abcdef/)
   info.models.push('different')
   await assert.rejects(pangu.invoke({ ...task, model: 'different' }), /部署/)
   assert.equal(await pangu.invoke(task), '完成')
+  assert.deepEqual(pangu.info().verifiedModels, [account.model])
+  pangu.info().verifiedModels.push('forged')
+  assert.deepEqual(pangu.info().verifiedModels, [account.model])
   await pangu.disconnect()
   await assert.rejects(pangu.invoke(task), /登录/)
   assert.equal(pangu.info().status, 'login')
+  assert.deepEqual(pangu.info().verifiedModels, [])
   assert.equal(calls.length, 2)
   assert.ok(calls.every((call) => call.method === 'POST' && call.redirect === 'error' && call.signal))
   const [login, invoke] = calls
@@ -83,6 +88,39 @@ test('Pangu uses project-scoped IAM login and sends only the session to the pinn
     messages: [{ role: 'user', content: task.prompt }],
     stream: false,
   })
+})
+
+test('Pangu grants require an exact deployment success and end on denial or session replacement', async () => {
+  const { pangu } = mock(
+    auth(),
+    answer(''),
+    answer('ok'),
+    new Response(null, { status: 403 }),
+    answer('ok'),
+    new Response(null, { status: 404 }),
+    answer('ok'),
+    Response.json({ error_code: 'forbidden' }),
+    answer('ok'),
+    auth(),
+    answer('ok'),
+    new Response(null, { status: 401 }),
+  )
+  await pangu.connect(account)
+  await assert.rejects(pangu.invoke(task), /文本/)
+  assert.deepEqual(pangu.info().verifiedModels, [])
+  for (const message of [/权限/, /权限/, /文本/]) {
+    await pangu.invoke(task)
+    assert.deepEqual(pangu.info().verifiedModels, [account.model])
+    await assert.rejects(pangu.invoke(task), message)
+    assert.deepEqual(pangu.info().verifiedModels, [])
+  }
+  await pangu.invoke(task)
+  await pangu.connect(account)
+  assert.deepEqual(pangu.info().verifiedModels, [])
+  await pangu.invoke(task)
+  await assert.rejects(pangu.invoke(task), /登录/)
+  assert.equal(pangu.info().status, 'login')
+  assert.deepEqual(pangu.info().verifiedModels, [])
 })
 
 test('Pangu rejects arbitrary destinations, invalid deployment IDs, main account and malformed login before fetch', async () => {
@@ -189,15 +227,22 @@ test('Pangu does not relay secrets, partial replies, oversized messages or upstr
 test('Pangu expires the session at the earlier of local and server limits without refreshing credentials', async (t) => {
   let now = Date.now()
   t.mock.method(Date, 'now', () => now)
-  const { pangu, calls } = mock(auth(), auth({ expires_at: new Date(now + 16 * 60_000).toISOString() }))
+  const { pangu, calls } = mock(
+    auth(),
+    answer('ok'),
+    auth({ expires_at: new Date(now + 16 * 60_000).toISOString() }),
+  )
   await pangu.connect(account)
+  await pangu.invoke(task)
+  assert.deepEqual(pangu.info().verifiedModels, [account.model])
   now += 15 * 60_000
   assert.equal(pangu.info().status, 'login')
+  assert.deepEqual(pangu.info().verifiedModels, [])
   await pangu.connect(account)
   now += 60_000
   await assert.rejects(pangu.invoke(task), /登录/)
   assert.deepEqual(pangu.info().models, [])
-  assert.equal(calls.length, 2)
+  assert.equal(calls.length, 3)
 })
 
 test('Pangu disconnect cancels pending authentication and active requests even if a response arrives late', async () => {
@@ -212,4 +257,5 @@ test('Pangu disconnect cancels pending authentication and active requests even i
   await assert.rejects(running, /取消/)
   assert.ok(calls.at(-1).signal.aborted)
   assert.equal(pangu.info().status, 'login')
+  assert.deepEqual(pangu.info().verifiedModels, [])
 })

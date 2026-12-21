@@ -4,6 +4,8 @@ import { homedir, tmpdir } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
 import { promisify } from 'node:util'
 import { loginTarget, spawnLogin } from './login-terminal.mjs'
+import { parseCodexModels } from './codex-models.mjs'
+import { parseAgyModels } from '../shared/agy-models.mjs'
 
 const windows = process.platform === 'win32'
 const system32 = join(process.env.SystemRoot || 'C:\\Windows', 'System32')
@@ -175,7 +177,7 @@ function terminate(child) {
   }
 }
 
-function run([file, ...prefix], args, input, cwd, signal) {
+function run([file, ...prefix], args, input, cwd, signal, { maxBytes = limit, loginType = false } = {}) {
   return new Promise((resolve, reject) => {
     signal.throwIfAborted()
     const child = childProcess.spawn(file, [...prefix, ...args], {
@@ -183,7 +185,7 @@ function run([file, ...prefix], args, input, cwd, signal) {
       windowsHide: true,
       detached: !windows,
       shell: false,
-      stdio: ['pipe', 'pipe', 'ignore'],
+      stdio: ['pipe', 'pipe', loginType ? 'pipe' : 'ignore'],
     })
     const chunks = []
     let size = 0,
@@ -194,22 +196,33 @@ function run([file, ...prefix], args, input, cwd, signal) {
       // Do not wait for a grandchild holding the other end of either pipe.
       child.stdin.destroy()
       child.stdout.destroy()
+      child.stderr?.destroy()
       terminate(child)
     }
     const abort = () => stop(signal.reason)
     signal.addEventListener('abort', abort, { once: true })
     child.on('error', stop)
     child.stdin.on('error', stop)
+    // Codex reports the login type on stderr. Keep just the boolean, never
+    // persist or expose the line (API key logins may include a masked key).
+    let chatgpt = false
+    let tail = ''
+    child.stderr?.on('error', stop)
+    child.stderr?.on('data', (chunk) => {
+      const message = tail + chunk.toString('utf8')
+      chatgpt ||= /Logged in using ChatGPT/i.test(message)
+      tail = message.slice(-32)
+    })
     child.stdout.on('error', stop)
     child.stdout.on('data', (chunk) => {
       size += chunk.length
-      if (size > limit) stop(new ProviderError('模型输出超过 1 MiB，请缩短任务。'))
+      if (size > maxBytes) stop(new ProviderError('模型输出超过 ' + maxBytes / limit + ' MiB，请缩短任务。'))
       else chunks.push(chunk)
     })
     child.once('close', (code) => {
       signal.removeEventListener('abort', abort)
       if (failure) reject(failure)
-      else resolve({ code, output: Buffer.concat(chunks).toString('utf8').trim() })
+      else resolve({ code, output: Buffer.concat(chunks).toString('utf8').trim(), chatgpt })
     })
     child.stdin.end(input)
   })
@@ -224,15 +237,52 @@ async function inTempDir(action) {
   }
 }
 
-async function probe(id) {
+async function clientModels(id, command, chatgpt) {
+  if (id !== 'agy' && !(id === 'codex' && chatgpt)) return []
+  const args =
+    id === 'agy'
+      ? ['--output-format', 'json', 'models']
+      : [
+          '--disable',
+          'apps',
+          '--disable',
+          'plugins',
+          '--disable',
+          'hooks',
+          '--disable',
+          'shell_tool',
+          '-c',
+          'analytics.enabled=false',
+          '-c',
+          'model_provider="openai"',
+          'debug',
+          'models',
+        ]
+  try {
+    const { code, output } = await inTempDir((cwd) =>
+      run(command, args, '', cwd, AbortSignal.timeout(6500), { maxBytes: 8 * limit }),
+    )
+    if (code === 0) return id === 'agy' ? parseAgyModels(output) : parseCodexModels(output)
+  } catch {
+    // A missing account catalog should not invalidate a working CLI login.
+  }
+  return []
+}
+
+async function probe(id, discoverModels) {
   const { name, status } = clients[id]
   const info = { id, name, models: [] }
   const command = await locate(id)
   if (!command) return { ...info, status: 'missing', detail: '未检测到 ' + name + ' 客户端' }
   if (status) {
     try {
-      const { code } = await inTempDir((cwd) => run(command, status, '', cwd, AbortSignal.timeout(5000)))
-      if (code === 0) return { ...info, status: 'ready', detail: '已检测到客户端登录状态' }
+      const { code, chatgpt } = await inTempDir((cwd) =>
+        run(command, status, '', cwd, AbortSignal.timeout(5000), { loginType: id === 'codex' }),
+      )
+      if (code === 0) {
+        const verifiedModels = discoverModels ? await clientModels(id, command, chatgpt) : []
+        return { ...info, status: 'ready', detail: '已检测到客户端登录状态', verifiedModels }
+      }
       if (code === 1) return { ...info, status: 'login', detail: '请在「模型连接」中登录 ' + name }
     } catch {
       /* An older or slow CLI may not support status checks. */
@@ -279,13 +329,14 @@ async function localModels(signal) {
     .map((m) => m.name)
 }
 
-async function probeOllama() {
+export async function probeOllama() {
   const info = { id: 'ollama', name: 'Ollama' }
   try {
     const models = await localModels(AbortSignal.timeout(2500))
     return {
       ...info,
       models,
+      verifiedModels: models,
       status: models.length ? 'ready' : 'installed',
       detail: models.length ? '发现 ' + models.length + ' 个本地模型' : '请先用 ollama pull 下载本地模型',
     }
@@ -294,8 +345,13 @@ async function probeOllama() {
   }
 }
 
+export async function probeClients(discoverModels = true) {
+  return Promise.all(Object.keys(clients).map((id) => probe(id, discoverModels)))
+}
+
 export async function discover() {
-  return Promise.all([...Object.keys(clients).map(probe), probeOllama()])
+  const [cli, local] = await Promise.all([probeClients(), probeOllama()])
+  return [...cli, local]
 }
 
 export async function openLogin(provider) {

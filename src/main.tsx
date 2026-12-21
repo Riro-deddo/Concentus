@@ -65,6 +65,10 @@ function App() {
   const timer = useRef(0)
   const controller = useRef<AbortController | null>(null)
   const seeded = useRef(false)
+  const revision = useRef<string | undefined>(undefined)
+  const scan = useRef(0)
+  const scanning = useRef(false)
+  const [watching, setWatching] = useState(false)
   const notify = useCallback((msg: string) => {
     setMessage(msg)
     clearTimeout(timer.current)
@@ -79,40 +83,65 @@ function App() {
   function patch(change: Partial<Draft>) {
     setDraft((old) => ({ ...old, ...change }))
   }
-  const refresh = useCallback(async () => {
-    setLoading(true)
-    try {
-      const data = await (await api('clients')).json()
-      const list = [...data.clients, ...webClients]
-      setClients(list)
-      setCatalog(data.catalog)
-      setLogin(data.canLogin)
-      setOnline(true)
-      if (!seeded.current) {
-        const slots = initialSlots(list)
-        setDraft((d) => ({
-          ...d,
-          slots,
-          selected: slots.slice(0, d.mode === 'single' ? 1 : 2).map((s) => s.id),
-        }))
-        seeded.current = true
-      } else {
-        setDraft((d) => ({
-          ...d,
-          slots: d.slots.map((s) =>
-            fromList(s.provider) && !s.model
-              ? { ...s, model: data.clients.find((c: Client) => c.id === s.provider)?.models[0] || '' }
-              : s,
-          ),
-        }))
+  const refresh = useCallback(
+    async (reason: 'normal' | 'return' | 'manual' | 'change' = 'normal') => {
+      const ticket = ++scan.current
+      scanning.current = true
+      const manual = reason === 'manual'
+      if (manual || !seeded.current) setLoading(true)
+      try {
+        const force = (manual || reason === 'return') && !!revision.current
+        const data = await (
+          await (force ? api('clients/refresh', { accounts: manual }) : api('clients'))
+        ).json()
+        if (ticket !== scan.current) return
+        revision.current = data.revision
+        setWatching(!!data.revision)
+        const list = [...data.clients, ...webClients]
+        setClients(list)
+        setCatalog(data.catalog)
+        setLogin(data.canLogin)
+        setOnline(true)
+        if (manual)
+          notify(
+            list.some((c: Client) => c.discoveryError)
+              ? '已刷新，部分账号清单暂时不可用。'
+              : '已刷新客户端和模型列表。',
+          )
+        if (!seeded.current) {
+          const slots = initialSlots(list)
+          setDraft((d) => ({
+            ...d,
+            slots,
+            selected: slots.slice(0, d.mode === 'single' ? 1 : 2).map((s) => s.id),
+          }))
+          seeded.current = true
+        } else {
+          setDraft((d) => ({
+            ...d,
+            slots: d.slots.map((s) =>
+              fromList(s.provider) && !s.model
+                ? { ...s, model: data.clients.find((c: Client) => c.id === s.provider)?.models[0] || '' }
+                : s,
+            ),
+          }))
+        }
+      } catch {
+        if (ticket !== scan.current) return
+        setOnline(false)
+        setWatching(false)
+        revision.current = undefined
+        setClients([])
+        if (reason !== 'change') notify('无法连接本地服务，请检查启动窗口后刷新。')
+      } finally {
+        if (ticket === scan.current) {
+          scanning.current = false
+          setLoading(false)
+        }
       }
-    } catch {
-      setOnline(false)
-      notify('无法连接本地服务，请检查启动窗口并重新检测。')
-    } finally {
-      setLoading(false)
-    }
-  }, [notify])
+    },
+    [notify],
+  )
   useEffect(() => {
     void refresh()
     const onResize = () => setMenu(!narrow())
@@ -124,17 +153,16 @@ function App() {
     if (!catalog) return
     const timer = window.setInterval(
       () => {
-        if (catalog.syncing || (view === 'connect' && !catalog.iconSync?.active)) void refresh()
-        else
-          void api('catalog')
-            .then((r) => r.json())
-            .then(setCatalog)
-            .catch(() => {})
+        if (document.hidden) return
+        void api('catalog')
+          .then((r) => r.json())
+          .then(setCatalog)
+          .catch(() => {})
       },
       catalog.syncing || catalog.iconSync?.active ? 2500 : 120000,
     )
     return () => clearInterval(timer)
-  }, [catalog, view, refresh])
+  }, [catalog])
   useEffect(() => {
     const next = Math.min(...clients.map((c) => c.expiresAt ?? Infinity))
     if (!Number.isFinite(next)) return
@@ -142,15 +170,45 @@ function App() {
     return () => clearTimeout(id)
   }, [clients, refresh])
   useEffect(() => {
-    const id = setInterval(async () => {
-      try {
-        setOnline((await fetch('/mark.svg', { cache: 'no-store' })).ok)
-      } catch {
-        setOnline(false)
+    let checking = false
+    let focusTimer = 0
+    let disposed = false
+    async function check() {
+      if (checking || scanning.current || document.hidden) return
+      if (!revision.current) {
+        if (!seeded.current || !watching) await refresh('change')
+        return
       }
-    }, 15000)
-    return () => clearInterval(id)
-  }, [])
+      checking = true
+      const ticket = scan.current
+      try {
+        const data = await (await api('watch')).json()
+        if (!disposed && ticket === scan.current && data.revision !== revision.current)
+          await refresh('change')
+      } catch {
+        if (!disposed && ticket === scan.current) await refresh('change')
+      } finally {
+        checking = false
+      }
+    }
+    function onReturn() {
+      window.clearTimeout(focusTimer)
+      if (!document.hidden)
+        focusTimer = window.setTimeout(() => {
+          if (!scanning.current) void refresh('return')
+        }, 180)
+    }
+    const id = window.setInterval(check, watching ? 5000 : 20000)
+    window.addEventListener('focus', onReturn)
+    document.addEventListener('visibilitychange', onReturn)
+    return () => {
+      disposed = true
+      window.clearInterval(id)
+      window.clearTimeout(focusTimer)
+      window.removeEventListener('focus', onReturn)
+      document.removeEventListener('visibilitychange', onReturn)
+    }
+  }, [refresh, watching])
 
   function useClient(provider: Provider) {
     const c = clients.find((item) => item.id === provider)!
@@ -414,7 +472,14 @@ function App() {
           clients={clients}
           canLogin={canLogin}
           target={target}
-          update={(c) => setClients((list) => list.map((item) => (item.id === c.id ? c : item)))}
+          watching={watching}
+          rescan={() => void refresh('manual')}
+          update={(c) => {
+            ++scan.current
+            scanning.current = false
+            setLoading(false)
+            setClients((list) => list.map((item) => (item.id === c.id ? c : item)))
+          }}
           refresh={refresh}
           use={useClient}
           useRanked={useRanked}

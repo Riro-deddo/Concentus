@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { ArrowUpRight, Download, LogIn, Plus } from 'lucide-react'
 import { api, sources, statuses, type Client, type Provider } from './data'
 import { Logo } from './ui'
@@ -6,7 +6,6 @@ import { Logo } from './ui'
 type Props = {
   clients: Client[]
   canLogin: boolean
-  refresh: () => void
   use: (id: Provider) => void
   notify: (message: string) => void
 }
@@ -24,31 +23,13 @@ function clientHint({ id, status, models }: Client) {
   return sources[id].hint
 }
 
-export function ClientList({ clients, canLogin, refresh, use: select, notify }: Props) {
+export function ClientList({ clients, canLogin, use: select, notify }: Props) {
   const [opening, setOpening] = useState<Provider>()
   const [failed, setFailed] = useState<Provider>()
-  const checkOnReturn = useRef(false)
-
-  // Only re-probe on return from a user-initiated setup step. Launching
-  // a client or visiting its website does not prove the user signed in.
-  function setup() {
-    checkOnReturn.current = true
-  }
-  useEffect(() => {
-    function onFocus() {
-      if (!checkOnReturn.current) return
-      checkOnReturn.current = false
-      refresh()
-    }
-    window.addEventListener('focus', onFocus)
-    return () => window.removeEventListener('focus', onFocus)
-  }, [refresh])
-
   async function login(id: Provider) {
     if (opening) return
     setOpening(id)
     setFailed(undefined)
-    setup()
     try {
       const { terminal } = await (await api('login', { provider: id })).json()
       notify(terminal ? '请回到启动和声的终端完成登录。' : '请在 ' + sources[id].name + ' 中完成登录。')
@@ -80,7 +61,9 @@ export function ClientList({ clients, canLogin, refresh, use: select, notify }: 
               <span className={'status ' + status}>{label}</span>
             </div>
             <div className="client-hint">
-              {clientHint(client)}
+              {ready && !local && client.verifiedModels?.length
+                ? '已确认 ' + client.verifiedModels.length + ' 款模型，详见「我的模型」。'
+                : clientHint(client)}
               {unknown && (
                 <div>
                   无法确认登录状态。已登录可直接
@@ -91,7 +74,7 @@ export function ClientList({ clients, canLogin, refresh, use: select, notify }: 
                 </div>
               )}
               {failed === id && !missing && !ready && (
-                <a className="text" href={source.url} {...external} onClick={setup}>
+                <a className="text" href={source.url} {...external}>
                   查看官方登录指引
                 </a>
               )}
@@ -108,7 +91,6 @@ export function ClientList({ clients, canLogin, refresh, use: select, notify }: 
                   href={needsModel ? 'https://ollama.com/library' : source.installUrl}
                   title={needsModel ? '打开 Ollama 模型库' : '打开 ' + source.name + ' 官方安装页'}
                   {...external}
-                  onClick={setup}
                 >
                   <Download />
                   {needsModel ? '下载模型' : '安装'}
@@ -119,13 +101,7 @@ export function ClientList({ clients, canLogin, refresh, use: select, notify }: 
                   {opening === id ? '打开中…' : '登录'}
                 </button>
               ) : (
-                <a
-                  className="outline"
-                  href={source.url}
-                  title="查看官方登录指引"
-                  {...external}
-                  onClick={setup}
-                >
+                <a className="outline" href={source.url} title="查看官方登录指引" {...external}>
                   <ArrowUpRight />
                   登录指引
                 </a>

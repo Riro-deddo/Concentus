@@ -43,12 +43,16 @@ test('WebUI uses a fixed loopback server, exposes only public model IDs and sign
   assert.equal(info.status, 'ready')
   assert.equal(info.origin, 'http://127.0.0.1:3000')
   assert.deepEqual(info.models, ['qwen3:8b', 'chat/large[1m]'])
+  assert.deepEqual(info.verifiedModels, info.models)
+  info.verifiedModels.push('injected')
+  assert.deepEqual(webui.info().verifiedModels, info.models)
   assert.doesNotMatch(JSON.stringify(info), /user@example|dummy-pass|test-session|test-refresh/)
   info.models.push('invalid')
   await assert.rejects(webui.invoke({ ...task, model: 'invalid' }), /可用模型/)
   assert.equal(await webui.invoke(task), '已完成')
   await webui.disconnect()
   assert.equal(webui.info().status, 'login')
+  assert.deepEqual(webui.info().verifiedModels, [])
   await assert.rejects(webui.invoke(task), /登录/)
   assert.deepEqual(
     calls.map(({ method, url }) => [method, url]),
@@ -71,6 +75,119 @@ test('WebUI uses a fixed loopback server, exposes only public model IDs and sign
     messages: [{ role: 'user', content: task.prompt }],
     stream: false,
   })
+})
+
+test('WebUI refresh shares one request, respects the interval, and only sends the active token', async (t) => {
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const next = {
+    data: [
+      { id: 'model-b' },
+      { id: 'model-b' },
+      { id: 'disabled', is_active: false },
+      { id: 'inactive', info: { is_active: false } },
+      { id: account.password },
+      { id: login.refresh_token },
+      { id: 'echo-' + login.token },
+    ],
+  }
+  const { webui, calls } = mock(login, models, next, { data: [] }, models)
+  await webui.refreshModels(true)
+  assert.equal(calls.length, 0)
+  await webui.connect(account)
+  const { expiresAt } = webui.info()
+  now += 29_999
+  await webui.refreshModels()
+  assert.equal(calls.length, 2)
+  now++
+  await Promise.all([webui.refreshModels(), webui.refreshModels(true), webui.refreshModels()])
+  assert.equal(calls.length, 3)
+  assert.deepEqual(webui.info().verifiedModels, ['model-b'])
+  assert.deepEqual(webui.info().models, ['model-b'])
+  await assert.rejects(webui.invoke(task), /可用模型/)
+  await webui.refreshModels(true)
+  assert.deepEqual(webui.info().verifiedModels, [])
+  assert.deepEqual(webui.info().models, [])
+  await webui.refreshModels(true)
+  assert.deepEqual(webui.info().verifiedModels, [task.model])
+  assert.equal(webui.info().expiresAt, expiresAt)
+  assert.equal(calls.length, 5)
+  for (const call of calls.slice(1)) {
+    assert.equal(call.url, 'http://127.0.0.1:3000/api/models')
+    assert.equal(call.method, 'GET')
+    assert.equal(call.body, undefined)
+    assert.equal(call.headers.Authorization, 'Bearer ' + login.token)
+    assert.doesNotMatch(JSON.stringify(call), /user@example|dummy-pass|test-refresh/)
+  }
+  await webui.disconnect()
+})
+
+test('WebUI hides stale grants on list errors, retries, and forgets revoked sessions', async () => {
+  const { webui, calls } = mock(
+    login,
+    models,
+    new Error(login.token),
+    new Response(account.password, { status: 403 }),
+    { error: login.refresh_token, data: models.data },
+    models,
+    new Response(null, { status: 401 }),
+  )
+  await webui.connect(account)
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await webui.refreshModels(true)
+    assert.deepEqual(webui.info().verifiedModels, [])
+    assert.match(webui.info().discoveryError, /刷新/)
+    assert.doesNotMatch(JSON.stringify(webui.info()), /dummy-pass|test-session|test-refresh/)
+  }
+  await webui.refreshModels(true)
+  assert.equal(webui.info().discoveryError, undefined)
+  assert.deepEqual(webui.info().verifiedModels, [task.model])
+  await webui.refreshModels(true)
+  assert.equal(webui.info().status, 'login')
+  assert.deepEqual(webui.info().verifiedModels, [])
+  await webui.refreshModels(true)
+  assert.equal(calls.length, 7)
+})
+
+test('WebUI model denial overrides the account list until a successful invocation', async () => {
+  const both = { data: [...models.data, { id: 'second' }] }
+  const { webui } = mock(login, both, new Response(null, { status: 403 }), both, answer)
+  await webui.connect(account)
+  await assert.rejects(webui.invoke(task), /权限/)
+  assert.deepEqual(webui.info().verifiedModels, ['second'])
+  await webui.refreshModels(true)
+  assert.deepEqual(webui.info().verifiedModels, ['second'])
+  assert.equal(await webui.invoke(task), '已完成')
+  assert.deepEqual(webui.info().verifiedModels, [task.model, 'second'])
+  await webui.disconnect()
+})
+
+test('WebUI rejects late model updates and stale unauthorized responses after a new login', async () => {
+  for (const late of [Response.json(models), new Response(null, { status: 401 })]) {
+    let signal
+    const gate = Promise.withResolvers()
+    const responses = [login, models, gate.promise, {}, login, { data: [{ id: 'current' }] }, {}]
+    const webui = createWebUI({
+      port: '3000',
+      async fetchImpl(url, options) {
+        const value = responses.shift()
+        if (value === gate.promise) {
+          signal = options.signal
+          return value
+        }
+        return Response.json(value)
+      },
+    })
+    await webui.connect(account)
+    const pending = webui.refreshModels(true)
+    await webui.connect(account)
+    assert.ok(signal.aborted)
+    gate.resolve(late)
+    await pending
+    assert.deepEqual(webui.info().verifiedModels, ['current'])
+    assert.equal(webui.info().discoveryError, undefined)
+    await webui.disconnect()
+  }
 })
 
 test('WebUI native transport requests bearer sessions from an offline fake service without browser metadata', async (t) => {
@@ -154,7 +271,10 @@ test('WebUI never refreshes credentials and caps local lifetime at 15 minutes', 
   Date.now.mock.mockImplementation(() => now + 15 * 60_000)
   assert.equal(webui.info().status, 'login')
   assert.deepEqual(webui.info().models, [])
+  assert.deepEqual(webui.info().verifiedModels, [])
   assert.match(calls.at(-1).url, /signout$/)
+  await webui.refreshModels(true)
+  assert.equal(calls.length, 3)
 })
 
 test('WebUI cancels pending connections and rejects canceled tasks and token echoes', async () => {

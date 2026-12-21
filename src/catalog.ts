@@ -1,5 +1,5 @@
 import routes from '../shared/routes.json'
-import { type Provider, type Client, isCloud, fromList } from './data'
+import { type Provider, type Client, isCloud, fromList, clientsByProvider } from './data'
 
 export type Item = {
   uid: string
@@ -89,16 +89,34 @@ export function withAccounts(base: Item[], clients: Client[]) {
     const [publisher, model] = m.router.split('/')
     const provider = publishers.get(publisher)
     if (!provider || !model || existing.has(provider + '|' + model)) return m
-    if (!clients.find((c) => c.id === provider)?.accountModels?.includes(model)) return m
+    if (
+      !clients.some(
+        (c) =>
+          (c.id === provider && (c.accountModels?.includes(model) || c.verifiedModels?.includes(model))) ||
+          (clientsByProvider[provider]?.includes(c.id) && c.verifiedModels?.includes(model)),
+      )
+    )
+      return m
     return { ...m, provider, model }
   })
   const ids = new Set(items.map((m) => m.provider + '|' + m.model))
   for (const m of items) if (m.router) ids.add('openrouter|' + m.router)
-  for (const c of clients) {
-    const extra = c.accountModels ?? (fromList(c.id) || isCloud(c.id) ? c.models : [])
+  // Add vendor entries before their CLI counterparts to avoid duplicate
+  // rows for the same exact model while keeping distinct access routes.
+  for (const c of [...clients].sort((a, b) => Number(isCloud(b.id)) - Number(isCloud(a.id)))) {
+    const extra = [
+      ...(c.accountModels ?? (fromList(c.id) || isCloud(c.id) ? c.models : [])),
+      ...(c.verifiedModels ?? []),
+    ]
     for (const model of extra) {
       const key = c.id + '|' + model
       if (!model || ids.has(key)) continue
+      if (
+        Object.entries(clientsByProvider).some(
+          ([vendor, cli]) => cli?.includes(c.id) && ids.has(vendor + '|' + model),
+        )
+      )
+        continue
       ids.add(key)
       items.push({
         ...empty,

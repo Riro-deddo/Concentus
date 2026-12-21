@@ -69,36 +69,43 @@ export function Leaderboard(p: Props) {
   const items = withAccounts(catalog?.items ?? builtins, clients)
   const ranked = items.filter((m) => m.rank && m.rank <= 30)
   const view = tab === '智能榜' && !ranked.length ? '全部模型' : tab
+  const mineOnly = view === '我的模型'
+  const confirmed = new Map(
+    clients
+      .filter((c) => c.status === 'ready' || c.status === 'configured')
+      .map((c) => [c.id, new Set(c.verifiedModels)]),
+  )
+  const seen = new Set<string>()
   const rows = items.map((m) => {
     const retired = inactive(m, today)
     const manual = m.provider === 'museManual'
-    const choices: Provider[] = []
+    const routesForModel: Provider[] = []
     if (m.provider && m.provider !== 'openrouter') {
-      choices.push(m.provider)
-      choices.push(...(clientsByProvider[m.provider] ?? []).filter((id) => available(find(id))))
+      routesForModel.push(m.provider)
+      routesForModel.push(...(clientsByProvider[m.provider] ?? []).filter((id) => available(find(id))))
     }
-    if (m.router && !retired) choices.push('openrouter')
+    if (m.router && !retired) routesForModel.push('openrouter')
     const exact = (id: Provider) => (id === 'openrouter' ? m.router : m.model)
-    function visible(id: Provider) {
-      const c = find(id)
-      return (
-        !!available(c) &&
-        c?.status !== 'installed' &&
-        c?.status !== 'web' &&
-        (!c?.accountModels || c.accountModels.includes(exact(id)))
-      )
-    }
-    const chosen = routes[m.uid]
+    const verified = routesForModel.filter((id) => confirmed.get(id)?.has(exact(id)))
+    const mine = verified.some((id) => !seen.has(id + '|' + exact(id)))
+    for (const id of verified) seen.add(id + '|' + exact(id))
+    const choices = mineOnly ? verified : routesForModel
+    const chosen = !mineOnly || choices.includes(routes[m.uid]) ? routes[m.uid] : undefined
     const provider =
-      unified && m.router
+      !mineOnly && unified && m.router
         ? 'openrouter'
-        : (chosen ?? choices.find(visible) ?? choices[0] ?? m.provider ?? 'openrouter')
+        : (chosen ??
+          verified[0] ??
+          choices.find((id) => available(find(id))) ??
+          choices[0] ??
+          m.provider ??
+          'openrouter')
     const usable = choices.includes(provider)
     const step = { provider, model: exact(provider), instruction: '' }
     const client = find(provider)
     const ready = usable && !!available(client)
-    const mine = choices.some(visible)
-    const unlisted = client?.accountModels && !client.accountModels.includes(step.model)
+    const unlisted =
+      !verified.includes(provider) && client?.accountModels && !client.accountModels.includes(step.model)
     const due = retired || !!(m.expires && m.expires <= soon)
     return { ...m, choices, client, ready, manual, step, mine, usable, retired, due, unlisted }
   })
@@ -141,7 +148,9 @@ export function Leaderboard(p: Props) {
             ? (b.score ?? -1) - (a.score ?? -1)
             : b.created - a.created,
     )
-  const selected = selection.flatMap((uid) => rows.filter((m) => m.uid === uid))
+  const selected = selection.flatMap((uid) =>
+    rows.filter((m) => m.uid === uid && (!mineOnly || (m.mine && m.choices.includes(routes[uid])))),
+  )
   const pending = selected.filter((m) => !m.ready).length
   const isRank = view === '智能榜'
   const currentTop = ranked[0]?.score || 100
@@ -152,7 +161,7 @@ export function Leaderboard(p: Props) {
     if (selection.includes(row.uid)) return setSelection((ids) => ids.filter((id) => id !== row.uid))
     if (!row.usable) return
     if (selection.length >= 6) return notify('一次最多选择 6 款模型。')
-    if (!unified) setRoute(row.uid, row.step.provider)
+    setRoute(row.uid, row.step.provider)
     setSelection((ids) => [...ids, row.uid])
   }
   function configure(client: Client, model: string) {
@@ -248,13 +257,15 @@ export function Leaderboard(p: Props) {
             <option value="name">按名称</option>
           </select>
         )}
-        <label className="rank-unify">
-          <input type="checkbox" checked={unified} onChange={(e) => routeAll(e.target.checked)} />
-          <i />
-          统一用 OpenRouter
-        </label>
+        {!mineOnly && (
+          <label className="rank-unify">
+            <input type="checkbox" checked={unified} onChange={(e) => routeAll(e.target.checked)} />
+            <i />
+            统一用 OpenRouter
+          </label>
+        )}
       </div>
-      {unified && (
+      {!mineOnly && unified && (
         <div className="rank-disclosure">
           <span>支持 OpenRouter 的模型将通过该平台转发。其他模型保留原渠道，执行前请核对。</span>
           {routerClient && !available(routerClient) && (
@@ -271,8 +282,9 @@ export function Leaderboard(p: Props) {
             : '按 OpenRouter 提供的综合智能指数排序，仅覆盖有评分的版本。可在同步设置中连接官方榜单。'
           : view === '停用提醒'
             ? '仅展示已下架或未来 30 天内到期的 OpenRouter 渠道。独立的官方接口不受影响。'
-            : (view === '我的模型' ? '按账号列表或已有连接显示，实际权限以调用为准。' : '') +
-              '价格为 OpenRouter 每百万输入 / 输出 token 的美元单价，缺失显示为 —。'}
+            : mineOnly
+              ? '只显示本机已下载、账号已授权或本次连接成功调用过的模型。可用额度以服务商为准。'
+              : '价格为 OpenRouter 每百万输入 / 输出 token 的美元单价，缺失显示为 —。'}
       </small>
       <div className="rank-list">
         <div className="rank-grid rank-header" aria-hidden="true">
@@ -320,14 +332,18 @@ export function Leaderboard(p: Props) {
                     {name}
                     <ArrowUpRight />
                   </a>
-                  <small title={step.model}>
-                    {isRank
-                      ? [m.effort, note].filter(Boolean).join(' · ') || step.model
-                      : m.router
-                        ? [note, metadata(m)].filter(Boolean).join(' · ')
-                        : note || metadata(m)}
-                  </small>
-                  {m.due && (
+                  {(!mineOnly || step.model !== name) && (
+                    <small title={step.model}>
+                      {mineOnly
+                        ? step.model
+                        : isRank
+                          ? [m.effort, note].filter(Boolean).join(' · ') || step.model
+                          : m.router
+                            ? [note, metadata(m)].filter(Boolean).join(' · ')
+                            : note || metadata(m)}
+                    </small>
+                  )}
+                  {m.due && (!mineOnly || step.provider === 'openrouter') && (
                     <small className="expiry">
                       <CalendarClock />
                       {m.retired ? 'OpenRouter 已停用' : 'OpenRouter 将于 ' + m.expires + ' 停用'}
@@ -344,7 +360,7 @@ export function Leaderboard(p: Props) {
                 )}
               </div>
               <div className="rank-channel" title={step.model}>
-                {m.choices.length > 1 && !unified ? (
+                {m.choices.length > 1 && (!unified || mineOnly) ? (
                   <>
                     <select
                       aria-label={name + ' 调用渠道'}
@@ -376,11 +392,15 @@ export function Leaderboard(p: Props) {
                 ) : ready ? (
                   <span className="rank-ready">
                     <i />
-                    {client?.status === 'configured'
-                      ? '已配置'
-                      : client?.status === 'installed'
-                        ? '已安装'
-                        : '已连接'}
+                    {mineOnly
+                      ? step.provider === 'ollama'
+                        ? '已下载'
+                        : '已确认'
+                      : client?.status === 'configured'
+                        ? '已配置'
+                        : client?.status === 'installed'
+                          ? '已安装'
+                          : '已连接'}
                   </span>
                 ) : client && isCloud(step.provider) ? (
                   <button
@@ -412,7 +432,7 @@ export function Leaderboard(p: Props) {
             {query
               ? '没有符合条件的模型。'
               : view === '我的模型'
-                ? '还没有可用的账号连接。'
+                ? '暂未确认可用模型。连接账号或下载本地模型后会自动更新。'
                 : view === '停用提醒'
                   ? '暂无即将停用的模型。'
                   : '暂无模型。'}

@@ -5,7 +5,7 @@ import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import test from 'node:test'
-import { discover, invoke, openLogin } from '../server/providers.mjs'
+import { discover, invoke, openLogin, probeClients } from '../server/providers.mjs'
 import { loginTarget, spawnLogin } from '../server/login-terminal.mjs'
 
 // Exercise real stdio, cancellation and process exit without invoking an account.
@@ -183,6 +183,36 @@ test('discovery distinguishes installed, signed-in and signed-out clients withou
   assert.doesNotMatch(JSON.stringify(services), /private user/)
   assert.equal(calls.length, 3)
   assert.deepEqual(calls.find((c) => c.id === 'agy').args, ['login', '--status'])
+})
+
+test('only signed-in clients with an account picker can add exact models, with no inference', async (t) => {
+  const calls = await fakeClients(
+    t,
+    `
+    const [id, ...args] = process.argv.slice(1)
+    if (args.includes('status') || args.includes('--status')) {
+      if (id === 'codex') console.error('Logged in using ChatGPT')
+    } else if (id === 'codex' && args.includes('debug')) {
+      console.log(JSON.stringify({models:[{
+        slug:'gpt-allowed',visibility:'list',input_modalities:['text'],supported_in_api:true,
+        available_access_programs:{cyber:['standard']},
+      }]}))
+    } else if (id === 'agy' && args.includes('models')) {
+      console.log(JSON.stringify({status:'SUCCESS',command:{name:'models',data:{
+        models:[{id:'gemini-allowed',label:'Gemini Allowed'}]
+      }}}))
+    } else process.exitCode=1
+  `,
+  )
+  const rows = await probeClients()
+  assert.deepEqual(rows.find((c) => c.id === 'codex').verifiedModels, ['gpt-allowed'])
+  assert.deepEqual(rows.find((c) => c.id === 'agy').verifiedModels, ['gemini-allowed'])
+  assert.deepEqual(rows.find((c) => c.id === 'claude').verifiedModels, [])
+  assert.equal(calls.length, 5)
+  const disabled = await probeClients(false)
+  assert.ok(!disabled.some((c) => c.verifiedModels?.length))
+  assert.equal(calls.length, 8)
+  assert.ok(calls.every((c) => !c.args.includes('exec') && !c.args.includes('--prompt')))
 })
 
 test('all CLI adapters pass input privately and enforce their tool restrictions', async (t) => {

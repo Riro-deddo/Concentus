@@ -52,8 +52,13 @@ export function createPangu({ fetchImpl = globalThis.fetch } = {}) {
       id: 'pangu',
       name: '华为云盘古',
       status: active ? 'ready' : 'login',
-      detail: active ? 'IAM 已登录，调用时验证部署权限。' : '使用西南-贵阳一的专用 IAM 子用户和盘古部署 ID。',
+      detail: active?.verified
+        ? '本次会话已成功调用该部署。'
+        : active
+          ? 'IAM 已登录，调用时验证部署权限。'
+          : '使用西南-贵阳一的专用 IAM 子用户和盘古部署 ID。',
       models: active ? [active.model] : [],
+      verifiedModels: active?.verified ? [active.model] : [],
       expiresAt: active?.until,
     }
   }
@@ -86,6 +91,7 @@ export function createPangu({ fetchImpl = globalThis.fetch } = {}) {
           if (session === active) forget()
           throw new PanguError('华为云会话已失效，请重新登录。')
         }
+        if (status === 403 || status === 404) active.verified = false
         throw new PanguError('盘古调用失败，请检查部署 ID、推理权限和任务长度。')
       }
       const data = await readJson(body)
@@ -173,6 +179,7 @@ export function createPangu({ fetchImpl = globalThis.fetch } = {}) {
     )
     const choice = data?.choices?.[0]
     const text = choice?.message?.content
+    if (data?.error || data?.error_code) active.verified = false
     if (choice?.finish_reason === 'length') throw new PanguError('盘古回复被截断，请缩短任务后重试。')
     if (
       data?.error ||
@@ -183,6 +190,7 @@ export function createPangu({ fetchImpl = globalThis.fetch } = {}) {
       text.includes(active.token)
     )
       throw new PanguError('盘古未返回有效文本，请检查模型和任务内容。')
+    if (current() === active) active.verified = true
     return text.trim()
   }
 

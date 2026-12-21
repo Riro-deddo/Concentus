@@ -69,6 +69,8 @@ type ConnectionProps = {
   clients: Client[]
   target?: Provider
   canLogin: boolean
+  watching: boolean
+  rescan: () => void
   refresh: () => void
   loading: boolean
   use: (id: Provider) => void
@@ -94,10 +96,18 @@ export function Connections(p: ConnectionProps) {
     <>
       <div className="line">
         <h1>模型连接</h1>
-        <button className="outline" onClick={p.refresh} disabled={p.loading}>
-          <RefreshCw className={p.loading ? 'spin' : ''} />
-          重新检测
-        </button>
+        <div className="model-refresh">
+          {p.watching && <small title="页面在前台时自动检查本机客户端和本地模型">自动检测中</small>}
+          <button
+            className="outline"
+            onClick={p.rescan}
+            disabled={p.loading}
+            title="刷新本机客户端和账号模型"
+          >
+            <RefreshCw className={p.loading ? 'spin' : ''} />
+            {p.loading ? '刷新中' : '刷新'}
+          </button>
+        </div>
       </div>
       <div className="connect-tabs" role="group" aria-label="连接方式">
         <button aria-pressed={tab === '智能榜'} onClick={() => setTab('智能榜')}>
@@ -109,13 +119,13 @@ export function Connections(p: ConnectionProps) {
           </button>
         ))}
       </div>
-      {!p.loading && p.clients.length > 0 && !p.catalog && (
+      {!p.loading && p.clients.length > 0 && (!p.catalog || !p.watching) && (
         <p className="error">本机服务仍在运行旧版本。请关闭旧服务并重新启动 Concentus，然后刷新页面。</p>
       )}
       {tab === '智能榜' ? (
         <Leaderboard {...p} />
       ) : !current ? (
-        <p>{p.loading ? '正在检测连接…' : '未获取到连接信息，请重新检测。'}</p>
+        <p>{p.loading ? '正在检测连接…' : '未获取到连接信息，请刷新。'}</p>
       ) : current.label === '网页版' ? (
         <WebAccounts {...p} />
       ) : current.label !== '本机客户端' ? (
