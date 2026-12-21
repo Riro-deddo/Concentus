@@ -192,6 +192,19 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
         )}
       </p>
       <p>
+        {t(
+          '在并行对比或团队任务结束后，点「查看差异」可任选两份成功的回答对照原文。点「原文」查看 Markdown 源码，复制和导出保留原文。',
+          'After a Compare or Team task, choose “Show changes” to compare any two completed answers locally. Choose “Original” to read the Markdown source. Copy and export preserve the original.',
+        )}
+      </p>
+      <p>
+        <b>{t('匿名互评', 'Blind review')}</b>{' '}
+        {t(
+          '主模型先定标准。每个模型独立作答，再评审其他人的答案，最后由检验模型整合。两位模型最多调用 6 次，每增加一位最多增加 2 次。代号每次随机分配，原文可能暴露身份，网页端请为每一步新建对话。',
+          'The lead sets criteria. Each model writes independently and reviews only the others’ answers. The final reviewer combines the findings. Two models use up to six calls. Each additional model adds up to two. Labels are randomized. Text can reveal identity, so use a fresh web chat for each step.',
+        )}
+      </p>
+      <p>
         <b>{t('调用预算', 'Call budget')}</b>{' '}
         {t(
           '留空时按开场 1 次、每位模型 1 份提案和最多 1 至 3 次回应、检验 1 次计算。也可指定更低的总次数。例如 9 个模型至少需要 11 次，填写 14 次就有 3 次回应机会。表态、失败和手动回填也占用次数。这里统计的是调用次数，实际费用取决于各渠道用量。',

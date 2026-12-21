@@ -173,6 +173,37 @@ type ReplyProps = Replies & { provider: Web; prompt: string; index: number; run:
 
 function forwarding({ team, mode, tokenLimit, steps }: Run, index: number) {
   if (team) {
+    if (team.blind) {
+      const fresh = t(
+        '请在官网新建对话，避免沿用之前的身份和上下文。',
+        'Use a fresh chat on the website to keep previous context and identities out.',
+      )
+      return {
+        note:
+          fresh +
+          (index === 0
+            ? t(
+                '回填评判标准，之后各模型将独立作答。',
+                ' Paste the criteria so each model can answer independently.',
+              )
+            : index <= steps.length
+              ? t(
+                  '答案将以代号交给其他参与者和检验模型，正文不会自动隐去身份。',
+                  ' The answer will be shared under a label. The text itself is not redacted.',
+                )
+              : index <= steps.length * 2
+                ? t('评语将提交给检验模型。', ' The review will go to the final reviewer.')
+                : ''),
+        stopsOnSkip: index === 0,
+        skipNote:
+          index > 0 && index <= steps.length
+            ? t(
+                '跳过此答案也会跳过该参与者的互评。',
+                'Skipping this answer also skips this participant’s peer review.',
+              )
+            : undefined,
+      }
+    }
     if (index === 0)
       return {
         note: team.live

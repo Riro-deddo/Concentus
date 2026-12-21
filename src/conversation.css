@@ -53,6 +53,22 @@
   background: #ef5a5715;
   color: var(--red);
 }
+.result-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  column-gap: 1em;
+}
+.result-summary button {
+  font-size: 14px;
+  gap: 0.36em;
+  min-height: 30px;
+  color: var(--sub);
+}
+.result-summary button[aria-expanded='true'],
+.result-summary button:hover {
+  color: var(--blue);
+}
 .conversation-state {
   color: var(--muted);
   font-size: 14px;

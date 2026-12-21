@@ -1,6 +1,10 @@
 // Translate app-owned messages at the display boundary so older local services
 // and stored error records remain compatible. Do not translate model output.
 export const englishMessages = {
+  '匿名互评需要不同的模型，请更换重复的型号。':
+    'Blind review requires different models. Replace the duplicate selection.',
+  '匿名互评仅支持一轮非实时讨论。': 'Blind review requires exactly one non-live round.',
+  '请选择匿名互评。': 'Select blind review.',
   '模型回复流中断，请重试。': 'The response stream was interrupted. Try again.',
   '模型服务返回了无效的数据。': 'The model service returned invalid data.',
   '模型回复超过 1 MiB，请缩短任务。': 'The response is over 1 MiB. Shorten the task.',

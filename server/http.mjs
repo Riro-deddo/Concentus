@@ -7,7 +7,14 @@ import { ConnectionError } from './errors.mjs'
 import { loginTarget } from './login-terminal.mjs'
 
 const types = { html: 'text/html', css: 'text/css', js: 'text/javascript', svg: 'image/svg+xml' }
-const taskPaths = ['/api/run', '/api/workflow', '/api/discussion', '/api/live', '/api/live-budget']
+const taskPaths = [
+  '/api/run',
+  '/api/workflow',
+  '/api/discussion',
+  '/api/live',
+  '/api/live-budget',
+  '/api/blind-review',
+]
 const maxBytes = 128 * 1024
 // Up to 1 MiB of prior text plus instructions and JSON escaping, for a mixed relay only.
 const maxRelayBytes = 2 * 1024 * 1024 + maxBytes
@@ -62,6 +69,7 @@ export function createApp(clients = createConnections(), library) {
     discussions: true,
     liveDiscussion: true,
     adaptiveDiscussion: true,
+    blindReview: true,
     languages: ['zh', 'en'],
     canLogin: !!loginTarget(),
     ...(library && { catalog: library.snapshot() }),
@@ -131,6 +139,7 @@ export function createApp(clients = createConnections(), library) {
       body = await readBody(req)
       if (taskPaths.includes(url)) {
         spec = validate(body)
+        if ((url === '/api/blind-review') !== !!spec.team?.blind) throw Error('请选择匿名互评。')
         if (url === '/api/live-budget' && !spec.team?.callBudget) throw Error('请指定实时讨论的调用预算。')
         if (url === '/api/live' && !spec.team?.live) throw Error('请选择实时讨论。')
         if (url === '/api/discussion' && !spec.team?.rounds) throw Error('请选择讨论轮数。')

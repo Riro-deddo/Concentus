@@ -10,7 +10,7 @@ Connect the AI tools you already use on your computer. Ask models to discuss a p
 
 ## Start locally
 
-1. Install [Node.js](https://nodejs.org/) 22.12 or later. Download and extract `Concentus-0.12.0.zip` from [Releases](https://github.com/Riro-deddo/Concentus/releases/latest). The automatically generated source archives require a build.
+1. Install [Node.js](https://nodejs.org/) 22.12 or later. Download and extract `Concentus-0.13.0.zip` from [Releases](https://github.com/Riro-deddo/Concentus/releases/latest). The automatically generated source archives require a build.
 2. On Windows, double-click `start.cmd`. On macOS or Linux, run `node server/index.mjs --open` in the extracted folder. Keep the terminal open. Press Ctrl+C to stop the service.
 3. Open [the workspace](http://127.0.0.1:43121/) and select **My models**. Choose a connected model or add a connection. To explore without using account credits, choose **Offline demo** and then **Start demo**.
 4. Enter a prompt under **New task**. The plus button inserts UTF-8 text files. Select a mode and models, then use the arrow to check the providers and call count before confirming.
@@ -33,6 +33,15 @@ A task keeps the coordination instructions it started with. For team discussions
 | Relay | Each model continues unfinished work when the previous model approaches its output limit. The relay stops once the task is complete. |
 
 **Live discussion** lets participants respond to completed messages while others are still writing. Participants can agree, pass, or add a new idea. Concentus filters repeated text. Models decide whether differently worded ideas add anything useful. Consensus requires explicit agreement on the same complete record from everyone. Silence and failed calls do not count as agreement.
+
+**Blind review** is an optional discussion mode in Team and Presets. The lead gives everyone the same criteria. Participants answer independently, then review other drafts under randomized letter labels. The final reviewer checks the anonymous answers and critiques against the task. Inspect each stage in the discussion log.
+
+- One review round uses at most `2 + 2 × model count` calls, or six for two models. A single valid answer goes straight to the final reviewer. If there are no valid answers, the task stops.
+- Choose different provider and model combinations. Different providers can still route to the same underlying model. Labels hide the author metadata. The text itself may reveal identity. Use a fresh web chat for each step. Local history and exports retain the author mapping.
+
+**Show changes** compares two completed answers or initial proposals after a Compare or Team task. Select any pair and swap the order to reverse the comparison. Removed text is struck through and insertions are underlined. The comparison runs locally and uses no model calls. Long or very different answers may require reading the originals.
+
+**Formatted replies** support headings, tables, lists and code blocks. Choose **Original** for Markdown or **Copy code** to copy one snippet. Embedded images never load automatically. Streaming, very long and complex answers are shown as plain text.
 
 **Call budget** covers the opening, proposals, replies and final review. For example, a nine-model session with a budget of 14 allows one opening, nine proposals, three replies and one review. Votes, failures and manual steps count. A call budget does not cap fees or tokens. Leave it blank to calculate the maximum from the number of participants and their reply limits.
 

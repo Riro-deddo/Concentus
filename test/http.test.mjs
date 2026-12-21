@@ -76,6 +76,59 @@ test('connection changes cannot race with a run or another login', async (t) => 
   assert.equal((await pending).statusCode, 200)
 })
 
+test('blind review requires its own endpoint and keeps the author key in local events', async (t) => {
+  const prompts = []
+  const post = await localApi(t, {
+    invoke: async ({ model, prompt }) => {
+      prompts.push(prompt)
+      return prompts.length === 1
+        ? 'Criteria'
+        : prompts.length === 6
+          ? 'Final answer'
+          : model === 'model-a'
+            ? 'First'
+            : 'Second'
+    },
+  })
+  const spec = {
+    mode: 'parallel',
+    prompt: 'Compare two ideas',
+    steps: [
+      { provider: 'codex', model: 'model-a' },
+      { provider: 'codex', model: 'model-b' },
+    ],
+    team: { lead: 0, reviewer: 1, rounds: 1, blind: true },
+    language: 'en',
+  }
+  for (const [path, body] of [
+    ['/api/discussion', spec],
+    ['/api/run', spec],
+    ['/api/blind-review', task],
+  ]) {
+    const rejected = await post(body, {}, path)
+    assert.equal(rejected.statusCode, 400)
+    rejected.resume()
+  }
+  assert.equal(prompts.length, 0)
+  const stream = await post(spec, {}, '/api/blind-review')
+  assert.equal(stream.statusCode, 200)
+  const rows = (await text(stream))
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line))
+  assert.equal(prompts.length, 6)
+  assert.equal(prompts[1], prompts[2])
+  assert.equal(rows.at(-1).finished, true)
+  assert.equal(rows.find((r) => r.final)?.output, 'Final answer')
+  assert.deepEqual(
+    rows
+      .filter((r) => r.alias)
+      .map((r) => r.alias)
+      .sort(),
+    ['A', 'B'],
+  )
+})
+
 async function localApi(t, clients, library) {
   const server = createApp(clients, library)
   server.listen(0, '127.0.0.1')

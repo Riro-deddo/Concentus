@@ -1,6 +1,15 @@
 // These notes also appear in saved runs. Match only system-generated labels,
 // never task descriptions, assignments or model replies.
 export const notices = {
+  noCriteria: ['主模型未能给出评判标准。', 'The lead did not return review criteria.'],
+  noPeers: [
+    '有效答案不足两份，已跳过互评。',
+    'Fewer than two answers were available. Peer review was skipped.',
+  ],
+  incompleteReview: [
+    '部分答案或评语缺失，已使用现有材料检验。',
+    'Some answers or reviews were missing. The final review used the available material.',
+  ],
   roundSkipped: [
     '上一轮有效发言不足两份，跳过后续讨论。',
     'Fewer than two participants replied in the last round. Skipping the remaining rounds.',

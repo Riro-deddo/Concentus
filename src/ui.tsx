@@ -109,9 +109,11 @@ function RecentRow({
         ? names[flow.lead] + t(' 主导并检验', ' leads and reviews')
         : names[flow.reviewer!] + t(' 检验', ' reviews')
   const name = systemText(flow.name)
-  const mode = flow.rounds
-    ? name + ' · ' + flow.rounds + t(' 轮', flow.rounds === 1 ? ' round' : ' rounds')
-    : name
+  const mode = flow.blind
+    ? t('匿名互评', 'Blind review')
+    : flow.rounds
+      ? name + ' · ' + flow.rounds + t(' 轮', flow.rounds === 1 ? ' round' : ' rounds')
+      : name
   const summary = flow.live
     ? t('实时 · ', 'Live · ') +
       steps.length +

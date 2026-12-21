@@ -5,6 +5,7 @@ import { translator } from '../shared/language.mjs'
 import { relayPrompt } from '../shared/relay.mjs'
 import web from '../shared/web.json' with { type: 'json' }
 import { validateRounds, workflow } from '../shared/workflow.mjs'
+import { validateBlind } from '../shared/blind-review.mjs'
 import { createScheduler } from '../shared/concurrency.mjs'
 import { validateBudget } from '../shared/budget.mjs'
 import { sampleAnswer, sampleTask } from '../shared/sample-task.mjs'
@@ -43,6 +44,7 @@ export function validate(input) {
       lead: team.lead,
       reviewer: team.reviewer,
       ...(rounds && { rounds }),
+      ...(team.blind && { blind: true }),
       ...(team.live && { live: true }),
       ...(callBudget !== undefined && { callBudget }),
     }
@@ -63,6 +65,7 @@ export function validate(input) {
       throw Error('每一步的要求最多 1000 个字符。')
     return { provider, model, instruction: instruction.trim() }
   })
+  if (team) validateBlind(team, clean, demo)
   return { prompt, mode, steps: clean, demo, ...options }
 }
 

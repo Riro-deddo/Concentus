@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Copy,
   Download,
+  GitCompareArrows,
   MessagesSquare,
   Pencil,
   Square,
@@ -24,6 +25,8 @@ import {
   type Run,
   type Step,
 } from './data'
+import { AnswerBody } from './AnswerBody'
+import { AnswerDiff } from './AnswerDiff'
 import { ModelLogo } from './ModelLogo'
 import { WebReply, type Replies } from './Web'
 
@@ -96,6 +99,11 @@ function roleName(run: Run, index: number, item: Result) {
   if (run.team) {
     if (index === run.results.length - 1)
       return item.final ? t('检验与汇总', 'Review and synthesis') : t('检验', 'Review')
+    if (run.team.blind) {
+      if (index === 0) return t('评判标准', 'Criteria')
+      if (index > run.steps.length) return t('评审其他答案', 'Peer review')
+      return t('独立答案', 'Independent answer')
+    }
     if (run.team.rounds) {
       if (index === 0)
         return item.note ? t('默认讨论方向', 'Default perspectives') : t('主模型开场', 'Opening')
@@ -141,6 +149,7 @@ function Turn({ run, index, step, active, replies }: TurnProps) {
     run.team?.rounds && index > 0 && index < run.results.length - 1
       ? ((index - 1) % run.steps.length) + 1
       : undefined
+  const alias = run.team?.blind && speaker ? run.results[speaker].alias : undefined
   const legacy = run.mode === 'relay' && !run.tokenLimit
   const next = item.continued && run.steps[index + 1]
   return (
@@ -148,7 +157,9 @@ function Turn({ run, index, step, active, replies }: TurnProps) {
       <div className="line turn-head">
         <div className="name">
           <ModelLogo model={step} />
-          {speaker && <span className="speaker-id">#{speaker}</span>}
+          {speaker && (!run.team?.blind || alias) && (
+            <span className="speaker-id">{alias || '#' + speaker}</span>
+          )}
           <h3 title={display(step)}>{live ? modelName(step) : display(step)}</h3>
           {target && (
             <small className="reply-target" title={modelName(target)}>
@@ -181,7 +192,7 @@ function Turn({ run, index, step, active, replies }: TurnProps) {
             <small className="discussion-key" aria-label={t('发言人编号', 'Participants')}>
               {run.steps.map((s, i) => (
                 <span key={i} title={display(s)}>
-                  #{i + 1} {modelName(s)}
+                  {run.team?.blind ? (run.results[i + 1].alias ?? '—') : '#' + (i + 1)} {modelName(s)}
                 </span>
               ))}
             </small>
@@ -208,7 +219,11 @@ function Turn({ run, index, step, active, replies }: TurnProps) {
       {item.error && <p className="error">{systemText(item.error)}</p>}
       {item.output && (
         <>
-          <pre className="turn-text">{item.output}</pre>
+          {item.status === 'done' ? (
+            <AnswerBody key={run.id} text={item.output} />
+          ) : (
+            <pre className="turn-text">{item.output}</pre>
+          )}
           {(!live || item.final) && <CopyButton text={item.output} />}
         </>
       )}
@@ -366,10 +381,22 @@ function Discussion({ run, active, render }: DiscussionProps) {
     const last = i === rounds + 1
     const label = last
       ? t('检验结果', 'Final review')
-      : i
-        ? t('第 ', 'Round ') + i + t(' 轮讨论', '')
-        : t('初始提案', 'Initial proposals')
-    const short = last ? t('检验', 'Review') : i ? t('第', 'R') + i + t('轮', '') : t('提案', 'Proposals')
+      : run.team?.blind
+        ? i
+          ? t('匿名互评', 'Peer reviews')
+          : t('独立答案', 'Independent answers')
+        : i
+          ? t('第 ', 'Round ') + i + t(' 轮讨论', '')
+          : t('初始提案', 'Initial proposals')
+    const short = last
+      ? t('检验', 'Final')
+      : run.team?.blind
+        ? i
+          ? t('互评', 'Reviews')
+          : t('答案', 'Answers')
+        : i
+          ? t('第', 'R') + i + t('轮', '')
+          : t('提案', 'Proposals')
     const start = last ? review : i ? i * size + 1 : 0
     const end = last ? review + 1 : (i + 1) * size + 1
     const items = run.results.slice(start, end)
@@ -386,7 +413,11 @@ function Discussion({ run, active, render }: DiscussionProps) {
       <div className="discussion-heading">
         <MessagesSquare />
         <b>{t('模型交流记录', 'Discussion log')}</b>
-        <small>{discussionCount(done(1, size + 1), done(size + 1, review))}</small>
+        <small>
+          {run.team?.blind
+            ? t('已交评语 ', 'Reviews received · ') + done(size + 1, review) + ' / ' + size
+            : discussionCount(done(1, size + 1), done(size + 1, review))}
+        </small>
       </div>
       <div
         className="discussion-tabs"
@@ -479,6 +510,14 @@ function recordSummary(run: Run) {
     .join(' · ')
 }
 
+function comparableAnswers(run: Run) {
+  return run.steps.flatMap((step, i) => {
+    const item = run.results[i + (run.team ? 1 : 0)]
+    if (item?.status !== 'done' || !item.output?.trim()) return []
+    return [{ label: (item.alias || '#' + (i + 1)) + ' · ' + display(step), text: item.output }]
+  })
+}
+
 export function Results({
   run,
   active,
@@ -494,6 +533,9 @@ export function Results({
   saveFlow: () => void
 } & Replies) {
   const rows = runRows(run)
+  const [diffRun, setDiffRun] = useState<string>()
+  const answers = !active && run.mode === 'parallel' ? comparableAnswers(run) : []
+  const open = answers.length >= 2 && diffRun === run.id
   const collaborative = !!(run.team || run.tokenLimit)
   const compare = !run.team && run.mode === 'parallel'
   const trio = rows.length === 3 && rows.every((s) => isWeb(s.provider) && s.provider !== 'museManual')
@@ -540,25 +582,35 @@ export function Results({
           </div>
         )}
       </div>
-      <div className="conversation-state" role="status">
-        {active
-          ? waiting
-            ? t('等待回填回复', 'Awaiting your reply')
-            : limit
-              ? t('正在执行', 'Running')
-              : t('正在执行 · 已完成 ', 'Running · Completed ') + count + ' / ' + rows.length
-          : completionLabel(run)}
-        {limit &&
-          ' · ' +
-            (run.demo ? t('模拟 ', 'Simulated ') : t('已用 ', 'Used ')) +
-            attempted +
-            ' / ' +
-            limit +
-            t(' 次', ' calls')}
-        {inFlight > 1 && ' · ' + inFlight + t(' 个模型并发中', ' models running')}
-        {run.demo && t(' · 离线演练（未调用模型）', ' · Offline demo (no models called)')}
+      <div className="result-summary">
+        <div className="conversation-state" role="status">
+          {active
+            ? waiting
+              ? t('等待回填回复', 'Awaiting your reply')
+              : limit
+                ? t('正在执行', 'Running')
+                : t('正在执行 · 已完成 ', 'Running · Completed ') + count + ' / ' + rows.length
+            : completionLabel(run)}
+          {limit &&
+            ' · ' +
+              (run.demo ? t('模拟 ', 'Simulated ') : t('已用 ', 'Used ')) +
+              attempted +
+              ' / ' +
+              limit +
+              t(' 次', ' calls')}
+          {inFlight > 1 && ' · ' + inFlight + t(' 个模型并发中', ' models running')}
+          {run.demo && t(' · 离线演练（未调用模型）', ' · Offline demo (no models called)')}
+        </div>
+        {answers.length >= 2 && (
+          <button type="button" aria-expanded={open} onClick={() => setDiffRun(open ? undefined : run.id)}>
+            <GitCompareArrows />
+            {open ? t('收起差异', 'Hide changes') : t('查看差异', 'Show changes')}
+          </button>
+        )}
       </div>
       <Prompt text={run.prompt} />
+      {open && <AnswerDiff key={run.id} answers={answers} />}
+
       {run.team?.live ? (
         <LiveDiscussion key={run.id} run={run} active={active} render={(i) => turn(rows[i], i)} />
       ) : run.team?.rounds ? (

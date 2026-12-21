@@ -1,5 +1,6 @@
 import { t, systemText } from './i18n'
 import { useLayoutEffect, useRef, useState } from 'react'
+import { comboMode } from '../shared/combo-selection.mjs'
 import { ArrowUp, BookmarkPlus, ChevronDown, Plus, Trash2 } from 'lucide-react'
 import {
   available,
@@ -31,6 +32,7 @@ export type Draft = {
   lead?: string
   reviewer?: string
   live?: boolean
+  blind?: boolean
   rounds?: number
   callBudget?: number
   tokenLimit?: number
@@ -254,19 +256,18 @@ export function Composer({ draft, patch, clients, start, saveFlow, connect, busy
   }, [prompt])
 
   function changeMode(key: Mode | 'compare') {
-    const next = key === 'compare' ? 'parallel' : key
-    const ids = next === 'single' ? selected.slice(0, 1) : selected.slice()
-    const count = next === 'single' ? 1 : 2
+    const next = comboMode(draft, key)
+    const ids = next.selected.slice()
+    const count = next.mode === 'single' ? 1 : 2
     for (const s of slots) {
       if (ids.length >= count) break
       if (!ids.includes(s.id) && (demo || available(clients.find((c) => c.id === s.provider)))) ids.push(s.id)
     }
     patch({
-      mode: next,
+      ...next,
       selected: ids,
-      compare: key === 'compare',
-      rounds: draft.rounds ?? defaultRounds,
-      live: draft.live ?? true,
+      rounds: next.rounds ?? defaultRounds,
+      live: next.live ?? true,
     })
   }
   function toggle(id: string) {

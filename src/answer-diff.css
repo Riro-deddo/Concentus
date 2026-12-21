@@ -1,0 +1,90 @@
+.answer-diff {
+  container-type: inline-size;
+  margin: 1.3em auto;
+  max-width: 860px;
+  padding: 1.2em;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+}
+.diff-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 38px minmax(0, 1fr);
+  align-items: center;
+  gap: 0.55em;
+  margin-bottom: 1em;
+}
+.diff-pair label {
+  display: flex;
+  align-items: center;
+  gap: 0.4em;
+  padding-inline: 0.75em 0.45em;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper);
+  font-size: 0.9em;
+}
+.diff-pair label:focus-within {
+  border-color: var(--blue);
+}
+.diff-pair select {
+  min-width: 0;
+  width: 100%;
+  min-height: 40px;
+  background: var(--paper);
+  border: 0;
+  border-radius: 6px;
+  color: var(--ink);
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.diff-pair button {
+  min-height: 38px;
+}
+.diff-pair label svg {
+  width: 1.4em;
+  height: 1.4em;
+  padding: 2px;
+  border-radius: 5px;
+  stroke-width: 2.4;
+}
+.answer-diff pre {
+  margin: 0.8em 0;
+  white-space: break-spaces;
+  font-size: inherit;
+  tab-size: 4;
+}
+.answer-diff :is(ins, del) {
+  border-radius: 3px;
+  padding: 0.08em 0.16em;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 0.18em;
+}
+.answer-diff del,
+.diff-base svg {
+  background: #e14a4a1f;
+  color: var(--red);
+}
+.answer-diff ins,
+.diff-comparison svg {
+  background: #22b96920;
+  color: var(--good);
+}
+.answer-diff ins[data-replacement] {
+  margin-inline-start: 0.32em;
+}
+.answer-diff [data-break]::before {
+  content: '↵';
+}
+@container (max-width: 525px) {
+  .diff-pair {
+    grid-template-columns: minmax(0, 1fr) 38px;
+  }
+  .diff-pair button {
+    grid-area: 1 / 2 / 3;
+  }
+  .diff-pair button svg {
+    transform: rotate(90deg);
+  }
+}

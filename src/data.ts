@@ -262,13 +262,21 @@ export type Spec = {
   steps: Step[]
   demo: boolean
   handoff?: boolean
-  team?: { lead: number; reviewer: number; rounds?: number; live?: boolean; callBudget?: number }
+  team?: {
+    lead: number
+    reviewer: number
+    rounds?: number
+    live?: boolean
+    blind?: boolean
+    callBudget?: number
+  }
   tokenLimit?: number
 }
 export type Result = {
   status: 'waiting' | 'running' | 'done' | 'error' | 'skipped' | 'stopped' | 'handoff'
   attempted?: boolean
   sequence?: number
+  alias?: string
   replyTo?: number
   delta?: string
   webPrompt?: string
@@ -321,6 +329,13 @@ export function runRows({ team, steps }: Spec): Step[] {
 function exportStage(run: Run, index: number) {
   if (!run.team) return t('第 ', 'Step ') + (index + 1) + t(' 步', '')
   if (index === run.results.length - 1) return t('检验与汇总', 'Review and synthesis')
+  if (run.team.blind) {
+    if (!index) return t('评判标准', 'Criteria')
+    if (index > run.steps.length) return t('匿名互评', 'Blind review')
+    return (
+      t('独立答案', 'Independent answer') + (run.results[index].alias ? ' · ' + run.results[index].alias : '')
+    )
+  }
   if (!run.team.rounds)
     return index === 0 ? t('主模型分工', 'Task assignment') : t('子任务 ', 'Subtask ') + index
   if (index === 0) return t('主模型开场', 'Opening')
@@ -345,6 +360,7 @@ function exportStage(run: Run, index: number) {
   )
 }
 export function runTitle(spec: Spec) {
+  if (spec.team?.blind) return t('并行协作 · 匿名互评', 'Team · Blind review')
   if (spec.team?.live) return t('并行协作 · 实时讨论', 'Team · Live discussion')
   if (spec.team) return t('并行协作', 'Team')
   if (spec.mode === 'relay' && !spec.tokenLimit) return t('分步改写（旧版）', 'Sequential rewrite (legacy)')
@@ -479,15 +495,17 @@ export async function stream(
   handoff?: (index: number, prompt: string) => Promise<string | null>,
 ) {
   // An older server must reject the new route instead of silently running independent calls.
-  const path = spec.team?.callBudget
-    ? 'live-budget'
-    : spec.team?.live
-      ? 'live'
-      : spec.team?.rounds
-        ? 'discussion'
-        : spec.team || spec.tokenLimit
-          ? 'workflow'
-          : 'run'
+  const path = spec.team?.blind
+    ? 'blind-review'
+    : spec.team?.callBudget
+      ? 'live-budget'
+      : spec.team?.live
+        ? 'live'
+        : spec.team?.rounds
+          ? 'discussion'
+          : spec.team || spec.tokenLimit
+            ? 'workflow'
+            : 'run'
   const response = await api(path, spec, signal)
   const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader()
   let replyError: unknown

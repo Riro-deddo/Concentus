@@ -43,6 +43,7 @@ export function cleanFlow(input, providers) {
     reviewer,
     rounds,
     live,
+    blind,
     tokenLimit,
   } = input
   if (typeof id !== 'string' || !id.trim() || !Number.isSafeInteger(updatedAt) || updatedAt < 0)
@@ -77,6 +78,11 @@ export function cleanFlow(input, providers) {
         flow.rounds = rounds
       }
       if (live !== undefined && typeof live !== 'boolean') throw Error('请重新选择讨论方式。')
+      if (blind !== undefined && typeof blind !== 'boolean') throw Error('请重新选择讨论方式。')
+      if (blind) {
+        if (live || rounds !== 1 || input.callBudget !== undefined) throw Error('请重新选择讨论方式。')
+        flow.blind = true
+      }
       if (live && rounds) {
         flow.live = true
         if (input.callBudget !== undefined) flow.callBudget = validateBudget(input, steps.length)
@@ -109,6 +115,7 @@ export function snapshotFlow(draft, name, id = crypto.randomUUID()) {
     reviewer: review < 0 ? undefined : review,
     rounds,
     live,
+    blind: draft.blind,
     callBudget: draft.callBudget,
     tokenLimit: tokenLimit ?? 4096,
   })
@@ -129,6 +136,7 @@ export function restoreFlow(flow) {
     // Loading a pre-discussion combination must not add calls or share reports with peers.
     rounds: mode === 'parallel' && !compare ? (rounds ?? 0) : undefined,
     live: mode === 'parallel' && !compare ? live === true : undefined,
+    ...(flow.blind && { blind: true }),
     callBudget: flow.callBudget,
     tokenLimit,
   }

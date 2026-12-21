@@ -1,6 +1,7 @@
 import { locale, t, systemText } from './i18n'
 import { useEffect, useId, useRef, useState } from 'react'
 import { maxCalls, validateBudget } from '../shared/budget.mjs'
+import { discussionChoice } from '../shared/combo-selection.mjs'
 import {
   ArrowDown,
   ArrowUp,
@@ -174,22 +175,29 @@ export function roundCount(n: number, showLabel = false) {
   return t((showLabel ? '讨论 ' : '') + n + ' 轮', n === 1 ? '1 round' : n + ' rounds')
 }
 
+export function blindHint() {
+  return t(
+    '模型先独立作答，再评审其他模型的匿名答案，最后由检验模型汇总。',
+    'Models answer independently and review each other’s anonymous drafts. The reviewer delivers the final answer.',
+  )
+}
+
 export function DiscussionSelect({
   rounds = defaultRounds,
   live = true,
+  blind,
   change,
 }: {
   rounds?: number
   live?: boolean
-  change: (value: { rounds: number; live: boolean }) => void
+  blind?: boolean
+  change: (value: ReturnType<typeof discussionChoice>) => void
 }) {
   return (
     <select
       aria-label={t('讨论方式', 'Discussion mode')}
-      value={live && rounds ? 'live-' + rounds : String(rounds)}
-      onChange={({ target }) =>
-        change({ live: target.value.startsWith('live-'), rounds: Number(target.value.replace('live-', '')) })
-      }
+      value={blind ? 'blind' : live && rounds ? 'live-' + rounds : String(rounds)}
+      onChange={({ target }) => change(discussionChoice(target.value))}
     >
       <optgroup label={t('实时讨论 · 每人最多回应', 'Live discussion · max replies per model')}>
         {[1, 2, 3].map((n) => (
@@ -205,6 +213,7 @@ export function DiscussionSelect({
           </option>
         ))}
       </optgroup>
+      <option value="blind">{t('匿名互评', 'Blind review')}</option>
       <option value="0">{t('仅分工', 'Split only')}</option>
     </select>
   )
@@ -316,30 +325,39 @@ export function Roles({
     )
   if (draft.mode === 'parallel')
     return (
-      <div className="role-bar">
-        <Role steps={steps} current={steps.find((s) => s.id === draft.lead) ?? steps[0]} patch={patch} />
-        <Role steps={steps} current={steps.find((s) => s.id === draft.reviewer)} review patch={patch} />
-        <label className="role-switch discuss-switch">
-          {t('讨论', 'Discussion')}
-          <span
-            title={t(
-              '实时讨论时，有新观点再回应。次数是每个模型最多可回应的次数。也可等齐后逐轮讨论。',
-              'In live discussions, models reply only with new ideas. Choose a reply limit per model or wait for everyone each round.',
-            )}
-          >
-            <b>
-              {!rounds
-                ? t('仅分工', 'Split only')
-                : draft.live === false
-                  ? roundCount(rounds)
-                  : t(`实时 · ${rounds} 次`, `Live · ${rounds}`)}
-            </b>
-            <ChevronDown className="down" />
-            <DiscussionSelect rounds={rounds} live={draft.live} change={patch} />
-          </span>
-        </label>
-        <CallBudget draft={draft} patch={patch} />
-      </div>
+      <>
+        <div className="role-bar">
+          <Role steps={steps} current={steps.find((s) => s.id === draft.lead) ?? steps[0]} patch={patch} />
+          <Role steps={steps} current={steps.find((s) => s.id === draft.reviewer)} review patch={patch} />
+          <label className="role-switch discuss-switch">
+            {t('讨论', 'Discussion')}
+            <span
+              title={
+                draft.blind
+                  ? blindHint()
+                  : t(
+                      '实时讨论时，有新观点再回应。次数是每个模型最多可回应的次数。也可等齐后逐轮讨论。',
+                      'In live discussions, models reply only with new ideas. Choose a reply limit per model or wait for everyone each round.',
+                    )
+              }
+            >
+              <b>
+                {draft.blind
+                  ? t('匿名互评', 'Blind review')
+                  : !rounds
+                    ? t('仅分工', 'Split only')
+                    : draft.live === false
+                      ? roundCount(rounds)
+                      : t(`实时 · ${rounds} 次`, `Live · ${rounds}`)}
+              </b>
+              <ChevronDown className="down" />
+              <DiscussionSelect rounds={rounds} live={draft.live} blind={draft.blind} change={patch} />
+            </span>
+          </label>
+          <CallBudget draft={draft} patch={patch} />
+        </div>
+        {draft.blind && <small className="handoff-hint">{blindHint()}</small>}
+      </>
     )
   return (
     <>

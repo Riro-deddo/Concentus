@@ -62,6 +62,7 @@ function sameSetup(a: SavedFlow, b: SavedFlow) {
     a.reviewer === b.reviewer &&
     (a.rounds ?? 0) === (b.rounds ?? 0) &&
     !!a.live === !!b.live &&
+    !!a.blind === !!b.blind &&
     a.callBudget === b.callBudget &&
     a.tokenLimit === b.tokenLimit &&
     JSON.stringify(a.steps) === JSON.stringify(b.steps)
@@ -122,6 +123,7 @@ function App() {
   const [supportsWorkflows, setSupportsWorkflows] = useState(false)
   const [supportsDiscussions, setSupportsDiscussions] = useState(false)
   const [englishService, setEnglishService] = useState(false)
+  const [supportsBlind, setSupportsBlind] = useState(false)
   const [adaptive, setAdaptive] = useState(false)
   const [flowId, setFlowId] = useState<string>()
   const [undo, setUndo] = useState<{ draft: Draft; flowId?: string }>()
@@ -165,6 +167,7 @@ function App() {
         setWatching(!!data.revision)
         setSupportsWorkflows(data.workflows === true)
         setSupportsDiscussions(data.discussions === true)
+        setSupportsBlind(data.blindReview === true)
         setAdaptive(data.adaptiveDiscussion === true)
         setEnglishService(data.languages?.includes('en') === true)
         const list = [...data.clients, ...webClients]
@@ -308,6 +311,7 @@ function App() {
       selected: ids,
       demo: false,
       mode: ids.length === 1 ? 'single' : draft.mode,
+      ...(ids.length === 1 && draft.blind && { blind: undefined, live: true, rounds: defaultRounds }),
     })
     nav('compose')
     notify(t('已选择 ', 'Selected ') + sources[provider].name)
@@ -322,8 +326,8 @@ function App() {
     patch({
       mode,
       compare,
-      rounds: draft.rounds ?? defaultRounds,
-      live: draft.live ?? true,
+      ...(draft.blind &&
+        (mode !== 'parallel' || compare) && { blind: undefined, live: true, rounds: defaultRounds }),
       lead: undefined,
       reviewer: undefined,
       demo: false,
@@ -382,6 +386,7 @@ function App() {
       lead: run.team && slots[run.team.lead].id,
       rounds: run.team ? (run.team.rounds ?? 0) : defaultRounds,
       live: run.team ? !!run.team.live : true,
+      blind: run.team?.blind,
       callBudget: run.team?.callBudget,
       reviewer: run.team && run.team.reviewer !== run.team.lead ? slots[run.team.reviewer].id : undefined,
       tokenLimit: run.tokenLimit,
@@ -502,7 +507,9 @@ function App() {
         update,
         stream,
         handoff,
-        adaptive || (!spec.team?.live && supportsDiscussions && !exceedsLegacyCapacity(spec)),
+        spec.team?.blind
+          ? supportsBlind
+          : adaptive || (!spec.team?.live && supportsDiscussions && !exceedsLegacyCapacity(spec)),
         englishService,
       )
     } catch (e) {
@@ -577,13 +584,16 @@ function App() {
     } catch (e) {
       return notify((e as Error).message)
     }
-    if (new Set(selected.map((s) => s.provider + '|' + s.model)).size < selected.length)
+    if (new Set(selected.map((s) => s.provider + '|' + s.model)).size < selected.length) {
+      if (!draft.demo && draft.mode === 'parallel' && !draft.compare && draft.blind)
+        return notify(systemText('匿名互评需要不同的模型，请更换重复的型号。'))
       notes.push(
         t(
           '有多个步骤选中了同一模型，将分别调用并计费。',
           'The same model appears more than once. Each call is billed separately.',
         ),
       )
+    }
     setReviewNote(notes)
     const spec: Spec = {
       language: language(),
@@ -600,6 +610,7 @@ function App() {
         lead,
         reviewer: reviewer < 0 ? lead : reviewer,
         rounds,
+        ...(draft.blind && { blind: true }),
         ...(rounds &&
           draft.live !== false && {
             live: true,
@@ -890,35 +901,51 @@ function App() {
               {review.team && (
                 <div className="run-plan">
                   <span>
-                    {review.team.rounds ? t('主模型开场', 'Opening') : t('主模型分工', 'Task assignment')}
+                    {review.team.blind
+                      ? t('评判标准', 'Criteria')
+                      : review.team.rounds
+                        ? t('主模型开场', 'Opening')
+                        : t('主模型分工', 'Task assignment')}
                   </span>
                   <b>{display(review.steps[review.team.lead])}</b>
                   <span>
-                    {review.team.rounds ? t('各自提案', 'Proposals') : t('并行执行', 'In parallel')}
+                    {review.team.blind
+                      ? t('独立作答', 'Answers')
+                      : review.team.rounds
+                        ? t('各自提案', 'Proposals')
+                        : t('并行执行', 'In parallel')}
                   </span>
                   <b>{review.steps.map(display).join(t('、', ', '))}</b>
                   {!!review.team.rounds && (
                     <>
                       <span>
-                        {review.team.live ? t('实时讨论', 'Live discussion') : t('相互讨论', 'Discussion')}
+                        {review.team.blind
+                          ? t('匿名互评', 'Blind review')
+                          : review.team.live
+                            ? t('实时讨论', 'Live discussion')
+                            : t('相互讨论', 'Discussion')}
                       </span>
                       <b>
-                        {review.team.live
-                          ? t('每人最多回应 ', 'Up to ') +
-                            review.team.rounds +
-                            t(
-                              ' 次，整场最多 ',
-                              review.team.rounds === 1 ? ' reply per model and ' : ' replies per model and ',
-                            ) +
-                            budget +
-                            t(' 次调用', ' calls in total')
-                          : review.team.rounds +
-                            t(
-                              ' 轮，每轮每个模型回应一次',
-                              review.team.rounds === 1
-                                ? ' round, one reply per model'
-                                : ' rounds, one reply per model per round',
-                            )}
+                        {review.team.blind
+                          ? t('每人一次，只评其他答案', 'One review each, excluding own answer')
+                          : review.team.live
+                            ? t('每人最多回应 ', 'Up to ') +
+                              review.team.rounds +
+                              t(
+                                ' 次，整场最多 ',
+                                review.team.rounds === 1
+                                  ? ' reply per model and '
+                                  : ' replies per model and ',
+                              ) +
+                              budget +
+                              t(' 次调用', ' calls in total')
+                            : review.team.rounds +
+                              t(
+                                ' 轮，每轮每个模型回应一次',
+                                review.team.rounds === 1
+                                  ? ' round, one reply per model'
+                                  : ' rounds, one reply per model per round',
+                              )}
                       </b>
                     </>
                   )}
@@ -955,6 +982,7 @@ function App() {
               {review.team &&
                 !review.team.live &&
                 (legacyEnglish ||
+                  (review.team.blind && !supportsBlind) ||
                   (!adaptive &&
                     (exceedsLegacyCapacity(review) || (!!review.team.rounds && !supportsDiscussions)))) &&
                 autoCount > 0 && (
@@ -1038,15 +1066,20 @@ function App() {
                         '完整发言会共享给后续发言的模型和检验模型。长文会节选。',
                         'Completed messages are shared with subsequent speakers and the reviewer. Long messages may be shortened. ',
                       )
-                    : review.team.rounds
+                    : review.team.blind
                       ? t(
-                          '提案和每轮发言会在参与模型间共享，最后交给检验模型汇总。过长的内容会节选。',
-                          'Proposals and replies are shared with participants and the reviewer. Long messages may be shortened. ',
+                          '工作台用随机代号分享其他人的答案，检验模型会收到匿名答案和评语。长文可能节选。原文中的身份线索会保留，网页端请为每一步新建对话。',
+                          'Participants see other answers under random labels. The reviewer sees anonymous answers and feedback. Long replies may be shortened. Text can still reveal identity. Start a fresh web chat at each step. ',
                         )
-                      : t(
-                          '主模型也参与并行。分工会发给各参与者，检验模型会收到分工和各方报告。',
-                          'The lead also completes a subtask. Each participant gets their own assignment. The reviewer receives all assignments and reports. ',
-                        ))}
+                      : review.team.rounds
+                        ? t(
+                            '提案和每轮发言会在参与模型间共享，最后交给检验模型汇总。过长的内容会节选。',
+                            'Proposals and replies are shared with participants and the reviewer. Long messages may be shortened. ',
+                          )
+                        : t(
+                            '主模型也参与并行。分工会发给各参与者，检验模型会收到分工和各方报告。',
+                            'The lead also completes a subtask. Each participant gets their own assignment. The reviewer receives all assignments and reports. ',
+                          ))}
                 {review.steps.some(
                   (s) => !isWeb(s.provider) && s.provider !== 'ollama' && s.provider !== 'openwebui',
                 ) && t('云端模型将收到所选内容。', 'Cloud models receive the selected content. ')}

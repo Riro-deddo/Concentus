@@ -2,6 +2,48 @@ import { translator } from './language.mjs'
 
 export function sampleDiscussion({ steps, team, language }, index, replyTo) {
   const t = translator(language)
+  if (team.blind) {
+    const n = steps.length
+    if (!index)
+      return t(
+        '新读者能否参与？材料是否易得？时间能否控制在十分钟内？',
+        'Can newcomers join in? Are the supplies easy to find? Can we finish in ten minutes?',
+      )
+    if (index <= n) {
+      const details = [
+        t('两人一组，在地图上标出最想去的书中地点。', 'In pairs, mark a place from the book on a map.'),
+        t(
+          '每人写下一处想去的地方，把便签贴在白纸上。',
+          'Write a place you would visit on a sticky note and put it on a blank sheet.',
+        ),
+        t(
+          '请熟悉故事的读者朗读一小段，其他人猜地点。',
+          'Invite a reader to read a passage and have everyone guess the setting.',
+        ),
+      ]
+      return (
+        t('## 周末读书会\n\n', '## Weekend book club\n\n') +
+        details[(index - 1) % details.length] +
+        t('\n\n**用时** ', '\n\n**Time** ') +
+        (4 + (index % 6)) +
+        t(' 分钟。', ' minutes.')
+      )
+    }
+    if (index <= n * 2)
+      return index % 2
+        ? t(
+            '活动简短，也容易准备。建议允许新读者写下想象中的地点，避免把读完书作为参与条件。',
+            'The activity is short and easy to prepare. Let newcomers imagine a place so they can participate without finishing the book.',
+          )
+        : t(
+            '建议保留地点线索，最后一分钟请大家找出相邻地点共有的关键词。',
+            'Keep the location clues and use the last minute to find a word that connects two nearby places.',
+          )
+    return t(
+      '## 十分钟，拼出书里的城\n\n| 用时 | 活动 |\n| --- | --- |\n| 2 分钟 | 听一段原文，也可以想象一座城。 |\n| 5 分钟 | 两人一组，把想去的地点写在便签上，贴到白纸上。 |\n| 3 分钟 | 用一个共同的词连接两个地点。 |\n\n**没读过书也能参加。** 只要说出你想去的第一站。',
+      '## A city in a book, in ten minutes\n\n| Time | Activity |\n| --- | --- |\n| 2 min | Listen to a passage or imagine a city. |\n| 5 min | Work in pairs and put places on a paper map with sticky notes. |\n| 3 min | Connect two places with a word they share. |\n\n**No reading required.** Just pick your first stop.',
+    )
+  }
   const angles =
     language === 'en'
       ? ['the venue', 'newcomers', 'group activities', 'timing', 'supplies', 'invitations']

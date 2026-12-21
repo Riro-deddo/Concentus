@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react'
 import { ArrowDown, ArrowUp, Check, Search, X } from 'lucide-react'
 import { comboMode, comboMove, comboToggle } from '../shared/combo-selection.mjs'
 import type { Draft } from './Composer'
-import { CallBudget, executionModes, DiscussionSelect } from './TaskControls'
+import { blindHint, CallBudget, executionModes, DiscussionSelect } from './TaskControls'
 import { ModelLogo } from './ModelLogo'
 import { policyLabels } from './catalog'
 import {
@@ -247,10 +247,12 @@ export function ComboSettings({ draft, change, clients, custom }: Props) {
             <DiscussionSelect
               rounds={draft.rounds}
               live={draft.live}
+              blind={draft.blind}
               change={(value) => change({ ...draft, ...value })}
             />
           </label>
           <CallBudget draft={draft} patch={(value) => change({ ...draft, ...value })} />
+          {draft.blind && <small className="budget-hint">{blindHint()}</small>}
         </div>
       )}
       {relay && (

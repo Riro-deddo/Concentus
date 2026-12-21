@@ -10,7 +10,21 @@ export function comboMode(draft, mode) {
     ...withSelection(draft, mode === 'single' ? draft.selected.slice(0, 1) : draft.selected),
     mode: compare ? 'parallel' : mode,
     compare,
+    // Blind review is opt-in. Its fixed round count is not an ordinary discussion preference.
+    ...(draft.blind &&
+      mode !== 'parallel' && {
+        blind: undefined,
+        live: undefined,
+        rounds: undefined,
+        callBudget: undefined,
+      }),
   }
+}
+
+export function discussionChoice(value) {
+  if (value === 'blind') return { blind: true, live: false, rounds: 1, callBudget: undefined }
+  if (!/^(?:0|(?:live-)?[1-3])$/.test(value)) throw Error('请重新选择讨论方式。')
+  return { blind: undefined, live: value.startsWith('live-'), rounds: Number(value.replace('live-', '')) }
 }
 
 export function comboToggle(draft, id) {

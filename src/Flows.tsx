@@ -36,9 +36,11 @@ function Summary({ flow }: { flow: SavedFlow }) {
               `实时讨论 · 每人最多回应 ${flow.rounds} 次 · 调用预算${flow.callBudget ? ' ' + flow.callBudget + ' 次' : '自动'}`,
               `Live discussion · Up to ${flow.rounds} ${flow.rounds === 1 ? 'reply' : 'replies'} per model · ${flow.callBudget ? flow.callBudget + ' calls' : 'Auto budget'}`,
             )
-          : flow.rounds
-            ? roundCount(flow.rounds, true)
-            : t('仅分工', 'Split only'))}
+          : flow.blind
+            ? t('匿名互评', 'Blind review')
+            : flow.rounds
+              ? roundCount(flow.rounds, true)
+              : t('仅分工', 'Split only'))}
       {flow.demo && t(' · 离线演练', ' · Offline demo')}
       {flow.tokenLimit && ' · ' + tokensPerStep(flow.tokenLimit)}
       {flow.steps.map((s, i) => (

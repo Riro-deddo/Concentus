@@ -14,6 +14,7 @@ export type SavedFlow = {
   reviewer?: number
   rounds?: number
   live?: boolean
+  blind?: boolean
   callBudget?: number
   tokenLimit?: number
 }
