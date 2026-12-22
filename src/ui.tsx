@@ -2,6 +2,7 @@ import { language, locale, setLanguage, systemText, t } from './i18n'
 import { useEffect, useLayoutEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   BookOpen,
+  Download,
   Bookmark,
   BookmarkPlus,
   LayoutGrid,
@@ -65,6 +66,7 @@ export function Modal({ title, close, children }: { title: string; close: () => 
 
 type ShellProps = {
   view: View
+  desktop: boolean
   dark: boolean
   online: boolean | undefined
   active: boolean
@@ -180,7 +182,10 @@ export function Shell(p: ShellProps) {
         ? t('本地服务已连接', 'Connected locally')
         : t('服务连接中断', 'Disconnected')
   return (
-    <div className={'shell' + (p.menu ? ' menu-open' : '') + (p.dark ? ' dark' : '')}>
+    <div
+      className={'shell' + (p.menu ? ' menu-open' : '') + (p.dark ? ' dark' : '')}
+      data-task-active={p.active ? 'true' : undefined}
+    >
       {drawer && <div className="shade" aria-hidden onClick={p.toggleMenu} />}
       <aside
         id="sidebar"
@@ -398,6 +403,21 @@ export function Shell(p: ShellProps) {
               <BookOpen />
               {t('使用指南', 'Guide')} <ChevronRight />
             </button>
+            <a
+              href={
+                p.desktop
+                  ? 'https://github.com/Riro-deddo/Concentus/releases/latest'
+                  : 'https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-Setup-x64.exe'
+              }
+              target="_blank"
+              rel="noreferrer"
+            >
+              <Download />
+              {p.desktop
+                ? t('查看最新版本', 'View latest release')
+                : t('下载 Windows 客户端', 'Download for Windows')}
+              <ChevronRight />
+            </a>
             <a href="https://github.com/Riro-deddo/Concentus" target="_blank" rel="noreferrer">
               <img alt="" src={github} />
               Riro-deddo / Concentus <ChevronRight />

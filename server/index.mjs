@@ -1,11 +1,8 @@
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { createApp } from './http.mjs'
-import { createCatalog } from './catalog.mjs'
-import { createIconCache } from './icon-cache.mjs'
 import { resolveLanguage, translator } from '../shared/language.mjs'
-import { createConnections } from './connections.mjs'
+import { createRuntime } from './runtime.mjs'
 
 const t = translator(resolveLanguage(null, [Intl.DateTimeFormat().resolvedOptions().locale]))
 if (!existsSync(new URL('../dist/index.html', import.meta.url))) {
@@ -19,18 +16,7 @@ if (!existsSync(new URL('../dist/index.html', import.meta.url))) {
 }
 
 const port = Number(process.env.PORT ?? 43121)
-const library = createCatalog({
-  iconCache: createIconCache(),
-  key: process.env.CONCENTUS_AA_KEY,
-  offline: process.env.CONCENTUS_OFFLINE === '1',
-})
-// Do not pass an optional data-service key to CLI subprocesses.
-delete process.env.CONCENTUS_AA_KEY
-const clients = createConnections({
-  routerModels: library.routerModels,
-  discoverAccounts: library.discoverAccounts,
-})
-const app = createApp(clients, library)
+const { app, start, close } = createRuntime()
 app.on('error', (err) => {
   console.error(
     err.code === 'EADDRINUSE'
@@ -43,7 +29,7 @@ app.on('error', (err) => {
   process.exitCode = 1
 })
 app.listen(port, '127.0.0.1', async () => {
-  await library.start(clients.refreshModels)
+  await start()
   const url = 'http://127.0.0.1:' + app.address().port
   console.log(
     'Concentus  ' + url + t('\n按 Ctrl+C 停止本地服务。', '\nPress Ctrl+C to stop the local service.'),
@@ -60,9 +46,4 @@ app.listen(port, '127.0.0.1', async () => {
     child.unref()
   }
 })
-for (const name of ['SIGINT', 'SIGTERM'])
-  process.once(name, () => {
-    app.emit('shutdown')
-    app.close()
-    app.closeAllConnections()
-  })
+for (const name of ['SIGINT', 'SIGTERM']) process.once(name, close)

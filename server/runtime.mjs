@@ -1,0 +1,33 @@
+import { join } from 'node:path'
+import { createCatalog } from './catalog.mjs'
+import { createConnections } from './connections.mjs'
+import { createApp } from './http.mjs'
+import { createIconCache } from './icon-cache.mjs'
+
+// The browser launcher keeps its existing cache locations. An installed
+// desktop app keeps writable files in the current user's data directory.
+export function createRuntime({ dataDir, desktopSecret } = {}) {
+  const cacheFile = (name) => (dataDir ? join(dataDir, name) : undefined)
+  const library = createCatalog({
+    file: cacheFile('catalog-v1.json'),
+    iconCache: createIconCache({ file: cacheFile('publisher-icons-v1.json') }),
+    key: process.env.CONCENTUS_AA_KEY,
+    offline: process.env.CONCENTUS_OFFLINE === '1',
+  })
+  // Do not pass an optional data-service key to CLI subprocesses.
+  delete process.env.CONCENTUS_AA_KEY
+  const clients = createConnections({
+    routerModels: library.routerModels,
+    discoverAccounts: library.discoverAccounts,
+  })
+  const app = createApp(clients, library, { desktopSecret })
+  return {
+    app,
+    start: () => library.start(clients.refreshModels),
+    close() {
+      app.emit('shutdown')
+      app.close()
+      app.closeAllConnections()
+    },
+  }
+}

@@ -1,0 +1,74 @@
+name: Windows installer check
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published release tag
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - name: Verify the published installer against GitHub's SHA-256 digest
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          if ($env:TAG -notmatch '^v\d+\.\d+\.\d+$') { throw 'Unexpected tag' }
+          $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$env:TAG" | ConvertFrom-Json
+          $name = 'Concentus-Setup-x64.exe'
+          $asset = $release.assets | Where-Object name -eq $name
+          if (!$asset.digest) { throw 'Missing release installer or SHA-256 digest' }
+          gh release download $env:TAG --repo $env:GITHUB_REPOSITORY --pattern $name
+          if ($LASTEXITCODE -or $asset.digest -ne "sha256:$((Get-FileHash $name).Hash)") {
+            throw 'Installer download or checksum failed'
+          }
+      - name: Check installation, replacement, shortcuts and profile retention
+        shell: pwsh
+        env:
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\Concentus'
+          $data = Join-Path $env:LOCALAPPDATA 'Concentus\Data'
+          $link = Join-Path ([Environment]::GetFolderPath('Programs')) 'Concentus.lnk'
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Concentus'
+          $setup = Join-Path $PWD 'Concentus-Setup-x64.exe'
+          if ((Test-Path $dir) -or (Test-Path $key) -or (Test-Path $link)) { throw 'Expected a clean runner' }
+          function Invoke-SilentSetup([string]$File) {
+            $process = Start-Process -FilePath $File -ArgumentList '/S' -WindowStyle Hidden -PassThru -Wait
+            if ($process.ExitCode) { throw "Exit code $($process.ExitCode) from $File" }
+          }
+          function Assert-Installed {
+            foreach ($file in 'Concentus.exe','app\dist\index.html','runtime\node.exe','app\server\desktop.mjs','Uninstall.exe') {
+              if (!(Test-Path "$dir\$file")) { throw "Missing $file" }
+            }
+            $entry = Get-ItemProperty $key
+            if ($entry.InstallLocation -ne $dir -or $entry.DisplayVersion -ne $env:TAG.Substring(1)) { throw 'Wrong installation metadata' }
+            if (!(Test-Path $link)) { throw 'No Start menu shortcut' }
+          }
+          Invoke-SilentSetup $setup
+          Assert-Installed
+          New-Item -ItemType Directory -Path $data -Force | Out-Null
+          Set-Content "$data\keep.txt" 'profile'
+          Set-Content "$dir\keep.txt" 'user file'
+          Invoke-SilentSetup $setup
+          Assert-Installed
+          Invoke-SilentSetup "$dir\Uninstall.exe"
+          for ($i=0; $i -lt 30 -and (Test-Path $key); $i++) { Start-Sleep -Milliseconds 500 }
+          foreach ($path in $key,$link,"$dir\Concentus.exe","$dir\runtime\node.exe","$dir\app\dist\index.html","$dir\Uninstall.exe") {
+            if (Test-Path $path) { throw "Uninstall left $path behind" }
+          }
+          if ((Get-Content "$data\keep.txt") -ne 'profile' -or (Get-Content "$dir\keep.txt") -ne 'user file') {
+            throw 'Uninstall did not preserve user files'
+          }
+          Write-Output 'Install, same-version upgrade and uninstall checks passed.'

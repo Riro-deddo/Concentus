@@ -1,6 +1,7 @@
 node_modules/
 .concentus/
 dist/
+desktop-dist/
 *.log
 .env*
 *.local

@@ -4,15 +4,26 @@
 
 Connect the AI tools you already use on your computer. Ask models to discuss a problem, compare their independent answers, or let the next model continue a long draft.
 
-[Download the latest release](https://github.com/Riro-deddo/Concentus/releases/latest) · [License](LICENSE)
+[Download for Windows](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-Setup-x64.exe) · [All releases](https://github.com/Riro-deddo/Concentus/releases/latest) · [License](LICENSE)
 
 ![A team task with separate controls for the lead, reviewer, discussion and call budget](docs/workbench-en.png)
 
 Screenshots use sample data. Your models, presets and history come from your own workspace.
 
-## Start locally
+## Windows desktop app
 
-1. Install [Node.js](https://nodejs.org/) 22.12 or later. Download and extract `Concentus-0.15.0.zip` from [Releases](https://github.com/Riro-deddo/Concentus/releases/latest). The automatically generated source archives require a build.
+Runs in its own window on Windows 10 or 11 x64. Node.js is included. No terminal is required.
+
+- **[Download the installer](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-Setup-x64.exe)** and open Concentus from Start or the optional desktop shortcut.
+- **[Download the portable ZIP](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-Windows-x64.zip)**, extract the whole folder and open `Concentus.exe`. Keep the files together.
+
+Open **My models** to connect a model or choose **Offline demo** to try the app. The desktop app requires .NET Framework 4.8 and [Microsoft WebView2](https://developer.microsoft.com/microsoft-edge/webview2/#download). If WebView2 is missing, Concentus offers to open Microsoft's download page. The app and installer are unsigned. Windows may display a publisher warning. SHA-256 checksums are available in [Releases](https://github.com/Riro-deddo/Concentus/releases/latest).
+
+Both desktop editions share `%LOCALAPPDATA%\Concentus\Data`. Uninstalling preserves this folder. Browser history, presets and preferences stay in the browser profile. To update, finish running tasks, quit the app and run the new installer. [Desktop details and build instructions](docs/windows.md#building-on-windows)
+
+## Run in a browser
+
+1. Install [Node.js](https://nodejs.org/) 22.12 or later. Download and extract `Concentus-0.16.0.zip` from [Releases](https://github.com/Riro-deddo/Concentus/releases/latest). The automatically generated source archives require a build.
 2. On Windows, double-click `start.cmd`. On macOS or Linux, run `node server/index.mjs --open` in the extracted folder. Keep the terminal open. Press Ctrl+C to stop the service.
 3. Open [the workspace](http://127.0.0.1:43121/) and select **My models**. Choose a connected model or add a connection. To explore without using account credits, choose **Offline demo** and then **Start demo**.
 4. Select a mode above the prompt in **New task**. Type your request or use the paperclip to insert a UTF-8 text file. Select models in the lower left of the composer, then use the blue arrow to review providers and call counts before confirming.

@@ -1,5 +1,5 @@
 import { createServer } from 'node:http'
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { execute, validate } from './engine.mjs'
 import { createConnections } from './connections.mjs'
@@ -53,7 +53,9 @@ async function readBody(req) {
   return data
 }
 
-export function createApp(clients = createConnections(), library) {
+export function createApp(clients = createConnections(), library, { desktopSecret } = {}) {
+  const desktopKey = desktopSecret === undefined ? null : Buffer.from(desktopSecret)
+  if (desktopKey && desktopKey.length !== 64) throw Error('无效的客户端。')
   const attempts = new Map()
   const pending = new Map()
   let busy = false,
@@ -76,6 +78,7 @@ export function createApp(clients = createConnections(), library) {
   }
   const state = (data) => ({
     ...data,
+    ...(desktopKey && { desktop: true }),
     workflows: true,
     discussions: true,
     liveDiscussion: true,
@@ -120,6 +123,17 @@ export function createApp(clients = createConnections(), library) {
     }
 
     if (headers['x-local-client'] !== '1') return json(403, { error: '无效的客户端。' })
+    if (desktopKey) {
+      // The native host attaches the per-launch secret only to its own API requests.
+      // Keep it out of page URLs, browser storage, logs and provider payloads.
+      const supplied = headers['x-concentus-desktop']
+      if (
+        typeof supplied !== 'string' ||
+        !/^[a-f0-9]{64}$/.test(supplied) ||
+        !timingSafeEqual(Buffer.from(supplied), desktopKey)
+      )
+        return json(403, { error: '无效的客户端。' })
+    }
     if (library && method === 'GET' && url === '/api/publisher-icons') return json(200, library.images())
     if (library && method === 'GET' && url === '/api/catalog') return json(200, library.snapshot())
     if (method === 'GET' && (url === '/api/clients' || url === '/api/watch')) {

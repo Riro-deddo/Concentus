@@ -1,0 +1,272 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+[assembly: System.Reflection.AssemblyTitle("Concentus")]
+[assembly: System.Reflection.AssemblyProduct("Concentus")]
+[assembly: System.Reflection.AssemblyCompany("Riro-deddo")]
+[assembly: System.Reflection.AssemblyCopyright("Copyright (c) Riro-deddo")]
+
+namespace Concentus
+{
+    static class Desktop
+    {
+        internal static string T(string zh, string en)
+        {
+            return CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh" ? zh : en;
+        }
+
+        [STAThread]
+        static void Main()
+        {
+            bool first;
+            using (var instance = new Mutex(true, @"Local\Concentus.Desktop", out first))
+            using (var activate = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\Concentus.Activate"))
+            {
+                if (!first) { activate.Set(); return; }
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                string data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "Concentus", "Data");
+                try
+                {
+                    Directory.CreateDirectory(data);
+                    using (var window = new Workspace(data))
+                    using (var timer = new System.Windows.Forms.Timer { Interval = 500 })
+                    {
+                        timer.Tick += delegate {
+                            if (!activate.WaitOne(0)) return;
+                            if (window.WindowState == FormWindowState.Minimized)
+                                window.WindowState = FormWindowState.Normal;
+                            window.Activate();
+                        };
+                        timer.Start();
+                        Application.Run(window);
+                    }
+                }
+                catch (Exception)
+                {
+                    MessageBox.Show(T("无法启动和声。请确认应用文件完整且用户目录可写。",
+                        "Concentus could not start. Check that the app is complete and your user folder is writable."),
+                        "Concentus", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+                finally { instance.ReleaseMutex(); }
+            }
+        }
+    }
+
+    sealed class Workspace : Form
+    {
+        readonly WebView2 view = new WebView2 { Dock = DockStyle.Fill };
+        readonly Label loading = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter,
+            Text = Desktop.T("正在启动和声…", "Starting Concentus…"), Font = SystemFonts.MessageBoxFont };
+        readonly string root = AppDomain.CurrentDomain.BaseDirectory;
+        readonly string data;
+        Process service;
+        bool closing, checking, loaded;
+        string origin;
+
+        internal Workspace(string dataDirectory)
+        {
+            data = dataDirectory;
+            Text = Desktop.T("Concentus · 和声", "Concentus");
+            Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            StartPosition = FormStartPosition.CenterScreen;
+            var area = Screen.PrimaryScreen.WorkingArea;
+            MinimumSize = new Size(520, 400);
+            Size = new Size(Math.Min(1440, area.Width * 9 / 10), Math.Min(960, area.Height * 9 / 10));
+            BackColor = Color.White;
+            Controls.Add(view);
+            Controls.Add(loading);
+            loading.BringToFront();
+        }
+
+        protected override async void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            try
+            {
+                // Only the parent and child have access to the startup pipe.
+                var start = new ProcessStartInfo(Path.Combine(root, @"runtime\node.exe"), "server/desktop.mjs") {
+                    WorkingDirectory = Path.Combine(root, "app"),
+                    UseShellExecute = false, CreateNoWindow = true,
+                    RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
+                };
+                start.EnvironmentVariables.Remove("NODE_OPTIONS");
+                start.EnvironmentVariables.Remove("NODE_PATH");
+                start.EnvironmentVariables["CONCENTUS_DESKTOP_DATA"] = data;
+                service = Process.Start(start);
+                service.BeginErrorReadLine();
+                var handshake = service.StandardOutput.ReadLineAsync();
+                if (await Task.WhenAny(handshake, Task.Delay(20000)) != handshake) throw new TimeoutException();
+                if (closing) return;
+                var result = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(await handshake);
+                if (result.ContainsKey("error") && (string)result["error"] == "PORT_IN_USE")
+                {
+                    Fail(Desktop.T("客户端使用的本机端口已被占用。请关闭占用端口的应用，稍后再试。",
+                        "The desktop port is in use. Close the conflicting app and try again."));
+                    return;
+                }
+                int port = (int)result["port"];
+                string key = (string)result["secret"];
+                if (port < 1 || port > 65535 || !Regex.IsMatch(key, "^[0-9a-f]{64}$")) throw new InvalidDataException();
+                origin = "http://127.0.0.1:" + port.ToString(CultureInfo.InvariantCulture);
+                service.SynchronizingObject = this;
+                service.Exited += delegate {
+                    if (!closing) Fail(Desktop.T("本地服务已停止，请重新打开和声。",
+                        "The local service stopped. Reopen Concentus."));
+                };
+                service.EnableRaisingEvents = true;
+                var environment = await CoreWebView2Environment.CreateAsync(null, Path.Combine(data, "WebView2"));
+                if (closing) return;
+                await view.EnsureCoreWebView2Async(environment);
+                if (closing) return;
+                Configure(view.CoreWebView2, key);
+                view.CoreWebView2.Navigate(origin + "/");
+            }
+            catch (WebView2RuntimeNotFoundException)
+            {
+                if (closing) return;
+                if (MessageBox.Show(this, Desktop.T(
+                    "和声需要 Microsoft Edge WebView2 运行时。现在打开微软官网下载页？安装后请重新打开和声。",
+                    "Concentus requires the Microsoft Edge WebView2 Runtime. Open Microsoft’s download page, then reopen Concentus after installation?"),
+                    Text, MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
+                    OpenExternal("https://developer.microsoft.com/microsoft-edge/webview2/#download");
+                Close();
+            }
+            catch (Exception)
+            {
+                Fail(Desktop.T("无法启动本地工作台。请确认已完整解压或安装，并已安装最新版 WebView2。",
+                    "Could not start the workspace. Check the installation or extract all files and update WebView2."));
+            }
+        }
+
+        void Configure(CoreWebView2 core, string key)
+        {
+            var settings = core.Settings;
+            settings.AreHostObjectsAllowed = false;
+            settings.IsWebMessageEnabled = false;
+            settings.IsPasswordAutosaveEnabled = false;
+            settings.IsGeneralAutofillEnabled = false;
+            settings.AreDevToolsEnabled = false;
+            settings.IsStatusBarEnabled = false;
+            core.AddWebResourceRequestedFilter(origin + "/api/*", CoreWebView2WebResourceContext.All,
+                CoreWebView2WebResourceRequestSourceKinds.All);
+            core.WebResourceRequested += (sender, e) => {
+                if (!closing && !service.HasExited && e.Request.Uri.StartsWith(origin + "/api/", StringComparison.Ordinal))
+                    e.Request.Headers.SetHeader("X-Concentus-Desktop", key);
+            };
+            core.NavigationStarting += (sender, e) => {
+                // The embedded view is reserved for this exact workspace.
+                if (e.Uri == origin + "/" && !closing && !service.HasExited) return;
+                e.Cancel = true;
+                if (e.IsUserInitiated && !e.IsRedirected) OpenExternal(e.Uri);
+            };
+            core.FrameNavigationStarting += (sender, e) => e.Cancel = true;
+            core.NewWindowRequested += (sender, e) => {
+                e.Handled = true;
+                if (e.IsUserInitiated) OpenExternal(e.Uri);
+            };
+            core.PermissionRequested += (sender, e) => {
+                // Keep the system prompt for a deliberate Paste click in the local workspace.
+                bool paste = e.PermissionKind == CoreWebView2PermissionKind.ClipboardRead &&
+                    e.IsUserInitiated && e.Uri == origin + "/" && !closing && !service.HasExited;
+                e.State = paste ? CoreWebView2PermissionState.Default : CoreWebView2PermissionState.Deny;
+            };
+            core.DownloadStarting += (sender, e) => {
+                if (!e.DownloadOperation.Uri.StartsWith("blob:" + origin + "/", StringComparison.Ordinal))
+                    e.Cancel = true;
+            };
+            core.NavigationCompleted += (sender, e) => {
+                if (closing) return;
+                if (!e.IsSuccess)
+                {
+                    if (!loaded) Fail(Desktop.T("无法打开本地工作台，请重新启动。", "Reopen Concentus to retry loading the workspace."));
+                    return;
+                }
+                loaded = true;
+                loading.Hide();
+                view.Focus();
+            };
+        }
+
+        void OpenExternal(string address)
+        {
+            Uri uri;
+            if (!Uri.TryCreate(address, UriKind.Absolute, out uri) || uri.UserInfo.Length != 0 ||
+                (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp) || uri.IsLoopback) return;
+            try { Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true }); }
+            catch (Exception)
+            {
+                MessageBox.Show(this, Desktop.T("无法打开默认浏览器。", "Could not open your default browser."), Text);
+            }
+        }
+
+        void Fail(string message)
+        {
+            if (closing || IsDisposed) return;
+            closing = true;
+            MessageBox.Show(this, message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            Close();
+        }
+
+        protected override async void OnFormClosing(FormClosingEventArgs e)
+        {
+            base.OnFormClosing(e);
+            if (e.Cancel || closing) return;
+            if (loaded && e.CloseReason == CloseReason.UserClosing)
+            {
+                e.Cancel = true;
+                if (checking) return;
+                checking = true;
+                bool busy = true;
+                try
+                {
+                    var status = view.CoreWebView2.ExecuteScriptAsync("!!document.querySelector('[data-task-active]')");
+                    if (await Task.WhenAny(status, Task.Delay(1000)) == status)
+                        busy = await status != "false";
+                }
+                catch (Exception) { }
+                if (closing || IsDisposed) return;
+                checking = false;
+                if (busy && MessageBox.Show(this, Desktop.T("关闭窗口会停止正在执行的任务。仍要退出吗？",
+                    "Closing the window will stop any running task. Quit anyway?"), Text,
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                    return;
+                closing = true;
+                BeginInvoke(new Action(Close));
+                return;
+            }
+            closing = true;
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            closing = true;
+            view.Dispose();
+            if (service != null)
+            {
+                try
+                {
+                    service.EnableRaisingEvents = false;
+                    service.StandardInput.Close();
+                    if (!service.WaitForExit(4000)) service.Kill();
+                }
+                catch (InvalidOperationException) { }
+                catch (IOException) { }
+                finally { service.Dispose(); }
+            }
+            base.OnFormClosed(e);
+        }
+    }
+}

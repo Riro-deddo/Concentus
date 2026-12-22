@@ -1,0 +1,28 @@
+# Concentus for Windows
+
+## 使用客户端
+
+在 [GitHub Releases](https://github.com/Riro-deddo/Concentus/releases/latest) 选择 `Concentus-Setup-x64.exe`（当前用户安装）或 `Concentus-Windows-x64.zip`（完整解压后运行）。两种方式都适用于 Windows 10/11 x64，需要 .NET Framework 4.8 和 [WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/#download)。
+
+- 安装目录为 `%LOCALAPPDATA%\Programs\Concentus`。可从 Windows 设置的「应用」卸载。免安装版退出后即可移除解压目录。
+- 数据目录为 `%LOCALAPPDATA%\Concentus\Data`。两个桌面版本共用该目录，移除程序时保留。换电脑时，免安装版不会随文件夹带走历史。备份前先退出客户端并妥善保护备份。
+- 首次打开时，点击「我的模型」检测本机已有的客户端和登录状态。网页版连接在默认浏览器打开，仍需按界面提示手动交接。模型使用权限和费用由相应提供方决定。
+- 本地服务随窗口启动、退出，仅监听本机回环地址。首次启动时会记录一个端口，保证下次启动时能读到同一份本机记录。如提示端口占用，请先退出占用端口的应用再重试。不要随意删除 `service-port`。
+- 「设置 → 查看最新版本」会打开发布页。有任务运行时请先等待结束再退出。安装版可直接运行新版安装程序，免安装版可将新包解压到新目录。浏览器版可以继续独立使用。
+- 当前程序未做代码签名。在下载目录打开 PowerShell，运行 `Get-FileHash .\Concentus-Setup-x64.exe -Algorithm SHA256`，与该版本 GitHub 发布页的 SHA-256 比对。如果不一致，请勿运行。
+
+## Building on Windows
+
+Use x64 Windows, .NET Framework 4.8, PowerShell, Windows tar, Node.js 24 and npm. Run from the repository root.
+
+```powershell
+npm ci
+npm test
+npm run desktop:windows
+```
+
+The build script downloads the pinned Windows Node runtime, Microsoft WebView2 SDK and MSYS2 NSIS compiler into a local build cache. It validates SHA-256 before extraction, uses the .NET Framework compiler and packages the built UI, server and shared modules. License and notice files ship alongside the app and in `ThirdParty`. The toolchain cache stays under `desktop-dist/build`. Distribute only `desktop-dist/Concentus-Setup-x64.exe` and `desktop-dist/Concentus-Windows-x64.zip`. Keep these filenames stable for the browser download link. Check artifact hashes again after any code signing.
+
+The installed app and extracted app share a per-user profile, separate from the browser. Both start a loopback service with a per-launch credential. The host attaches it to local API requests. External HTTP(S) links open in the default browser. No model credentials are included in the package.
+
+After a release is published, the Windows installer workflow verifies GitHub's recorded SHA-256 digest and tests installation, reinstall, Start menu registration, removal and user file retention on a clean Windows runner. To repeat the check, run **Windows installer check** with the published version tag.

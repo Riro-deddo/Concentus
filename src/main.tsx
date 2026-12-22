@@ -96,6 +96,7 @@ function App() {
   const [reviewNote, setReviewNote] = useState<string[]>([])
   const [canLogin, setLogin] = useState(false)
   const [loading, setLoading] = useState(true)
+  const [desktop, setDesktop] = useState(false)
   const [online, setOnline] = useState<boolean>()
   const [draft, setDraft] = useState<Draft>(initial)
   const [history, setHistory] = useState(readHistory)
@@ -168,6 +169,7 @@ function App() {
         ).json()
         if (ticket !== scan.current) return
         revision.current = data.revision
+        setDesktop(data.desktop === true)
         setWatching(!!data.revision)
         setSupportsWorkflows(data.workflows === true)
         setSupportsDiscussions(data.discussions === true)
@@ -774,6 +776,7 @@ function App() {
       toggleMenu={() => setMenu(!menu)}
       dark={dark}
       online={online}
+      desktop={desktop}
       active={!!active}
       toggle={() => {
         localStorage.setItem('concentus:theme', dark ? 'light' : 'dark')
