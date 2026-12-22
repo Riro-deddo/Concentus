@@ -1,19 +1,22 @@
 #!/bin/bash
 # Run after npm run build on a Mac with Xcode. Keep the two CPU slices together.
+set +x
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+src=desktop/macos
+source "$src/signing.sh"
+mac_check_inputs
 if [[ $(uname -s) != Darwin || ! -s dist/index.html ]]; then
   echo "Build the web UI with npm run build on macOS first." >&2
   exit 1
 fi
 
-src=desktop/macos
 version=$(node -p "require('./package.json').version")
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Expected a three-part package version" >&2; exit 1; }
 out="$PWD/desktop-dist"
 mkdir -p "$out"
 stage=$(mktemp -d "$out/.mac-build.XXXXXXXX")
-trap 'rm -rf -- "$stage"' EXIT
+trap 'mac_cleanup; rm -rf -- "$stage"' EXIT
 app="$stage/image/Concentus.app"
 bin="$app/Contents/MacOS"
 resources="$app/Contents/Resources"
@@ -68,15 +71,27 @@ for file in "$bin/Concentus" "$bin/node"; do
   xcrun lipo "$file" -verify_arch arm64 x86_64
 done
 
-# Sign nested code first. These are ad-hoc signatures, with no Developer ID or notarization.
-codesign --force --sign - --timestamp=none --identifier io.github.riro-deddo.Concentus.node "$bin/node"
-codesign --force --sign - --timestamp=none "$app"
+# Sign nested code first. Only Node needs executable JIT memory.
+node_id=io.github.riro-deddo.Concentus.node
+if [[ $mac_signing_mode == developer-id ]]; then
+  mac_import_certificate release
+  mac_sign --options runtime --identifier "$node_id" --entitlements "$src/node.entitlements" "$bin/node"
+  mac_sign --options runtime "$app"
+else
+  codesign --force --sign - --timestamp=none --identifier "$node_id" "$bin/node"
+  codesign --force --sign - --timestamp=none "$app"
+fi
 codesign --verify --all-architectures --deep --strict --verbose=2 "$app"
 [[ $("$bin/node" --version) == "$runtime" ]] || { echo 'Bundled Node version mismatch' >&2; exit 1; }
 
 ln -s /Applications "$stage/image/Applications"
 dmg=Concentus-macOS.dmg
 hdiutil create -volname Concentus -srcfolder "$stage/image" -fs HFS+ -format UDZO "$stage/$dmg"
+if [[ $mac_signing_mode == developer-id ]]; then
+  mac_sign "$stage/$dmg"
+  mac_notarize "$stage/$dmg"
+  mac_verify_image "$stage/$dmg"
+fi
 hdiutil verify "$stage/$dmg"
 mv -f "$stage/$dmg" "$out/$dmg"
 shasum -a 256 "$out/$dmg"

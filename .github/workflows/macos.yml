@@ -1,6 +1,11 @@
 name: macOS universal client
 
 on:
+  workflow_call:
+    inputs:
+      signing:
+        type: string
+        default: adhoc
   workflow_dispatch:
   push:
     branches: ['build/macos-*']
@@ -8,6 +13,7 @@ on:
       - '.github/workflows/macos.yml'
       - 'desktop/macos/**'
       - 'server/**'
+      - 'shared/**'
       - 'src/**'
       - 'test/**'
       - 'package*.json'
@@ -18,7 +24,10 @@ permissions:
 jobs:
   package:
     runs-on: macos-15
-    timeout-minutes: 15
+    timeout-minutes: 45
+    environment: ${{ inputs.signing == 'developer-id' && 'macos-signing' || '' }}
+    env:
+      CONCENTUS_MACOS_SIGNING: ${{ inputs.signing || 'adhoc' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,7 +37,20 @@ jobs:
           node-version: '24'
           package-manager-cache: false
       - run: npm ci --ignore-scripts
-      - run: npm run desktop:macos
+      - run: npm run build
+      - name: Build ad hoc disk image
+        if: env.CONCENTUS_MACOS_SIGNING == 'adhoc'
+        run: bash desktop/macos/build.sh
+      - name: Sign with Developer ID and notarize
+        if: env.CONCENTUS_MACOS_SIGNING == 'developer-id'
+        run: bash desktop/macos/build.sh
+        env:
+          MACOS_CERTIFICATE_BASE64: ${{ secrets.MACOS_CERTIFICATE_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_API_KEY_BASE64: ${{ secrets.APPLE_API_KEY_BASE64 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Concentus-macOS
@@ -49,6 +71,7 @@ jobs:
           package-manager-cache: false
       - run: npm ci --ignore-scripts
       - run: npm test
+      - run: bash desktop/macos/test-signing.sh
   verify:
     needs: package
     strategy:
@@ -67,6 +90,8 @@ jobs:
           path: desktop-dist
       - name: Install from disk image and launch the native app twice
         run: bash desktop/macos/check.sh
+        env:
+          CONCENTUS_MACOS_SIGNING: ${{ inputs.signing || 'adhoc' }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Mac-preview-${{ matrix.runner }}

@@ -147,6 +147,12 @@ npm start
 
 The React and TypeScript interface is built with Vite and served by Node.js. Tests use local fixtures, simulated providers and loopback connections.
 
+## Automated releases
+
+Push a `vX.Y.Z` tag matching the project version to build the Windows installer and portable client, universal Mac disk image and browser ZIP. GitHub Actions publishes only after the tests and SHA-256 checks pass. No certificate is needed for the default builds. Run **Desktop release** manually for a rehearsal without publishing.
+
+See the [release guide](docs/releases.md), [Windows signing setup](desktop/windows/SIGNING.md) and [macOS signing setup](desktop/macos/SIGNING.md). Check each release for its signing status.
+
 ## Author and license
 
 [Riro-deddo](https://github.com/Riro-deddo) · Copyright © 2026 Riro-deddo

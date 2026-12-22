@@ -1,0 +1,36 @@
+# 发布 Concentus
+
+## 默认流程
+
+不需要证书、Apple 账号、付费签名服务或个人访问令牌。GitHub Actions 在独立的发布任务中使用仓库自动提供的短期令牌。需要仓库允许 Actions 写入发布内容。
+
+1. 同步更新 `package.json` 和 `package-lock.json` 的版本。可以运行 `npm version patch --no-git-tag-version` 递增补丁版本。可选的中英文更新说明放在 `docs/releases/vX.Y.Z.md`，未提供时仍会生成下载链接和签名状态。
+2. 将待发布的提交合入并推送到 `main`。在该提交上创建和推送一个匹配版本的标签，例如 `git tag v0.22.0` 和 `git push origin refs/tags/v0.22.0`。每次使用新版本号。请勿移动已发布的标签。
+3. 在 **Actions → Desktop release** 查看构建和验证结果。手动点击 **Run workflow** 可以在主分支试运行，无论仓库的签名设置如何，手动试运行都不使用正式证书，也不发布。
+
+工作流会检查版本、标签和提交。Windows 在干净的测试机上验证两个包，检查覆盖升级、卸载和用户文件保留。macOS 在 Apple 芯片和 Intel Mac 上安装同一份 DMG，并各自启动两次。浏览器版从受 Git 跟踪的文件和构建后的前端打包，解压后检查启动文件并运行工作区测试。
+
+构建、测试和安装检查通过后，发布任务逐个下载这次构建的四个包并生成 `SHA256SUMS.txt`。只有附件的名称、数量、大小和 GitHub 记录的 SHA-256 全部匹配，且远端标签仍指向这次提交，才会将草稿公开。发布任务不会安装项目依赖或执行安装包。
+
+## 失败时怎么办
+
+- 网络中断时，在原来的标签运行记录里重新运行失败任务。构建产物保留 5 天，过期后可从同一标签重新运行整个流程。
+- 仅允许续传同一提交由 GitHub Actions 创建并带有该版本标记的草稿。不会覆盖已发布版本或接管手动草稿。如有名称冲突，请先人工检查。
+- 代码修复使用新的版本和标签。可在 **Windows installer check** 中手动指定已发布的标签，重新检验公开下载的安装程序。
+
+## 以后启用正式签名
+
+两个平台可以分别启用。保留默认配置时 Windows 不签名，Mac 使用临时签名且不向 Apple 提交。**先配置受保护的环境、证书和对应权限，再开启仓库变量。** 设置错误、已过期、签名无效或公证失败会中止正式发布。签名状态由工作流写入每个版本的说明。
+
+| 平台 | 仓库变量 | 签名环境 |
+| --- | --- | --- |
+| Windows | `CONCENTUS_WINDOWS_SIGNING=authenticode`、`CONCENTUS_WINDOWS_THUMBPRINT`、`CONCENTUS_WINDOWS_RUNNER` | `windows-signing`，专用 Windows 签名运行器的单一标签及证书存储区，详见 [Windows 配置](../desktop/windows/SIGNING.md) |
+| macOS | `CONCENTUS_MACOS_SIGNING=developer-id` | `macos-signing`，六项密钥放在此环境的 Secrets，详见 [Mac 配置](../desktop/macos/SIGNING.md) |
+
+仅允许受信任的维护者创建和更改发布标签。为签名环境设置允许的发布标签和用于监测的主分支。Windows 签名运行器必须隔离并限制到可信工作流，禁止用其运行公开 PR。不要把长期私钥、证书文件或口令放进项目、仓库变量或聊天记录。若无法提供隔离的运行器，请保留 Windows 无签名模式。
+
+开启对应平台后，**Signing certificate expiry** 每周一检查证书，也可在主分支手动运行。剩余有效期不超过约 30 天时，监测任务会报错提醒，仍有效的证书可以继续发布。请启用 GitHub Actions 失败通知。证书申请、身份核验、续费和密钥轮换仍由维护者处理。
+
+## Release checklist
+
+Update the package and lockfile versions, merge the commit to `main`, then push its matching `vX.Y.Z` tag. An optional bilingual entry under `docs/releases/` appears in the release notes. Manual runs of **Desktop release** only exercise certificate-free builds and tests. Re-run failed jobs from the original tag run to resume a matching automation draft. Published files are never replaced. See the platform guides above before enabling signing. The weekly expiry job reports a failed check when a certificate needs renewal within 30 days.

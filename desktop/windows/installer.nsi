@@ -7,6 +7,11 @@ ManifestSupportedOS all
 SetCompressor /SOLID lzma
 SetCompressorDictSize 32
 
+; Sign the generated uninstaller before it is embedded in the installer.
+!ifdef SIGNTOOL
+  !uninstfinalize '"${SIGNTOOL}" sign /sha1 ${SIGNCERT} /fd SHA256 /tr ${TIMESTAMP} /td SHA256 "%1"' = 0
+!endif
+
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
 !include "Sections.nsh"

@@ -2,7 +2,12 @@
 # Run only on a disposable CI Mac with a fresh WebKit profile.
 set -euo pipefail
 [[ "${GITHUB_ACTIONS:-}" == true && $(uname -s) == Darwin ]] || exit 2
+source desktop/macos/signing.sh
+mac_check_mode
 out="$PWD/desktop-dist"
+if [[ $mac_signing_mode == developer-id ]]; then
+  mac_verify_image "$out/Concentus-macOS.dmg"
+fi
 stage=$(mktemp -d "$RUNNER_TEMP/concentus.XXXXXXXX")
 mount="$stage/volume"
 app="$stage/Installed Mac/Concentus.app"
@@ -14,6 +19,9 @@ ditto "$mount/Concentus.app" "$app"
 hdiutil detach "$mount"
 trap - EXIT
 codesign --verify --deep --strict --all-architectures --verbose=2 "$app"
+if [[ $mac_signing_mode == developer-id ]]; then
+  spctl --assess --type execute --verbose=2 "$app"
+fi
 bin="$app/Contents/MacOS"
 for file in "$bin/node" "$bin/Concentus"; do
   lipo -archs "$file"

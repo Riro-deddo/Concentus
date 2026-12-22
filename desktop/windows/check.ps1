@@ -1,0 +1,74 @@
+# Use -PortableOnly for local inspection without installing or running the app.
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$Directory,
+    [Parameter(Mandatory)][ValidatePattern('\A[0-9]+\.[0-9]+\.[0-9]+\z')][string]$Version,
+    [switch]$PortableOnly
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+if (!$PortableOnly -and ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows')) {
+    throw 'Installation checks require a clean Windows CI runner. Use -PortableOnly to skip installation.'
+}
+. "$PSScriptRoot\signing.ps1"
+$signer = Get-ConcentusSigner
+$root = (Resolve-Path -LiteralPath $Directory).Path
+$setup = Join-Path $root 'Concentus-Setup-x64.exe'
+$zip = Join-Path $root 'Concentus-Windows-x64.zip'
+Assert-ConcentusSignature $setup $signer
+if ((Get-Item -LiteralPath $setup).VersionInfo.FileVersion -ne "$Version.0") { throw 'Wrong installer version.' }
+
+$scratch = Join-Path ([IO.Path]::GetTempPath()) ('Concentus-' + [Guid]::NewGuid().ToString('N'))
+Expand-Archive -LiteralPath $zip -DestinationPath $scratch
+$portable = Join-Path $scratch 'Concentus'
+foreach ($file in 'Concentus.exe','app\package.json','app\dist\index.html','app\server\desktop.mjs','runtime\node.exe') {
+    if (!(Test-Path -LiteralPath "$portable\$file" -PathType Leaf)) { throw "Missing portable $file" }
+}
+if ((Get-Item -LiteralPath "$portable\Concentus.exe").VersionInfo.FileVersion -ne "$Version.0" -or
+    (Get-Content -Raw -LiteralPath "$portable\app\package.json" | ConvertFrom-Json).version -ne $Version) {
+    throw 'Wrong portable application version.'
+}
+Assert-ConcentusSignature "$portable\Concentus.exe" $signer
+Write-Output "Concentus $Version installer and portable version and signature checks passed."
+if ($PortableOnly) { return }
+
+$dir = Join-Path $env:LOCALAPPDATA 'Programs\Concentus'
+$data = Join-Path $env:LOCALAPPDATA 'Concentus\Data'
+$link = Join-Path ([Environment]::GetFolderPath('Programs')) 'Concentus.lnk'
+$key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Concentus'
+foreach ($path in $dir,$data,$link,$key) {
+    if (Test-Path -LiteralPath $path) { throw 'Expected a fresh user profile on a disposable CI runner.' }
+}
+function Invoke-ConcentusSetup([string]$File) {
+    $process = Start-Process -FilePath $File -ArgumentList '/S' -WindowStyle Hidden -PassThru -Wait
+    if ($process.ExitCode) { throw "Exit code $($process.ExitCode) from $File" }
+}
+function Assert-ConcentusInstallation {
+    foreach ($file in 'Concentus.exe','app\package.json','app\dist\index.html','app\server\desktop.mjs','runtime\node.exe') {
+        if ((Get-FileHash -LiteralPath "$dir\$file").Hash -ne (Get-FileHash -LiteralPath "$portable\$file").Hash) {
+            throw "Installed $file differs from the portable build."
+        }
+    }
+    Assert-ConcentusSignature "$dir\Uninstall.exe" $signer
+    $entry = Get-ItemProperty -LiteralPath $key
+    if ($entry.InstallLocation -ne $dir -or $entry.DisplayVersion -ne $Version) { throw 'Wrong installation metadata.' }
+    if (!(Test-Path -LiteralPath $link)) { throw 'No Start menu shortcut.' }
+}
+Invoke-ConcentusSetup $setup
+Assert-ConcentusInstallation
+New-Item -ItemType Directory -Path $data -Force | Out-Null
+Set-Content -LiteralPath "$data\keep.txt" 'profile'
+Set-Content -LiteralPath "$dir\keep.txt" 'user file'
+Invoke-ConcentusSetup $setup
+Assert-ConcentusInstallation
+Invoke-ConcentusSetup "$dir\Uninstall.exe"
+for ($i = 0; $i -lt 30 -and (Test-Path -LiteralPath $key); $i++) { Start-Sleep -Milliseconds 500 }
+foreach ($path in $key,$link,"$dir\Concentus.exe","$dir\runtime\node.exe","$dir\app\dist\index.html","$dir\Uninstall.exe") {
+    if (Test-Path -LiteralPath $path) { throw "Uninstall left $path behind." }
+}
+if ((Get-Content -LiteralPath "$data\keep.txt") -ne 'profile' -or (Get-Content -LiteralPath "$dir\keep.txt") -ne 'user file') {
+    throw 'Uninstall did not preserve user files.'
+}
+Write-Output 'Install, same-version upgrade and uninstall checks passed.'

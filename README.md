@@ -333,6 +333,12 @@ npm start
 - [HTTP 服务](server/http.mjs) 校验请求来源，使用 NDJSON 按步骤返回状态与完整答案。
 - [测试](test) 使用临时子进程、模拟客户端和本地回环接口，无需真实账号，不消耗模型额度。真实服务可用性仍需用各自的账号验证。
 
+## 自动发布
+
+推送与项目版本一致的 `vX.Y.Z` 标签后，GitHub Actions 会构建 Windows 安装版、免安装版、macOS 通用版和浏览器版。测试通过并核对所有附件的 SHA-256 后，流程才公开发布。默认无需购买证书。手动运行 **Desktop release** 可试打包，不会发布。
+
+详见[发布与签名配置](docs/releases.md)。当前 Windows 版未签名，macOS 版使用临时签名，未经 Apple 公证。各版本的签名状态以对应的发布说明为准。
+
 ## 作者与许可
 
 [Riro-deddo](https://github.com/Riro-deddo) · Copyright © 2026 Riro-deddo

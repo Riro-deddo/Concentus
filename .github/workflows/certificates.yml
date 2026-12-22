@@ -1,0 +1,42 @@
+name: Signing certificate expiry
+
+on:
+  schedule:
+    - cron: '25 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    if: github.ref == 'refs/heads/main' && vars.CONCENTUS_MACOS_SIGNING == 'developer-id'
+    runs-on: macos-15
+    environment: macos-signing
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check Developer ID certificate and 30-day renewal window
+        run: bash desktop/macos/signing.sh --check-certificate
+        env:
+          MACOS_CERTIFICATE_BASE64: ${{ secrets.MACOS_CERTIFICATE_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+
+  windows:
+    if: github.ref == 'refs/heads/main' && vars.CONCENTUS_WINDOWS_SIGNING == 'authenticode'
+    runs-on: ${{ vars.CONCENTUS_WINDOWS_RUNNER || 'windows-2025' }}
+    environment: windows-signing
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check Authenticode certificate and 30-day renewal window
+        shell: pwsh
+        run: ./desktop/windows/build.ps1 -CheckCertificate
+        env:
+          CONCENTUS_WINDOWS_SIGNING: authenticode
+          CONCENTUS_WINDOWS_THUMBPRINT: ${{ vars.CONCENTUS_WINDOWS_THUMBPRINT }}

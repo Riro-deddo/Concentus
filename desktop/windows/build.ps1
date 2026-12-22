@@ -2,12 +2,52 @@
 [CmdletBinding()]
 param(
     [string]$OutputDirectory = (Join-Path $PSScriptRoot '..\..\desktop-dist'),
-    [string]$BuildRoot = (Join-Path $PSScriptRoot '..\..\desktop-dist\build')
+    [string]$BuildRoot = (Join-Path $PSScriptRoot '..\..\desktop-dist\build'),
+    [switch]$CheckCertificate
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+. "$PSScriptRoot\signing.ps1"
+$signer = Get-ConcentusSigner
+$nsisOptions = @()
+if ($CheckCertificate -and !$signer) { throw 'Certificate checks require authenticode mode.' }
+if ($signer) {
+    $certificate = Get-Item -LiteralPath "Cert:\CurrentUser\My\$signer"
+    $now = Get-Date
+    if (!$certificate.HasPrivateKey -or $certificate.NotBefore -gt $now -or $certificate.NotAfter -le $now) {
+        throw 'The signing certificate must be current and have a private key.'
+    }
+    if ($certificate.NotAfter -le $now.AddDays(30)) {
+        $warning = "Windows signing certificate expires on $($certificate.NotAfter.ToString('yyyy-MM-dd'))."
+        if ($CheckCertificate) { throw $warning }
+        Write-Warning $warning
+    }
+    if ($CheckCertificate) {
+        Write-Output "Windows signing certificate valid through $($certificate.NotAfter.ToString('yyyy-MM-dd'))."
+        return
+    }
+    $kits = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Windows Kits\10\bin'
+    $tool = Get-ChildItem -LiteralPath $kits -Directory |
+        Where-Object { $_.Name -match '^\d+\.\d+\.\d+\.\d+$' } |
+        Sort-Object { [Version]$_.Name } -Descending |
+        ForEach-Object { Join-Path $_.FullName 'x64\signtool.exe' } |
+        Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
+        Select-Object -First 1
+    if (!$tool) { throw 'Install the Windows SDK x64 SignTool on the signing runner.' }
+    $timestamp = 'http://timestamp.digicert.com'
+    $nsisOptions = @("/DSIGNTOOL=$tool", "/DSIGNCERT=$signer", "/DTIMESTAMP=$timestamp")
+}
+
+function Complete-ConcentusBinary([string]$File) {
+    if ($signer) {
+        & $tool sign /sha1 $signer /fd SHA256 /tr $timestamp /td SHA256 $File
+        if ($LASTEXITCODE) { throw "SignTool failed on $File." }
+    }
+    Assert-ConcentusSignature $File $signer
+}
+
 $repo = (Resolve-Path -LiteralPath "$PSScriptRoot\..\..").Path
 $version = (Get-Content -Raw -LiteralPath "$repo\package.json" | ConvertFrom-Json).version
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Expected a three-part package version' }
@@ -27,7 +67,15 @@ function Get-PinnedArtifact([string]$Uri,[string]$Name,[string]$Sha256) {
     $path = Join-Path $cache $Name
     if (!(Test-Path -LiteralPath $path)) {
         $download = Join-Path $stage $Name
-        Invoke-WebRequest -Uri $Uri -UseBasicParsing -OutFile $download -TimeoutSec 180
+        for ($attempt = 1; ; $attempt++) {
+            try {
+                Invoke-WebRequest -Uri $Uri -UseBasicParsing -OutFile $download -TimeoutSec 120
+                break
+            } catch {
+                if ($attempt -ge 3) { throw }
+                Start-Sleep -Seconds (3 * $attempt)
+            }
+        }
         if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -ne $Sha256) { throw "Unexpected download: $Name" }
         Copy-Item -LiteralPath $download -Destination $path
     }
@@ -74,6 +122,7 @@ $metadata = '[assembly:System.Reflection.AssemblyVersion("' + $version + '.0")]'
 [IO.File]::WriteAllText("$stage\Version.cs",$metadata)
 & $csc /nologo /target:winexe /optimize+ /platform:x64 /codepage:65001 /warnaserror+ "/out:$payload\Concentus.exe" "/win32icon:$payload\Concentus.ico" "/win32manifest:$PSScriptRoot\Concentus.manifest" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll "/r:$payload\Microsoft.Web.WebView2.Core.dll" "/r:$payload\Microsoft.Web.WebView2.WinForms.dll" "$PSScriptRoot\Concentus.cs" "$stage\Version.cs"
 if ($LASTEXITCODE) { throw 'Could not compile the desktop host.' }
+Complete-ConcentusBinary "$payload\Concentus.exe"
 
 $entries = foreach ($sub in 'app','runtime','ThirdParty') {
     Get-Item -LiteralPath "$payload\$sub"
@@ -88,11 +137,13 @@ $uninstall = foreach ($entry in ($entries | Sort-Object { $_.FullName.Length } -
     $command + ' "$INSTDIR\' + $relative + '"'
 }
 [IO.File]::WriteAllLines("$payload.uninstall.nsh",[string[]]$uninstall)
-$setup = Join-Path $dest 'Concentus-Setup-x64.exe'
-$portable = Join-Path $dest 'Concentus-Windows-x64.zip'
-& "$stage\ucrt64\bin\makensis.exe" /V2 /INPUTCHARSET UTF8 "/DVERSION=$version" "/DPAYLOAD=$payload" "/DOUTPUT=$setup" "$PSScriptRoot\installer.nsi"
+$setup = Join-Path $stage 'Concentus-Setup-x64.exe'
+$portable = Join-Path $stage 'Concentus-Windows-x64.zip'
+& "$stage\ucrt64\bin\makensis.exe" /V2 /INPUTCHARSET UTF8 @nsisOptions "/DVERSION=$version" "/DPAYLOAD=$payload" "/DOUTPUT=$setup" "$PSScriptRoot\installer.nsi"
 if ($LASTEXITCODE) { throw 'NSIS failed to build the installer.' }
+Complete-ConcentusBinary $setup
 & $tar -a -cf $portable -C $stage Concentus
 if ($LASTEXITCODE) { throw 'Could not create the portable archive.' }
+Copy-Item -LiteralPath $setup,$portable -Destination $dest
 Get-FileHash -LiteralPath $setup,$portable -Algorithm SHA256 | Format-Table Hash,Path -AutoSize
 Write-Output "Desktop files: $payload"

@@ -1,0 +1,142 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { planRelease, releaseFiles, stage, checkAssets, publish } from '../scripts/release.mjs'
+
+const version = '1.2.3'
+const lock = { version, packages: { '': { version } } }
+const env = {
+  GITHUB_EVENT_NAME: 'push',
+  GITHUB_REF: 'refs/tags/v1.2.3',
+  GITHUB_SHA: 'f'.repeat(40),
+  GITHUB_REPOSITORY: 'owner/repo',
+}
+const plan = planRelease(env, version, lock)
+
+test('release policy defaults to certificate-free builds and validates both mode flags', () => {
+  assert.deepEqual(plan, { version, windows: 'unsigned', macos: 'adhoc' })
+  const signed = {
+    ...env,
+    CONCENTUS_MACOS_SIGNING: 'developer-id',
+    CONCENTUS_WINDOWS_SIGNING: 'authenticode',
+  }
+  assert.deepEqual(planRelease(signed, version, lock), {
+    version,
+    windows: 'authenticode',
+    macos: 'developer-id',
+  })
+  assert.deepEqual(planRelease({ ...signed, GITHUB_EVENT_NAME: 'workflow_dispatch' }, version, lock), plan)
+  for (const change of [{ CONCENTUS_MACOS_SIGNING: 'typo' }, { CONCENTUS_WINDOWS_SIGNING: 'true' }])
+    assert.throws(() => planRelease({ ...env, ...change }, version, lock), /signing mode/)
+})
+
+test('wrong tags, unexpected triggers, lockfile drift and manual publishing are refused', () => {
+  for (const change of [
+    { GITHUB_EVENT_NAME: 'pull_request' },
+    { GITHUB_REF: 'refs/heads/main' },
+    { GITHUB_REF: 'refs/tags/v1.2.4' },
+  ])
+    assert.throws(() => planRelease({ ...env, ...change }, version, lock), /version tag/)
+  assert.throws(() => planRelease(env, version, { ...lock, version: '1.2.0' }), /same stable/)
+  assert.throws(
+    () => planRelease(env, version, { ...lock, packages: { '': { version: '1.0.0' } } }),
+    /same stable/,
+  )
+  assert.throws(
+    () => publish(plan, { ...env, GITHUB_EVENT_NAME: 'workflow_dispatch' }, null, () => assert.fail()),
+    /tag push/,
+  )
+})
+
+function fixtures(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'concentus-release-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const names = releaseFiles(version)
+  for (const name of names) writeFileSync(join(dir, name), name)
+  return { dir, names }
+}
+
+test('the manifest covers only the four supported downloads', (t) => {
+  const { dir, names } = fixtures(t)
+  const assets = stage(dir, version)
+  assert.deepEqual([...assets.keys()], [...names, 'SHA256SUMS.txt'])
+  const entries = readFileSync(join(dir, 'SHA256SUMS.txt'), 'utf8').trim().split('\n')
+  assert.deepEqual(
+    entries,
+    names.map((name) => assets.get(name).digest.slice(7) + '  ' + name),
+  )
+  const actual = Array.from(assets, ([name, item]) => ({ name, ...item, state: 'uploaded' }))
+  checkAssets([...actual].reverse(), assets)
+  for (const change of [{ digest: 'wrong' }, { size: 0 }, { state: 'new' }, { name: actual[1].name }]) {
+    assert.throws(
+      () => checkAssets([{ ...actual[0], ...change }, ...actual.slice(1)], assets),
+      /verification failed/,
+    )
+  }
+  assert.throws(() => checkAssets(actual.slice(1), assets), /Incomplete/)
+})
+
+test('empty installers, partial builds and extra files cannot be staged', (t) => {
+  const { dir, names } = fixtures(t)
+  writeFileSync(join(dir, names[0]), '')
+  assert.throws(() => stage(dir, version), /Empty/)
+  rmSync(join(dir, names[0]))
+  assert.throws(() => stage(dir, version), /missing/)
+  writeFileSync(join(dir, 'secret.p12'), 'not for publication')
+  assert.throws(() => stage(dir, version), /Unexpected/)
+})
+
+test('only a verified draft owned by this run can become public', (t) => {
+  const assets = stage(fixtures(t).dir, version)
+  for (const scenario of ['clean', 'resume', 'existing', 'unrelated', 'extra', 'changed tag', 'corrupt']) {
+    let approved = false,
+      created = false,
+      uploads = 0,
+      checked = 0
+    const record = {
+      name: 'Concentus · 和声 v1.2.3',
+      tag_name: 'v1.2.3',
+      draft: scenario !== 'existing',
+      prerelease: false,
+      id: 17,
+      author: { login: scenario === 'unrelated' ? 'someone' : 'github-actions[bot]' },
+      body: '<!-- concentus-release ' + env.GITHUB_SHA + ' -->',
+      assets: scenario === 'extra' ? [{ name: 'unexpected' }] : [],
+    }
+    function gh(...args) {
+      const [command, path] = args
+      if (command === 'release') {
+        if (path === 'create') {
+          assert.ok(args.includes('--verify-tag') && args.includes('--draft'))
+          created = true
+        } else if (path === 'upload') {
+          uploads++
+          record.assets = Array.from(assets, ([name, item]) => ({ name, ...item, state: 'uploaded' }))
+          if (scenario === 'corrupt') record.assets[0].digest = 'changed'
+        } else assert.equal(path, 'edit')
+        return ''
+      }
+      assert.equal(command, 'api')
+      if (path.endsWith('/commits/refs/tags/v1.2.3'))
+        return JSON.stringify({
+          sha: ++checked === 2 && scenario === 'changed tag' ? 'other' : env.GITHUB_SHA,
+        })
+      if (path.includes('/releases?')) return JSON.stringify(scenario === 'clean' && !created ? [] : [record])
+      assert.ok(path.endsWith('/releases/17'))
+      if (args.includes('PATCH')) {
+        approved = true
+        return JSON.stringify({ ...record, draft: false, published_at: 'now', html_url: 'published' })
+      }
+      return JSON.stringify(record)
+    }
+    const run = () => publish(plan, env, assets, gh, 'notes.md')
+    const ok = ['clean', 'resume'].includes(scenario)
+    if (ok) assert.equal(run(), 'published')
+    else assert.throws(run, /Refusing|Unexpected|changed|verification failed/)
+    assert.equal(approved, ok)
+    assert.equal(created, scenario === 'clean')
+    if (['existing', 'unrelated', 'extra'].includes(scenario)) assert.equal(uploads, 0)
+  }
+})

@@ -1,0 +1,180 @@
+name: Desktop release
+
+on:
+  push:
+    tags: ['v*.*.*']
+  # A manual run exercises packaging and installation without keys or publication.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.event_name != 'push' || !github.event.deleted
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      windows: ${{ steps.plan.outputs.windows }}
+      macos: ${{ steps.plan.outputs.macos }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Validate version, revision and signing policy
+        id: plan
+        run: |
+          git merge-base --is-ancestor HEAD origin/main
+          node scripts/release.mjs prepare
+        env:
+          CONCENTUS_WINDOWS_SIGNING: ${{ vars.CONCENTUS_WINDOWS_SIGNING }}
+          CONCENTUS_WINDOWS_THUMBPRINT: ${{ vars.CONCENTUS_WINDOWS_THUMBPRINT }}
+          CONCENTUS_WINDOWS_RUNNER: ${{ vars.CONCENTUS_WINDOWS_RUNNER }}
+          CONCENTUS_MACOS_SIGNING: ${{ vars.CONCENTUS_MACOS_SIGNING }}
+
+  macos:
+    needs: prepare
+    uses: ./.github/workflows/macos.yml
+    with:
+      signing: ${{ needs.prepare.outputs.macos }}
+
+  windows:
+    needs: prepare
+    runs-on: ${{ needs.prepare.outputs.windows == 'authenticode' && vars.CONCENTUS_WINDOWS_RUNNER || 'windows-2025' }}
+    environment: ${{ needs.prepare.outputs.windows == 'authenticode' && 'windows-signing' || '' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - name: Build the installer and portable client
+        shell: pwsh
+        run: ./desktop/windows/build.ps1
+        env:
+          CONCENTUS_WINDOWS_SIGNING: ${{ needs.prepare.outputs.windows }}
+          CONCENTUS_WINDOWS_THUMBPRINT: ${{ vars.CONCENTUS_WINDOWS_THUMBPRINT }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Concentus-Windows
+          path: |
+            desktop-dist/Concentus-Setup-x64.exe
+            desktop-dist/Concentus-Windows-x64.zip
+          if-no-files-found: error
+          retention-days: 5
+          compression-level: 0
+
+  install:
+    needs: [prepare, windows]
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Concentus-Windows
+          path: desktop-dist
+      - name: Verify portable files, install, upgrade and uninstall on a clean runner
+        shell: pwsh
+        run: ./desktop/windows/check.ps1 -Directory desktop-dist -Version $env:VERSION
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          CONCENTUS_WINDOWS_SIGNING: ${{ needs.prepare.outputs.windows }}
+          CONCENTUS_WINDOWS_THUMBPRINT: ${{ vars.CONCENTUS_WINDOWS_THUMBPRINT }}
+
+  browser:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - name: Package tracked files and the built UI, then test the extracted ZIP
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          git archive --format=tar --prefix=Concentus/ HEAD | tar -xf - -C "$RUNNER_TEMP"
+          cp -R dist "$RUNNER_TEMP/Concentus/"
+          zip="$GITHUB_WORKSPACE/Concentus-$VERSION.zip"
+          (cd "$RUNNER_TEMP" && zip -qr "$zip" Concentus)
+          unzip -q "$zip" -d "$RUNNER_TEMP/check"
+          cd "$RUNNER_TEMP/check/Concentus"
+          test -s dist/index.html
+          test -s start.cmd
+          node --test test/workspace*.test.mjs test/cli-verified.test.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Concentus-Browser
+          path: Concentus-${{ needs.prepare.outputs.version }}.zip
+          if-no-files-found: error
+          retention-days: 5
+          compression-level: 0
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
+    needs: [prepare, macos, install, browser]
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: write
+    concurrency:
+      group: publish-desktop
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Concentus-macOS
+          path: release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Concentus-Windows
+          path: release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Concentus-Browser
+          path: release
+      - name: Verify tag, stage checksums, verify draft and publish
+        run: node scripts/release.mjs publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONCENTUS_WINDOWS_SIGNING: ${{ needs.prepare.outputs.windows }}
+          CONCENTUS_MACOS_SIGNING: ${{ needs.prepare.outputs.macos }}
