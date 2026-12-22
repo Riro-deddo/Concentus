@@ -4,6 +4,7 @@ import { appendFileSync, lstatSync, readFileSync, readdirSync, writeFileSync } f
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { tmpdir } from 'node:os'
+import { setTimeout as delay } from 'node:timers/promises'
 
 const manifest = 'SHA256SUMS.txt'
 const stable = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
@@ -101,7 +102,7 @@ function notes({ version, windows, macos }, repo, sha, extra) {
 }
 
 // Keep the write token out of every job that installs dependencies or runs the app.
-export function publish(plan, env, assets, gh, notesFile) {
+export async function publish(plan, env, assets, gh, notesFile, wait = delay) {
   const tag = 'v' + plan.version
   const repo = env.GITHUB_REPOSITORY
   const sha = env.GITHUB_SHA
@@ -136,7 +137,8 @@ export function publish(plan, env, assets, gh, notesFile) {
     )
   }
   checkRef()
-  const existing = api('releases?per_page=100').find((r) => r.tag_name === tag)
+  const findRelease = () => api('releases?per_page=100').find((r) => r.tag_name === tag)
+  let existing = findRelease()
   if (existing) {
     // Resume only our own draft after an interrupted upload. Never replace published files.
     checkDraft(existing)
@@ -155,8 +157,15 @@ export function publish(plan, env, assets, gh, notesFile) {
       '--notes-file',
       notesFile,
     )
+    // The list endpoint can lag behind a successful create. Retry only the read,
+    // never create a duplicate draft or upload before confirming ownership.
+    for (const ms of [1000, 2000, 4000, 8000, 16000]) {
+      await wait(ms)
+      existing = findRelease()
+      if (existing) break
+    }
   }
-  const id = existing?.id ?? api('releases?per_page=100').find((r) => r.tag_name === tag)?.id
+  const id = existing?.id
   requireThat(Number.isSafeInteger(id), 'Cannot find the release draft')
   const path = 'releases/' + id
   const draft = api(path)
@@ -172,7 +181,7 @@ export function publish(plan, env, assets, gh, notesFile) {
   return live.html_url
 }
 
-function main(mode, env) {
+async function main(mode, env) {
   const read = (file) => JSON.parse(readFileSync(file, 'utf8'))
   const plan = planRelease(env, read('package.json').version, read('package-lock.json'))
   const { version, windows } = plan
@@ -209,10 +218,10 @@ function main(mode, env) {
       maxBuffer: 16 * 1024 * 1024,
       env: { ...env, GH_REPO: env.GITHUB_REPOSITORY },
     })
-  const url = publish(plan, env, assets, gh, notesFile)
+  const url = await publish(plan, env, assets, gh, notesFile)
   console.log(url)
   appendFileSync(env.GITHUB_STEP_SUMMARY, '[Concentus v' + version + '](' + url + ')\n')
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
-  main(process.argv[2], process.env)
+  await main(process.argv[2], process.env)

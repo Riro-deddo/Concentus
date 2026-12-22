@@ -32,7 +32,7 @@ test('release policy defaults to certificate-free builds and validates both mode
     assert.throws(() => planRelease({ ...env, ...change }, version, lock), /signing mode/)
 })
 
-test('wrong tags, unexpected triggers, lockfile drift and manual publishing are refused', () => {
+test('wrong tags, unexpected triggers, lockfile drift and manual publishing are refused', async () => {
   for (const change of [
     { GITHUB_EVENT_NAME: 'pull_request' },
     { GITHUB_REF: 'refs/heads/main' },
@@ -44,7 +44,7 @@ test('wrong tags, unexpected triggers, lockfile drift and manual publishing are 
     () => planRelease(env, version, { ...lock, packages: { '': { version: '1.0.0' } } }),
     /same stable/,
   )
-  assert.throws(
+  await assert.rejects(
     () => publish(plan, { ...env, GITHUB_EVENT_NAME: 'workflow_dispatch' }, null, () => assert.fail()),
     /tag push/,
   )
@@ -88,9 +88,21 @@ test('empty installers, partial builds and extra files cannot be staged', (t) =>
   assert.throws(() => stage(dir, version), /Unexpected/)
 })
 
-test('only a verified draft owned by this run can become public', (t) => {
+test('only a verified draft owned by this run can become public', async (t) => {
   const assets = stage(fixtures(t).dir, version)
-  for (const scenario of ['clean', 'resume', 'existing', 'unrelated', 'extra', 'changed tag', 'corrupt']) {
+  for (const scenario of [
+    'clean',
+    'delayed',
+    'timeout',
+    'resume',
+    'existing',
+    'unrelated',
+    'extra',
+    'changed tag',
+    'corrupt',
+  ]) {
+    const waits = []
+    const isNew = ['clean', 'delayed', 'timeout'].includes(scenario)
     let approved = false,
       created = false,
       uploads = 0,
@@ -109,6 +121,7 @@ test('only a verified draft owned by this run can become public', (t) => {
       const [command, path] = args
       if (command === 'release') {
         if (path === 'create') {
+          assert.equal(created, false)
           assert.ok(args.includes('--verify-tag') && args.includes('--draft'))
           created = true
         } else if (path === 'upload') {
@@ -123,7 +136,11 @@ test('only a verified draft owned by this run can become public', (t) => {
         return JSON.stringify({
           sha: ++checked === 2 && scenario === 'changed tag' ? 'other' : env.GITHUB_SHA,
         })
-      if (path.includes('/releases?')) return JSON.stringify(scenario === 'clean' && !created ? [] : [record])
+      if (path.includes('/releases?')) {
+        const missing =
+          (isNew && !created) || scenario === 'timeout' || (scenario === 'delayed' && waits.length < 3)
+        return JSON.stringify(missing ? [] : [record])
+      }
       assert.ok(path.endsWith('/releases/17'))
       if (args.includes('PATCH')) {
         approved = true
@@ -131,12 +148,17 @@ test('only a verified draft owned by this run can become public', (t) => {
       }
       return JSON.stringify(record)
     }
-    const run = () => publish(plan, env, assets, gh, 'notes.md')
-    const ok = ['clean', 'resume'].includes(scenario)
-    if (ok) assert.equal(run(), 'published')
-    else assert.throws(run, /Refusing|Unexpected|changed|verification failed/)
+    const run = () => publish(plan, env, assets, gh, 'notes.md', (ms) => waits.push(ms))
+    const ok = ['clean', 'delayed', 'resume'].includes(scenario)
+    if (ok) assert.equal(await run(), 'published')
+    else if (scenario === 'timeout') {
+      await assert.rejects(run, /Cannot find the release draft/)
+      assert.equal(waits.length, 5)
+      assert.equal(uploads, 0)
+    } else await assert.rejects(run, /Refusing|Unexpected|changed|verification failed/)
+    if (scenario === 'delayed') assert.deepEqual(waits, [1000, 2000, 4000])
     assert.equal(approved, ok)
-    assert.equal(created, scenario === 'clean')
+    assert.equal(created, isNew)
     if (['existing', 'unrelated', 'extra'].includes(scenario)) assert.equal(uploads, 0)
   }
 })
