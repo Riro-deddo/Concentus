@@ -12,21 +12,29 @@ import {
 import { diffLines } from 'diff'
 import { api, type Client } from './data'
 import { language, t } from './i18n'
-import { Logo, Modal } from './ui'
+import { Modal } from './ui'
+import {
+  memberName,
+  ModelProgress,
+  ModelReports,
+  useWorkspaceModels,
+  WorkspaceModels,
+} from './WorkspaceModels'
+import { runWorkspace, type WorkspaceProgress, type WorkspaceResult as Result } from './workspaceRun'
 import './workspace.css'
 
 type Props = { clients: Client[]; busy: boolean; connect: () => void; onBusy?: (busy: boolean) => void }
 type Folder = { id: string; root: string; files: string[]; truncated: boolean }
-type Change = { path: string; before: string | null; after: string | null }
-type Result = {
-  summary: string
-  changes: Change[]
-  status: 'answered' | 'pending' | 'applied'
-  token?: string
-  usage?: { inputTokens?: number; outputTokens?: number }
-}
+type Change = Result['changes'][number]
 type ConsoleResult = { command: string; output: string; exitCode: number | null }
-type Confirmation = { title: string; message: string; label: string; details: string[]; accept: () => void }
+type Confirmation = {
+  title: string
+  message: string
+  label: string
+  details: string[]
+  requiresModels?: boolean
+  accept: () => void
+}
 
 function Changes({ changes }: { changes: Change[] }) {
   const diffs = useMemo(
@@ -68,7 +76,9 @@ export default function Workspace({ clients, busy, connect, onBusy }: Props) {
   const [preview, setPreview] = useState<{ path: string; content: string }>()
   const [prompt, setPrompt] = useState('')
   const [mode, setMode] = useState('review')
-  const [model, setModel] = useState('')
+  const models = useWorkspaceModels(clients)
+  const { steps, team, ready } = models
+  const [progress, setProgress] = useState<WorkspaceProgress[]>([])
   const [result, setResult] = useState<Result>()
   const [undo, setUndo] = useState<Result>()
   const [kind, setKind] = useState('check')
@@ -78,10 +88,6 @@ export default function Workspace({ clients, busy, connect, onBusy }: Props) {
   const [operation, setOperation] = useState('')
   const [error, setError] = useState('')
   const controller = useRef<AbortController | null>(null)
-  const codex = clients.find((c) => c.id === 'codex')
-  const ready = codex?.status === 'ready'
-  const models = codex?.verifiedModels ?? []
-  const selectedModel = models.includes(model) ? model : ''
   const pending = result?.status === 'pending'
   const locked = !!operation || busy
   const scripts = folder?.files.filter((p) => /\.[cm]?js$/i.test(p)) ?? []
@@ -97,7 +103,7 @@ export default function Workspace({ clients, busy, connect, onBusy }: Props) {
     )
     return response.json()
   }
-  async function perform(action: string, work: () => Promise<void>) {
+  async function perform(action: string, work: (signal: AbortSignal) => Promise<void>) {
     if (controller.current || busy) return
     const current = new AbortController()
     controller.current = current
@@ -106,7 +112,7 @@ export default function Workspace({ clients, busy, connect, onBusy }: Props) {
     setOperation(action)
     setError('')
     try {
-      await work()
+      await work(current.signal)
     } catch (e) {
       setError(
         current.signal.aborted
@@ -127,6 +133,8 @@ export default function Workspace({ clients, busy, connect, onBusy }: Props) {
       if (!root) return
       const next = await request<Folder>('open', { path: root })
       setFolder(next)
+      // A new project may have a different audience. Choose recipients explicitly.
+      models.change({ steps: [], lead: 0, reviewer: 0 })
       setEditing(false)
       setPath(next.root)
       setSelected([])
@@ -152,10 +160,20 @@ export default function Workspace({ clients, busy, connect, onBusy }: Props) {
     })
   }
   function run() {
-    if (!folder || pending) return
+    if (!folder || pending || !ready) return
     const start = () =>
-      void perform('run', async () => {
-        const response = await request<Result>('run', { prompt, paths: selected, model: selectedModel, mode })
+      void perform('run', async (signal) => {
+        setProgress([])
+        setResult(undefined)
+        const response = await runWorkspace(
+          { id: folder.id, prompt, paths: selected, mode, steps, team },
+          signal,
+          (event) =>
+            setProgress((current) => [
+              ...current.filter((p) => p.phase !== event.phase || p.index !== event.index),
+              event,
+            ]),
+        )
         setResult(response)
         if (response.status === 'applied') {
           setUndo(response)
@@ -168,10 +186,11 @@ export default function Workspace({ clients, busy, connect, onBusy }: Props) {
     setConfirm({
       title: t('允许自动写入？', 'Allow automatic writes?'),
       message: t(
-        '允许 Codex 在此目录创建文件或改写所选文件。涉及删除时仍需确认。只能撤销最近一次写入。',
-        'Allow Codex to create files or update selected files. Deletions still need review. Only the latest write can be undone.',
+        '允许按最终方案创建文件或改写所选文件。涉及删除时仍需确认。只能撤销最近一次写入。',
+        'Allow the final proposal to create files or update selected files. Deletions still need review. Only the latest write can be undone.',
       ),
-      details: [folder.root],
+      details: [folder.root, ...steps.map(memberName)],
+      requiresModels: true,
       label: t('允许并执行', 'Allow and run'),
       accept: start,
     })
@@ -262,7 +281,10 @@ export default function Workspace({ clients, busy, connect, onBusy }: Props) {
         }),
     })
   }
-  const cancel = operation === 'run' || operation === 'terminal'
+  const finalCallDone = progress.some(
+    (p) => (p.phase === 'review' || p.phase === 'single') && p.status === 'done',
+  )
+  const cancel = (operation === 'run' && !finalCallDone) || operation === 'terminal'
   const errorMessage = error && (
     <p className="error" role="alert">
       {error}
@@ -302,8 +324,8 @@ export default function Workspace({ clients, busy, connect, onBusy }: Props) {
         <h1>{t('打开项目文件夹', 'Open a project folder')}</h1>
         <p>
           {t(
-            '选择文件交给 Codex，查看修改后再写入本机。',
-            'Choose files for Codex and review changes before saving them locally.',
+            '选择项目文件，交给一个或多个模型协作，审阅后再保存修改。',
+            'Choose project files, work with one or more models and review changes before saving.',
           )}
         </p>
         {openForm}
@@ -337,7 +359,7 @@ export default function Workspace({ clients, busy, connect, onBusy }: Props) {
               className="icon"
               aria-label={t('刷新文件', 'Refresh files')}
               disabled={locked}
-              onClick={() => void perform('list', refresh)}
+              onClick={() => void perform('list', () => refresh())}
             >
               <RefreshCw className={operation === 'list' ? 'spin' : ''} />
             </button>
@@ -418,21 +440,8 @@ export default function Workspace({ clients, busy, connect, onBusy }: Props) {
               )}
               onChange={(e) => setPrompt(e.target.value)}
             />
+            <WorkspaceModels models={models} disabled={locked || pending} connect={connect} />
             <div className="ws-row">
-              <label>
-                <Logo id="codex" />
-                <select
-                  aria-label={t('Codex 模型', 'Codex model')}
-                  value={selectedModel}
-                  disabled={locked || pending}
-                  onChange={(e) => setModel(e.target.value)}
-                >
-                  <option value="">{t('Codex 默认模型', 'Codex default')}</option>
-                  {models.map((m) => (
-                    <option key={m}>{m}</option>
-                  ))}
-                </select>
-              </label>
               <select
                 aria-label={t('执行权限', 'Permissions')}
                 value={mode}
@@ -443,6 +452,9 @@ export default function Workspace({ clients, busy, connect, onBusy }: Props) {
                 <option value="review">{t('修改前确认', 'Review edits')}</option>
                 <option value="auto">{t('自动写入', 'Auto-write')}</option>
               </select>
+              {team && (
+                <small>{t(`预计 ${steps.length + 2} 次调用`, `Est. ${steps.length + 2} calls`)}</small>
+              )}
               <button
                 className="primary"
                 disabled={locked || pending || !ready || !prompt.trim()}
@@ -453,16 +465,17 @@ export default function Workspace({ clients, busy, connect, onBusy }: Props) {
               </button>
             </div>
           </div>
-          {!ready ? (
-            <button className="text" onClick={connect}>
-              {t('连接本机 Codex 账号', 'Connect local Codex')}
-            </button>
-          ) : (
+          {ready && (
             <small>
-              {t(
-                '运行时会将任务和所选文件发送给 Codex。',
-                'The task and selected files are sent to Codex when you run it.',
-              )}{' '}
+              {team
+                ? t(
+                    '主模型分工，所有成员并行处理，检验模型汇总。任务、所选文件和协作内容将在所选模型间共享。',
+                    'The lead assigns work, everyone contributes in parallel and the reviewer integrates. Selected models share the task, selected files and contributions.',
+                  )
+                : t(
+                    '运行时会将任务和所选文件发送给所选模型。',
+                    'The selected model receives the task and selected files.',
+                  )}{' '}
               {mode === 'read'
                 ? t('只分析，不修改文件。', 'Analysis only.')
                 : mode === 'review'
@@ -473,11 +486,13 @@ export default function Workspace({ clients, busy, connect, onBusy }: Props) {
           {operation && (
             <div role="status" className="ws-row">
               <i className="spinner" />
-              {operation === 'run'
-                ? t('Codex 正在处理…', 'Codex is working…')
-                : operation === 'terminal'
-                  ? t('正在执行命令…', 'Running command…')
-                  : t('正在处理…', 'Working…')}
+              {operation === 'run' ? (
+                <ModelProgress steps={steps} events={progress} />
+              ) : operation === 'terminal' ? (
+                t('正在执行命令…', 'Running command…')
+              ) : (
+                t('正在处理…', 'Working…')
+              )}
               {cancel && (
                 <button className="outline" onClick={() => controller.current?.abort()}>
                   <Square />
@@ -501,6 +516,7 @@ export default function Workspace({ clients, busy, connect, onBusy }: Props) {
                   <small>{result.usage.inputTokens + result.usage.outputTokens} Tokens</small>
                 )}
               </div>
+              <ModelReports reports={result.reports} />
               <pre>{result.summary}</pre>
               <Changes changes={result.changes} />
               {pending && (
@@ -611,6 +627,14 @@ export default function Workspace({ clients, busy, connect, onBusy }: Props) {
         <Modal title={confirm.title} close={() => setConfirm(undefined)}>
           <p>{confirm.message}</p>
           <pre className="ws-code">{confirm.details.join('\n')}</pre>
+          {confirm.requiresModels && !ready && (
+            <p className="error" role="alert">
+              {t(
+                '有模型已不可用，请返回重新选择。',
+                'A model is unavailable. Go back and update your selection.',
+              )}
+            </p>
+          )}
           <div className="actions">
             <button className="outline" onClick={() => setConfirm(undefined)}>
               {t('取消', 'Cancel')}
@@ -621,7 +645,7 @@ export default function Workspace({ clients, busy, connect, onBusy }: Props) {
                 confirm.accept()
                 setConfirm(undefined)
               }}
-              disabled={locked}
+              disabled={locked || (confirm.requiresModels && !ready)}
             >
               {confirm.label}
             </button>

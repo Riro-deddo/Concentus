@@ -234,6 +234,7 @@ export const sources = {
 }
 export type Provider = keyof typeof sources
 export type Client = {
+  workspaceDefault?: boolean
   verifiedModels?: string[]
   accountModels?: string[]
   discoveryError?: string

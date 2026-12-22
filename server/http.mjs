@@ -82,7 +82,7 @@ export function createApp(
   const session = webKit ? Buffer.from(randomBytes(32).toString('hex')) : null
   const attempts = new Map()
   const pending = new Map()
-  const workspace = createWorkspace(clients)
+  const workspace = createWorkspace(clients, resources)
   let busy = false,
     probing,
     forcing,
@@ -106,6 +106,7 @@ export function createApp(
     ...(desktopKey && { desktop: true }),
     workflows: true,
     workspace: true,
+    workspaceTeam: true,
     discussions: true,
     liveDiscussion: true,
     adaptiveDiscussion: true,
@@ -249,11 +250,22 @@ export function createApp(
       const cancel = () => controller.abort()
       res.once('close', cancel)
       server.once('shutdown', cancel)
+      const stream = body?.action === 'develop' && body.stream === true
+      function send(status, event) {
+        if (res.destroyed) return
+        if (!res.headersSent) return json(status, event)
+        res.end(JSON.stringify(event) + '\n')
+      }
+      function progress(event) {
+        if (res.destroyed) return
+        if (!res.headersSent) res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8' })
+        res.write(JSON.stringify({ progress: event }) + '\n')
+      }
       try {
-        const result = await workspace.handle(body, controller.signal)
-        if (!res.destroyed) json(200, result)
+        const result = await workspace.handle(body, controller.signal, stream ? progress : undefined)
+        send(200, stream ? { result } : result)
       } catch (error) {
-        if (!res.destroyed) json(400, { error: workspace.message(error, body?.language) })
+        send(400, { error: workspace.message(error, body?.language) })
       } finally {
         res.off('close', cancel)
         server.off('shutdown', cancel)

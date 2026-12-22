@@ -60,7 +60,7 @@ function fallbackAssignments(rounds, t) {
   ]
 }
 
-function readPlan(text, count) {
+export function readPlan(text, count) {
   if (text.length > Math.max(16_000, count * 1200)) return
   let body = text.trim()
   if (body.startsWith('```') && body.endsWith('```'))

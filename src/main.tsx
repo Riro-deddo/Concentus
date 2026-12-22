@@ -178,7 +178,7 @@ function App() {
         setDesktop(data.desktop === true)
         setWatching(!!data.revision)
         setSupportsWorkflows(data.workflows === true)
-        setHasWorkspace(data.workspace === true)
+        setHasWorkspace(data.workspaceTeam === true)
         setSupportsDiscussions(data.discussions === true)
         setSupportsResume(data.resumeRelay === true)
         setSupportsBlind(data.blindReview === true)
@@ -848,13 +848,13 @@ function App() {
               clients={clients}
               busy={!!active}
               onBusy={setWorkspaceBusy}
-              connect={() => connect('codex')}
+              connect={() => connect()}
             />
           ) : (
             <p className="feature-status" role="status">
               {t(
-                '请启动 v0.19.0 或更高版本的本地服务以使用工作区。',
-                'Restart the local service with v0.19.0 or later to use the workspace.',
+                '请启动 v0.20.0 或更高版本的本地服务以使用多模型工作区。',
+                'Start the local service with v0.20.0 or later to use the multi-model workspace.',
               )}
             </p>
           )}

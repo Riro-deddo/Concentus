@@ -4,7 +4,11 @@
 }
 .workspace .ws-row,
 .ws-title,
-.ws-compose label,
+.ws-roles label,
+.ws-options label,
+.ws-members,
+.ws-members > span,
+.ws-byline,
 .ws-search,
 .ws-terminal h3,
 .ws-file {
@@ -103,6 +107,7 @@
 .ws-search input[type='search'] {
   width: 100%;
   padding-left: 2.45em;
+  margin: 0;
 }
 .ws-files {
   max-height: min(52vh, 35em);
@@ -125,7 +130,8 @@
   background: var(--select);
   color: var(--blue);
 }
-.ws-file input[type='checkbox'] {
+.ws-file input[type='checkbox'],
+.ws-options input[type='checkbox'] {
   accent-color: var(--action);
   width: 1.06em;
   height: 1.06em;
@@ -185,22 +191,102 @@
 .ws-compose .ws-row {
   margin-top: 0.82em;
 }
-.ws-compose label {
-  max-width: 100%;
-  --logo: 1.2em;
-  gap: 0.38em;
-}
 .ws-compose select {
   background: var(--tint);
   border-color: transparent;
   max-width: 100%;
 }
-.ws-compose label select {
-  width: auto;
-  max-width: min(16em, calc(100% - 1.9em));
-}
-.ws-compose .primary {
+.ws-compose > .ws-row .primary {
   margin-left: auto;
+}
+.ws-members {
+  flex-wrap: wrap;
+  gap: 0.46em;
+  margin-block: 0.45em;
+  font-size: 0.9em;
+  --logo: 1.2em;
+}
+.ws-members > span {
+  gap: 0.5em;
+  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding-left: 0.63em;
+  background: var(--tint);
+}
+.ws-members > span button {
+  color: var(--muted);
+  padding: 0.61em;
+  margin-left: -0.45em;
+  font-size: 0.87em;
+}
+.ws-members .text {
+  min-height: 2.35em;
+  padding-inline: 0.3em;
+}
+.ws-roles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(15.5em, 100%), 1fr));
+  gap: 0.62em 1em;
+  margin-top: 0.85em;
+}
+.ws-roles label {
+  font-size: 0.9em;
+  color: var(--sub);
+  white-space: nowrap;
+}
+.ws-roles select {
+  flex: 1;
+  font-size: 1em;
+}
+.ws-options {
+  max-height: min(43dvh, 28em);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  margin-block: 0.8em;
+  padding-block: 0.4em;
+  border-block: 1px solid var(--line);
+  --logo: 1.32em;
+}
+.ws-options label {
+  padding: 0.72em 0.58em;
+  margin: 0;
+  font-weight: 400;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.ws-options label:hover {
+  background: var(--tint);
+}
+.ws-options label:has(:checked) {
+  background: var(--select);
+  color: var(--blue);
+}
+.ws-picker-actions {
+  flex-wrap: wrap;
+}
+.ws-progress {
+  min-width: 0;
+  flex: 1;
+}
+.ws-byline {
+  --logo: 1.18em;
+  margin-top: 0.54em;
+}
+.ws-reports {
+  margin-top: 0.85em;
+  padding: 0.68em 0.82em;
+}
+.ws-reports details {
+  border-top: 1px solid var(--line);
+  margin-top: 0.6em;
+  padding: 0.6em 0 0;
+  border-radius: 0;
+}
+.ws-reports pre {
+  max-height: 34vh;
+  overflow: auto;
+  margin-block: 0.75em 0;
 }
 .ws-main h3 {
   font-weight: 650;
@@ -325,14 +411,13 @@
   .ws-compose .ws-row {
     gap: 0.45em;
   }
-  .ws-compose label {
-    width: 100%;
-  }
-  .ws-compose label select {
-    flex: 1;
-    max-width: none;
-  }
   .ws-terminal select:first-child {
     flex-basis: 100%;
+  }
+}
+@container (max-width: 470px) {
+  .ws-compose > .ws-row > small {
+    order: -1;
+    width: 100%;
   }
 }

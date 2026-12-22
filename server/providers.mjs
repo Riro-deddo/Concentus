@@ -6,6 +6,7 @@ import { promisify } from 'node:util'
 import { loginTarget, spawnLogin } from './login-terminal.mjs'
 import { parseCodexModels } from './codex-models.mjs'
 import { translator } from '../shared/language.mjs'
+import { validModel as modelName } from '../shared/model-id.mjs'
 import { parseAgyModels } from '../shared/agy-models.mjs'
 import { relayResult } from './protocols.mjs'
 import { readOllamaStream } from './answer-stream.mjs'
@@ -15,7 +16,6 @@ const windows = process.platform === 'win32'
 const system32 = join(process.env.SystemRoot || 'C:\\Windows', 'System32')
 const execFile = promisify(childProcess.execFile)
 const limit = 1024 * 1024
-const modelName = /^[a-z0-9][a-z0-9_.:/-]{0,127}(?:\[1m\])?$/i
 class ProviderError extends Error {}
 
 const clients = {

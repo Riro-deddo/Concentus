@@ -33,6 +33,29 @@ async function fixture(t) {
 const rejected = (work) =>
   assert.rejects(work, (e) => e instanceof WorkspaceFileError && !!e.en && !!e.message)
 
+test('a stopped auto-write compensates writes already completed in this batch', async (t) => {
+  const root = await fixture(t)
+  const path = 'selected.txt'
+  await writeFile(join(root, path), 'original')
+  const controller = new AbortController()
+  const rename = fs.rename
+  const mock = t.mock.method(fs, 'rename', async (...args) => {
+    await rename(...args)
+    controller.abort()
+  })
+  syncBuiltinESMExports()
+  try {
+    await assert.rejects(
+      applyChanges(root, [{ path, before: 'original', after: 'auto' }], controller.signal),
+      { name: 'AbortError' },
+    )
+  } finally {
+    mock.mock.restore()
+    syncBuiltinESMExports()
+  }
+  assert.equal(await readFile(join(root, path), 'utf8'), 'original')
+})
+
 test('workspace lists only eligible UTF-8 project files and returns null for missing paths', async (t) => {
   const root = await fixture(t)
   await mkdir(join(root, 'src'))

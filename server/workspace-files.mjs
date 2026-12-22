@@ -295,7 +295,7 @@ export function validateChanges(changes) {
   }
 }
 
-export async function applyChanges(root, changes) {
+export async function applyChanges(root, changes, signal) {
   const completed = []
   const created = []
   try {
@@ -305,9 +305,11 @@ export async function applyChanges(root, changes) {
     const snapshots = await snapshotFiles(root, paths)
     if (snapshots.some(({ content }, i) => changes[i].before !== content)) conflict()
     for (const change of changes) {
+      signal?.throwIfAborted()
       if (change.before === change.after) continue
       await changeFile(root, change, created)
       completed.push(change)
+      signal?.throwIfAborted()
     }
   } catch (e) {
     // Never overwrite a subsequent external edit during compensation.
@@ -325,6 +327,7 @@ export async function applyChanges(root, changes) {
         '部分更改无法恢复，请检查项目文件。',
         'Some changes could not be restored. Check the project files.',
       )
+    if (signal?.aborted && signal.reason === e) throw e
     throw safeError(e)
   }
 }

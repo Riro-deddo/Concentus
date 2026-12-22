@@ -24,7 +24,7 @@ async function setup(t, generate, ready = true) {
     discover: async () => [{ id: 'codex', status: ready ? 'ready' : 'login', verifiedModels: ['verified'] }],
     invoke: t.mock.fn(generate),
   }
-  const app = createApp(clients)
+  const app = createApp(clients, undefined, { resources: () => ({ cores: 4, freeBytes: 2 ** 32 }) })
   app.listen(0, '127.0.0.1')
   await once(app, 'listening')
   t.after(() => {
@@ -182,3 +182,168 @@ test(
     assert.equal(await read(), source)
   },
 )
+
+const pair = [
+  { provider: 'codex', model: 'verified' },
+  { provider: 'codex', model: '' },
+]
+const sharedTask = {
+  paths: [file],
+  prompt: 'Fix a bug',
+  mode: 'auto',
+  steps: pair,
+  team: { lead: 1, reviewer: 1 },
+}
+const plan = JSON.stringify({
+  tasks: [
+    { id: 2, task: 'Write tests' },
+    { id: 1, task: 'Fix formula' },
+  ],
+})
+
+test('workspace refuses ambiguous protocols, manual websites, invalid roles and duplicate recipients', async (t) => {
+  const { post, clients } = await setup(t, async () => answer())
+  await post('run', sharedTask, 400)
+  await post('run', { ...spec, provider: 'ollama' }, 400)
+  for (const change of [
+    { steps: [] },
+    { steps: [pair[0]] },
+    { steps: [pair[0], pair[0]] },
+    { steps: [pair[0], { provider: 'deepseekWeb', model: '' }] },
+    { steps: [pair[0], { provider: 'codex', model: 'unknown' }] },
+    { steps: [pair[0], null] },
+    { steps: [pair[0], { provider: 'codex' }] },
+    { team: null },
+    { team: { lead: 0, reviewer: 2 } },
+    { team: { lead: '1', reviewer: 0 } },
+    { provider: 'codex' },
+  ])
+    await post('develop', { ...sharedTask, ...change }, 400)
+  assert.equal(clients.invoke.mock.callCount(), 0)
+})
+
+test(
+  'stream progress never includes file data, both developers overlap and only the final diff can be applied',
+  { timeout: 6000 },
+  async (t) => {
+    const release = Promise.withResolvers()
+    const both = Promise.withResolvers()
+    const { request, post, read } = await setup(t, async ({ model, prompt, onUsage }) => {
+      const data = JSON.parse(prompt.split('\n').at(-1))
+      if (data.members) return plan
+      if (data.assignment) {
+        if (model) await release.promise
+        else both.resolve()
+        return model ? 'change A to B' : 'change A to C'
+      }
+      assert.deepEqual(
+        data.contributions.map((p) => p.contribution),
+        ['change A to B', 'change A to C'],
+      )
+      assert.equal(model, '')
+      onUsage({ inputTokens: 1, outputTokens: 3 })
+      return answer([{ path: file, content: 'merged B+C' }])
+    })
+    const response = await request('develop', { ...sharedTask, stream: true, mode: 'review' })
+    assert.match(response.headers.get('content-type'), /application\/x-ndjson/)
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
+    const head = await reader.read()
+    assert.match(head.value, /"phase":"plan"/)
+    await both.promise
+    assert.equal(await read(), source)
+    release.resolve()
+    let raw = head.value
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      raw += value
+    }
+    const events = raw.trim().split('\n').map(JSON.parse)
+    const { result } = events.pop()
+    assert.equal(events.length, 8)
+    assert.doesNotMatch(JSON.stringify(events), /original|main\.mjs|Fix a bug|change A/)
+    assert.deepEqual(
+      events.filter((e) => e.progress.status === 'running').map((e) => e.progress.phase),
+      ['plan', 'develop', 'develop', 'review'],
+    )
+    assert.equal(result.status, 'pending')
+    assert.equal(result.usage, undefined)
+    assert.equal(result.reports[1].summary, 'change A to B')
+    assert.equal(result.reports[3].summary, 'Fix the problem')
+    assert.equal(await read(), source)
+    await post('apply', { token: result.token })
+    assert.equal(await read(), 'merged B+C')
+    await post('undo', { token: result.token })
+    assert.equal(await read(), source)
+  },
+)
+
+test('invalid plans, oversized contributions, invalid reviewer output and off-scope edits fail closed', async (t) => {
+  let replies
+  const { post, read, clients } = await setup(t, async () => replies.shift())
+  for (replies of [
+    ['{"tasks":[{"id":1,"task":"solo"}]}'],
+    ['{"tasks":[{"id":1,"task":"a"},{"id":1,"task":"b"}]}'],
+    [plan, 'ok', 'x'.repeat(256 * 1024)],
+    [plan, 'ok', 'ok', 'invalid'],
+    [plan, 'ok', 'ok', answer([{ path: 'unselected.txt', content: 'x' }])],
+  ]) {
+    const count = replies.length
+    const previous = clients.invoke.mock.callCount()
+    await post('develop', sharedTask, 400)
+    assert.equal(clients.invoke.mock.callCount() - previous, count)
+    assert.equal(await read(), source)
+  }
+  replies = [plan, 'ok', 'ok', answer([{ path: file, content: null }])]
+  const pending = await post('develop', sharedTask)
+  assert.equal(pending.status, 'pending')
+  assert.equal(await read(), source)
+})
+
+test(
+  'a failed collaborator cancels other calls and returns a safe error on the live stream',
+  { timeout: 5000 },
+  async (t) => {
+    const peer = Promise.withResolvers()
+    let cancelled = false
+    const { request, clients, read } = await setup(t, async ({ prompt, model, signal }) => {
+      if (prompt.includes('"members"')) return plan
+      if (!model) {
+        await peer.promise
+        throw Error('private model failure text')
+      }
+      peer.resolve()
+      await once(signal, 'abort')
+      cancelled = true
+      return answer()
+    })
+    const stream = await request('develop', { ...sharedTask, stream: true })
+    const raw = await stream.text()
+    assert.doesNotMatch(raw, /private model failure text|"result"|original/)
+    assert.match(JSON.parse(raw.trim().split('\n').at(-1)).error, /failed/i)
+    assert.equal(cancelled, true)
+    assert.equal(clients.invoke.mock.callCount(), 3)
+    assert.equal(await read(), source)
+  },
+)
+
+test('a changed dependency invalidates a team edit both during development and before confirmation', async (t) => {
+  const dependency = 'rates.json'
+  let during = true
+  const { root, post, read } = await setup(t, async ({ prompt }) => {
+    const data = JSON.parse(prompt.split('\n').at(-1))
+    if (data.members) return plan
+    if (data.assignment) return 'proposed'
+    if (during) await writeFile(join(root, dependency), '{}')
+    return answer()
+  })
+  const task = { ...sharedTask, paths: [file, dependency] }
+  await writeFile(join(root, dependency), '{"rate":1}')
+  await post('develop', task, 400)
+  during = false
+  const { token } = await post('develop', { ...task, mode: 'review' })
+  await writeFile(join(root, dependency), '{"rate":2}')
+  await post('apply', { token }, 400)
+  await post('discard', { token })
+  assert.equal(await read(), source)
+})

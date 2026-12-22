@@ -65,6 +65,44 @@ export function createConnections({
   discoverAccounts = () => true,
 } = {}) {
   const sessions = new Map()
+  // These CLIs have no login or model probe. Keep only the exact routes that
+  // returned text in this service session. '' confirms the CLI default alone.
+  const cliConfirmed = new Map([
+    ['gemini', new Set()],
+    ['qwencli', new Set()],
+  ])
+  function localInfo(local) {
+    // Replace the set so a late answer cannot restore a previous session.
+    for (const [id, confirmed] of cliConfirmed) {
+      if (!local.some((c) => c.id === id && c.status === 'installed')) cliConfirmed.set(id, undefined)
+      else if (!confirmed) cliConfirmed.set(id, new Set())
+    }
+    return local.map((client) => {
+      if (client.id !== 'ollama' && !discoverAccounts()) return { ...client, verifiedModels: [] }
+      const confirmed = cliConfirmed.get(client.id)
+      if (!confirmed) return client
+      return {
+        ...client,
+        verifiedModels: [...confirmed].filter(Boolean),
+        ...(confirmed.has('') && { workspaceDefault: true }),
+      }
+    })
+  }
+  async function invokeNative(step) {
+    const { provider, model = '', signal } = step
+    const confirmed = cliConfirmed.get(provider)
+    if (!confirmed || typeof model !== 'string' || (model && !validModel.test(model)))
+      return native.invoke(step)
+    try {
+      const answer = await native.invoke(step)
+      const text = typeof answer === 'string' ? answer : answer?.text
+      if (!signal?.aborted && typeof text === 'string' && text.trim()) confirmed.add(model)
+      return answer
+    } catch (error) {
+      if (!signal?.aborted && error?.name !== 'AbortError') confirmed.delete(model)
+      throw error
+    }
+  }
   const watch =
     native.probeClients &&
     native.probeOllama &&
@@ -179,7 +217,7 @@ export function createConnections({
         ...(tokenLimit && { tokenLimit }),
         ...(onUsage && { onUsage }),
       })
-    if (!Object.hasOwn(catalog, provider)) return native.invoke(step)
+    if (!Object.hasOwn(catalog, provider)) return invokeNative(step)
     const session = sessions.get(provider)
     if (!session) throw Error('请先到「模型连接」配置 API Key。')
     let response
@@ -219,6 +257,7 @@ export function createConnections({
   return {
     async clear() {
       watch?.close()
+      cliConfirmed.clear()
       for (const id of sessions.keys()) forget(id)
       await Promise.allSettled(Array.from(accounts.values(), (a) => a.disconnect()))
     },
@@ -228,14 +267,16 @@ export function createConnections({
         webui.refreshModels?.(force),
       ])
       return [
-        ...local.map((client) =>
-          client.id !== 'ollama' && !discoverAccounts() ? { ...client, verifiedModels: [] } : client,
-        ),
+        ...localInfo(local),
         ...Array.from(accounts.values(), (a) => a.info()),
         ...Object.keys(catalog).map(info),
       ]
     },
-    openLogin: native.openLogin,
+    async openLogin(id) {
+      const target = await native.openLogin(id)
+      if (cliConfirmed.get(id)) cliConfirmed.set(id, new Set())
+      return target
+    },
     refreshModels,
     connect,
     disconnect,

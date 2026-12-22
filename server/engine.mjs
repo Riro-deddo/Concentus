@@ -2,6 +2,7 @@ import { availableParallelism, freemem } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 import catalog from '../shared/cloud.json' with { type: 'json' }
 import { translator } from '../shared/language.mjs'
+import { validModel } from '../shared/model-id.mjs'
 import { validateResume } from '../shared/relay-checkpoint.mjs'
 import { relayPrompt } from '../shared/relay.mjs'
 import web from '../shared/web.json' with { type: 'json' }
@@ -14,7 +15,7 @@ import { sampleDiscussion } from '../shared/sample-discussion.mjs'
 
 const cli = new Set(['codex', 'agy', 'gemini', 'claude', 'qwencli'])
 const providers = new Set([...cli, 'ollama', 'openwebui', 'pangu', ...Object.keys(catalog)])
-export const validModel = /^[a-z0-9][a-z0-9_.:/-]{0,127}(?:\[1m\])?$/i
+export { validModel }
 
 export function validate(input) {
   const { mode, steps, demo = false, language } = input ?? {}
