@@ -61,7 +61,11 @@ function matchesKey(key, supplied) {
   )
 }
 
-export function createApp(clients = createConnections(), library, { desktopSecret, webKit = false } = {}) {
+export function createApp(
+  clients = createConnections(),
+  library,
+  { desktopSecret, webKit = false, resources } = {},
+) {
   const desktopKey = desktopSecret === undefined ? null : Buffer.from(desktopSecret)
   if (desktopKey && desktopKey.length !== 64) throw Error('无效的客户端。')
   // WKWebView sets a native header on the initial page load only. Exchange it for
@@ -282,7 +286,7 @@ export function createApp(clients = createConnections(), library, { desktopSecre
     server.once('shutdown', cancel)
     res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8' })
     try {
-      await execute(spec, { invoke: clients.invoke, signal: controller.signal, emit, manual })
+      await execute(spec, { invoke: clients.invoke, signal: controller.signal, emit, manual, resources })
       res.end('{"finished":true}\n')
     } catch {
       if (!res.destroyed) res.destroy()

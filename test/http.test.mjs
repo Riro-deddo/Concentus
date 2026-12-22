@@ -180,8 +180,8 @@ test('resume endpoint validates the checkpoint before calling only the remaining
   assert.ok(!JSON.stringify(events).includes('do not persist'))
 })
 
-async function localApi(t, clients, library) {
-  const server = createApp(clients, library)
+async function localApi(t, clients, library, options) {
+  const server = createApp(clients, library, options)
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(async () => {
@@ -450,18 +450,27 @@ test(
   async (t) => {
     const release = Promise.withResolvers()
     const calls = []
-    const post = await localApi(t, {
-      invoke: async ({ prompt, model, onDelta }) => {
-        calls.push(prompt)
-        if (calls.length === 1) {
-          assert.equal(onDelta, undefined)
-          return '{"tasks":[{"id":1,"task":"体验"},{"id":2,"task":"设计"}]}'
-        }
-        onDelta('预览' + model)
-        if (!prompt.includes('sequence')) await release.promise
-        return '完整回答' + model
+    const post = await localApi(
+      t,
+      {
+        invoke: async ({ prompt, model, onDelta }) => {
+          calls.push(prompt)
+          if (calls.length === 1) {
+            assert.equal(onDelta, undefined)
+            return '{"tasks":[{"id":1,"task":"体验"},{"id":2,"task":"设计"}]}'
+          }
+          onDelta('预览' + model)
+          if (!prompt.includes('sequence')) await release.promise
+          return '完整回答' + model
+        },
       },
-    })
+      undefined,
+      {
+        // This barrier waits for two partial results before releasing either model.
+        // A low-memory host may otherwise correctly dispatch just one at a time.
+        resources: () => ({ cores: 2, freeBytes: 2 * 1024 ** 3 }),
+      },
+    )
     const live = (rounds, live) =>
       post(
         {
