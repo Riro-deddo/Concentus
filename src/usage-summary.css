@@ -1,21 +1,28 @@
 details.usage-summary {
   padding: 0;
-  margin: 0.25em 0;
-  max-width: 780px;
-  font-size: 14px;
+  margin: 0 0 0 auto;
+  max-width: 100%;
+  font-size: inherit;
   line-height: 1.55;
   color: var(--sub);
   background: none;
   font-variant-numeric: tabular-nums;
 }
+.usage-summary[open] {
+  width: 100%;
+}
 .usage-summary summary {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  min-height: 32px;
-  gap: 0.25em 1em;
+  min-height: 36px;
+  gap: 0.25em 0.95em;
   list-style: none;
   color: var(--muted);
+  width: fit-content;
+  max-width: 100%;
+  margin-left: auto;
+  border-radius: 6px;
 }
 .usage-summary summary::-webkit-details-marker {
   display: none;
@@ -26,23 +33,32 @@ details.usage-summary {
   align-items: center;
   color: var(--sub);
 }
-.usage-summary summary:hover span:first-child {
+.usage-summary summary:hover span:first-child,
+.usage-summary[open] summary span:first-child {
   color: var(--blue);
+}
+.usage-summary summary svg {
+  transition: transform 0.18s;
 }
 .usage-summary[open] summary svg {
   transform: rotate(90deg);
 }
 .usage-summary table {
   width: 100%;
-  margin-block: 0.4em;
+  margin-block: 0.35em 0.65em;
   table-layout: fixed;
   text-align: end;
-  border-collapse: collapse;
+  border-spacing: 0;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  overflow: hidden;
 }
 .usage-summary :is(th, td) {
-  border-bottom: 1px solid var(--line);
-  padding: 0.48em 0.35em;
+  padding: 0.68em 1em;
   overflow-wrap: anywhere;
+}
+.usage-summary :is(tbody, tfoot) :is(th, td) {
+  border-top: 1px solid var(--line);
 }
 .usage-summary th:first-child {
   text-align: start;
@@ -54,6 +70,10 @@ details.usage-summary {
 .usage-summary thead {
   background: var(--side);
 }
+.usage-summary tfoot,
+.usage-summary tbody tr:hover {
+  background: var(--tint);
+}
 .usage-summary :is(thead, tfoot) {
   font-weight: 600;
   color: var(--ink);
@@ -62,18 +82,26 @@ details.usage-summary {
   font-weight: inherit;
 }
 .usage-summary p {
-  font-size: 0.92em;
+  font-size: 13px;
   color: var(--muted);
+  line-height: 1.55;
+  margin: 0;
 }
-@media (max-width: 520px) {
-  details.usage-summary {
-    font-size: 13px;
+@container conversation (max-width: 640px) {
+  .result-summary details.usage-summary {
+    width: 100%;
   }
   .usage-summary summary {
+    margin-left: 0;
     column-gap: 0.65em;
   }
   .usage-summary :is(th, td) {
-    padding-inline: 0.22em;
+    padding-inline: 0.5em;
+  }
+}
+@container conversation (max-width: 380px) {
+  .usage-summary :is(th, td) {
+    padding-inline: 0.35em;
   }
   .usage-summary th:first-child {
     width: 33%;

@@ -23,74 +23,111 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.conversation {
+  container: conversation / inline-size;
+  max-width: 820px;
+  --logo: 24px;
+}
 .conversation.compare {
   max-width: none;
 }
-.conversation-bar {
-  flex-wrap: wrap;
+.conversation .conversation-bar {
+  gap: 12px;
+  min-height: 44px;
 }
 .conversation-bar h1 {
-  font-size: 1.28em;
-  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 0.46em;
+  min-width: 0;
+  font-size: clamp(20px, 3.6cqi, 26px);
+  font-weight: 650;
+  text-wrap: balance;
+}
+.conversation-bar h1 svg {
+  color: var(--blue);
+  width: 1em;
+  height: 1em;
+  stroke-width: 2;
 }
 .conversation-bar .tools {
-  flex-wrap: wrap;
-  gap: 0.3em;
+  flex: none;
+  gap: 4px;
   color: var(--sub);
 }
 .conversation-bar button {
-  min-height: 36px;
+  min-height: 38px;
   font-size: 14px;
-  border-radius: 10px;
-  gap: 6px;
-  padding-inline: 9px;
+  border-radius: 9px;
+  gap: 7px;
+  padding-inline: 11px;
+}
+.conversation-bar .tools button:last-child {
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-sm);
+}
+.conversation-bar .danger {
+  color: var(--red);
+  background: #ef5a5712;
 }
 .conversation-bar button:hover:not(:disabled) {
-  background: var(--tint);
-  color: var(--ink);
+  background: var(--select);
+  color: var(--blue);
 }
 .conversation-bar .danger:hover:not(:disabled) {
-  background: #ef5a5715;
+  background: #ef5a5722;
   color: var(--red);
 }
 .result-summary {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  column-gap: 1em;
+  gap: 0 1em;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  padding: 4px 0 12px;
+  border-bottom: 1px solid var(--line);
 }
 .result-summary button {
-  font-size: 14px;
-  gap: 0.36em;
-  min-height: 30px;
-  color: var(--sub);
+  gap: 0.4em;
+  min-height: 36px;
+  padding-inline: 8px;
+  color: var(--blue);
+  border-radius: 8px;
 }
 .result-summary button[aria-expanded='true'],
 .result-summary button:hover {
-  color: var(--blue);
+  background: var(--select);
 }
 .conversation-state {
   color: var(--muted);
-  font-size: 14px;
   line-height: 1.6;
+  min-width: 0;
+  padding-block: 4px;
 }
 .conversation .user-message {
   width: fit-content;
-  max-width: min(82%, 620px);
-  margin: 1.75em 0 1.5em auto;
-  padding: 0.75em 1.15em;
-  border-radius: 22px;
-  background: #f3f3f3;
+  max-width: min(86%, 640px);
+  margin: 1.6em 0 1.7em auto;
+  padding: 0.78em 1.15em;
+  border-radius: 18px 18px 5px 18px;
+  background: var(--side);
   font-size: 1em;
   line-height: 1.75;
 }
-.dark .conversation .user-message {
-  background: var(--line);
+.user-message summary {
+  font-size: 0.93em;
+  font-weight: 600;
+  color: var(--ink);
+}
+.user-message summary::marker {
+  color: var(--muted);
 }
 .user-message summary span {
   display: block;
   max-width: 100%;
-  font-size: 0.94em;
+  font-weight: 400;
+  color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -100,8 +137,9 @@
 }
 .user-message pre {
   max-height: 42vh;
-  margin-bottom: 0;
+  margin: 0.6em 0 0;
   overflow: auto;
+  scrollbar-width: thin;
 }
 .conversation .exchange {
   padding: 0;
@@ -113,26 +151,33 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 0.3em 0.55em;
-  min-height: 42px;
-  border-radius: 9px;
+  min-height: 46px;
+  border-radius: var(--radius);
   color: var(--sub);
-  padding-block: 8px;
+  padding: 10px 14px;
+  background: var(--tint);
   list-style: none;
 }
 .exchange > summary::-webkit-details-marker {
   display: none;
 }
 .exchange > summary:hover {
-  background: var(--tint);
+  background: var(--select);
 }
 .exchange > summary b {
   font-size: 0.93em;
   font-weight: 600;
+  color: var(--ink);
+}
+.exchange > summary small {
+  margin-left: auto;
+  font-size: 0.84em;
 }
 .exchange > summary svg {
   width: 16px;
   height: 16px;
   transition: transform 0.18s;
+  color: var(--blue);
 }
 .exchange[open] > summary svg {
   transform: rotate(90deg);
@@ -140,36 +185,43 @@
 .discussion-heading {
   display: flex;
   align-items: center;
-  gap: 0.55em;
-  font-size: 0.94em;
-  color: var(--sub);
+  flex-wrap: wrap;
+  gap: 0.4em 0.55em;
+  color: var(--ink);
+}
+.discussion-heading svg {
+  color: var(--blue);
 }
 .discussion-heading small {
   margin-left: auto;
   font-variant-numeric: tabular-nums;
+  font-size: 0.86em;
 }
 .discussion-tabs {
   display: flex;
-  padding: 4px;
-  border-radius: 12px;
+  flex-wrap: wrap;
+  padding-block: 0 0.75em;
   margin: 0.75em 0 1.1em;
-  background: var(--side);
-  gap: 3px;
+  border-bottom: 1px solid var(--line);
+  gap: 4px;
 }
 .discussion-tabs button {
   position: relative;
-  flex: 1;
-  min-height: 36px;
+  flex: 0 1 auto;
+  min-height: 40px;
+  padding-inline: clamp(10px, 2.4cqi, 18px);
   border-radius: 9px;
   color: var(--sub);
-  font-size: 0.88em;
+  font-size: 14px;
   white-space: nowrap;
 }
+.discussion-tabs button:not([aria-pressed='true']):not(:disabled):hover {
+  background: var(--tint);
+}
 .discussion-tabs button[aria-pressed='true'] {
-  background: var(--paper);
+  background: var(--select);
   color: var(--blue);
   font-weight: 600;
-  box-shadow: 0 1px 4px #1118271a;
 }
 .discussion-tabs button[aria-current]::after,
 .discussion-tabs button[data-state]::after {
@@ -178,8 +230,8 @@
   height: 6px;
   border-radius: 50%;
   position: absolute;
-  right: 4px;
-  top: 4px;
+  right: 5px;
+  top: 5px;
   background: var(--blue);
 }
 .discussion-tabs button[data-state='error']::after {
@@ -213,7 +265,9 @@
 .discussion-key {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.2em 1em;
+  gap: 0.22em 1em;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
 }
 .live-active .conversation-bar {
   position: sticky;
@@ -221,12 +275,13 @@
   z-index: 1;
   padding-block: 6px;
   background: var(--paper);
+  box-shadow: 0 5px 6px -4px var(--paper);
 }
 .live-feed {
   margin-top: 0.85em;
 }
 .live-feed .turn-head .name {
-  gap: 0.55em;
+  gap: 0.45em;
 }
 .live-feed .turn-head h3 {
   min-width: 0;
@@ -236,7 +291,7 @@
 }
 .live-feed .reply-target,
 .speaking-status {
-  font-size: 0.84em;
+  font-size: 13px;
   white-space: nowrap;
 }
 .speaking-status {
@@ -279,58 +334,85 @@
   bottom: 1em;
   display: flex;
   margin-inline: auto;
-  min-height: 36px;
-  padding-inline: 14px;
+  min-height: 42px;
+  padding-inline: 18px;
   border: 1px solid var(--line);
   border-radius: 22px;
   background: var(--paper);
   color: var(--blue);
   font-size: 14px;
-  box-shadow: 0 3px 15px #14203a16;
+  box-shadow: 0 4px 16px #14203a24;
 }
 .conversation .discussion-final .turn {
-  padding-top: 0.6em;
+  padding-top: 0.35em;
 }
 .exchange-log {
-  --logo: 22px;
+  --logo: 23px;
   position: relative;
-  margin: 0.5em 0 1.25em;
+  margin: 0.7em 0 1.25em;
   font-size: 0.94em;
 }
 .exchange-log .turn {
   position: relative;
-  padding: 0.62em 0 0.95em 36px;
+  padding: 0.65em 0 1.3em 40px;
 }
 .exchange-log .turn:not(:last-child)::before {
   position: absolute;
   content: '';
-  top: calc(0.62em + var(--logo) + 7px);
-  bottom: -3px;
-  left: 11px;
-  border-left: 1px solid var(--line);
+  top: calc(0.65em + var(--logo) + 11px);
+  bottom: -4px;
+  left: calc(var(--logo) / 2);
+  border-left: 1px solid var(--border);
 }
-.exchange-log .turn .logo {
+.exchange-log .turn-head .logo {
   position: absolute;
   left: 0;
+  top: calc(0.65em + 4px);
 }
 .turn .turn-head {
-  min-height: 24px;
+  min-height: 31px;
+  gap: 0.6em;
+}
+.turn .turn-head .name {
+  min-width: 0;
 }
 .turn .turn-head h3 {
   font-size: 1em;
   font-weight: 600;
+  min-width: 0;
+}
+.conversation .turn-head .status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  padding: 0;
+  background: none;
+}
+.turn-head .status::before {
+  content: '';
+  display: block;
+  width: 6px;
+  height: 6px;
+  background: currentColor;
+  border-radius: 50%;
 }
 .turn-role {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 0.25em 0.85em;
-  margin: 0.4em 0 0;
+  margin: 0.2em 0 0;
   color: var(--muted);
 }
 .turn-role b {
-  font-size: 0.89em;
-  font-weight: 500;
+  font-size: 0.88em;
+  font-weight: 550;
+  color: var(--sub);
+}
+.final-answer .turn-role b {
+  color: var(--blue);
 }
 .turn-note,
 .turn-assignment {
@@ -344,6 +426,12 @@
   border-left: 3px solid var(--border);
   padding-left: 0.75em;
 }
+.turn-note {
+  margin-block: 0.75em 0;
+  padding: 0.8em 1em;
+  border-radius: var(--radius);
+  background: var(--tint);
+}
 .turn-note b {
   display: block;
   color: var(--ink);
@@ -352,16 +440,51 @@
 }
 .turn .turn-text {
   font-size: 1em;
-  line-height: 1.8;
-  margin: 0.8em 0 0.25em;
+  line-height: 1.82;
+  margin: 0.82em 0 0.52em;
+  tab-size: 4;
 }
 .exchange-log .turn-text {
   max-height: 24em;
   overflow: auto;
+  scrollbar-width: thin;
 }
 .turn .copy {
-  min-height: 32px;
+  min-height: 34px;
   font-size: 13px;
+  padding-inline: 7px;
+  border-radius: 7px;
+}
+.turn .copy:hover:not(:disabled) {
+  color: var(--blue);
+  background: var(--select);
+}
+.turn .turn-response > .turn-text + .copy {
+  margin-inline-start: -7px;
+}
+.conversation .outputs article {
+  border-radius: 16px;
+  box-shadow: var(--shadow-sm);
+  padding: clamp(16px, 2cqi, 22px);
+  padding-bottom: 0.86em;
+  display: flex;
+  flex-direction: column;
+}
+.conversation .outputs .turn-head {
+  padding-bottom: 0.9em;
+}
+/* Keep each pair of answers and their copy controls aligned across columns. */
+.outputs .turn-response {
+  min-width: 0;
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-content: space-between;
+}
+.outputs .turn-response .turn-text {
+  min-width: 0;
+  flex: 0 0 100%;
+  margin-block: 1em 0.85em;
 }
 .plain-results .turn,
 .conversation .final-answer {
@@ -377,29 +500,75 @@
   .conversation {
     font-size: 15px;
   }
-  .conversation-bar button {
+}
+@container conversation (max-width: 640px) {
+  .conversation .outputs.parallel {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .conversation-bar .tools button {
+    min-width: 40px;
+    min-height: 40px;
+    padding: 0;
+    font-size: 15px;
+  }
+  .conversation-bar .tools button span {
+    display: none;
+  }
+  .result-summary {
     font-size: 13px;
-    padding-inline: 6px;
+    column-gap: 0.65em;
   }
   .conversation .user-message {
     max-width: 92%;
   }
-  .exchange > summary small {
+  .conversation .exchange > summary small {
     width: 100%;
     padding-left: 24px;
   }
+  .discussion-tabs button {
+    flex: 1;
+    padding-inline: 9px;
+    font-size: 13px;
+  }
   .exchange-log .turn {
-    padding-left: 31px;
+    padding-left: 32px;
   }
   .exchange-log .turn .handoff {
     margin-left: -18px;
   }
+  .turn .copy {
+    min-height: 38px;
+  }
 }
-@media (max-width: 570px) {
+@container conversation (max-width: 570px) {
   .discussion-tabs span:first-child {
     display: none;
   }
   .discussion-tabs span + span {
     display: inline;
+  }
+}
+@container conversation (max-width: 380px) {
+  .conversation .conversation-bar {
+    gap: 6px;
+  }
+  .conversation-bar h1 {
+    font-size: 18px;
+  }
+  .conversation-bar .tools {
+    gap: 1px;
+  }
+  .discussion-tabs {
+    gap: 2px;
+  }
+  .discussion-tabs button {
+    padding-inline: 5px;
+    font-size: 12px;
+  }
+  .live-feed .turn-head {
+    gap: 0.22em;
+  }
+  .live-feed .turn-head .copy {
+    padding-inline: 2px;
   }
 }

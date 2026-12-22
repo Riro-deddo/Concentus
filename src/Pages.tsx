@@ -1,6 +1,19 @@
 import { locale, systemText, t } from './i18n'
 import { useRef, useState } from 'react'
-import { ArrowUpRight, Clock, FlaskConical, RefreshCw, Search, Trash2, X } from 'lucide-react'
+import {
+  ArrowUpRight,
+  Boxes,
+  Cable,
+  CircleUserRound,
+  Clock,
+  FlaskConical,
+  Globe,
+  Monitor,
+  RefreshCw,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react'
 import { groupHistory, searchHistory } from '../shared/history-search.mjs'
 import {
   category,
@@ -25,10 +38,10 @@ import './history.css'
 export { Results } from './Results'
 
 const connectionLabels = [
-  ['网页版', '网页版'],
-  ['模型 API', 'API'],
-  ['账号登录', '账号'],
-  ['本机客户端', '客户端'],
+  ['网页版', '网页版', Globe],
+  ['模型 API', 'API', Cable],
+  ['账号登录', '账号', CircleUserRound],
+  ['本机客户端', '客户端', Monitor],
 ] as const
 
 type ConnectionProps = {
@@ -54,16 +67,17 @@ export function Connections(p: ConnectionProps) {
     p.target ? category(p.target) : '智能榜',
   )
   const sections = connectionLabels
-    .map(([label, shortLabel]) => ({
+    .map(([label, shortLabel, Icon]) => ({
       label,
       shortLabel,
+      Icon,
       clients: p.clients.filter((c) => category(c.id) === label),
     }))
     .filter((s) => s.clients.length)
   const current = sections.find((s) => s.label === tab) ?? sections[0]
   return (
     <>
-      <div className="line">
+      <div className="line connect-heading">
         <h1>{t('模型连接', 'Connections')}</h1>
         <div className="model-refresh">
           {p.watching && (
@@ -89,15 +103,17 @@ export function Connections(p: ConnectionProps) {
       </div>
       <div className="connect-tabs" role="group" aria-label={t('连接方式', 'Connection types')}>
         <button aria-pressed={tab === '智能榜'} onClick={() => setTab('智能榜')}>
+          <Boxes />
           {t('模型库', 'Model library')}
         </button>
-        {sections.map(({ label, shortLabel }) => (
+        {sections.map(({ label, shortLabel, Icon }) => (
           <button
             key={label}
             title={systemText(label)}
             aria-pressed={tab === label}
             onClick={() => setTab(label)}
           >
+            <Icon />
             {systemText(shortLabel)}
           </button>
         ))}
@@ -144,8 +160,8 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
       <h1>{t('使用指南', 'Guide')}</h1>
       <p>
         {t(
-          '在侧栏点「我的模型」查看可用模型。回到「新建任务」输入要求，需要时点加号添加文本。选择模式和参与模型，再点发送箭头。确认前可以核对模型 ID、调用渠道和次数。',
-          'Open My models in the sidebar to see what is available. In New task, enter a prompt and use the plus button to add text files. Choose a mode and models, then click the send arrow. Review the model IDs, providers and call counts before confirming.',
+          '在侧栏点「我的模型」查看可用模型。回到「新建任务」输入要求，需要时点回形针添加文本。选择模式和参与模型，再点发送箭头。确认前可以核对模型 ID、调用渠道和次数。',
+          'Open My models in the sidebar to see what is available. In New task, enter a prompt and use the paperclip to add text files. Choose a mode and models, then click the send arrow. Review the model IDs, providers and call counts before confirming.',
         )}
       </p>
       <p>

@@ -107,7 +107,8 @@ dialog:has(.combo-editor) {
   border-radius: 12px;
   padding: 4px;
   gap: 3px;
-  background: var(--side);
+  background: var(--tint);
+  border: 1px solid var(--line);
 }
 .combo-modes button {
   gap: 0.4em;
@@ -122,8 +123,8 @@ dialog:has(.combo-editor) {
   font-weight: 600;
   box-shadow: 0 1px 4px #1118271a;
 }
-.combo-modes .lucide-git-fork {
-  transform: rotate(180deg);
+.combo-modes button[aria-pressed='true'] svg {
+  stroke-width: 2;
 }
 .combo-pool-heading,
 .combo-query,

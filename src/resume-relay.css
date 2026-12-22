@@ -7,21 +7,30 @@
   font-size: 14px;
   color: var(--sub);
   margin: 1em 0;
-  padding: 0.72em 1em;
-  background: var(--tint);
-  border-radius: 12px;
+  padding: 0.75em 1em;
+  background: var(--select);
+  border-radius: var(--radius);
 }
 .resume-relay > button {
   gap: 6px;
   color: var(--blue);
-  min-height: 32px;
+  min-height: 38px;
+  background: var(--paper);
+  padding: 0 0.95em;
+  border-radius: 9px;
+  margin-left: auto;
+  box-shadow: var(--shadow-sm);
+  border: 1px solid transparent;
   font-weight: 600;
+}
+.resume-relay > button:hover:not(:disabled) {
+  border-color: currentColor;
 }
 .resume-preview {
   margin-top: 0.75em;
   padding: 0.9em 1em;
-  border-radius: 12px;
-  background: var(--side);
+  border-radius: var(--radius);
+  background: var(--tint);
 }
 .resume-preview pre {
   margin-top: 0.4em;
@@ -30,6 +39,14 @@
   max-height: 22vh;
   overflow: auto;
   overflow-wrap: anywhere;
+}
+.resume-preview p {
+  margin: 0;
+  padding-top: 0.75em;
+  border-top: 1px solid var(--line);
+}
+.resume-preview b {
+  color: var(--blue);
 }
 .resume-model {
   display: grid;
@@ -40,4 +57,14 @@
   width: 100%;
   min-width: 0;
   text-overflow: ellipsis;
+}
+@container conversation (max-width: 370px) {
+  .resume-relay {
+    gap: 6px;
+    font-size: 13px;
+    padding: 0.7em 0.8em;
+  }
+  .resume-relay > button {
+    padding-inline: 0.7em;
+  }
 }

@@ -301,16 +301,16 @@ export const pages = {
     return t('新建任务', 'New task')
   },
   get history() {
-    return t('搜索任务', 'Search tasks')
+    return t('历史记录', 'History')
   },
   get connect() {
-    return t('模型连接', 'Connections')
+    return t('我的模型', 'My models')
   },
   get results() {
     return t('执行结果', 'Results')
   },
   get guide() {
-    return t('使用指南', 'Guide')
+    return brand
   },
 }
 export const labels = {

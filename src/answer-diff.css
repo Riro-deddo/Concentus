@@ -1,9 +1,9 @@
 .answer-diff {
   container-type: inline-size;
-  margin: 1.3em auto;
-  max-width: 860px;
-  padding: 1.2em;
-  border-radius: 14px;
+  margin: 1.4em auto;
+  padding: clamp(14px, 2.8cqi, 22px);
+  border-radius: 16px;
+  background: var(--tint);
   border: 1px solid var(--line);
 }
 .diff-pair {
@@ -16,6 +16,7 @@
 .diff-pair label {
   display: flex;
   align-items: center;
+  min-width: 0;
   gap: 0.4em;
   padding-inline: 0.75em 0.45em;
   border: 1px solid var(--line);
@@ -38,7 +39,12 @@
   cursor: pointer;
 }
 .diff-pair button {
-  min-height: 38px;
+  min-height: 40px;
+  color: var(--blue);
+  border-radius: 9px;
+}
+.diff-pair button:hover:not(:disabled) {
+  background: var(--select);
 }
 .diff-pair label svg {
   width: 1.4em;
@@ -48,9 +54,12 @@
   stroke-width: 2.4;
 }
 .answer-diff pre {
-  margin: 0.8em 0;
+  margin: 0.8em 0 0;
+  padding-top: 0.85em;
+  border-top: 1px solid var(--line);
   white-space: break-spaces;
   font-size: inherit;
+  line-height: 1.9;
   tab-size: 4;
 }
 .answer-diff :is(ins, del) {

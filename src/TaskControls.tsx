@@ -1,19 +1,8 @@
 import { locale, t, systemText } from './i18n'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useId, useState } from 'react'
 import { maxCalls, validateBudget } from '../shared/budget.mjs'
 import { discussionChoice } from '../shared/combo-selection.mjs'
-import {
-  ArrowDown,
-  ArrowUp,
-  Check,
-  ChevronDown,
-  Columns2,
-  MessagesSquare,
-  Search,
-  Settings2,
-  Sparkles,
-  Workflow,
-} from 'lucide-react'
+import { ArrowDown, ArrowUp, Check, ChevronDown, Search, Settings2 } from 'lucide-react'
 import {
   defaultRounds,
   display,
@@ -24,108 +13,13 @@ import {
   type Slot,
   type Client,
 } from './data'
+import { currentMode, executionModes } from './ModeSelect'
 import { ModelLogo } from './ModelLogo'
 import { Modal } from './ui'
 import { policyLabels } from './catalog'
 import type { Draft } from './Composer'
 
 type Patch = (change: Partial<Draft>) => void
-export function executionModes() {
-  return [
-    ['single', t('单模型', 'Single'), Sparkles, t('交给一个模型独立完成', 'One model handles the task.')],
-    [
-      'parallel',
-      t('并行协作', 'Team'),
-      MessagesSquare,
-      t('各自提案，互相讨论，由指定模型检验汇总', 'Discuss proposals, then review the result.'),
-    ],
-    [
-      'compare',
-      t('并行对比', 'Compare'),
-      Columns2,
-      t('同一任务分别作答，保留各自的结果', 'Compare independent answers.'),
-    ],
-    [
-      'relay',
-      t('模型接力', 'Relay'),
-      Workflow,
-      t('接近每棒 Token 预算且未完成时再交接', 'Hand off unfinished work near the token limit.'),
-    ],
-  ] as const
-}
-
-export function ModeSelect({
-  draft,
-  change,
-}: {
-  draft: Draft
-  change: (next: ReturnType<typeof executionModes>[number][0]) => void
-}) {
-  const [open, setOpen] = useState(false)
-  const wrap = useRef<HTMLDivElement>(null)
-  const trigger = useRef<HTMLButtonElement>(null)
-  const current = draft.mode === 'parallel' && draft.compare ? 'compare' : draft.mode
-  const modes = executionModes()
-  const [, label, Icon] = modes.find(([key]) => key === current)!
-  useEffect(() => {
-    if (!open) return
-    const close = (e: PointerEvent) => {
-      if (!wrap.current?.contains(e.target as Node)) setOpen(false)
-    }
-    document.addEventListener('pointerdown', close)
-    return () => document.removeEventListener('pointerdown', close)
-  }, [open])
-  return (
-    <div
-      className="mode-switch"
-      ref={wrap}
-      onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false)
-      }}
-      onKeyDown={(e) => {
-        if (e.key === 'Escape') {
-          setOpen(false)
-          trigger.current?.focus()
-        }
-      }}
-    >
-      <button
-        ref={trigger}
-        className="mode-trigger"
-        aria-expanded={open}
-        title={t('选择执行模式', 'Choose run mode')}
-        onClick={() => setOpen(!open)}
-      >
-        <Icon />
-        {label}
-        <ChevronDown className="down" />
-      </button>
-      {open && (
-        <div className="mode-menu" role="group" aria-label={t('执行模式', 'Run mode')}>
-          {modes.map(([key, title, Symbol, detail]) => (
-            <button
-              key={key}
-              aria-pressed={key === current}
-              onClick={() => {
-                change(key)
-                setOpen(false)
-                trigger.current?.focus()
-              }}
-            >
-              <Symbol />
-              <span>
-                {title}
-                <small>{detail}</small>
-              </span>
-              {key === current && <Check />}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  )
-}
-
 function Role({
   steps,
   current,
@@ -316,7 +210,15 @@ export function Roles({
   const rounds = draft.rounds ?? defaultRounds
   const [value, setValue] = useState(String(limit))
   const threshold = Math.floor(Number(value) * 0.85) || 0
-  if (draft.mode === 'single' || (draft.mode === 'parallel' && draft.compare)) return null
+  const mode = currentMode(draft)
+  if (mode === 'single' || mode === 'compare') {
+    const hint = executionModes().find(([key]) => key === mode)![3]
+    return (
+      <small className="mode-description" aria-live="polite">
+        {hint}
+      </small>
+    )
+  }
   if (steps.length < 2)
     return (
       <button className="text" onClick={choose}>

@@ -23,6 +23,27 @@ const vite = await createServer({
   ],
 })
 try {
+  const { ModeSelect } = await vite.ssrLoadModule('/src/ModeSelect.tsx')
+  for (const compact of [false, true]) {
+    for (const [mode, compare, label] of [
+      ['single', false, 'Single'],
+      ['parallel', false, 'Team'],
+      ['parallel', true, 'Compare'],
+      ['relay', false, 'Relay'],
+    ]) {
+      const markup = renderToStaticMarkup(createElement(ModeSelect, { draft: { mode, compare }, compact }))
+      assert.match(markup, /role="group" aria-label="Run mode"/)
+      const buttons = markup.match(/<button\b.*?<\/button>/g)
+      assert.equal(buttons.length, 4)
+      assert.ok(buttons.every((b) => b.includes('type="button"')))
+      assert.deepEqual(
+        buttons
+          .filter((b) => b.includes('aria-pressed="true"'))
+          .map((b) => b.split('</svg>')[1].split('<')[0]),
+        [label],
+      )
+    }
+  }
   const packets = []
   globalThis.self = { postMessage: (message) => packets.push(message) }
   try {
@@ -87,7 +108,7 @@ try {
   assert.equal(diffAnswers('x', 'x').kind, 'same')
   assert.equal(diffAnswers('x'.repeat(128001), 'x').kind, 'too-long')
   assert.equal(diffAnswers('x'.repeat(24001), 'y').kind, 'unaligned')
-  console.log('Answer rendering, link handling and bilingual text differences passed.')
+  console.log('Run modes, answer rendering, link handling and bilingual text differences passed.')
 } finally {
   await vite.close()
 }

@@ -3,7 +3,8 @@ import { useMemo, useState } from 'react'
 import { ArrowDown, ArrowUp, Check, Search, X } from 'lucide-react'
 import { comboMode, comboMove, comboToggle } from '../shared/combo-selection.mjs'
 import type { Draft } from './Composer'
-import { blindHint, CallBudget, executionModes, DiscussionSelect } from './TaskControls'
+import { blindHint, CallBudget, DiscussionSelect } from './TaskControls'
+import { ModeSelect } from './ModeSelect'
 import { ModelLogo } from './ModelLogo'
 import { policyLabels } from './catalog'
 import {
@@ -74,7 +75,6 @@ export function ComboSettings({ draft, change, clients, custom }: Props) {
   const matches = rows.filter(
     (s) => !needle || (display(s) + ' ' + modelName(s)).toLowerCase().includes(needle),
   )
-  const mode = draft.mode === 'parallel' && draft.compare ? 'compare' : draft.mode
   function toggle(id: string) {
     change(comboToggle({ ...draft, slots: rows }, id))
   }
@@ -91,24 +91,13 @@ export function ComboSettings({ draft, change, clients, custom }: Props) {
   }
   return (
     <>
-      <div className="combo-modes" role="group" aria-label={t('执行模式', 'Run mode')}>
-        {executionModes().map(([id, label, Icon, description]) => (
-          <button
-            key={id}
-            type="button"
-            title={description}
-            aria-pressed={id === mode}
-            onClick={() =>
-              change(
-                comboMode({ ...draft, rounds: draft.rounds ?? defaultRounds, live: draft.live ?? true }, id),
-              )
-            }
-          >
-            <Icon />
-            {label}
-          </button>
-        ))}
-      </div>
+      <ModeSelect
+        compact
+        draft={draft}
+        change={(id) =>
+          change(comboMode({ ...draft, rounds: draft.rounds ?? defaultRounds, live: draft.live ?? true }, id))
+        }
+      />
       <div className="combo-pool-heading">
         <b>{modelsLabel}</b>
         <small>

@@ -1,3 +1,15 @@
+.task-history {
+  max-width: 900px;
+  margin: auto;
+}
+.task-history .history-row {
+  padding: 0 0.8em;
+}
+.task-history .history-row:is(:hover, :focus-within) {
+  background: var(--tint);
+  border-radius: var(--radius);
+  border-color: transparent;
+}
 .task-history > .line .danger {
   font-size: 0.9em;
   gap: 0.4em;
@@ -10,11 +22,13 @@
   min-height: 48px;
   padding: 0 0.65em 0 1em;
   border: 1px solid var(--line);
-  border-radius: 16px;
+  background: var(--tint);
+  border-radius: var(--radius);
   color: var(--muted);
   box-shadow: var(--shadow);
 }
 .history-search:focus-within {
+  background: var(--surface);
   border-color: var(--blue);
 }
 .history-search input {
@@ -52,6 +66,8 @@
 }
 .history-excerpt {
   color: var(--sub);
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 .history-excerpt mark {
   background: var(--select);

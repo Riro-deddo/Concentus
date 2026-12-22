@@ -1,14 +1,14 @@
 import { language, locale, setLanguage, systemText, t } from './i18n'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   BookOpen,
   Bookmark,
   BookmarkPlus,
-  Boxes,
+  LayoutGrid,
   ChevronDown,
   ChevronRight,
   Ellipsis,
-  Menu,
+  PanelLeft,
   Languages,
   Moon,
   Plus,
@@ -30,8 +30,10 @@ export function Logo({ id }: { id: Provider }) {
 }
 
 export function Modal({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
+  const heading = useId()
   const dialog = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
+  // Close before React detaches the node so the browser can restore focus.
+  useLayoutEffect(() => {
     const el = dialog.current!
     el.showModal()
     return () => el.close()
@@ -39,7 +41,7 @@ export function Modal({ title, close, children }: { title: string; close: () => 
   return (
     <dialog
       ref={dialog}
-      aria-labelledby="dialog-title"
+      aria-labelledby={heading}
       onCancel={(e) => {
         e.preventDefault()
         close()
@@ -50,7 +52,7 @@ export function Modal({ title, close, children }: { title: string; close: () => 
     >
       <div className="dialog-inner">
         <div className="line">
-          <h2 id="dialog-title">{title}</h2>
+          <h2 id={heading}>{title}</h2>
           <button aria-label={t('关闭', 'Close')} className="icon" onClick={close}>
             <X />
           </button>
@@ -68,6 +70,7 @@ type ShellProps = {
   active: boolean
   toggle: () => void
   menu: boolean
+  mobile: boolean
   toggleMenu: () => void
   nav: (view: View) => void
   history: Run[]
@@ -154,6 +157,15 @@ function RecentRow({
 }
 
 export function Shell(p: ShellProps) {
+  const drawer = p.mobile && p.menu
+  const closeDrawer = useRef<HTMLButtonElement>(null)
+  const opener = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (!drawer) return
+    closeDrawer.current?.focus({ preventScroll: true })
+    const button = opener.current
+    return () => button?.focus({ preventScroll: true })
+  }, [drawer])
   const [settings, setSettings] = useState(false)
   const [hideFlows, setHideFlows] = useState(false)
   const [hideRecent, setHideRecent] = useState(false)
@@ -169,28 +181,54 @@ export function Shell(p: ShellProps) {
         : t('服务连接中断', 'Disconnected')
   return (
     <div className={'shell' + (p.menu ? ' menu-open' : '') + (p.dark ? ' dark' : '')}>
-      {p.menu && (
-        <button aria-label={t('收起侧栏', 'Close sidebar')} className="shade" onClick={p.toggleMenu} />
-      )}
-      <aside>
+      {drawer && <div className="shade" aria-hidden onClick={p.toggleMenu} />}
+      <aside
+        id="sidebar"
+        aria-label={t('侧栏', 'Sidebar')}
+        onKeyDown={(e) => {
+          if (drawer && e.key === 'Escape') {
+            e.preventDefault()
+            p.toggleMenu()
+          }
+        }}
+      >
         <div className="wordmark">
           <img src="/mark.svg" alt="" />
           {brand}
+          {drawer && (
+            <button
+              className="close-drawer"
+              ref={closeDrawer}
+              aria-label={t('收起侧栏', 'Close sidebar')}
+              onClick={p.toggleMenu}
+            >
+              <X />
+            </button>
+          )}
         </div>
         <nav aria-label={t('主导航', 'Main navigation')}>
           <button
+            aria-current={p.view === 'compose' && !selected ? 'page' : undefined}
             className={p.view === 'compose' && !selected ? 'active' : ''}
             onClick={() => p.nav('compose')}
           >
             <SquarePen />
             {t('新建任务', 'New task')}
           </button>
-          <button className={p.view === 'history' ? 'active' : ''} onClick={() => p.nav('history')}>
+          <button
+            aria-current={p.view === 'history' ? 'page' : undefined}
+            className={p.view === 'history' ? 'active' : ''}
+            onClick={() => p.nav('history')}
+          >
             <Search />
             {t('搜索任务', 'Search tasks')}
           </button>
-          <button className={p.view === 'connect' ? 'active' : ''} onClick={() => p.nav('connect')}>
-            <Boxes />
+          <button
+            aria-current={p.view === 'connect' ? 'page' : undefined}
+            className={p.view === 'connect' ? 'active' : ''}
+            onClick={() => p.nav('connect')}
+          >
+            <LayoutGrid />
             {t('我的模型', 'My models')}
           </button>
           {p.active && (
@@ -367,10 +405,17 @@ export function Shell(p: ShellProps) {
           </div>
         </Modal>
       )}
-      <div className="body">
+      <div className="body" inert={drawer}>
         <header>
-          <button aria-label={t('切换侧栏', 'Toggle sidebar')} className="icon" onClick={p.toggleMenu}>
-            <Menu />
+          <button
+            aria-label={t('切换侧栏', 'Toggle sidebar')}
+            className="icon"
+            ref={opener}
+            aria-expanded={p.menu}
+            aria-controls="sidebar"
+            onClick={p.toggleMenu}
+          >
+            <PanelLeft />
           </button>
           <b title={selected?.name}>{selected?.name ?? pages[p.view]}</b>
           <span className="service" title={serviceStatus}>

@@ -1,9 +1,10 @@
 .answer-toggle {
-  margin-inline-end: 1.15em;
+  margin-inline-end: 0.35em;
 }
 .answer-markdown {
   display: flow-root;
   overflow-wrap: anywhere;
+  min-width: 0;
 }
 .answer-markdown :is(p, ul, ol, blockquote, .answer-table, .answer-code) {
   margin: 0.75em 0;
@@ -14,9 +15,10 @@
   color: inherit;
 }
 .answer-markdown :is(h4, h5, h6) {
-  margin: 1.15em 0 0.45em;
+  margin: 1.35em 0 0.5em;
   font-weight: 650;
   line-height: 1.45;
+  text-wrap: pretty;
 }
 .answer-markdown h4 {
   font-size: 1.25em;
@@ -35,12 +37,15 @@
   margin-top: 0.28em;
 }
 .answer-markdown li::marker {
-  color: var(--sub);
+  color: var(--blue);
+  font-weight: 550;
 }
 .answer-markdown blockquote {
   color: var(--sub);
-  border-inline-start: 3px solid var(--border);
-  padding-inline-start: 0.9em;
+  border-inline-start: 3px solid var(--blue);
+  padding: 0.6em 1em;
+  background: var(--tint);
+  border-radius: 0 8px 8px 0;
 }
 .answer-markdown hr {
   border: 0;
@@ -58,7 +63,7 @@
   color: var(--muted);
 }
 .answer-markdown code {
-  font-family: Consolas, 'SFMono-Regular', monospace;
+  font-family: 'Cascadia Code', 'SFMono-Regular', Consolas, monospace;
 }
 .answer-markdown :not(pre) > code {
   background: var(--side);
@@ -68,8 +73,9 @@
   white-space: pre-wrap;
 }
 .answer-code {
-  border-radius: 12px;
-  background: var(--side);
+  border-radius: var(--radius);
+  background: var(--tint);
+  border: 1px solid var(--line);
   overflow: hidden;
 }
 .answer-code-bar {
@@ -77,9 +83,11 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.5em;
-  padding: 0.28em 1em;
+  padding: 0.23em 0.55em 0.23em 1em;
   color: var(--sub);
   font-size: 13px;
+  font-weight: 500;
+  background: var(--side);
   border-bottom: 1px solid var(--line);
 }
 .answer-code-bar span {
@@ -89,15 +97,21 @@
 }
 .answer-code pre {
   margin: 0;
-  padding: 0.85em 1em;
+  padding: 1em;
   white-space: pre;
   overflow: auto;
   font-size: 0.9em;
   line-height: 1.6;
   tab-size: 4;
 }
+.answer-code pre:focus-visible,
+.answer-table:focus-visible {
+  outline-offset: -3px;
+}
 .answer-table {
   overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
 }
 .answer-table table {
   min-width: 100%;
@@ -111,6 +125,12 @@
   border-bottom: 1px solid var(--line);
   min-width: 6em;
   vertical-align: top;
+}
+.answer-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.answer-table tbody tr:hover {
+  background: var(--tint);
 }
 .answer-table th {
   background: var(--side);

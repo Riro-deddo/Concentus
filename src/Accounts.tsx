@@ -314,34 +314,36 @@ export function Accounts(p: Props) {
                   <span className={'status ' + status}>{statuses[status]}</span>
                 )}
               </div>
-              {!isCloud(id) && (
-                <p>
-                  {status === 'ready' ? systemText(client.detail) : source.hint}
-                  {client.expiresAt &&
-                    t(' 本机会话将于 ', ' This session expires at ') +
-                      new Date(client.expiresAt).toLocaleTimeString(locale(), {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      }) +
-                      t(' 到期。', '.')}
-                </p>
-              )}
-              {(keys || connected) && (
-                <div className="default-model" title={models.join(' · ')}>
-                  {models[0]}
-                </div>
-              )}
-              {client.accountModels && (
-                <small className="discovery-meta">
-                  {t(
-                    `目录收录 ${client.accountModels.length} 款 · 已确认 ${client.verifiedModels?.length ?? 0} 款`,
-                    `${client.accountModels.length} listed · ${client.verifiedModels?.length ?? 0} verified`,
-                  )}
-                </small>
-              )}
-              {client.discoveryError && (
-                <small className="discovery-meta error">{systemText(client.discoveryError)}</small>
-              )}
+              <div className="provider-detail">
+                {!isCloud(id) && (
+                  <p>
+                    {status === 'ready' ? systemText(client.detail) : source.hint}
+                    {client.expiresAt &&
+                      t(' 本机会话将于 ', ' This session expires at ') +
+                        new Date(client.expiresAt).toLocaleTimeString(locale(), {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        }) +
+                        t(' 到期。', '.')}
+                  </p>
+                )}
+                {(keys || connected) && (
+                  <div className="default-model" title={models.join(' · ')}>
+                    {models[0]}
+                  </div>
+                )}
+                {client.accountModels && (
+                  <small className="discovery-meta">
+                    {t(
+                      `目录收录 ${client.accountModels.length} 款 · 已确认 ${client.verifiedModels?.length ?? 0} 款`,
+                      `${client.accountModels.length} listed · ${client.verifiedModels?.length ?? 0} verified`,
+                    )}
+                  </small>
+                )}
+                {client.discoveryError && (
+                  <small className="discovery-meta error">{systemText(client.discoveryError)}</small>
+                )}
+              </div>
               <div className="line">
                 {connected || status === 'ready' ? (
                   <button className="muted" disabled={busy} onClick={() => disconnect(id)}>

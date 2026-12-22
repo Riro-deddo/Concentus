@@ -4,6 +4,7 @@ import providerInfo from '../shared/cloud.json'
 import { useState } from 'react'
 import {
   ArrowUpRight,
+  Boxes,
   Check,
   ChevronDown,
   KeyRound,
@@ -211,7 +212,7 @@ export function Leaderboard(p: Props) {
   return (
     <div className="leaderboard">
       <div className="catalog-intro">
-        <div>
+        <div className="catalog-meta">
           <div className="catalog-title">
             <span className={'sync-dot' + (catalog?.issues.length ? ' caution' : '')} />
             <strong>
@@ -235,7 +236,12 @@ export function Leaderboard(p: Props) {
               Artificial Analysis <ArrowUpRight />
             </a>{' '}
             · {source}
-            {catalog?.ratingsAt && ' · ' + shortDate(catalog.ratingsAt)}
+            {catalog?.ratingsAt && (
+              <>
+                {' · '}
+                <time dateTime={catalog.ratingsAt}>{shortDate(catalog.ratingsAt)}</time>
+              </>
+            )}
           </small>
         </div>
         {catalog && <CatalogControls catalog={catalog} change={change} refresh={refresh} notify={notify} />}
@@ -245,57 +251,62 @@ export function Leaderboard(p: Props) {
           {systemText(text)}
         </small>
       ))}
-      <div className="catalog-tabs" role="group" aria-label={t('模型范围', 'Model views')}>
-        {tabs.map((id) => (
-          <button
-            key={id}
-            aria-pressed={view === id}
-            disabled={id === '智能榜' && !ranked.length}
-            onClick={() => {
-              setTab(id)
-              more(40)
-              search('')
-            }}
-          >
-            {tabNames[id]}
-            <span>{counts[id]}</span>
-          </button>
-        ))}
-      </div>
-      <div className="rank-tools">
-        <label className="rank-search">
-          <Search />
-          <input
-            type="search"
-            aria-label={t('搜索模型或厂商', 'Search models and providers')}
-            value={query}
-            onChange={(e) => {
-              search(e.target.value)
-              more(40)
-            }}
-            placeholder={t('搜索模型、厂商或 ID', 'Search models, providers or IDs')}
-          />
-        </label>
-        {!isRank && view !== '停用提醒' && (
-          <select
-            className="lib-sort"
-            aria-label={t('排序', 'Sort')}
-            value={order}
-            onChange={(e) => sort(e.target.value)}
-          >
-            <option value="new">{t('最新上架', 'Newest')}</option>
-            <option value="score">{t('评分优先', 'Highest score')}</option>
-            <option value="cost">{t('输入价格最低', 'Lowest input price')}</option>
-            <option value="name">{t('按名称', 'Name')}</option>
-          </select>
-        )}
-        {!mineOnly && (
-          <label className="rank-unify">
-            <input type="checkbox" checked={unified} onChange={(e) => routeAll(e.target.checked)} />
-            <i />
-            {t('统一用 OpenRouter', 'Use OpenRouter')}
+      <div className="catalog-toolbar">
+        <div className="catalog-tabs" role="group" aria-label={t('模型范围', 'Model views')}>
+          {tabs.map((id) => (
+            <button
+              key={id}
+              aria-pressed={view === id}
+              disabled={id === '智能榜' && !ranked.length}
+              onClick={() => {
+                setTab(id)
+                more(40)
+                search('')
+              }}
+            >
+              {tabNames[id]}
+              <span>{counts[id]}</span>
+            </button>
+          ))}
+        </div>
+        <div className="rank-tools">
+          <label className="rank-search">
+            <Search />
+            <input
+              type="search"
+              aria-label={t('搜索模型或厂商', 'Search models and providers')}
+              value={query}
+              onChange={(e) => {
+                search(e.target.value)
+                more(40)
+              }}
+              placeholder={t('搜索模型、厂商或 ID', 'Search models, providers or IDs')}
+            />
           </label>
-        )}
+          {!isRank && view !== '停用提醒' && (
+            <div className="sort-control">
+              <select
+                className="lib-sort"
+                aria-label={t('排序', 'Sort')}
+                value={order}
+                onChange={(e) => sort(e.target.value)}
+              >
+                <option value="new">{t('最新上架', 'Newest')}</option>
+                <option value="score">{t('评分优先', 'Highest score')}</option>
+                <option value="cost">{t('输入价格最低', 'Lowest input price')}</option>
+                <option value="name">{t('按名称', 'Name')}</option>
+              </select>
+              <ChevronDown />
+            </div>
+          )}
+          {!mineOnly && (
+            <label className="rank-unify">
+              <input type="checkbox" checked={unified} onChange={(e) => routeAll(e.target.checked)} />
+              <i />
+              {t('统一用 OpenRouter', 'Use OpenRouter')}
+            </label>
+          )}
+        </div>
       </div>
       {!mineOnly && unified && (
         <div className="rank-disclosure">
@@ -338,7 +349,7 @@ export function Leaderboard(p: Props) {
                   'OpenRouter prices in USD per million input / output tokens. A dash indicates unavailable pricing.',
                 )}
       </small>
-      <div className="rank-list">
+      <div className="rank-list" aria-label={tabNames[view]} role="region">
         <div className="rank-grid rank-header" aria-hidden="true">
           <span>{isRank ? t('排名', 'Rank') : t('厂商', 'Vendor')}</span>
           <span>{t('模型', 'Model')}</span>
@@ -494,16 +505,19 @@ export function Leaderboard(p: Props) {
         })}
         {!filtered.length && (
           <div className="rank-empty">
-            {query
-              ? t('没有符合条件的模型。', 'No matching models.')
-              : view === '我的模型'
-                ? t(
-                    '暂未确认可用模型。连接账号或下载本地模型后会自动更新。',
-                    'No verified models yet. Connect an account or download a local model to update this list.',
-                  )
-                : view === '停用提醒'
-                  ? t('暂无即将停用的模型。', 'No upcoming retirements.')
-                  : t('暂无模型。', 'No models yet.')}
+            {query ? <Search /> : <Boxes />}
+            <span role="status">
+              {query
+                ? t('没有符合条件的模型。', 'No matching models.')
+                : view === '我的模型'
+                  ? t(
+                      '暂未确认可用模型。连接账号或下载本地模型后会自动更新。',
+                      'No verified models yet. Connect an account or download a local model to update this list.',
+                    )
+                  : view === '停用提醒'
+                    ? t('暂无即将停用的模型。', 'No upcoming retirements.')
+                    : t('暂无模型。', 'No models yet.')}
+            </span>
             <button
               className="text"
               onClick={() => {
@@ -530,7 +544,9 @@ export function Leaderboard(p: Props) {
       {selection.length > 0 && (
         <div className="rank-tray">
           <div className="rank-selected">
-            <strong>{t(`已选 ${selection.length} 款`, `${selection.length} selected`)}</strong>
+            <strong aria-live="polite">
+              {t(`已选 ${selection.length} 款`, `${selection.length} selected`)}
+            </strong>
             {selected.map((m, i) => (
               <button
                 key={m.uid}

@@ -87,7 +87,8 @@ function App() {
   const [view, show] = useState<View>('compose')
   const [target, setTarget] = useState<Provider>()
   const [mineVisit, setMineVisit] = useState(0)
-  const [menu, setMenu] = useState(!narrow())
+  const [mobile, setMobile] = useState(narrow)
+  const [menu, setMenu] = useState(!mobile)
   const [dark, setDark] = useState(() => localStorage.getItem('concentus:theme') === 'dark')
   const [clients, setClients] = useState<Client[]>([])
   const [catalog, setCatalog] = useState<Catalog>()
@@ -224,7 +225,10 @@ function App() {
   )
   useEffect(() => {
     void refresh()
-    const onResize = () => setMenu(!narrow())
+    const onResize = (e: MediaQueryListEvent) => {
+      setMobile(e.matches)
+      setMenu(!e.matches)
+    }
     const mq = window.matchMedia('(max-width: 850px)')
     mq.addEventListener('change', onResize)
     return () => mq.removeEventListener('change', onResize)
@@ -766,6 +770,7 @@ function App() {
     <Shell
       view={view}
       menu={menu}
+      mobile={mobile}
       toggleMenu={() => setMenu(!menu)}
       dark={dark}
       online={online}

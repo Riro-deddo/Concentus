@@ -32,6 +32,7 @@ import { UsageSummary, usageMarkdown } from './UsageSummary'
 import { AnswerBody } from './AnswerBody'
 import { AnswerDiff } from './AnswerDiff'
 import { ModelLogo } from './ModelLogo'
+import { executionModes } from './ModeSelect'
 import { WebReply, type Replies } from './Web'
 
 function CopyButton({ text }: { text: string }) {
@@ -228,14 +229,14 @@ function Turn({ run, index, step, active, replies }: TurnProps) {
       )}
       {item.error && <p className="error">{systemText(item.error)}</p>}
       {item.output && (
-        <>
+        <div className="turn-response">
           {item.status === 'done' ? (
             <AnswerBody key={run.id} text={item.output} />
           ) : (
             <pre className="turn-text">{item.output}</pre>
           )}
           {(!live || item.final) && <CopyButton text={item.output} />}
-        </>
+        </div>
       )}
       {(item.note || next) && (
         <div className="turn-note">
@@ -550,6 +551,7 @@ export function Results({
   const open = answers.length >= 2 && diffRun === run.id
   const collaborative = !!(run.team || run.tokenLimit)
   const compare = !run.team && run.mode === 'parallel'
+  const ModeIcon = executionModes().find(([key]) => key === (compare ? 'compare' : run.mode))?.[2]
   const trio = rows.length === 3 && rows.every((s) => isWeb(s.provider) && s.provider !== 'museManual')
   const final = run.results.findIndex((r) => r.final && r.status === 'done')
   const waiting = run.results.some((r) => r.status === 'handoff')
@@ -564,6 +566,9 @@ export function Results({
   function turn(step: Step, index: number) {
     return <Turn key={index} run={run} index={index} step={step} active={active} replies={replies} />
   }
+  const editLabel = t('重新编辑', 'Edit task')
+  const saveLabel = t('保存为常用组合', 'Save as preset')
+  const exportLabel = t('导出', 'Export')
   return (
     <div
       className={
@@ -571,7 +576,10 @@ export function Results({
       }
     >
       <div className="line conversation-bar">
-        <h1>{runTitle(run)}</h1>
+        <h1>
+          {ModeIcon && <ModeIcon aria-hidden />}
+          {runTitle(run)}
+        </h1>
         {active ? (
           <button className="danger" onClick={stop}>
             <Square />
@@ -579,17 +587,21 @@ export function Results({
           </button>
         ) : (
           <div className="tools">
-            <button onClick={edit}>
+            <button onClick={edit} aria-label={editLabel} title={editLabel}>
               <Pencil />
-              {t('重新编辑', 'Edit task')}
+              <span>{editLabel}</span>
             </button>
-            <button onClick={saveFlow}>
+            <button onClick={saveFlow} aria-label={saveLabel} title={saveLabel}>
               <BookmarkPlus />
-              {t('保存为常用组合', 'Save as preset')}
+              <span>{saveLabel}</span>
             </button>
-            <button onClick={() => exportRun(run, usageMarkdown(run))}>
+            <button
+              onClick={() => exportRun(run, usageMarkdown(run))}
+              aria-label={exportLabel}
+              title={exportLabel}
+            >
               <Download />
-              {t('导出', 'Export')}
+              <span>{exportLabel}</span>
             </button>
           </div>
         )}
@@ -619,8 +631,8 @@ export function Results({
             {open ? t('收起差异', 'Hide changes') : t('查看差异', 'Show changes')}
           </button>
         )}
+        {!active && <UsageSummary run={run} />}
       </div>
-      {!active && <UsageSummary run={run} />}
       <Prompt text={run.prompt} />
       {!active && run.tokenLimit && <ResumeRelay key={run.id} source={run} {...resumeProps} />}
       {open && <AnswerDiff key={run.id} answers={answers} />}

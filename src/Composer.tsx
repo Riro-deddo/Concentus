@@ -1,7 +1,7 @@
 import { t, systemText } from './i18n'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { comboMode } from '../shared/combo-selection.mjs'
-import { ArrowUp, BookmarkPlus, ChevronDown, Plus, Trash2 } from 'lucide-react'
+import { ArrowUp, BookmarkPlus, ChevronDown, Paperclip, Trash2 } from 'lucide-react'
 import {
   available,
   defaultRounds,
@@ -18,10 +18,12 @@ import {
   type Slot,
 } from './data'
 import { Modal } from './ui'
+import { ModeSelect } from './ModeSelect'
 import { ModelLogo } from './ModelLogo'
 import { TokenEstimate } from './TokenEstimate'
 import { policyLabels } from './catalog'
-import { callBudgetError, ModeSelect, ModelPicker, Roles } from './TaskControls'
+import { HarmonyWave } from './HarmonyWave'
+import { callBudgetError, ModelPicker, Roles } from './TaskControls'
 
 export type Draft = {
   prompt: string
@@ -251,9 +253,23 @@ export function Composer({ draft, patch, clients, start, saveFlow, connect, busy
   const input = useRef<HTMLTextAreaElement>(null)
 
   useLayoutEffect(() => {
+    // Prefer intrinsic sizing so a width change also reflows a long draft.
+    if (CSS.supports('field-sizing', 'content')) return
     const field = input.current!
-    field.style.height = 'auto'
-    field.style.height = field.scrollHeight + 'px'
+    const resize = () => {
+      field.style.height = 'auto'
+      field.style.height = field.scrollHeight + 'px'
+    }
+    resize()
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry.contentRect.width !== width) {
+        width = entry.contentRect.width
+        resize()
+      }
+    })
+    let width = 0
+    observer.observe(field)
+    return () => observer.disconnect()
   }, [prompt])
 
   function changeMode(key: Mode | 'compare') {
@@ -306,6 +322,7 @@ export function Composer({ draft, patch, clients, start, saveFlow, connect, busy
       : t('开始执行', 'Run task')
   return (
     <div className="task-home">
+      <HarmonyWave />
       <h1>{t('今天想完成什么？', 'What would you like to do today?')}</h1>
       {demo && (
         <button className="tag" onClick={() => patch({ demo: false })}>
@@ -320,6 +337,7 @@ export function Composer({ draft, patch, clients, start, saveFlow, connect, busy
           )}
         </p>
       )}
+      <ModeSelect draft={draft} change={changeMode} />
       <div className="composer">
         <textarea
           aria-label={t('任务描述', 'Task description')}
@@ -363,9 +381,8 @@ export function Composer({ draft, patch, clients, start, saveFlow, connect, busy
             title={addTextLabel}
             onClick={() => file.current?.click()}
           >
-            <Plus />
+            <Paperclip />
           </button>
-          <ModeSelect draft={draft} change={changeMode} />
           <button
             className="select-models"
             aria-label={t(
@@ -418,7 +435,9 @@ export function Composer({ draft, patch, clients, start, saveFlow, connect, busy
           </button>
         </div>
       </div>
-      <Roles draft={draft} patch={patch} steps={steps} choose={() => choose(true)} />
+      <div className="task-details">
+        <Roles draft={draft} patch={patch} steps={steps} choose={() => choose(true)} />
+      </div>
       {choosing && !editing && (
         <ModelPicker
           draft={draft}

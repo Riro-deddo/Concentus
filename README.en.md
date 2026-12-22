@@ -8,12 +8,16 @@ Connect the AI tools you already use on your computer. Ask models to discuss a p
 
 ![A team task with separate controls for the lead, reviewer, discussion and call budget](docs/workbench-en.png)
 
+Screenshots use sample data. Your models, presets and history come from your own workspace.
+
 ## Start locally
 
-1. Install [Node.js](https://nodejs.org/) 22.12 or later. Download and extract `Concentus-0.14.0.zip` from [Releases](https://github.com/Riro-deddo/Concentus/releases/latest). The automatically generated source archives require a build.
+1. Install [Node.js](https://nodejs.org/) 22.12 or later. Download and extract `Concentus-0.15.0.zip` from [Releases](https://github.com/Riro-deddo/Concentus/releases/latest). The automatically generated source archives require a build.
 2. On Windows, double-click `start.cmd`. On macOS or Linux, run `node server/index.mjs --open` in the extracted folder. Keep the terminal open. Press Ctrl+C to stop the service.
 3. Open [the workspace](http://127.0.0.1:43121/) and select **My models**. Choose a connected model or add a connection. To explore without using account credits, choose **Offline demo** and then **Start demo**.
-4. Enter a prompt under **New task**. The plus button inserts UTF-8 text files. Select a mode and models, then use the arrow to check the providers and call count before confirming.
+4. Select a mode above the prompt in **New task**. Type your request or use the paperclip to insert a UTF-8 text file. Select models in the lower left of the composer, then use the blue arrow to review providers and call counts before confirming.
+
+**Team** shows lead, reviewer and discussion settings below the prompt. **Relay** shows the model order and token limit per step. On small screens, use the top left button to open the sidebar and the bookmark icon to save a preset.
 
 When upgrading, stop the old service before launching the new one. Keep the same browser profile and port to retain history, presets and language preferences. Set the `PORT` environment variable before launch if you need a different port.
 
