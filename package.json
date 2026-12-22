@@ -1,6 +1,6 @@
 {
   "name": "concentus",
-  "version": "0.17.1",
+  "version": "0.18.0",
   "private": true,
   "description": "Run tasks across AI clients and model APIs from your computer, independently, in parallel or as a relay.",
   "type": "module",

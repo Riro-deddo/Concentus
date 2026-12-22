@@ -1,9 +1,14 @@
-// Render the six round-ended bars from public/mark.svg on a macOS icon tile.
+// Place the shared transparent export of public/mark.svg on a macOS icon tile.
 import Foundation
 import CoreGraphics
 import ImageIO
 
 let directory = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+let markURL = URL(fileURLWithPath: CommandLine.arguments[2])
+guard let source = CGImageSourceCreateWithURL(markURL as CFURL, nil),
+      let mark = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+    fatalError("Failed to read \(markURL.path)")
+}
 let rgb = CGColorSpace(name: CGColorSpace.sRGB)!
 
 func render(pixels: Int, to url: URL) {
@@ -28,21 +33,8 @@ func render(pixels: Int, to url: URL) {
     context.drawLinearGradient(gradient, start: CGPoint(x: 512, y: rect.maxY),
                                end: CGPoint(x: 512, y: rect.minY), options: [])
 
-    context.translateBy(x: 512, y: 512)
-    context.scaleBy(x: 16, y: 16)
-    context.setLineCap(.round)
-    context.setLineWidth(4.6)
-    let heights: [CGFloat] = [4, 14, 26, 14, 5, 4]
-    for (index, height) in heights.enumerated() {
-        let x = (CGFloat(index) - 2.5) * 6.8
-        let dark = [0, 2, 3].contains(index)
-        let red: CGFloat = dark ? 16 : 50
-        let green: CGFloat = dark ? 71 : 118
-        context.setStrokeColor(red: red / 255, green: green / 255, blue: 1, alpha: 1)
-        context.move(to: CGPoint(x: x, y: -height / 2))
-        context.addLine(to: CGPoint(x: x, y: height / 2))
-        context.strokePath()
-    }
+    context.interpolationQuality = .high
+    context.draw(mark, in: rect.insetBy(dx: 102, dy: 102))
 
     let output = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil)!
     CGImageDestinationAddImage(output, context.makeImage()!, nil)

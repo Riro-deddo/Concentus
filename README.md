@@ -31,7 +31,7 @@
 
 ## 通过浏览器运行
 
-1. 准备 [Node.js](https://nodejs.org/) 22.12 或更高版本，推荐使用 24 LTS。到 [Releases](https://github.com/Riro-deddo/Concentus/releases/latest) 下载 `Concentus-0.17.1.zip`，解压到本机。GitHub 自动生成的 Source code 压缩包需要自行构建。升级前请先停止旧版服务。
+1. 准备 [Node.js](https://nodejs.org/) 22.12 或更高版本，推荐使用 24 LTS。到 [Releases](https://github.com/Riro-deddo/Concentus/releases/latest) 下载 `Concentus-0.18.0.zip`，解压到本机。GitHub 自动生成的 Source code 压缩包需要自行构建。升级前请先停止旧版服务。
 2. Windows 双击 `start.cmd`，macOS 或 Linux 在解压目录运行 `node server/index.mjs --open`。默认地址为 <http://127.0.0.1:43121>，保留终端窗口，按 Ctrl+C 停止。
 3. 点侧栏「我的模型」打开模型连接页，直接选用可用的型号，或在「网页版」「API」「账号」「客户端」连接后点「选用」。也可以点「离线演练」，回到任务页点「开始演练」，用本地示例试跑，不调用模型。
 4. 在「新建任务」的输入框上方选择模式，输入任务，或点回形针插入 UTF-8 文本。点输入框左下角的模型按钮选好参与者，用蓝色向上箭头预览调用次数与发送范围。桌面端 Enter 发送，Shift+Enter 换行，也可以用 Ctrl+Enter。真实调用需要确认。

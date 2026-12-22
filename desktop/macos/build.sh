@@ -37,7 +37,7 @@ cp -R dist "$resources/app/"
 cp package.json "$resources/app/"
 cp LICENSE THIRD_PARTY_NOTICES.md "$resources/"
 mkdir "$stage/Concentus.iconset"
-xcrun swift "$src/icon.swift" "$stage/Concentus.iconset"
+xcrun swift "$src/icon.swift" "$stage/Concentus.iconset" desktop/mark.png
 iconutil -c icns "$stage/Concentus.iconset" -o "$resources/Concentus.icns"
 
 # Pin both official archives. Extract only the binary and the corresponding license.

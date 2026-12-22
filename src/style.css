@@ -187,7 +187,7 @@ aside {
 .wordmark {
   display: flex;
   align-items: center;
-  gap: 0.36em;
+  gap: 0.32em;
   padding: 0.15em 0 0 0.44em;
   color: var(--ink);
   font:
@@ -201,7 +201,9 @@ aside {
   margin-bottom: 0.4em;
 }
 .wordmark img {
-  width: 1.84em;
+  width: 1.4em;
+  height: 1.4em;
+  flex-shrink: 0;
 }
 .dark .wordmark img {
   filter: brightness(1.36) saturate(0.9);

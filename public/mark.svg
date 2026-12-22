@@ -1,4 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 36" fill="none" stroke-width="4.6" stroke-linecap="round">
-  <path stroke="#1047ff" d="M3 16v4M16.6 5v26M23.4 11v14"/>
-  <path stroke="#3276ff" d="M9.8 11v14M30.2 15.5v5M37 16v4"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="azure" gradientUnits="userSpaceOnUse" x1="6" y1="28" x2="57" y2="12">
+      <stop stop-color="#1338ff"/>
+      <stop offset="1" stop-color="#339aff"/>
+    </linearGradient>
+    <linearGradient id="cobalt" gradientUnits="userSpaceOnUse" x1="8" y1="42" x2="58" y2="56">
+      <stop stop-color="#133bff"/>
+      <stop offset="1" stop-color="#2271ff"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#azure)" d="M4.37 36.7A30 30 0 0 1 56.29 11.93A8 8 0 0 1 44.4 22.63C34.6 11.7 14.6 22.4 4.37 36.7Z"/>
+  <path fill="url(#cobalt)" d="M6.15 43.15Q11 33.4 21.8 25.13A14 14 0 0 0 44.4 41.37A8 8 0 0 1 56.29 52.07A30 30 0 0 1 6.15 43.15Z"/>
 </svg>
