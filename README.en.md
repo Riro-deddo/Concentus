@@ -31,7 +31,7 @@ Both desktop editions share `%LOCALAPPDATA%\Concentus\Data`. Uninstalling preser
 
 ## Run in a browser
 
-1. Install [Node.js](https://nodejs.org/) 22.12 or later. Download and extract `Concentus-0.18.0.zip` from [Releases](https://github.com/Riro-deddo/Concentus/releases/latest). The automatically generated source archives require a build.
+1. Install [Node.js](https://nodejs.org/) 22.12 or later. Download and extract `Concentus-0.19.0.zip` from [Releases](https://github.com/Riro-deddo/Concentus/releases/latest). The automatically generated source archives require a build.
 2. On Windows, double-click `start.cmd`. On macOS or Linux, run `node server/index.mjs --open` in the extracted folder. Keep the terminal open. Press Ctrl+C to stop the service.
 3. Open [the workspace](http://127.0.0.1:43121/) and select **My models**. Choose a connected model or add a connection. To explore without using account credits, choose **Offline demo** and then **Start demo**.
 4. Select a mode above the prompt in **New task**. Type your request or use the paperclip to insert a UTF-8 text file. Select models in the lower left of the composer, then use the blue arrow to review providers and call counts before confirming.
@@ -39,6 +39,17 @@ Both desktop editions share `%LOCALAPPDATA%\Concentus\Data`. Uninstalling preser
 **Team** shows lead, reviewer and discussion settings below the prompt. **Relay** shows the model order and token limit per step. On small screens, use the top left button to open the sidebar and the bookmark icon to save a preset.
 
 When upgrading, stop the old service before launching the new one. Keep the same browser profile and port to retain history, presets and language preferences. Set the `PORT` environment variable before launch if you need a different port.
+
+## Edit a local project with Codex
+
+1. Check that your local Codex client is signed in under **My models**. Open **Workspace** and choose a project folder or enter its absolute path. Click a name to preview a file and select the files to share.
+2. Describe the change and use the default Codex model or a verified model from your account. Running a task sends the prompt, relative paths and selected contents to Codex and may use account credits. Check for sensitive data first.
+3. **Review edits** is the default. Expand each diff, then apply or discard the batch. **Read only** returns an analysis. **Auto-write** requires confirmation and allows new files and edits to selected files. Deletions always require review. Codex cannot directly run commands in this folder.
+4. In **Terminal**, choose a `.js`, `.cjs` or `.mjs` file, select its JavaScript and JSON dependencies and confirm a syntax check, script or test run. Each command is limited to 15 seconds and 64 KiB of output. Run only trusted code. Node permissions do not isolate the operating system or prevent network access.
+
+The local scan inspects files and lists up to 500 eligible entries. It skips hidden paths, common credential files, links and build outputs. Name filters cannot identify all secrets. Select up to 32 UTF-8 files per task, 128 KiB each and 256 KiB in total.
+
+**Undo changes** restores the latest batch of file contents in this workspace and refuses to overwrite external edits. Empty directories may remain. Undo cannot restore metadata, reverse terminal side effects or recall data already sent. Workspace results stay out of task history. Reloading, switching folders, restarting the service or two hours of inactivity ends access to undo. Back up important projects first.
 
 ## Switch languages
 

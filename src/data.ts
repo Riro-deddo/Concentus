@@ -295,8 +295,11 @@ export type Result = {
   final?: boolean
 }
 export type Run = Spec & { id: string; time: number; results: Result[]; hiddenFromRecent?: boolean }
-export type View = 'compose' | 'history' | 'connect' | 'results' | 'guide'
+export type View = 'compose' | 'workspace' | 'history' | 'connect' | 'results' | 'guide'
 export const pages = {
+  get workspace() {
+    return t('工作区', 'Workspace')
+  },
   get compose() {
     return t('新建任务', 'New task')
   },

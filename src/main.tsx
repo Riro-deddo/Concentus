@@ -49,6 +49,7 @@ import './views.css'
 import './composer.css'
 
 const Connections = onDemand(() => import('./Connections').then((m) => m.Connections))
+const Workspace = onDemand(() => import('./Workspace').then((m) => m.default))
 const Guide = onDemand(() => import('./Guide').then((m) => m.Guide))
 const History = onDemand(() => import('./History').then((m) => m.History))
 const Results = onDemand(() => import('./Results').then((m) => m.Results))
@@ -86,6 +87,9 @@ const narrow = () => window.matchMedia('(max-width: 850px)').matches
 function App() {
   const uiLanguage = useLanguage()
   const [view, show] = useState<View>('compose')
+  const [visitedWorkspace, setVisitedWorkspace] = useState(false)
+  const [workspaceBusy, setWorkspaceBusy] = useState(false)
+  const [hasWorkspace, setHasWorkspace] = useState(false)
   const [target, setTarget] = useState<Provider>()
   const [mineVisit, setMineVisit] = useState(0)
   const [mobile, setMobile] = useState(narrow)
@@ -145,6 +149,7 @@ function App() {
   const library = useFlowLibrary(notify, clients, draft.slots)
   const selectedFlow = library.flows.find((f) => f.id === flowId)
   function nav(page: View) {
+    if (page === 'workspace') setVisitedWorkspace(true)
     if (page === 'results' && active) setCurrent(null)
     show(page)
     if (narrow()) setMenu(false)
@@ -173,6 +178,7 @@ function App() {
         setDesktop(data.desktop === true)
         setWatching(!!data.revision)
         setSupportsWorkflows(data.workflows === true)
+        setHasWorkspace(data.workspace === true)
         setSupportsDiscussions(data.discussions === true)
         setSupportsResume(data.resumeRelay === true)
         setSupportsBlind(data.blindReview === true)
@@ -459,6 +465,7 @@ function App() {
     )
   }
   async function run(spec: Spec) {
+    if (workspaceBusy) return notify(t('请等待工作区任务结束。', 'Wait for the workspace task to finish.'))
     if (controller.current) return
     setReview(null)
     setUndo(undefined)
@@ -769,7 +776,7 @@ function App() {
     setUndo({ draft, flowId })
   }
   function newTask() {
-    if (view === 'guide' || view === 'connect') return nav('compose')
+    if (view === 'guide' || view === 'connect' || view === 'workspace') return nav('compose')
     replaceDraft({
       ...draft,
       prompt: '',
@@ -794,6 +801,7 @@ function App() {
       online={online}
       desktop={desktop}
       active={!!active}
+      workspaceBusy={workspaceBusy}
       toggle={() => {
         localStorage.setItem('concentus:theme', dark ? 'light' : 'dark')
         setDark(!dark)
@@ -833,6 +841,25 @@ function App() {
         })
       }
     >
+      {visitedWorkspace && (
+        <div hidden={view !== 'workspace'}>
+          {hasWorkspace ? (
+            <Workspace
+              clients={clients}
+              busy={!!active}
+              onBusy={setWorkspaceBusy}
+              connect={() => connect('codex')}
+            />
+          ) : (
+            <p className="feature-status" role="status">
+              {t(
+                '请启动 v0.19.0 或更高版本的本地服务以使用工作区。',
+                'Restart the local service with v0.19.0 or later to use the workspace.',
+              )}
+            </p>
+          )}
+        </div>
+      )}
       {view === 'compose' && (
         <Composer
           draft={draft}
@@ -841,7 +868,7 @@ function App() {
           start={start}
           saveFlow={() => library.saveFlow(draft, selectedFlow, (f) => setFlowId(f.id))}
           connect={connect}
-          busy={!!active}
+          busy={!!active || workspaceBusy}
           notify={notify}
           outdated={!!online && !supportsWorkflows}
         />

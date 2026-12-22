@@ -5,6 +5,7 @@ import {
   Download,
   Bookmark,
   BookmarkPlus,
+  FolderOpen,
   LayoutGrid,
   ChevronDown,
   ChevronRight,
@@ -91,6 +92,7 @@ type ShellProps = {
   dark: boolean
   online: boolean | undefined
   active: boolean
+  workspaceBusy: boolean
   toggle: () => void
   menu: boolean
   mobile: boolean
@@ -205,7 +207,7 @@ export function Shell(p: ShellProps) {
   return (
     <div
       className={'shell' + (p.menu ? ' menu-open' : '') + (p.dark ? ' dark' : '')}
-      data-task-active={p.active ? 'true' : undefined}
+      data-task-active={p.active || p.workspaceBusy ? 'true' : undefined}
     >
       {drawer && <div className="shade" aria-hidden onClick={p.toggleMenu} />}
       <aside
@@ -240,6 +242,14 @@ export function Shell(p: ShellProps) {
           >
             <SquarePen />
             {t('新建任务', 'New task')}
+          </button>
+          <button
+            aria-current={p.view === 'workspace' ? 'page' : undefined}
+            className={p.view === 'workspace' ? 'active' : ''}
+            onClick={() => p.nav('workspace')}
+          >
+            {p.workspaceBusy ? <i className="spinner" /> : <FolderOpen />}
+            {pages.workspace}
           </button>
           <button
             aria-current={p.view === 'history' ? 'page' : undefined}
@@ -459,9 +469,7 @@ export function Shell(p: ShellProps) {
             {t('English', '中文')}
           </button>
         </header>
-        <main key={p.view} className={'page-' + p.view}>
-          {p.children}
-        </main>
+        <main className={'page-' + p.view}>{p.children}</main>
       </div>
     </div>
   )

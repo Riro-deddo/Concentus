@@ -1,0 +1,376 @@
+import { execFile } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import {
+  constants,
+  copyFile,
+  link,
+  lstat,
+  mkdir,
+  open,
+  opendir,
+  realpath,
+  rename,
+  rmdir,
+  unlink,
+} from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
+import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
+import { promisify } from 'node:util'
+
+export class WorkspaceFileError extends Error {
+  constructor(zh, en) {
+    super(zh)
+    this.en = en
+  }
+}
+
+const windows = process.platform === 'win32'
+const fileBytes = 128 * 1024
+const totalBytes = 256 * 1024
+const skipped =
+  /^(?:node_modules|vendor|dist|build|target|coverage|out|__pycache__|venv|bower_components|__MACOSX)$/i
+const privateName =
+  /(?:^|[._-])(?:env|secrets?|credentials?|passwords?|passwd|private[-_]?key|api[-_]?keys?|access[-_]?token|id_rsa|id_ed25519|service[-_]?account|keychain|keystore|cookies)(?:[._-]|$)|^(?:auth|tokens?|session|config\.local)\.json$/i
+const textName =
+  /^(?:Dockerfile|Makefile|LICENSE|README|CMakeLists\.txt|.+\.(?:txt|mdx?|rst|csv|tsv|jsonc?|toml|ya?ml|xml|html?|css|scss|sass|less|svg|[cm]?[jt]sx?|vue|svelte|astro|pyi?|java|kt|swift|go|rs|c|cc|cpp|h|hpp|cs|rb|php|sh|bash|zsh|ps1|cmd|bat|sql|graphql|lua|dart|r|ini|properties|gradle|mod))$/i
+
+function invalid() {
+  throw new WorkspaceFileError(
+    '请选择项目文件夹，并使用其中的普通文本文件。',
+    'Choose a project folder and regular text files inside it.',
+  )
+}
+
+function tooLarge() {
+  throw new WorkspaceFileError(
+    '最多 32 个文件，每个 128 KiB，合计 256 KiB。',
+    'Use up to 32 files, 128 KiB each and 256 KiB in total.',
+  )
+}
+
+function conflict() {
+  throw new WorkspaceFileError(
+    '文件已变更，请刷新后重新检查。',
+    'Files have changed. Refresh and review again.',
+  )
+}
+
+function safeError(e) {
+  if (e instanceof WorkspaceFileError) return e
+  return new WorkspaceFileError(
+    '无法访问项目文件，请检查路径与权限。',
+    'Check the project path and file permissions.',
+  )
+}
+
+function allowedPart(name) {
+  return (
+    !!name &&
+    !/^[.\s]|[.\s]$|[<>:"/\\|?*\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]|~\d+(?:\.|$)/.test(name) &&
+    !/^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(?:\.|$)/i.test(name) &&
+    !skipped.test(name) &&
+    !privateName.test(name)
+  )
+}
+
+function allowedPath(path) {
+  if (typeof path !== 'string' || path.length > 240 || !path.isWellFormed()) return false
+  const parts = path.split('/')
+  return parts.every(allowedPart) && textName.test(parts.at(-1))
+}
+
+function validatePaths(paths) {
+  if (!Array.isArray(paths)) invalid()
+  if (paths.length > 32) tooLarge()
+  const names = new Set()
+  for (const path of paths) {
+    if (!allowedPath(path)) invalid()
+    const key = path.normalize('NFC').toLowerCase()
+    for (const name of names)
+      if (name === key || name.startsWith(key + '/') || key.startsWith(name + '/')) invalid()
+    names.add(key)
+  }
+}
+
+function checkText(text) {
+  if (typeof text !== 'string' || /[\x00-\x08\x0b\x0e-\x1f]|-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(text))
+    invalid()
+  if (Buffer.byteLength(text) > fileBytes) tooLarge()
+  if (!text.isWellFormed()) invalid()
+}
+
+function nativePath(path) {
+  // macOS exposes its temporary directories through /var and /tmp.
+  return process.platform === 'darwin' ? path.replace(/^\/(var|tmp)(?=\/|$)/, '/private/$1') : path
+}
+
+function restricted(root) {
+  const parts = root.slice(parse(root).root.length).split(sep)
+  if (!parts[0] || parts.some((part) => part.startsWith('.') || privateName.test(part))) return true
+  if (skipped.test(parts.at(-1))) return true
+  if ([homedir(), dirname(homedir()), tmpdir()].some((dir) => !relative(root, nativePath(dir)))) return true
+  if (windows) {
+    return (
+      /^(?:windows|program files(?: \(x86\))?|programdata|recovery)$/i.test(parts[0]) ||
+      (parts.length === 1 && /^users$/i.test(parts[0]))
+    )
+  }
+  return (
+    /^(?:etc|dev|proc|sys|bin|lib|sbin|boot|usr|System|Library|Applications)$/.test(parts[0]) ||
+    /^\/(?:home|Users|root|var|tmp|private|opt|mnt|Volumes|private\/(?:var|tmp))$/.test(root) ||
+    /^\/private\/etc(?:\/|$)/.test(root)
+  )
+}
+
+async function folder(input) {
+  if (typeof input !== 'string' || !isAbsolute(input) || /[\x00-\x1f]/.test(input)) invalid()
+  if (windows && (!/^[a-z]:[\\/]/i.test(input) || input.slice(2).includes(':'))) invalid()
+  if (input.split(/[\\/]/).includes('..')) invalid()
+  const path = resolve(input)
+  const stat = await lstat(path)
+  if (!stat.isDirectory() || stat.isSymbolicLink()) invalid()
+  const root = await realpath(path)
+  if (relative(root.normalize('NFC'), nativePath(path).normalize('NFC')) || restricted(root)) invalid()
+  return root
+}
+
+async function entry(path) {
+  try {
+    const stat = await lstat(path)
+    if (stat.isSymbolicLink() || (await realpath(path)).normalize('NFC') !== path.normalize('NFC')) invalid()
+    return stat
+  } catch (e) {
+    if (e.code === 'ENOENT') return null
+    throw e
+  }
+}
+
+// Recheck every existing component. A missing parent is allowed only for creation.
+async function parents(root, path, created) {
+  let cursor = root
+  for (const name of path.split('/').slice(0, -1)) {
+    cursor = join(cursor, name)
+    let stat = await entry(cursor)
+    if (!stat && created) {
+      await mkdir(cursor, { mode: 0o700 })
+      created.push(cursor)
+      stat = await entry(cursor)
+    }
+    if (!stat) return false
+    if (!stat.isDirectory()) invalid()
+  }
+  return true
+}
+
+async function read(root, path) {
+  if (!(await parents(root, path))) return null
+  const file = join(root, path)
+  const stat = await entry(file)
+  if (!stat) return null
+  if (!stat.isFile() || stat.nlink !== 1) invalid()
+  if (stat.size > fileBytes) tooLarge()
+  const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  try {
+    const current = await handle.stat()
+    if (!current.isFile() || current.nlink !== 1 || current.ino !== stat.ino || current.dev !== stat.dev)
+      invalid()
+    const data = Buffer.alloc(stat.size + 1)
+    const { bytesRead } = await handle.read(data)
+    if (bytesRead !== stat.size) conflict()
+    const bytes = data.subarray(0, bytesRead)
+    const text = bytes.toString('utf8')
+    if (!Buffer.from(text).equals(bytes)) invalid()
+    checkText(text)
+    return text
+  } finally {
+    await handle.close()
+  }
+}
+
+export async function openFolder(absolutePath) {
+  try {
+    const root = await folder(absolutePath)
+    const files = []
+    const dirs = ['']
+    let visited = 0
+    let truncated = false
+    scan: for (const dir of dirs) {
+      const location = join(root, dir)
+      let handle
+      try {
+        if (dir && !(await entry(location))?.isDirectory()) continue
+        handle = await opendir(location)
+      } catch (e) {
+        if (!dir) throw e
+        truncated = true
+        continue
+      }
+      for await (const item of handle) {
+        if (++visited > 3000 || files.length >= 500) {
+          truncated = true
+          break scan
+        }
+        if (!allowedPart(item.name) || item.isSymbolicLink()) continue
+        const path = dir ? dir + '/' + item.name : item.name
+        if (path.length > 240) continue
+        if (item.isDirectory()) dirs.push(path)
+        else if (item.isFile() && allowedPath(path)) {
+          try {
+            if ((await read(root, path)) !== null) files.push(path)
+          } catch {
+            /* Unreadable, binary, oversized or linked. */
+          }
+        }
+      }
+    }
+    return { root, files: files.sort(), truncated }
+  } catch (e) {
+    throw safeError(e)
+  }
+}
+
+export async function snapshotFiles(root, paths) {
+  try {
+    root = await folder(root)
+    validatePaths(paths)
+    const files = []
+    let bytes = 0
+    for (const path of paths) {
+      const content = await read(root, path)
+      bytes += Buffer.byteLength(content ?? '')
+      if (bytes > totalBytes) tooLarge()
+      files.push({ path, content })
+    }
+    return files
+  } catch (e) {
+    throw safeError(e)
+  }
+}
+
+async function changeFile(root, { path, before, after }, created) {
+  const target = join(root, path)
+  if ((await folder(root)) !== root || (await read(root, path)) !== before) conflict()
+  if (after === null) return unlink(target)
+  await parents(root, path, created)
+  const temp = join(dirname(target), '.concentus-' + randomUUID())
+  const handle = await open(temp, 'wx', 0o600)
+  try {
+    try {
+      await handle.writeFile(after)
+      if (before !== null && !windows) await handle.chmod((await lstat(target)).mode & 0o777)
+      await handle.sync()
+    } finally {
+      await handle.close()
+    }
+    if ((await folder(root)) !== root || (await read(root, path)) !== before) conflict()
+    if (before !== null) await rename(temp, target)
+    else {
+      // Publish without replacing a newly appeared file. Windows AppContainer
+      // and some removable drives do not support hard links.
+      try {
+        await link(temp, target)
+      } catch (e) {
+        if (!['EPERM', 'ENOSYS', 'ENOTSUP', 'EOPNOTSUPP'].includes(e.code)) throw e
+        await copyFile(temp, target, constants.COPYFILE_EXCL)
+      }
+    }
+  } finally {
+    await unlink(temp).catch(() => {})
+  }
+}
+
+export function validateChanges(changes) {
+  if (!Array.isArray(changes) || changes.length === 0) invalid()
+  if (changes.length > 32) tooLarge()
+  validatePaths(changes.map((item) => item?.path))
+  let oldBytes = 0
+  let newBytes = 0
+  for (const { before, after } of changes) {
+    if (before !== null) checkText(before)
+    if (after !== null) checkText(after)
+    if (before === null && after === null) invalid()
+    oldBytes += Buffer.byteLength(before ?? '')
+    newBytes += Buffer.byteLength(after ?? '')
+    if (oldBytes > totalBytes || newBytes > totalBytes) tooLarge()
+  }
+}
+
+export async function applyChanges(root, changes) {
+  const completed = []
+  const created = []
+  try {
+    validateChanges(changes)
+    const paths = changes.map((item) => item?.path)
+    root = await folder(root)
+    const snapshots = await snapshotFiles(root, paths)
+    if (snapshots.some(({ content }, i) => changes[i].before !== content)) conflict()
+    for (const change of changes) {
+      if (change.before === change.after) continue
+      await changeFile(root, change, created)
+      completed.push(change)
+    }
+  } catch (e) {
+    // Never overwrite a subsequent external edit during compensation.
+    let incomplete = false
+    for (const { path, before, after } of completed.reverse()) {
+      try {
+        await changeFile(root, { path, before: after, after: before }, [])
+      } catch {
+        incomplete = true
+      }
+    }
+    for (const dir of created.reverse()) await rmdir(dir).catch(() => {})
+    if (incomplete)
+      throw new WorkspaceFileError(
+        '部分更改无法恢复，请检查项目文件。',
+        'Some changes could not be restored. Check the project files.',
+      )
+    throw safeError(e)
+  }
+}
+
+export async function pickFolder(signal) {
+  const system = join(process.env.SystemRoot || 'C:\\Windows', 'System32')
+  const [file, args] = windows
+    ? [
+        join(system, 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+        [
+          '-NoProfile',
+          '-STA',
+          '-Command',
+          '[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); Add-Type -AssemblyName System.Windows.Forms; $d=[Windows.Forms.FolderBrowserDialog]::new(); if($d.ShowDialog() -eq "OK"){[Console]::WriteLine($d.SelectedPath)}',
+        ],
+      ]
+    : process.platform === 'darwin'
+      ? [
+          '/usr/bin/osascript',
+          [
+            '-e',
+            'try',
+            '-e',
+            'POSIX path of (choose folder)',
+            '-e',
+            'on error number -128',
+            '-e',
+            'return ""',
+            '-e',
+            'end try',
+          ],
+        ]
+      : ['/usr/bin/zenity', ['--file-selection', '--directory']]
+  try {
+    const { stdout } = await promisify(execFile)(file, args, {
+      windowsHide: true,
+      timeout: 120_000,
+      maxBuffer: 16384,
+      signal,
+    })
+    return stdout.replace(/\r?\n$/, '') || null
+  } catch (e) {
+    if (file === '/usr/bin/zenity' && e.code === 1) return null
+    throw new WorkspaceFileError(
+      '无法打开文件夹选择器，请手动输入绝对路径。',
+      'Folder picker unavailable. Enter an absolute path.',
+    )
+  }
+}

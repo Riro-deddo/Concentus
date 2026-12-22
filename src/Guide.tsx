@@ -7,6 +7,19 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
     <div className="guide task-guide">
       <h1>{t('使用指南', 'Guide')}</h1>
       <p>
+        <b>{t('工作区', 'Workspace')}</b>{' '}
+        {t(
+          '选择项目文件夹，点文件名预览。勾选的文件和任务会发给已登录的 Codex。默认先看差异再应用，可改为只读或自动写入。只能撤销最近一批文件修改，刷新或切换目录会清空撤销记录。',
+          'Open a project folder and click a file to preview it. Your signed-in Codex client receives the task and selected files. Review edits by default, or choose read only or auto-write. Undo covers only the latest batch and is lost on reload or folder change.',
+        )}
+      </p>
+      <p>
+        {t(
+          '在终端选择 JavaScript 文件并勾选依赖，可检查语法、运行脚本或测试。命令需要单独确认。只运行可信代码，网络未隔离，命令产生的副作用无法撤销。',
+          'Select a JavaScript file and its dependencies to check syntax, run a script or run tests. Confirm each command separately. Run only trusted code. Network access is possible and command side effects cannot be undone.',
+        )}
+      </p>
+      <p>
         {t(
           '在侧栏点「我的模型」查看可用模型。回到「新建任务」输入要求，需要时点回形针添加文本。选择模式和参与模型，再点发送箭头。确认前可以核对模型 ID、调用渠道和次数。',
           'Open My models in the sidebar to see what is available. In New task, enter a prompt and use the paperclip to add text files. Choose a mode and models, then click the send arrow. Review the model IDs, providers and call counts before confirming.',

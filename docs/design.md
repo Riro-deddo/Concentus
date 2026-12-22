@@ -9,7 +9,7 @@
 | [Puzld.ai](https://github.com/MedChaouch/Puzld.ai) | 把同题比较和按角色分步处理分开，支持指定参与模型。 | 独立对比保留同题作答。协作时由主模型主持讨论或拆解任务，接力时由用户安排续写顺序。 |
 | [CLI Subagents](https://github.com/lunati228/CLI-Subagents) | 调用本机已有的命令行工具，由各服务商的工具管理登录凭据。 | 复用官方 CLI 的登录状态，平台无需收集账号密码。已安装工具仍可能需要登录或补充使用额度。 |
 | [multiagent](https://github.com/jhq2012/multiagent) | 可以只用一个模型，也可以交换起草和复核的角色，或把多份意见交给模型综合。 | 简单任务可以只选一个模型。可指定主模型和检验模型。对比模式只显示原答，协作模式可先让参与者互评，再把记录交给检验模型。 |
-| [Parallel Code](https://github.com/johannesjo/parallel-code) | 用独立的 Git 工作树隔离任务，便于审查改动后再合并。 | 当前只处理文本，命令行工具在临时目录中运行。平台不向用户仓库写入文件，也不执行分支合并。 |
+| [Parallel Code](https://github.com/johannesjo/parallel-code) | 用独立的 Git 工作树隔离任务，便于审查改动后再合并。 | 工作区由 Codex 在临时目录中提出方案，本地服务核对原文件并按权限写入。当前不创建分支或自动合并。 |
 
 以上比较依据各项目公开的 README。Concentus 仅参考工作流程，代码独立实现。
 

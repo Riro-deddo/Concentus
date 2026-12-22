@@ -5,6 +5,7 @@ import { execute, validate } from './engine.mjs'
 import { createConnections } from './connections.mjs'
 import { ConnectionError } from './errors.mjs'
 import { loginTarget } from './login-terminal.mjs'
+import { createWorkspace } from './workspace.mjs'
 
 const types = {
   html: 'text/html; charset=utf-8',
@@ -81,6 +82,7 @@ export function createApp(
   const session = webKit ? Buffer.from(randomBytes(32).toString('hex')) : null
   const attempts = new Map()
   const pending = new Map()
+  const workspace = createWorkspace(clients)
   let busy = false,
     probing,
     forcing,
@@ -103,6 +105,7 @@ export function createApp(
     ...data,
     ...(desktopKey && { desktop: true }),
     workflows: true,
+    workspace: true,
     discussions: true,
     liveDiscussion: true,
     adaptiveDiscussion: true,
@@ -178,6 +181,7 @@ export function createApp(
       ![
         ...taskPaths,
         '/api/reply',
+        '/api/workspace',
         '/api/login',
         '/api/clients/refresh',
         '/api/connect',
@@ -239,6 +243,24 @@ export function createApp(
     }
 
     if (busy) return json(409, { error: '本机正在处理其他请求，请稍后再试。' })
+    if (url === '/api/workspace') {
+      busy = true
+      const controller = new AbortController()
+      const cancel = () => controller.abort()
+      res.once('close', cancel)
+      server.once('shutdown', cancel)
+      try {
+        const result = await workspace.handle(body, controller.signal)
+        if (!res.destroyed) json(200, result)
+      } catch (error) {
+        if (!res.destroyed) json(400, { error: workspace.message(error, body?.language) })
+      } finally {
+        res.off('close', cancel)
+        server.off('shutdown', cancel)
+        busy = false
+      }
+      return
+    }
     if (url === '/api/catalog') {
       busy = true
       try {
@@ -307,6 +329,7 @@ export function createApp(
     }
   })
   server.once('shutdown', () => {
+    workspace.close()
     library?.close()
     void clients.clear?.()
   })

@@ -24,7 +24,7 @@ function staticGraph(start) {
 const initial = staticGraph(entry)
 const initialBytes = initial.reduce((n, chunk) => n + Buffer.byteLength(chunk.code), 0)
 assert.ok(initialBytes < 500_000, `Initial JS is ${initialBytes} bytes including dependencies`)
-const views = ['Connections', 'Guide', 'History', 'FlowEditor', 'Results', 'AnswerDiff']
+const views = ['Connections', 'Guide', 'History', 'FlowEditor', 'Results', 'AnswerDiff', 'Workspace']
 for (const view of views) {
   const chunk = chunks.find((item) => item.isDynamicEntry && basename(item.facadeModuleId) === view + '.tsx')
   assert.ok(chunk && !initial.includes(chunk), `${view} should load on demand`)
@@ -37,4 +37,4 @@ for (const view of views) {
     )
   }
 }
-console.log(`Initial JS ${initialBytes} bytes. Six independent lazy features verified.`)
+console.log(`Initial JS ${initialBytes} bytes. ${views.length} independent lazy features verified.`)
