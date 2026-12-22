@@ -1,0 +1,63 @@
+name: macOS universal client
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['build/macos-*']
+    paths:
+      - '.github/workflows/macos.yml'
+      - 'desktop/macos/**'
+      - 'server/**'
+      - 'src/**'
+      - 'test/**'
+      - 'package*.json'
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - run: npm run desktop:macos
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Concentus-macOS
+          path: desktop-dist/Concentus-macOS.dmg
+          if-no-files-found: error
+          retention-days: 5
+          compression-level: 0
+      - run: npm test
+  verify:
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Concentus-macOS
+          path: desktop-dist
+      - name: Install from disk image and launch the native app twice
+        run: bash desktop/macos/check.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Mac-preview-${{ matrix.runner }}
+          path: desktop-dist/Concentus-Mac.png
+          if-no-files-found: error
+          retention-days: 5

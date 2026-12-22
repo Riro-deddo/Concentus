@@ -385,7 +385,9 @@ export async function openLogin(provider) {
     terminal.once('close', () => rmdir(cwd).catch(() => {}))
     await new Promise((resolve, reject) => {
       terminal.once('error', reject)
-      terminal.once('spawn', resolve)
+      if (target === 'mac-window') {
+        terminal.once('close', (code) => (code === 0 ? resolve() : reject(Error('Terminal'))))
+      } else terminal.once('spawn', resolve)
     })
     if (target === 'window') terminal.unref()
     return target

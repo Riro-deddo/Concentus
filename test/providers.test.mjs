@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import childProcess from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import test from 'node:test'
@@ -84,6 +84,82 @@ test('interactive CLI login runs without a shell and reserves the terminal until
   spawnLogin('terminal', argv, '/tmp').emit('close')
   assert.equal(mock.mock.callCount(), 2)
 })
+
+test('only a macOS desktop launch can open a separate Terminal for fixed CLI sign-ins', async (t) => {
+  assert.equal(
+    loginTarget('darwin', () => false, true),
+    'mac-window',
+  )
+  assert.equal(
+    loginTarget('darwin', () => false, false),
+    null,
+  )
+  assert.equal(
+    loginTarget('darwin', () => true, true),
+    'terminal',
+  )
+  assert.equal(
+    loginTarget('linux', () => false, true),
+    null,
+  )
+  const cwd = await mkdtemp(join(tmpdir(), 'concentus-mac-login-'))
+  t.after(() => rm(cwd, { recursive: true, force: true }))
+  const mock = t.mock.method(childProcess, 'spawn', () => new EventEmitter())
+  for (const argv of [
+    ['codex', 'login'],
+    ['/usr/bin/other'],
+    ['/tmp/no\nway/codex', 'login'],
+    ['/tmp/codex', 'login', '--extra'],
+    ['/tmp/claude', 'auth login'],
+    ['/tmp/agy', 'login; exit'],
+  ])
+    assert.throws(() => spawnLogin('mac-window', argv, cwd), /无效/)
+  assert.equal(mock.mock.callCount(), 0)
+  const launcher = join(cwd, 'SignIn.command')
+  for (const [command, ...args] of [
+    ['codex', 'login'],
+    ['agy', 'login'],
+    ['claude', 'auth', 'login'],
+    ['gemini'],
+    ['qwen'],
+  ]) {
+    const file = "/Users/a '$(echo bad) path/bin/" + command
+    const child = spawnLogin('mac-window', [file, ...args], cwd)
+    assert.deepEqual(mock.mock.calls.at(-1).arguments, [
+      '/usr/bin/open',
+      ['-a', '/System/Applications/Utilities/Terminal.app', launcher],
+      { cwd, shell: false, stdio: 'ignore' },
+    ])
+    const script = await readFile(launcher, 'utf8')
+    assert.ok(!script.includes(file))
+    assert.equal(script.trim().split('\n').at(-1), ['"$client"', ...args].join(' '))
+    assert.equal((await readFile(join(cwd, 'paths'), 'utf8')).split('\n')[0], file)
+    child.emit('close', 1)
+    assert.deepEqual(await readdir(cwd), [])
+  }
+})
+
+test(
+  'Terminal sign-in keeps quoted paths intact and cleans up after the client exits',
+  {
+    skip: process.platform === 'win32',
+  },
+  async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "concentus '$(echo bad) test-"))
+    t.after(() => rm(root, { recursive: true, force: true }))
+    const cwd = await mkdtemp(join(root, 'login-'))
+    const fake = join(root, 'claude')
+    await writeFile(fake, '#!/bin/sh\nprintf "%s\\n" "$@"\n', { mode: 0o700 })
+    const mock = t.mock.method(childProcess, 'spawn', () => new EventEmitter())
+    spawnLogin('mac-window', [fake, 'auth', 'login'], cwd).emit('close', 0)
+    mock.mock.restore()
+    assert.equal(
+      childProcess.execFileSync('/bin/sh', [join(cwd, 'SignIn.command')], { encoding: 'utf8' }),
+      'auth\nlogin\n',
+    )
+    assert.deepEqual(await readdir(root), ['claude'])
+  },
+)
 
 test('login only uses supported official clients and fixed arguments', async (t) => {
   const launches = []

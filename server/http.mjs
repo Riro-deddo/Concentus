@@ -1,5 +1,5 @@
 import { createServer } from 'node:http'
-import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { execute, validate } from './engine.mjs'
 import { createConnections } from './connections.mjs'
@@ -53,9 +53,21 @@ async function readBody(req) {
   return data
 }
 
-export function createApp(clients = createConnections(), library, { desktopSecret } = {}) {
+function matchesKey(key, supplied) {
+  return (
+    typeof supplied === 'string' &&
+    /^[a-f0-9]{64}$/.test(supplied) &&
+    timingSafeEqual(Buffer.from(supplied), key)
+  )
+}
+
+export function createApp(clients = createConnections(), library, { desktopSecret, webKit = false } = {}) {
   const desktopKey = desktopSecret === undefined ? null : Buffer.from(desktopSecret)
   if (desktopKey && desktopKey.length !== 64) throw Error('无效的客户端。')
+  // WKWebView sets a native header on the initial page load only. Exchange it for
+  // a separate API-only session cookie, confined to the app's own WebKit store.
+  if (webKit && !desktopKey) throw Error('无效的客户端。')
+  const session = webKit ? Buffer.from(randomBytes(32).toString('hex')) : null
   const attempts = new Map()
   const pending = new Map()
   let busy = false,
@@ -116,6 +128,14 @@ export function createApp(clients = createConnections(), library, { desktopSecre
       (url === '/' || /^\/assets\/[a-zA-Z0-9_-]+\.(js|css|svg)$/.test(url) || url === '/mark.svg')
     ) {
       const path = url === '/' ? '/index.html' : url
+      if (session && url === '/') {
+        if (!matchesKey(desktopKey, headers['x-concentus-desktop']))
+          return json(403, { error: '无效的客户端。' })
+        res.setHeader(
+          'Set-Cookie',
+          'ConcentusSession=' + session.toString() + '; Path=/api/; HttpOnly; SameSite=Strict',
+        )
+      }
       const content = await readFile(new URL('../dist' + path, import.meta.url)).catch(() => null)
       if (!content) return json(404, { error: '请先运行 npm run build。' })
       res.writeHead(200, { 'Content-Type': types[path.split('.').pop()] + '; charset=utf-8' })
@@ -124,15 +144,10 @@ export function createApp(clients = createConnections(), library, { desktopSecre
 
     if (headers['x-local-client'] !== '1') return json(403, { error: '无效的客户端。' })
     if (desktopKey) {
-      // The native host attaches the per-launch secret only to its own API requests.
-      // Keep it out of page URLs, browser storage, logs and provider payloads.
-      const supplied = headers['x-concentus-desktop']
-      if (
-        typeof supplied !== 'string' ||
-        !/^[a-f0-9]{64}$/.test(supplied) ||
-        !timingSafeEqual(Buffer.from(supplied), desktopKey)
-      )
-        return json(403, { error: '无效的客户端。' })
+      const supplied = session
+        ? headers.cookie?.match(/(?:^|;\s*)ConcentusSession=([a-f0-9]{64})(?:;|$)/)?.[1]
+        : headers['x-concentus-desktop']
+      if (!matchesKey(session ?? desktopKey, supplied)) return json(403, { error: '无效的客户端。' })
     }
     if (library && method === 'GET' && url === '/api/publisher-icons') return json(200, library.images())
     if (library && method === 'GET' && url === '/api/catalog') return json(200, library.snapshot())

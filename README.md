@@ -4,11 +4,19 @@
 
 用已有账号把 AI 网页版、本机客户端、私有模型和国内外 API 放到同一个工作台。可以让多个模型围绕同一个问题提出方案、互相回应，再由指定模型检验汇总。长任务接近输出上限时，下一棒可以接着已有内容续写。
 
-[下载 Windows 客户端](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-Setup-x64.exe) · [全部版本](https://github.com/Riro-deddo/Concentus/releases/latest) · [模型库与智能榜](#模型库与智能榜) · [接入账号](#接入账号) · [设计与同类项目](docs/design.md) · [许可](LICENSE)
+[下载 macOS 客户端](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-macOS.dmg) · [下载 Windows 客户端](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-Setup-x64.exe) · [全部版本](https://github.com/Riro-deddo/Concentus/releases/latest) · [模型库与智能榜](#模型库与智能榜) · [接入账号](#接入账号) · [设计与同类项目](docs/design.md) · [许可](LICENSE)
 
 ![Concentus 工作台上方有四种模式，输入框下方可选主模型、检验模型、讨论方式和预算](docs/workbench.png)
 
 界面截图使用示例数据。打开工作台后，模型、组合和历史以你本机的内容为准。
+
+## macOS 客户端
+
+**[下载 Mac 通用版（DMG）](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-macOS.dmg)**。支持运行 macOS 14 或更高版本的 Apple 芯片和 Intel Mac。客户端自带 Node.js，无需打开终端。
+
+打开 `Concentus-macOS.dmg`，把 `Concentus.app` 拖入「应用程序」，再从「应用程序」打开。点击「我的模型」查看本机可用连接，或选择「离线演练」试用。
+
+本版仅使用本地临时签名，尚无 Apple Developer ID 签名，也未经过 Apple 公证。macOS 的「门禁」可能阻止首次打开。请在 [Releases](https://github.com/Riro-deddo/Concentus/releases/latest) 核对 SHA-256，并参阅 [Apple 的安全提示](https://support.apple.com/zh-cn/102445)。[Mac 版说明与构建](docs/macos.md)
 
 ## Windows 客户端
 
@@ -23,7 +31,7 @@
 
 ## 通过浏览器运行
 
-1. 准备 [Node.js](https://nodejs.org/) 22.12 或更高版本，推荐使用 24 LTS。到 [Releases](https://github.com/Riro-deddo/Concentus/releases/latest) 下载 `Concentus-0.16.0.zip`，解压到本机。GitHub 自动生成的 Source code 压缩包需要自行构建。升级前请先停止旧版服务。
+1. 准备 [Node.js](https://nodejs.org/) 22.12 或更高版本，推荐使用 24 LTS。到 [Releases](https://github.com/Riro-deddo/Concentus/releases/latest) 下载 `Concentus-0.17.0.zip`，解压到本机。GitHub 自动生成的 Source code 压缩包需要自行构建。升级前请先停止旧版服务。
 2. Windows 双击 `start.cmd`，macOS 或 Linux 在解压目录运行 `node server/index.mjs --open`。默认地址为 <http://127.0.0.1:43121>，保留终端窗口，按 Ctrl+C 停止。
 3. 点侧栏「我的模型」打开模型连接页，直接选用可用的型号，或在「网页版」「API」「账号」「客户端」连接后点「选用」。也可以点「离线演练」，回到任务页点「开始演练」，用本地示例试跑，不调用模型。
 4. 在「新建任务」的输入框上方选择模式，输入任务，或点回形针插入 UTF-8 文本。点输入框左下角的模型按钮选好参与者，用蓝色向上箭头预览调用次数与发送范围。桌面端 Enter 发送，Shift+Enter 换行，也可以用 Ctrl+Enter。真实调用需要确认。

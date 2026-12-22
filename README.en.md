@@ -4,11 +4,19 @@
 
 Connect the AI tools you already use on your computer. Ask models to discuss a problem, compare their independent answers, or let the next model continue a long draft.
 
-[Download for Windows](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-Setup-x64.exe) · [All releases](https://github.com/Riro-deddo/Concentus/releases/latest) · [License](LICENSE)
+[Download for macOS](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-macOS.dmg) · [Download for Windows](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-Setup-x64.exe) · [All releases](https://github.com/Riro-deddo/Concentus/releases/latest) · [License](LICENSE)
 
 ![A team task with separate controls for the lead, reviewer, discussion and call budget](docs/workbench-en.png)
 
 Screenshots use sample data. Your models, presets and history come from your own workspace.
+
+## macOS desktop app
+
+**[Download the universal Mac app (DMG)](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-macOS.dmg)** for Apple silicon and Intel Macs running macOS 14 or later. Node.js is included. No terminal is required.
+
+Open `Concentus-macOS.dmg`, drag `Concentus.app` into **Applications**, then open it from there. Select **My models** to check available connections or **Offline demo** to explore the app.
+
+This build has a local ad hoc signature only. It lacks Apple Developer ID signing and notarization, so Gatekeeper may block the first launch. Check the SHA-256 digest in [Releases](https://github.com/Riro-deddo/Concentus/releases/latest) and review [Apple’s safety guidance](https://support.apple.com/en-us/102445). [Mac details and build instructions](docs/macos.md)
 
 ## Windows desktop app
 
@@ -23,7 +31,7 @@ Both desktop editions share `%LOCALAPPDATA%\Concentus\Data`. Uninstalling preser
 
 ## Run in a browser
 
-1. Install [Node.js](https://nodejs.org/) 22.12 or later. Download and extract `Concentus-0.16.0.zip` from [Releases](https://github.com/Riro-deddo/Concentus/releases/latest). The automatically generated source archives require a build.
+1. Install [Node.js](https://nodejs.org/) 22.12 or later. Download and extract `Concentus-0.17.0.zip` from [Releases](https://github.com/Riro-deddo/Concentus/releases/latest). The automatically generated source archives require a build.
 2. On Windows, double-click `start.cmd`. On macOS or Linux, run `node server/index.mjs --open` in the extracted folder. Keep the terminal open. Press Ctrl+C to stop the service.
 3. Open [the workspace](http://127.0.0.1:43121/) and select **My models**. Choose a connected model or add a connection. To explore without using account credits, choose **Offline demo** and then **Start demo**.
 4. Select a mode above the prompt in **New task**. Type your request or use the paperclip to insert a UTF-8 text file. Select models in the lower left of the composer, then use the blue arrow to review providers and call counts before confirming.

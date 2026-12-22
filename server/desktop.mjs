@@ -48,7 +48,8 @@ async function launch() {
   const preferred = await savedPort(file)
   if (closed) return
   const secret = randomBytes(32).toString('hex')
-  runtime = createRuntime({ dataDir, desktopSecret: secret })
+  const webKit = process.platform === 'darwin' && process.env.CONCENTUS_MAC_APP === '1'
+  runtime = createRuntime({ dataDir, desktopSecret: secret, webKit })
   const { app } = runtime
   app.listen(preferred, '127.0.0.1')
   await once(app, 'listening')

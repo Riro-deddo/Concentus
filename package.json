@@ -1,6 +1,6 @@
 {
   "name": "concentus",
-  "version": "0.16.0",
+  "version": "0.17.0",
   "private": true,
   "description": "Run tasks across AI clients and model APIs from your computer, independently, in parallel or as a relay.",
   "type": "module",
@@ -13,6 +13,7 @@
   "scripts": {
     "build": "tsc --noEmit && vite build",
     "desktop:windows": "npm run build && powershell.exe -NoProfile -File desktop/windows/build.ps1",
+    "desktop:macos": "npm run build && bash desktop/macos/build.sh",
     "start": "node server/index.mjs --open",
     "test": "node --test && node scripts/check-answers.mjs"
   },

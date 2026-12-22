@@ -4,6 +4,7 @@ import { once } from 'node:events'
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import test from 'node:test'
 import { createApp } from '../server/http.mjs'
 
@@ -50,6 +51,52 @@ test('desktop authorizes every API route without forwarding its key to a provide
   assert.equal(invoke.mock.callCount(), 1)
   assert.ok(!JSON.stringify(invoke.mock.calls[0].arguments).includes(secret))
   assert.ok(!body.includes(secret))
+})
+
+test('WebKit exchanges a native launch header for a private per-launch API cookie', async (t) => {
+  const { app } = await fixture(t)
+  const { createApp } = await import(pathToFileURL(join(app, 'server', 'http.mjs')))
+  assert.throws(() => createApp({}, undefined, { webKit: true }))
+  const key = 'de'.repeat(32)
+  const start = async () => {
+    const server = createApp({ discover: async () => [] }, undefined, { webKit: true, desktopSecret: key })
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    t.after(() => {
+      server.close()
+      server.closeAllConnections()
+    })
+    return 'http://127.0.0.1:' + server.address().port
+  }
+  const base = await start()
+  const blocked = await fetch(base)
+  assert.equal(blocked.status, 403)
+  assert.equal(blocked.headers.get('set-cookie'), null)
+  const first = await fetch(base, { headers: { [desktop]: key } })
+  assert.equal(first.status, 200)
+  const entry = first.headers.get('set-cookie')
+  assert.match(entry, /^ConcentusSession=[a-f0-9]{64}; Path=\/api\/; HttpOnly; SameSite=Strict$/)
+  assert.ok(!entry.includes(key))
+  const cookie = entry.split(';')[0]
+  const get = (host, extra) => fetch(host + '/api/clients', { headers: { ...headers, ...extra } })
+  for (const bad of [
+    {},
+    { [desktop]: key },
+    { cookie: 'X' + cookie },
+    { cookie, origin: 'https://other.invalid' },
+  ]) {
+    assert.equal((await get(base, bad)).status, 403)
+  }
+  const authorized = await get(base, { cookie: 'other=1; ' + cookie })
+  assert.equal(authorized.status, 200)
+  assert.equal((await authorized.json()).desktop, true)
+  const post = await fetch(base + '/api/clients/refresh', {
+    method: 'POST',
+    headers: { ...headers, cookie, origin: base, 'content-type': 'application/json' },
+    body: JSON.stringify({ accounts: false }),
+  })
+  assert.equal(post.status, 200)
+  assert.equal((await get(await start(), { cookie })).status, 403)
 })
 
 // Build a tiny independent installation, including on source-only CI where
