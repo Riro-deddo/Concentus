@@ -6,7 +6,14 @@ import { createConnections } from './connections.mjs'
 import { ConnectionError } from './errors.mjs'
 import { loginTarget } from './login-terminal.mjs'
 
-const types = { html: 'text/html', css: 'text/css', js: 'text/javascript', svg: 'image/svg+xml' }
+const types = {
+  html: 'text/html; charset=utf-8',
+  css: 'text/css; charset=utf-8',
+  js: 'text/javascript; charset=utf-8',
+  svg: 'image/svg+xml; charset=utf-8',
+  png: 'image/png',
+  webp: 'image/webp',
+}
 const taskPaths = [
   '/api/run',
   '/api/workflow',
@@ -129,7 +136,7 @@ export function createApp(
 
     if (
       method === 'GET' &&
-      (url === '/' || /^\/assets\/[a-zA-Z0-9_-]+\.(js|css|svg)$/.test(url) || url === '/mark.svg')
+      (url === '/' || /^\/assets\/[a-zA-Z0-9_-]+\.(js|css|svg|png|webp)$/.test(url) || url === '/mark.svg')
     ) {
       const path = url === '/' ? '/index.html' : url
       if (session && url === '/') {
@@ -142,7 +149,10 @@ export function createApp(
       }
       const content = await readFile(new URL('../dist' + path, import.meta.url)).catch(() => null)
       if (!content) return json(404, { error: '请先运行 npm run build。' })
-      res.writeHead(200, { 'Content-Type': types[path.split('.').pop()] + '; charset=utf-8' })
+      // Vite fingerprints chunks and images. Never cache a missing file or the launch page.
+      if (/^\/assets\/.+-[a-zA-Z0-9_-]{8}\./.test(path))
+        res.setHeader('Cache-Control', 'private, max-age=31536000, immutable')
+      res.writeHead(200, { 'Content-Type': types[path.split('.').pop()] })
       return res.end(content)
     }
 

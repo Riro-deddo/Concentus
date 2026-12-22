@@ -41,7 +41,7 @@ function publisherIcons() {
     if (!match[2] && entries.has(key)) continue
     const svg = readFileSync('node_modules/' + lobe + file, 'utf8')
     const name = svg.match(/<title>([^<]+)<\/title>/)?.[1] || key
-    entries.set(key, { name, mono: !match[2], path: lobe + file + '?no-inline' })
+    entries.set(key, { name, mono: !match[2], path: lobe + file })
   }
   for (const file of readdirSync('src/publishers')) {
     const match = /^([a-z0-9-]+?)(-mono)?\.(svg|png|webp)$/.exec(file)
@@ -50,7 +50,7 @@ function publisherIcons() {
     entries.set(match[1].replace(/-/g, ''), {
       name,
       mono: !!match[2],
-      path: '/src/publishers/' + file + (match[3] === 'svg' ? '?no-inline' : '?inline'),
+      path: '/src/publishers/' + file,
     })
   }
   entries.set('subq', { name: 'Subquadratic', mono: false, path: '/src/subq.svg' })
@@ -58,6 +58,8 @@ function publisherIcons() {
 }
 
 export default defineConfig({
+  // Embed only URLs in the lookup tables. The browser fetches a logo when it is rendered.
+  build: { assetsInlineLimit: 0 },
   plugins: [
     {
       name: 'publisher-icons',

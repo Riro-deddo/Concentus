@@ -99,6 +99,46 @@ test('WebKit exchanges a native launch header for a private per-launch API cooki
   assert.equal((await get(await start(), { cookie })).status, 403)
 })
 
+test('only fingerprinted build assets are cached and local icons keep their MIME type', async (t) => {
+  const { app, start } = await fixture(t)
+  const directory = join(app, 'dist', 'assets')
+  await mkdir(directory)
+  const { result } = await start()
+  const base = 'http://127.0.0.1:' + result.port
+  const bytes = Buffer.from([0, 128, 255, 1])
+  for (const [extension, type] of [
+    ['svg', 'image/svg+xml; charset=utf-8'],
+    ['png', 'image/png'],
+    ['webp', 'image/webp'],
+    ['js', 'text/javascript; charset=utf-8'],
+    ['css', 'text/css; charset=utf-8'],
+  ]) {
+    const name = 'brand-icon-B_x9-f8J.' + extension
+    await writeFile(join(directory, name), bytes)
+    const res = await fetch(base + '/assets/' + name)
+    assert.equal(res.status, 200)
+    assert.equal(res.headers.get('content-type'), type)
+    assert.equal(res.headers.get('cache-control'), 'private, max-age=31536000, immutable')
+    assert.deepEqual(Buffer.from(await res.arrayBuffer()), bytes)
+  }
+  await writeFile(join(directory, 'plain.svg'), bytes)
+  await writeFile(join(app, 'dist', 'mark.svg'), bytes)
+  for (const [path, status] of [
+    ['/', 200],
+    ['/mark.svg', 200],
+    ['/assets/plain.svg', 200],
+    ['/assets/missing-012abcde.png', 404],
+    ['/assets/invalid-012abcde.html', 403],
+    ['/assets/nested/invalid-012abcde.webp', 403],
+    ['/api/clients', 403],
+  ]) {
+    const res = await fetch(base + path)
+    assert.equal(res.status, status, path)
+    assert.equal(res.headers.get('cache-control'), 'no-store', path)
+    await res.body.cancel()
+  }
+})
+
 // Build a tiny independent installation, including on source-only CI where
 // dist/ does not exist. No CLI or account discovery is requested in these tests.
 async function fixture(t) {

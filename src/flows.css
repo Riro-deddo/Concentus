@@ -3,13 +3,6 @@
   font-size: 0.86em;
   font-weight: 400;
 }
-.combo-recent .recent-live {
-  white-space: normal;
-  text-wrap: balance;
-  word-break: keep-all;
-  word-spacing: -0.08em;
-  overflow-wrap: anywhere;
-}
 .prompt-label {
   display: flex;
   justify-content: space-between;
@@ -375,18 +368,4 @@ dialog:has(.combo-editor) {
   .flow-summary {
     max-height: 23dvh;
   }
-}
-.toast {
-  display: flex;
-  align-items: center;
-  gap: 1em;
-  overflow-wrap: anywhere;
-}
-.toast button {
-  min-height: 1.9em;
-  text-decoration: underline;
-  text-underline-offset: 0.22em;
-}
-.toast button:hover {
-  color: inherit;
 }

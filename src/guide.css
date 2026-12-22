@@ -1,0 +1,33 @@
+.task-guide.guide {
+  max-width: 780px;
+  margin: 0 auto;
+  padding-bottom: 3em;
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+.task-guide h1 {
+  font-size: 1.6em;
+}
+.task-guide b {
+  color: var(--ink);
+}
+.guide p {
+  line-height: 1.95;
+}
+.guide h2:not(:first-child) {
+  border-top: 1px solid var(--line);
+  padding-top: 1.45em;
+}
+.guide h2 {
+  margin-top: 1.55em;
+  font-size: 1.25em;
+}
+.guide .actions {
+  justify-content: start;
+  flex-wrap: wrap;
+}
+@media (max-width: 680px) {
+  .task-guide.guide {
+    font-size: 15px;
+  }
+}

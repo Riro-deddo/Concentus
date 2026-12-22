@@ -41,16 +41,17 @@ import {
   type View,
 } from './data'
 import { Composer, type Draft } from './Composer'
-import { Connections, Guide, History, Results } from './Pages'
+import { onDemand } from './onDemand'
 import { Modal, Shell } from './ui'
 import { PublisherImages, usePublisherImages } from './ModelLogo'
 import './style.css'
 import './views.css'
-import './web.css'
-import './leaderboard.css'
-import './catalog.css'
 import './composer.css'
-import './flows.css'
+
+const Connections = onDemand(() => import('./Connections').then((m) => m.Connections))
+const Guide = onDemand(() => import('./Guide').then((m) => m.Guide))
+const History = onDemand(() => import('./History').then((m) => m.History))
+const Results = onDemand(() => import('./Results').then((m) => m.Results))
 
 type Removal = { kind: 'history'; run?: Run } | { kind: 'recent'; flow?: SavedFlow }
 
@@ -476,6 +477,21 @@ function App() {
     setCurrent(null)
     setActive(task)
     nav('results')
+    // Never dispatch a paid request unless its output and stop controls can load.
+    try {
+      await Results.prepare()
+    } catch {
+      controller.current = null
+      setActive(null)
+      nav('compose')
+      notify(
+        t(
+          '结果页加载失败，任务未发送。请检查本地服务并刷新。',
+          'Results could not load. Nothing was sent. Check the local service and reload.',
+        ),
+      )
+      return
+    }
     // Paint partial text at most once per frame. The terminal event always replaces the preview.
     let frame = 0
     function update(index: number, result: Result) {
