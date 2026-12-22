@@ -1,0 +1,326 @@
+import { useEffect, useState } from 'react'
+import { BookOpen } from 'lucide-react'
+import {
+  maxProjectNotes,
+  memoryKey,
+  readMemory,
+  saveMemory,
+  summaryDraft,
+  validNotes,
+  type ProjectProgress,
+  type ProjectRecord,
+} from '../shared/project-memory.mjs'
+import { locale, t } from './i18n'
+import { Modal } from './ui'
+import './project-memory.css'
+
+type Draft = { notes: string; previous: string; excerpt: boolean }
+export type ProjectSettings = Pick<ProjectProgress, 'speed' | 'mode'>
+export type TaskStats = Omit<ProjectProgress, 'time' | 'status'>
+
+export function useProjectMemory(projectKey: string | undefined, recipients: readonly unknown[]) {
+  const [record, setRecord] = useState<ProjectRecord>({ notes: '' })
+  const [draft, edit] = useState<Draft>()
+  const [issue, setIssue] = useState<'read' | 'save'>()
+  // A changed lineup or an edit to the note invalidates the previous audience.
+  const [audience, approve] = useState<readonly unknown[]>()
+  const shared = !!record.notes && recipients === audience
+
+  function load(key?: string) {
+    approve(undefined)
+    setIssue(undefined)
+    try {
+      setRecord(key ? readMemory(localStorage, key) : { notes: '' })
+    } catch {
+      setRecord({ notes: '' })
+      setIssue('read')
+    }
+  }
+  useEffect(() => {
+    if (!projectKey) return
+    const key = memoryKey(projectKey)
+    function sync(event: StorageEvent) {
+      if (event.key === null || event.key === key) load(projectKey)
+    }
+    window.addEventListener('storage', sync)
+    return () => window.removeEventListener('storage', sync)
+  }, [projectKey])
+
+  function write(change: Draft | { last: ProjectProgress } | null) {
+    if (!projectKey) return
+    try {
+      if (!change) {
+        localStorage.removeItem(memoryKey(projectKey))
+        setRecord({ notes: '' })
+      } else setRecord(saveMemory(localStorage, projectKey, change))
+      if (!change || 'notes' in change) edit(undefined)
+      setIssue(undefined)
+      approve(undefined)
+    } catch {
+      setIssue('save')
+    }
+  }
+
+  function progress(details: TaskStats, status: ProjectProgress['status']) {
+    write({ last: { ...details, status, time: Date.now() } })
+  }
+
+  function consume() {
+    if (!shared || !projectKey) return
+    approve(undefined)
+    // Another tab may have cleared or edited the note since confirmation.
+    try {
+      if (readMemory(localStorage, projectKey).notes === record.notes)
+        return { projectKey, notes: record.notes }
+    } catch {
+      // Fail closed when the agreed text cannot be verified.
+    }
+    load(projectKey)
+    throw Error(t('记忆已更改，请重新查看。', 'Project memory changed. Review it again.'))
+  }
+
+  function open(summary?: string) {
+    const previous = record.notes
+    edit({ previous, notes: summary ? summaryDraft(previous, summary) : previous, excerpt: !!summary })
+  }
+
+  return {
+    record,
+    draft,
+    edit,
+    issue,
+    shared,
+    share: (checked: boolean) => approve(checked ? recipients : undefined),
+    progress,
+    consume,
+    load,
+    write,
+    open,
+  }
+}
+
+function statusText(status: ProjectProgress['status']) {
+  return {
+    started: t('已发起', 'Started'),
+    stopped: t('未完成', 'Interrupted'),
+    answered: t('已回答', 'Answered'),
+    pending: t('方案未写入', 'Changes not applied'),
+    applied: t('已写入', 'Applied'),
+    discarded: t('已放弃', 'Discarded'),
+    undone: t('已撤销', 'Undone'),
+  }[status]
+}
+
+type Props = {
+  memory: ReturnType<typeof useProjectMemory>
+  locked: boolean
+  pending: boolean
+  count: number
+  reuse: (settings: ProjectSettings) => void
+}
+
+export function ProjectMemory({ memory, locked, pending, count, reuse }: Props) {
+  const {
+    record: { notes, last },
+    draft,
+    issue,
+    shared,
+  } = memory
+  const [clearing, setClearing] = useState(false)
+  function close() {
+    memory.edit(undefined)
+    setClearing(false)
+  }
+  const title = t('项目记忆', 'Project memory')
+  const share = t('本次共享项目记忆', 'Share project memory for this task')
+  const changed = draft && draft.previous !== notes
+  const warning = (issue || changed) && (
+    <small role="alert" className="error">
+      {changed
+        ? t(
+            '笔记已在其他窗口更改，请复制草稿后重新打开。',
+            'Notes changed in another window. Copy your draft and reopen.',
+          )
+        : issue === 'read'
+          ? t(
+              '无法读取本地记忆。请检查存储权限或清除损坏的记忆。',
+              'Cannot read memory. Check local storage or clear damaged data.',
+            )
+          : t(
+              '项目记忆未能保存。请检查本地存储空间及权限。',
+              'Could not save project memory. Check local storage space and permissions.',
+            )}
+    </small>
+  )
+
+  return (
+    <div className="ws-memory">
+      <div className="ws-row">
+        <button
+          className="ws-memory-toggle"
+          disabled={locked}
+          aria-haspopup="dialog"
+          onClick={() => memory.open()}
+        >
+          <BookOpen />
+          {title}
+        </button>
+        {notes && (
+          <label title={count ? undefined : t('请先选择模型', 'Choose a model first')}>
+            <input
+              type="checkbox"
+              className="ws-memory-share"
+              aria-label={share}
+              checked={shared}
+              disabled={locked || pending || !count}
+              onChange={(event) => memory.share(event.target.checked)}
+            />
+            {share}
+          </label>
+        )}
+      </div>
+      {shared && (
+        <div className="ws-memory-preview">
+          <small>
+            {count === 1
+              ? t(
+                  '本次任务会将以下笔记发送给所选模型。',
+                  'These notes will go to the selected model for this task.',
+                )
+              : t(
+                  `本次任务会将以下笔记发送给全部 ${count} 个所选模型。`,
+                  `These notes will go to all ${count} selected models for this task.`,
+                )}
+          </small>
+          <pre>{notes}</pre>
+        </div>
+      )}
+      {!draft && warning}
+      {draft && (
+        <Modal title={title} close={close}>
+          <div className="ws-memory-editor">
+            {clearing ? (
+              <>
+                <p>
+                  {t(
+                    '清除此项目的笔记和上次进度？项目文件不会改变。',
+                    'Clear notes and progress for this project? Project files will stay intact.',
+                  )}
+                </p>
+                {warning}
+                <div className="actions">
+                  <button className="outline" onClick={() => setClearing(false)}>
+                    {t('取消', 'Cancel')}
+                  </button>
+                  <button
+                    className="outline danger ws-memory-confirm"
+                    onClick={() => {
+                      memory.write(null)
+                      setClearing(false)
+                    }}
+                  >
+                    {t('确认清除', 'Confirm clear')}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <p>
+                  {t(
+                    '仅保存在本机。发送任务前勾选共享，才会将笔记发给所选模型。请勿保存密钥或其他敏感内容。',
+                    'Stored locally. Notes go to selected models only when you opt in for that task. Keep secrets out of notes.',
+                  )}
+                </p>
+                {last && (
+                  <div className="ws-memory-last">
+                    <strong>
+                      {t('上次任务', 'Last task')} · {statusText(last.status)}
+                    </strong>
+                    <small>
+                      {new Date(last.time).toLocaleString(locale(), {
+                        dateStyle: 'short',
+                        timeStyle: 'short',
+                      })}{' '}
+                      ·{' '}
+                      {t(
+                        `${last.files} 个文件 · ${last.models} 个模型`,
+                        `Files ${last.files} · Models ${last.models}`,
+                      )}
+                    </small>
+                    <div className="ws-row">
+                      <small>
+                        {last.speed === 'fast'
+                          ? t('极速', 'Fast')
+                          : last.speed === 'deep'
+                            ? t('深度', 'Deep')
+                            : t('均衡', 'Balanced')}{' '}
+                        · {last.mode === 'read' ? t('只读', 'Read only') : t('修改前确认', 'Review edits')}
+                      </small>
+                      {!pending && draft.notes === notes && (
+                        <button
+                          className="text"
+                          onClick={() => {
+                            reuse(last)
+                            close()
+                          }}
+                        >
+                          {t('沿用执行设置', 'Reuse settings')}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+                <label htmlFor="project-notes">{t('项目笔记', 'Project notes')}</label>
+                {draft.excerpt && (
+                  <small role="status">
+                    {draft.notes === draft.previous
+                      ? t(
+                          '未能加入摘要，请检查内容和剩余字数。',
+                          'Could not add the excerpt. Check the text and space left.',
+                        )
+                      : t(
+                          '已加入部分回复，请在保存前核对。',
+                          'A reply excerpt was added. Check it before saving.',
+                        )}
+                  </small>
+                )}
+                <textarea
+                  id="project-notes"
+                  value={draft.notes}
+                  maxLength={maxProjectNotes}
+                  spellCheck={false}
+                  placeholder={t(
+                    '记录项目约定、当前进度或下一步计划…',
+                    'Record conventions, progress or next steps…',
+                  )}
+                  onChange={(event) => memory.edit({ ...draft, notes: event.target.value })}
+                />
+                <small className="ws-memory-count">
+                  {draft.notes.length} / {maxProjectNotes}
+                </small>
+                {warning}
+                <div className="actions">
+                  {(notes || last || issue) && (
+                    <button className="left danger ws-memory-clear" onClick={() => setClearing(true)}>
+                      {t('清除记忆', 'Clear memory')}
+                    </button>
+                  )}
+                  <button className="outline ws-memory-cancel" onClick={close}>
+                    {t('取消', 'Cancel')}
+                  </button>
+                  <button
+                    className="primary ws-memory-save"
+                    disabled={changed || !validNotes(draft.notes) || !draft.notes.trim()}
+                    onClick={() => memory.write(draft)}
+                  >
+                    {t('保存记忆', 'Save memory')}
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </Modal>
+      )}
+    </div>
+  )
+}

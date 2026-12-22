@@ -1,7 +1,14 @@
 import { language, systemText, t, useLanguage } from './i18n'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { carriedResults, relaySnapshot } from '../shared/relay-checkpoint.mjs'
+import { carriedResults } from '../shared/relay-checkpoint.mjs'
+import {
+  comparisonPlan,
+  comparisonRequest,
+  recordTask,
+  taskSnapshot,
+  unchangedSource,
+} from '../shared/task-checkpoint.mjs'
 import { TokenEstimate } from './TokenEstimate'
 import { maxCalls, validateBudget } from '../shared/budget.mjs'
 import { exceedsLegacyCapacity, runMixed } from '../shared/web-tasks.mjs'
@@ -135,6 +142,7 @@ function App() {
   const [supportsDiscussions, setSupportsDiscussions] = useState(false)
   const [englishService, setEnglishService] = useState(false)
   const [supportsResume, setSupportsResume] = useState(false)
+  const [supportsTeamResume, setSupportsTeamResume] = useState(false)
   const [supportsBlind, setSupportsBlind] = useState(false)
   const [adaptive, setAdaptive] = useState(false)
   const [flowId, setFlowId] = useState<string>()
@@ -184,6 +192,7 @@ function App() {
         setHasWorkspace(data.workspaceSpeed === true)
         setSupportsDiscussions(data.discussions === true)
         setSupportsResume(data.resumeRelay === true)
+        setSupportsTeamResume(data.resumeTeam === true)
         setSupportsBlind(data.blindReview === true)
         setAdaptive(data.adaptiveDiscussion === true)
         setEnglishService(data.languages?.includes('en') === true)
@@ -467,17 +476,48 @@ function App() {
           : t('已清空历史记录', 'History cleared'),
     )
   }
-  async function run(spec: Spec) {
+  async function run(spec: Spec, source?: Run) {
     if (workspaceBusy) return notify(t('请等待工作区任务结束。', 'Wait for the workspace task to finish.'))
     if (controller.current) return
     setReview(null)
+    const start = () => {
+      if (source && !unchangedSource(readHistory(), source)) {
+        notify(
+          t(
+            '断点已更新或删除，请重新打开历史记录。',
+            'The checkpoint changed or was deleted. Reopen it in History.',
+          ),
+        )
+        return
+      }
+      return dispatchTask(spec, source)
+    }
+    if (!navigator.locks) return start()
+    // The same profile may have another window showing a still-running task.
+    // Never resubmit its work while that window is writing checkpoints.
+    await navigator.locks.request('concentus:run', { ifAvailable: true }, (lock) => {
+      if (lock) return start()
+      notify(t('另一窗口正在执行任务，请稍后再试。', 'A task is running in another window. Try again later.'))
+    })
+  }
+  async function dispatchTask(spec: Spec, source?: Run) {
+    if (controller.current) return
     setUndo(undefined)
     setMessage('')
     const cancel = new AbortController()
     controller.current = cancel
     setReplies({})
-    const { resume, ...base } = spec
-    const carried = resume ? carriedResults(resume, spec.language) : []
+    const { resume, resumeTeam, ...base } = spec
+    const comparison = source && comparisonPlan(source)
+    const carried: (Result | undefined)[] = resume
+      ? carriedResults(resume, spec.language)
+      : (comparison?.carried ?? [])
+    if (source && resumeTeam) {
+      for (const { index } of [...resumeTeam.rows, ...(resumeTeam.quiet ?? [])]) {
+        const { inputTokens, outputTokens, ...row } = source.results[index]
+        carried[index] = { ...row, carried: true }
+      }
+    }
     let task: Run = {
       ...base,
       time: Date.now(),
@@ -504,6 +544,19 @@ function App() {
     }
     // Paint partial text at most once per frame. The terminal event always replaces the preview.
     let frame = 0
+    let warned = false
+    function checkpoint() {
+      try {
+        // Synchronous at dispatch and completed step boundaries. A page
+        // crash must not depend on beforeunload, timers, or an extra fetch.
+        saveHistory(recordTask(readHistory(), taskSnapshot(task), source?.id))
+      } catch {
+        if (!warned)
+          notify(t('断点保存失败，请导出重要结果。', 'Checkpoint unavailable. Export any important results.'))
+        warned = true
+      }
+    }
+    checkpoint()
     function update(index: number, result: Result) {
       if (controller.current !== cancel || cancel.signal.aborted || !task.results[index]) return
       const old = task.results[index]
@@ -520,23 +573,13 @@ function App() {
       }
       task = { ...task, results: task.results.map((r, i) => (i === index ? result : r)) }
       setActive(task)
-      if (result.continued && spec.tokenLimit) {
-        const snapshot = relaySnapshot(task)
-        if (snapshot) {
-          try {
-            // Persist the last complete boundary before accepting the next step.
-            // The active task stays separate from this tab's finished history.
-            saveHistory([snapshot, ...readHistory().filter((r) => r.id !== task.id)])
-          } catch {
-            notify(
-              t(
-                '无法保存接力进度，请在关闭页面前导出正文。',
-                'Could not save relay progress. Export your draft before closing.',
-              ),
-            )
-          }
-        }
-      }
+      if (
+        !result.carried &&
+        (result.status === 'done' ||
+          result.status === 'error' ||
+          (result.status === 'skipped' && result.attempted))
+      )
+        checkpoint()
     }
     function handoff(index: number, webPrompt: string) {
       return new Promise<string | null>((resolve, reject) => {
@@ -556,12 +599,13 @@ function App() {
       })
     }
     try {
+      const originalIndex = (i: number) => comparison?.remaining[i] ?? i
       await runMixed(
-        spec,
+        comparison ? comparisonRequest(spec, comparison.remaining) : spec,
         cancel.signal,
-        update,
+        (index, row) => update(originalIndex(index), row),
         stream,
-        handoff,
+        (index, prompt) => handoff(originalIndex(index), prompt),
         spec.team?.blind
           ? supportsBlind
           : adaptive || (!spec.team?.live && supportsDiscussions && !exceedsLegacyCapacity(spec)),
@@ -587,9 +631,10 @@ function App() {
       controller.current = null
       pendingReplies.current.clear()
       setReplies({})
+      task = taskSnapshot(task)
       setCurrent(task)
       setActive(null)
-      save([task, ...readHistory().filter((r) => r.id !== task.id)])
+      save(recordTask(readHistory(), task, source?.id))
       if (!spec.demo && spec.steps.some((s) => category(s.provider) !== '本机客户端')) void refresh()
     }
   }
@@ -727,6 +772,7 @@ function App() {
       return !routeAvailable(s, c)
     }) || []
   const result = active || current
+  const interrupted = history.find((task) => task.interrupted && !task.resumedBy)
   const only = review?.steps.filter((s) => !missing.includes(s)) || []
   const calls = review ? runRows(review) : []
   // Reserve opening, proposals and review before counting optional replies in each channel.
@@ -869,6 +915,19 @@ function App() {
       )}
       {view === 'compose' && (
         <Composer
+          recovery={
+            interrupted &&
+            !active &&
+            !draft.prompt && (
+              <div className="recovery-notice">
+                <button onClick={() => openRun(interrupted)}>
+                  <span>{t('未完成', 'Interrupted')}</span>
+                  <b>{interrupted.prompt}</b>
+                  <strong>{t('查看断点', 'Review progress')} →</strong>
+                </button>
+              </div>
+            )
+          }
           draft={draft}
           patch={patch}
           clients={clients}
@@ -918,7 +977,12 @@ function App() {
       {view === 'results' && result && (
         <Results
           run={result}
-          resumeProps={{ clients, native: supportsResume, execute: run }}
+          resumeProps={{
+            clients,
+            native: supportsResume,
+            teamSupported: supportsTeamResume,
+            execute: (spec) => run(spec, result),
+          }}
           drafts={draftReplies}
           setDraft={(index, value) => setReplies((old) => ({ ...old, [index]: value }))}
           submit={(index, value) => pendingReplies.current.get(index)?.(value)}

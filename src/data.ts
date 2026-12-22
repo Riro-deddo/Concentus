@@ -258,6 +258,7 @@ export type Slot = Step & {
 }
 export type Spec = {
   resume?: import('../shared/relay-checkpoint.mjs').CheckpointPart[]
+  resumeTeam?: import('../shared/team-checkpoint.mjs').TeamCheckpoint
   mode: Mode
   language?: 'zh' | 'en'
   prompt: string
@@ -278,6 +279,8 @@ export type Result = {
   status: 'waiting' | 'running' | 'done' | 'error' | 'skipped' | 'stopped' | 'handoff'
   attempted?: boolean
   sequence?: number
+  tasks?: string[]
+  seenThrough?: number
   alias?: string
   replyTo?: number
   delta?: string
@@ -295,7 +298,14 @@ export type Result = {
   continued?: boolean
   final?: boolean
 }
-export type Run = Spec & { id: string; time: number; results: Result[]; hiddenFromRecent?: boolean }
+export type Run = Spec & {
+  id: string
+  time: number
+  results: Result[]
+  hiddenFromRecent?: boolean
+  interrupted?: boolean
+  resumedBy?: string
+}
 export type View = 'compose' | 'workspace' | 'history' | 'connect' | 'results' | 'guide'
 export const pages = {
   get workspace() {
@@ -504,19 +514,21 @@ export async function stream(
   handoff?: (index: number, prompt: string) => Promise<string | null>,
 ) {
   // An older server must reject the new route instead of silently running independent calls.
-  const path = spec.resume
-    ? 'resume-relay'
-    : spec.team?.blind
-      ? 'blind-review'
-      : spec.team?.callBudget
-        ? 'live-budget'
-        : spec.team?.live
-          ? 'live'
-          : spec.team?.rounds
-            ? 'discussion'
-            : spec.team || spec.tokenLimit
-              ? 'workflow'
-              : 'run'
+  const path = spec.resumeTeam
+    ? 'resume-team'
+    : spec.resume
+      ? 'resume-relay'
+      : spec.team?.blind
+        ? 'blind-review'
+        : spec.team?.callBudget
+          ? 'live-budget'
+          : spec.team?.live
+            ? 'live'
+            : spec.team?.rounds
+              ? 'discussion'
+              : spec.team || spec.tokenLimit
+                ? 'workflow'
+                : 'run'
   const response = await api(path, spec, signal)
   const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader()
   let replyError: unknown
@@ -551,10 +563,30 @@ export function readHistory(): Run[] {
     if (!Array.isArray(value)) return []
     return value.filter(
       (r) =>
-        typeof r?.prompt === 'string' &&
+        typeof r?.id === 'string' &&
+        typeof r.prompt === 'string' &&
+        ['single', 'parallel', 'relay'].includes(r.mode) &&
         Number.isFinite(r.time) &&
         Array.isArray(r.steps) &&
-        Array.isArray(r.results),
+        r.steps.length > 0 &&
+        r.steps.every((s: Step) => s && Object.hasOwn(sources, s.provider) && typeof s.model === 'string') &&
+        (!r.team ||
+          (r.mode === 'parallel' &&
+            Number.isInteger(r.team.lead) &&
+            r.steps[r.team.lead] &&
+            Number.isInteger(r.team.reviewer) &&
+            r.steps[r.team.reviewer] &&
+            Number.isInteger(r.team.rounds ?? 0) &&
+            (r.team.rounds ?? 0) >= 0 &&
+            (r.team.rounds ?? 0) <= 3)) &&
+        Array.isArray(r.results) &&
+        r.results.length === runRows(r).length &&
+        r.results.every(
+          (row: Result) =>
+            row &&
+            typeof row.status === 'string' &&
+            (row.output === undefined || typeof row.output === 'string'),
+        ),
     )
   } catch {
     return []

@@ -68,6 +68,10 @@ export function livePolicy(team, count, prompt, language) {
     reserve() {
       used++
     },
+    restore(text) {
+      // A resumed transcript can suppress literal echoes, never cast votes.
+      published.add(contentKey(text))
+    },
     get unanimous() {
       return approvals.size === count
     },

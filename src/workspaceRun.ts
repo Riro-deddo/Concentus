@@ -26,6 +26,7 @@ export type WorkspaceResult = {
 
 type Task = {
   id: string
+  memory?: { projectKey: string; notes: string }
   prompt: string
   paths: string[]
   mode: string

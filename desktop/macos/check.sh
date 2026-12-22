@@ -47,11 +47,17 @@ echo "Checking installed Concentus $version workspace on $(uname -m)"
 
 cd "$out"
 export CONCENTUS_OFFLINE=1
+mkdir 'Project A' 'Project B'
 for pass in first second; do
-  args=(--desktop-smoke)
+  args=(--desktop-smoke --verify-recovery)
   if [[ $pass == second ]]; then args+=(--verify-relaunch); fi
   "$bin/Concentus" "${args[@]}" | tee "$pass.log"
   grep -q "Concentus WebKit OK" "$pass.log"
+  if [[ $pass == first ]]; then
+    grep -q 'WebKit saved notes and interrupted a running demo' "$pass.log"
+  else
+    grep -q 'WebKit resumed a saved task and verified project memory' "$pass.log"
+  fi
   [[ -s Concentus-Mac.png ]]
   port=$(cat "$HOME/Library/Application Support/Concentus/Data/service-port")
   if [[ $pass == first ]]; then saved=$port; else [[ $saved == "$port" ]]; fi
@@ -60,5 +66,6 @@ for pass in first second; do
     exit 1
   fi
 done
+[[ -z $(find 'Project A' 'Project B' -mindepth 1 -print) ]]
 echo "Two native launches and shutdown checks passed on $(uname -m)."
 bash "$out/../desktop/macos/test-update.sh" "$stage" "$version" "$saved"

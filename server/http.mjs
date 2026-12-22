@@ -2,6 +2,7 @@ import { createServer } from 'node:http'
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { execute, validate } from './engine.mjs'
+import { maxTeamBytes } from '../shared/team-checkpoint.mjs'
 import { createConnections } from './connections.mjs'
 import { ConnectionError } from './errors.mjs'
 import { loginTarget } from './login-terminal.mjs'
@@ -23,6 +24,7 @@ const taskPaths = [
   '/api/live-budget',
   '/api/blind-review',
   '/api/resume-relay',
+  '/api/resume-team',
 ]
 const maxBytes = 128 * 1024
 // Up to 1 MiB of prior text plus instructions and JSON escaping, for a mixed relay only.
@@ -38,9 +40,11 @@ async function readBody(req) {
       size >
       (req.url === '/api/reply'
         ? 6 * 1024 * 1024 + 1024
-        : ['/api/run', '/api/resume-relay'].includes(req.url)
-          ? maxRelayBytes
-          : maxBytes)
+        : req.url === '/api/resume-team'
+          ? maxTeamBytes + maxBytes
+          : ['/api/run', '/api/resume-relay'].includes(req.url)
+            ? maxRelayBytes
+            : maxBytes)
     )
       throw Error('请求太大。')
     chunks.push(chunk)
@@ -51,10 +55,16 @@ async function readBody(req) {
   } catch {
     throw Error('请求内容无效。')
   }
+  // The larger envelope is only for saved work, never for more recipients.
+  if (req.url === '/api/resume-team' && size > maxBytes) {
+    const { resumeTeam, ...task } = data ?? {}
+    if (Buffer.byteLength(JSON.stringify(task)) > maxBytes) throw Error('请求太大。')
+  }
   if (
     size > maxBytes &&
     req.url !== '/api/reply' &&
     req.url !== '/api/resume-relay' &&
+    req.url !== '/api/resume-team' &&
     data?.handoff !== true
   )
     throw Error('请求太大。')
@@ -115,6 +125,7 @@ export function createApp(
     adaptiveDiscussion: true,
     blindReview: true,
     resumeRelay: true,
+    resumeTeam: true,
     languages: ['zh', 'en'],
     canLogin: !!loginTarget(),
     ...(library && { catalog: library.snapshot() }),
@@ -205,7 +216,10 @@ export function createApp(
       if (taskPaths.includes(url)) {
         spec = validate(body)
         if ((url === '/api/resume-relay') !== !!spec.resume) throw Error('请指定待恢复的接力。')
-        if ((url === '/api/blind-review') !== !!spec.team?.blind) throw Error('请选择匿名互评。')
+        if ((url === '/api/resume-team') !== !!spec.resumeTeam)
+          throw Error(spec.language === 'en' ? 'Select a saved team task.' : '请指定待恢复的协作任务。')
+        if (!spec.resumeTeam && (url === '/api/blind-review') !== !!spec.team?.blind)
+          throw Error('请选择匿名互评。')
         if (url === '/api/live-budget' && !spec.team?.callBudget) throw Error('请指定实时讨论的调用预算。')
         if (url === '/api/live' && !spec.team?.live) throw Error('请选择实时讨论。')
         if (url === '/api/discussion' && !spec.team?.rounds) throw Error('请选择讨论轮数。')

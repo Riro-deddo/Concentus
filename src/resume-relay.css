@@ -48,6 +48,32 @@
 .resume-preview b {
   color: var(--blue);
 }
+.resume-used {
+  margin-bottom: 0.85em;
+}
+.resume-used summary {
+  color: var(--blue);
+  cursor: pointer;
+}
+.resume-used .resume-preview {
+  max-height: 25vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.resume-used pre {
+  max-height: none;
+  margin-bottom: 0.9em;
+}
+.resume-routes {
+  overflow-wrap: anywhere;
+  max-height: 19vh;
+  overflow-y: auto;
+  font-size: 0.93rem;
+  line-height: 1.65;
+}
+.resume-routes small {
+  color: var(--muted);
+}
 .resume-model {
   display: grid;
   gap: 0.45em;

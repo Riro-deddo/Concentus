@@ -1,0 +1,187 @@
+import { useState } from 'react'
+import { Play } from 'lucide-react'
+import { teamCheckpoint, teamRemaining } from '../shared/team-checkpoint.mjs'
+import { comparisonPlan } from '../shared/task-checkpoint.mjs'
+import { relayParts } from '../shared/relay-checkpoint.mjs'
+import { display, isWeb, routeAvailable, runRows, type Client, type Run, type Spec } from './data'
+import { ResumeRelay } from './ResumeRelay'
+import { Modal } from './ui'
+import { t } from './i18n'
+
+type Props = {
+  source: Run
+  clients: Client[]
+  native: boolean
+  teamSupported: boolean
+  execute: (spec: Spec) => void
+}
+
+// Use only the original fixed routes. Recovering a task never applies a newer
+// model policy, switches providers, or upgrades an offline demo to a real run.
+export function ResumeTask(props: Props) {
+  const [open, setOpen] = useState(false)
+  const { source, clients, execute, teamSupported, native } = props
+  if (source.resumedBy || source.results.some((r) => r.final && r.status === 'done')) return null
+  if (source.tokenLimit && relayParts(source).length) return <ResumeRelay {...props} />
+  if (!source.interrupted || typeof source.demo !== 'boolean') return null
+  const { mode, prompt, language, demo, tokenLimit, team } = source
+  if (mode === 'relay' && !tokenLimit) return null
+  const steps = source.steps.map(({ provider, model }) => ({ provider, model, instruction: '' }))
+  const spec: Spec = { mode, prompt, steps, language, demo, tokenLimit }
+  const all = runRows(source)
+  const teamData = team && teamCheckpoint(source)
+  const comparison = comparisonPlan(source)
+  const saved =
+    teamData?.rows ??
+    comparison?.carried.flatMap((row, index) => (row?.output ? [{ index, output: row.output }] : [])) ??
+    []
+  const retained = saved.length
+  const skipped = teamData?.quiet?.length ?? 0
+  if (team) {
+    const { lead, reviewer, rounds, live, blind, callBudget } = team
+    spec.team = { lead, reviewer, rounds, live, blind, callBudget }
+    if (teamData) spec.resumeTeam = teamData
+  }
+  if (!retained && source.results.some((r) => r.status === 'done')) {
+    return (
+      <p className="resume-relay">
+        {t(
+          '无法验证这份断点。已保存的结果仍可导出。',
+          'This checkpoint could not be verified. Saved results can still be exported.',
+        )}
+      </p>
+    )
+  }
+  const indices = teamData ? teamRemaining(spec, teamData) : (comparison?.remaining ?? all.map((_, i) => i))
+  const routes = indices.map((i) => all[i])
+  const limit = Math.min(routes.length, (team?.callBudget ?? Infinity) - retained - skipped)
+  const unique = [...new Map(routes.map((s) => [JSON.stringify([s.provider, s.model]), s])).values()]
+  const missing = demo
+    ? []
+    : unique.filter(
+        (s) =>
+          !routeAvailable(
+            s,
+            clients.find((c) => c.id === s.provider),
+          ),
+      )
+  const incompatible = (team && !teamSupported) || (tokenLimit && !native)
+  const close = () => setOpen(false)
+  const automatic = Math.min(limit, routes.filter((s) => !isWeb(s.provider)).length)
+  return (
+    <section className="resume-relay resume-task">
+      <span>
+        {retained
+          ? t('可沿用 ' + retained + ' 项已完成结果。', 'Saved results to reuse · ' + retained)
+          : t('第一步尚未完成，可重新请求。', 'The first step did not finish. Retry when ready.')}
+      </span>
+      <button onClick={() => setOpen(true)}>
+        <Play />
+        {t('从断点继续', 'Resume task')}
+      </button>
+      {open && (
+        <Modal title={t('从断点继续', 'Resume task')} close={close}>
+          <div className="resume-preview">
+            <small>{t('原始任务', 'Original task')}</small>
+            <pre>{prompt}</pre>
+          </div>
+          <p>
+            {t(
+              '沿用 ' + retained + ' 项结果，最多再执行 ' + limit + ' 步。续跑将另存一条记录。',
+              'Saved results reused · ' +
+                retained +
+                '. Up to ' +
+                limit +
+                ' further steps. This run gets a new history entry.',
+            )}
+          </p>
+          {!!retained && (
+            <details className="resume-used">
+              <summary>{t('查看沿用结果', 'Review saved results')}</summary>
+              <div className="resume-preview">
+                {saved.map(({ index, output }) => (
+                  <div key={index}>
+                    <b>
+                      {index + 1} · {display(all[index])}
+                    </b>
+                    <pre>{output}</pre>
+                  </div>
+                ))}
+              </div>
+            </details>
+          )}
+          {teamData && source.results.filter((row) => row.status === 'done').length > retained && (
+            <p>
+              {t(
+                '前一轮缺少回答，依赖这些回答的后续轮次需要重做。',
+                'An earlier round is incomplete. Later rounds that depend on it will run again.',
+              )}
+            </p>
+          )}
+          <div className="resume-routes">
+            <small>{t('后续可能调用的模型', 'Models for the remaining steps')}</small>
+            {unique.map((step, i) => (
+              <div key={i}>{display(step)}</div>
+            ))}
+          </div>
+          {demo ? (
+            <p>{t('离线演练，不会向模型发送内容。', 'Offline demo. Nothing will be sent to models.')}</p>
+          ) : (
+            <>
+              <p>
+                {teamData
+                  ? t(
+                      '原任务及沿用的结果会按原分工分享。未完成的请求会重新发送，中断前的调用可能已计费。',
+                      'The original task and saved results will be shared according to the original plan. Unfinished requests will be retried. Previous calls may already have been billed.',
+                    )
+                  : t(
+                      '只重新发送未完成的任务。中断前的调用可能已计费。',
+                      'Only unfinished requests will be retried. Previous calls may already have been billed.',
+                    )}
+              </p>
+              {!!automatic && (
+                <p>
+                  {t(
+                    '最多自动调用 ' + automatic + ' 次，可能产生费用。',
+                    'Up to ' + automatic + ' automatic calls may incur charges.',
+                  )}
+                </p>
+              )}
+              {routes.some((s) => isWeb(s.provider)) && (
+                <p>
+                  {t('网页模型需要手动提交和回填。', 'Web models need manual submission and reply entry.')}
+                </p>
+              )}
+            </>
+          )}
+          {!!incompatible && (
+            <p className="error" role="alert">
+              {t('请先重启新版服务。', 'Please restart the updated local service.')}
+            </p>
+          )}
+          {!!missing.length && (
+            <p className="error" role="alert">
+              {t('请先重新连接 ', 'Reconnect ')}
+              {missing.map(display).join(' / ')}
+            </p>
+          )}
+          <div className="actions">
+            <button className="outline" onClick={close}>
+              {t('取消', 'Cancel')}
+            </button>
+            <button
+              className="primary resume-confirm"
+              disabled={!!incompatible || !!missing.length || !(limit > 0)}
+              onClick={() => {
+                close()
+                execute(spec)
+              }}
+            >
+              {t('确认继续', 'Confirm and resume')}
+            </button>
+          </div>
+        </Modal>
+      )}
+    </section>
+  )
+}

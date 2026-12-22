@@ -17,6 +17,39 @@
   --stroke: var(--border);
   --soft-shadow: 0 6px 25px #0002;
 }
+.recovery-notice {
+  margin: 1.2rem auto 0;
+  max-width: 38rem;
+}
+.recovery-notice button {
+  width: 100%;
+  min-height: 44px;
+  background: var(--tint);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-size: 0.88rem;
+  gap: 0.7em;
+  padding: 0.65em 0.9em;
+}
+.recovery-notice button:hover {
+  border-color: var(--blue);
+}
+.recovery-notice span {
+  color: var(--muted);
+}
+.recovery-notice strong {
+  color: var(--blue);
+  font-weight: 600;
+}
+.recovery-notice b {
+  flex: 1;
+  min-width: 0;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+}
 .harmony-wave {
   width: min(56%, 55vh, 584px);
   height: auto;

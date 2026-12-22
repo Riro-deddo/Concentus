@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory)][string]$Directory,
     [Parameter(Mandatory)][ValidatePattern('\A[0-9]+\.[0-9]+\.[0-9]+\z')][string]$Version,
     [switch]$PortableOnly,
-    [switch]$TestPortableUpdate
+    [switch]$TestPortableUpdate,
+    [switch]$TestRecovery
 )
 
 Set-StrictMode -Version Latest
@@ -34,6 +35,10 @@ if ((Get-Item -LiteralPath "$portable\Concentus.exe").VersionInfo.FileVersion -n
 Assert-ConcentusSignature "$portable\Concentus.exe" $signer
 Write-Output "Concentus $Version installer and portable version and signature checks passed."
 . "$PSScriptRoot\update-check.ps1"
+if (!$PortableOnly -or $TestRecovery) {
+    . "$PSScriptRoot\recovery-check.ps1"
+    Test-ConcentusRecovery -Scratch $scratch -Portable $portable
+}
 if ($PortableOnly) {
     if ($TestPortableUpdate) {
         Test-ConcentusUpdates -Scratch $scratch -Portable $portable -Package $zip -Version $Version

@@ -1,0 +1,23 @@
+import type { Run, Spec } from '../src/data'
+
+export const maxTeamBytes: number
+
+export type TeamCheckpoint = {
+  rows: {
+    index: number
+    output: string
+    alias?: string
+    sequence?: number
+    replyTo?: number
+    seenThrough?: number
+  }[]
+  tasks?: string[]
+  fallback?: boolean
+  quiet?: { index: number; seenThrough: number }[]
+  reviewOnly?: boolean
+}
+
+export function teamCheckpoint(run: Run): TeamCheckpoint | undefined
+export function validateTeamCheckpoint(checkpoint: unknown, spec: Spec): TeamCheckpoint | undefined
+export function teamRemaining(spec: Spec, checkpoint: TeamCheckpoint): number[]
+export function assignmentText(tasks: string[]): string

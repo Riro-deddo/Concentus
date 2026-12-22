@@ -66,6 +66,7 @@ export const notices = {
   pass: ['暂无新观点。', 'Nothing to add.'],
   outdated: ['未确认最新完整方案。', 'The latest complete plan was not confirmed.'],
   duplicate: ['已略过重复观点。', 'Skipped a repeated point.'],
+  priorTurn: ['上次调用没有可恢复的正文。', 'No text from the previous call.'],
   agreement: ['全体已达成共识。', 'All participants reached consensus.'],
   noProposals: ['没有有效提案。', 'No valid proposals.'],
   budget: ['已达到调用预算。', 'Call budget reached.'],

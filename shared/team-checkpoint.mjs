@@ -1,0 +1,187 @@
+import { label } from './blind-review.mjs'
+import { translator } from './language.mjs'
+import { notices } from './run-messages.mjs'
+
+export const maxTeamBytes = 2 * 1024 * 1024
+
+export function assignmentText(tasks) {
+  return tasks.map((task, i) => i + 1 + '. ' + task).join('\n')
+}
+
+// Only allow historical text and the metadata required to put it back in its
+// original position. There is no field for a model, prompt, ticket or usage.
+function fields(value, keys) {
+  return (
+    value &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    Object.keys(value).every((k) => keys.includes(k))
+  )
+}
+
+function verifyLive(data, count, last, budget, require) {
+  const quiet = data.quiet ?? []
+  require(data.quiet === undefined || (budget && Array.isArray(data.quiet)))
+  require(data.reviewOnly === undefined || data.reviewOnly === true)
+  const slots = new Map()
+  const messages = data.rows.slice(1).sort((a, b) => a.sequence - b.sequence)
+  for (const [i, row] of messages.entries()) {
+    require(row.sequence === i + 1)
+    require(
+      fields(
+        row,
+        row.index <= count
+          ? ['index', 'output', 'sequence']
+          : ['index', 'output', 'sequence', 'seenThrough', 'replyTo'],
+      ),
+    )
+    if (budget) require(!/<concentus-(?:agree|pass)\s*\/?>/i.test(row.output))
+    slots.set(row.index, row)
+  }
+  // A quiet turn has consumed a response slot, but cannot prove a claim of
+  // consensus. Never reconstruct a vote or a hidden control from local data.
+  for (const item of quiet) {
+    require(fields(item, ['index', 'seenThrough']))
+    require(Number.isInteger(item.index) && item.index >= 1 && item.index < last && !slots.has(item.index))
+    if (item.index <= count) require(item.seenThrough === 0)
+    slots.set(item.index, item)
+  }
+  let remainingOpenings = count
+  for (const [index, row] of slots) {
+    if (index <= count) {
+      remainingOpenings--
+      continue
+    }
+    const prior = slots.get(index - count)
+    require(prior && Number.isInteger(row.seenThrough))
+    require(row.seenThrough >= Math.max(1, prior.sequence ?? prior.seenThrough))
+    require(row.seenThrough <= messages.length && (!row.sequence || row.seenThrough < row.sequence))
+    if (row.replyTo !== undefined) {
+      const id = ((index - 1) % count) + 1
+      require(Number.isInteger(row.replyTo) && row.replyTo > 0 && row.replyTo <= count && row.replyTo !== id)
+      // Every recorded target must have actually published a visible message
+      // since this speaker's last read. A quiet turn isn't a valid target.
+      let visible = false
+      for (let turn = row.replyTo; turn < last; turn += count) {
+        const sequence = slots.get(turn)?.sequence
+        if (sequence > (prior.seenThrough ?? 0) && sequence <= row.seenThrough) visible = true
+      }
+      require(visible)
+    }
+  }
+  require(!data.reviewOnly || (!remainingOpenings && messages.length))
+  require(!budget || slots.size + remainingOpenings + 2 <= budget)
+}
+
+export function validateTeamCheckpoint(data, spec) {
+  if (data === undefined) return
+  const { team, steps, language } = spec
+  function require(ok) {
+    if (!ok)
+      throw Error(
+        translator(language)(
+          '协作存档无效或过大，请从历史记录查看原任务。',
+          'Invalid or oversized team checkpoint. View the original task in History.',
+        ),
+      )
+  }
+  require(spec.mode === 'parallel' && team && !spec.tokenLimit && !spec.resume)
+  const count = steps.length
+  const last = count * ((team.rounds ?? 0) + 1) + 1
+  require(
+    fields(
+      data,
+      team.blind
+        ? ['rows']
+        : team.live
+          ? ['rows', 'tasks', 'fallback', 'quiet', 'reviewOnly']
+          : ['rows', 'tasks', 'fallback'],
+    ),
+  )
+  require(Array.isArray(data.rows) && data.rows.length > 0 && data.rows.length <= last)
+  require(data.rows[0]?.index === 0 && fields(data.rows[0], ['index', 'output']))
+  require(new TextEncoder().encode(JSON.stringify(data)).length <= maxTeamBytes)
+
+  // The only assignments accepted are exactly the ones shown in the saved
+  // opening. Rebuild every provider request locally from its original slot.
+  if (!team.blind) {
+    require(data.fallback === undefined || data.fallback === true)
+    require(Array.isArray(data.tasks) && data.tasks.length === count)
+    for (const text of data.tasks) require(typeof text === 'string' && text.trim() && text.length <= 1000)
+    require(assignmentText(data.tasks) === data.rows[0].output)
+  }
+  const labels = team.blind && new Set(steps.map((_, i) => label(i)))
+  let previous = -1
+  for (const [position, row] of data.rows.entries()) {
+    require(Number.isInteger(row?.index) && row.index > previous && row.index < last)
+    require(typeof row.output === 'string' && row.output.trim())
+    previous = row.index
+    if (team.live) continue
+    // A saved reply must have the same complete input round. Partial drafts
+    // remain independent, but any dependent round must wait for their retries.
+    if (row.index > count) require(position > Math.floor((row.index - 1) / count) * count)
+    if (labels && row.index > 0 && row.index <= count) {
+      require(fields(row, ['index', 'output', 'alias']) && labels.delete(row.alias))
+    } else require(fields(row, ['index', 'output']))
+  }
+  if (team.live) verifyLive(data, count, last, team.callBudget, require)
+  return data
+}
+
+export function teamCheckpoint(run) {
+  try {
+    const { team, results, steps } = run
+    if (!team || !Array.isArray(results) || !Array.isArray(steps) || steps.length < 2) return
+    const count = steps.length
+    const last = count * ((team.rounds ?? 0) + 1) + 1
+    const plan = results[0]
+    if (results.length !== last + 1 || plan?.status !== 'done' || results.at(-1)?.status === 'done') return
+    const data = { rows: [{ index: 0, output: plan.output }] }
+    if (!team.blind) {
+      // Earlier releases displayed a numbered list without a structured copy.
+      // Only a list with unambiguous one-line entries can use this fallback.
+      data.tasks = plan.tasks ?? plan.output.split('\n').map((line) => line.replace(/^\d+\. /, ''))
+      if ((team.rounds ? notices.fallbackAngles : notices.fallbackTasks).includes(plan.note))
+        data.fallback = true
+    }
+    let complete = true
+    for (let index = 1; index < last; index++) {
+      if (!team.live && !complete && (index - 1) % count === 0) break
+      const row = results[index]
+      const opening = index <= count
+      if (team.callBudget && row?.status === 'skipped' && row.attempted) {
+        data.quiet ??= []
+        data.quiet.push({ index, seenThrough: opening ? 0 : row.seenThrough })
+      } else if (row?.status === 'done') {
+        data.rows.push({
+          index,
+          output: row.output,
+          ...(team.blind && opening && { alias: row.alias }),
+          ...(team.live && { sequence: row.sequence }),
+          ...(team.live && !opening && { seenThrough: row.seenThrough, replyTo: row.replyTo }),
+        })
+      } else if (!team.live || row?.status !== 'skipped' || opening) complete = false
+    }
+    // If every proposal was silent there is no discussion to restore. Let
+    // the user retry the opening proposals instead of repeating a no-op.
+    if (team.live && data.rows.length === 1 && data.quiet?.length === count) delete data.quiet
+    if (team.live && complete && data.rows.length > 1) data.reviewOnly = true
+    return validateTeamCheckpoint(data, run)
+  } catch {
+    return undefined
+  }
+}
+
+export function teamRemaining({ team, steps }, checkpoint) {
+  const last = steps.length * (1 + (team.rounds ?? 0)) + 1
+  const occupied = new Set([...checkpoint.rows, ...(checkpoint.quiet ?? [])].map((row) => row.index))
+  const remaining = []
+  let replies = (team.callBudget ?? Infinity) - steps.length - 2
+  for (const index of occupied) if (index > steps.length) replies--
+  if (!checkpoint.reviewOnly) {
+    for (let i = 1; i < last && (i <= steps.length || replies > 0); i++) {
+      if (!occupied.has(i)) remaining.push(i)
+    }
+  }
+  return [...remaining, last]
+}

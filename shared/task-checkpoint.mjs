@@ -1,0 +1,66 @@
+// A checkpoint contains durable work only. Never persist partial streaming text,
+// reply forms, handoff prompts, or a server ticket. An interrupted call may
+// have already been billed; only an explicit confirmation starts another one.
+export function taskSnapshot(run) {
+  const { resume, resumeTeam, interrupted: previous, ...base } = run
+  const results = run.results.map((row) => {
+    if (!['done', 'error', 'skipped', 'stopped'].includes(row.status))
+      return { status: 'stopped', attempted: row.status !== 'waiting' }
+    const { webPrompt, ticket, delta, ...saved } = row
+    return saved
+  })
+  const interrupted =
+    run.team || run.tokenLimit
+      ? !results.some((row) => row.status === 'done' && row.final)
+      : results.some((row) => row.status !== 'done')
+  return {
+    ...base,
+    results,
+    ...(interrupted && { interrupted: true, hiddenFromRecent: true }),
+  }
+}
+
+// Independent comparisons can submit a smaller batch. Keep the original row
+// order for display and map the smaller response stream back to those rows.
+// Prior answers never leave the device in this mode.
+export function comparisonPlan(run) {
+  if (run.mode !== 'parallel' || run.team || run.steps.length !== run.results.length) return
+  const remaining = []
+  const carried = run.results.map((row, index) => {
+    if (row.status === 'done' && typeof row.output === 'string' && row.output.trim())
+      return { status: 'done', carried: true, output: row.output }
+    remaining.push(index)
+    return undefined
+  })
+  if (!remaining.length) return
+  return { remaining, carried }
+}
+
+export function comparisonRequest(spec, remaining) {
+  if (spec.team || spec.mode !== 'parallel' || !remaining.length) throw Error('Invalid comparison')
+  return {
+    mode: remaining.length === 1 ? 'single' : 'parallel',
+    prompt: spec.prompt,
+    steps: remaining.map((i) => spec.steps[i]),
+    demo: spec.demo,
+    language: spec.language,
+  }
+}
+
+// Re-check the visible source after acquiring its lock. Another tab may have
+// finished, deleted or advanced the task while the confirmation was open.
+export function unchangedSource(saved, source) {
+  const found = saved.find((item) => item.id === source.id)
+  return !!found && !found.resumedBy && JSON.stringify(found) === JSON.stringify(source)
+}
+
+export function recordTask(history, task, sourceId) {
+  const entries = history.filter((item) => item.id !== task.id)
+  // Each continuation already contains the carried results. Follow the
+  // newest checkpoint even when the continuation itself is interrupted.
+  if (sourceId) {
+    const index = entries.findIndex((item) => item.id === sourceId)
+    if (index >= 0) entries[index] = { ...entries[index], resumedBy: task.id }
+  }
+  return [task, ...entries]
+}

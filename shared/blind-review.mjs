@@ -23,7 +23,7 @@ function shuffle(values) {
   return values
 }
 
-function label(index) {
+export function label(index) {
   let text = ''
   do {
     text = String.fromCharCode(65 + (index % 26)) + text
@@ -32,7 +32,7 @@ function label(index) {
   return text
 }
 
-export async function blindReview({ prompt, steps, team, language }, request, skip) {
+export async function blindReview({ prompt, steps, team, language, resumeTeam }, request, skip) {
   const t = translator(language)
   const count = steps.length
   const final = 2 * count + 1
@@ -75,6 +75,14 @@ export async function blindReview({ prompt, steps, team, language }, request, sk
     ),
   )
   const labels = shuffle(steps.map((_, i) => label(i)))
+  if (resumeTeam) {
+    // Reviews refer to letters, not array positions. Keep every published
+    // alias fixed and shuffle only the pool left for incomplete drafts.
+    const known = new Map(resumeTeam.rows.filter((row) => row.alias).map((row) => [row.index, row.alias]))
+    const used = new Set(known.values())
+    const free = labels.filter((name) => !used.has(name))
+    for (let i = 0; i < count; i++) labels[i] = known.get(i + 1) ?? free.pop()
+  }
   const drafts = await Promise.all(
     steps.map(async (_, i) => {
       const answer = await request({ index: i + 1, stepIndex: i, prompt: draftPrompt })

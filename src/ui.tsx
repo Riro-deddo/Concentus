@@ -400,6 +400,9 @@ export function Shell(p: ShellProps) {
                         }
                       >
                         <button onClick={() => p.openRun(r)} title={r.prompt.slice(0, 120)}>
+                          {r.interrupted && !r.resumedBy && (
+                            <span className="interrupted-mark" aria-label={t('未完成', 'Interrupted')} />
+                          )}
                           <span>{r.prompt.slice(0, 120)}</span>
                         </button>
                         <button
@@ -466,7 +469,7 @@ export function Shell(p: ShellProps) {
               >
                 <RefreshCw />
                 {t('检查更新', 'Check for updates')}
-                  {updates.status.current && <small>v{updates.status.current}</small>}
+                {updates.status.current && <small>v{updates.status.current}</small>}
                 <ChevronRight />
               </button>
             )}

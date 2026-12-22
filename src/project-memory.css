@@ -1,0 +1,80 @@
+.ws-memory > .ws-row {
+  justify-content: space-between;
+  font-size: 0.92em;
+}
+.ws-memory-toggle {
+  color: var(--blue);
+  min-height: 2em;
+  font-weight: 550;
+}
+.ws-memory > .ws-row label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5em;
+  color: var(--sub);
+  cursor: pointer;
+}
+.ws-memory-share {
+  margin: 0;
+  width: 1.05em;
+  height: 1.05em;
+  accent-color: var(--action);
+}
+.ws-memory-preview,
+.ws-memory-last {
+  background: var(--tint);
+  padding: 0.85em 1em;
+  border-radius: 10px;
+  margin-block-start: 0.75em;
+}
+.ws-memory-preview pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  font-size: 0.92em;
+  max-height: 9em;
+  overflow: auto;
+  margin-top: 0.4em;
+}
+.ws-memory-editor > p {
+  margin-top: 1em;
+}
+.ws-memory-last {
+  line-height: 1.7;
+  font-size: 0.95em;
+}
+.ws-memory-last .ws-row {
+  justify-content: space-between;
+  gap: 0.35em;
+}
+.ws-memory-editor textarea {
+  display: block;
+  margin-top: 0.5em;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0.7em;
+  background: var(--paper);
+  width: 100%;
+  min-height: min(11em, 25vh);
+  line-height: 1.5;
+  resize: vertical;
+}
+.ws-memory-count {
+  text-align: right;
+  margin-top: 0.3em;
+  font-variant-numeric: tabular-nums;
+}
+.ws-memory-editor .actions {
+  flex-wrap: wrap;
+  gap: 0.7em;
+}
+.ws-memory-extract {
+  margin-block: 0.8em;
+}
+@media (max-width: 440px) {
+  .ws-memory-editor .actions .left {
+    width: 100%;
+    order: 1;
+    min-height: 2.4em;
+  }
+}

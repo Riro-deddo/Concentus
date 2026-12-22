@@ -2,6 +2,8 @@ import { t } from './i18n'
 import type { Run } from './data'
 
 export function completionLabel(run: Run) {
+  if (run.resumedBy) return t('已续跑', 'Resumed')
+  if (run.interrupted) return t('未完成', 'Interrupted')
   const results = run.results
   const done = results.filter((r) => r.status === 'done').length
   const final = results.findIndex((r) => r.final && r.status === 'done')

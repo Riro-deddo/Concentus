@@ -444,8 +444,30 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
                 do { try png.write(to: URL(fileURLWithPath: "Concentus-Mac.png")) }
                 catch { self.fail("Cannot save test image"); return }
                 print("Concentus WebKit OK: authenticated GET and POST, four modes, local storage, relaunch=\(again)")
+                if self.smoke && CommandLine.arguments.contains("--verify-recovery") {
+                    self.checkRecovery(again)
+                    return
+                }
                 NSApp.terminate(nil)
             }
+        }
+    }
+
+    // Only the disposable offline smoke profile exits with a demo in flight.
+    // Keep the normal close confirmation and update probes independent.
+    private func checkRecovery(_ again: Bool) {
+        let script = recoveryCheck + "\nreturn await checkRecovery(again, root)"
+        let args: [String: Any] = ["again": again, "root": FileManager.default.currentDirectoryPath]
+        view.callAsyncJavaScript(script, arguments: args, in: nil, in: .page) { [weak self] result in
+            guard let self = self else { return }
+            guard case let .success(value) = result, value as? String == (again ? "resumed" : "interrupt") else {
+                self.fail("WebKit recovery check failed: \(result)")
+                return
+            }
+            print(again ? "WebKit resumed a saved task and verified project memory isolation and deletion."
+                        : "WebKit saved notes and interrupted a running demo at a real checkpoint.")
+            if !again { self.stopping = true }
+            NSApp.terminate(nil)
         }
     }
 }

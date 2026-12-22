@@ -321,6 +321,13 @@ header b {
 .history-entry {
   border-radius: 9px;
 }
+.history-entry .interrupted-mark {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--blue);
+}
 .history-entry.active button:first-child {
   background: var(--tab);
   font-weight: 600;

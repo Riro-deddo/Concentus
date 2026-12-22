@@ -4,6 +4,7 @@ import catalog from '../shared/cloud.json' with { type: 'json' }
 import { translator } from '../shared/language.mjs'
 import { validModel } from '../shared/model-id.mjs'
 import { validateResume } from '../shared/relay-checkpoint.mjs'
+import { validateTeamCheckpoint } from '../shared/team-checkpoint.mjs'
 import { relayPrompt } from '../shared/relay.mjs'
 import web from '../shared/web.json' with { type: 'json' }
 import { validateRounds, workflow } from '../shared/workflow.mjs'
@@ -70,7 +71,10 @@ export function validate(input) {
     return { provider, model, instruction: instruction.trim() }
   })
   if (team) validateBlind(team, clean, demo)
-  return { prompt, mode, steps: clean, demo, ...options }
+  const spec = { prompt, mode, steps: clean, demo, ...options }
+  const checkpoint = validateTeamCheckpoint(input.resumeTeam, spec)
+  if (checkpoint) spec.resumeTeam = checkpoint
+  return spec
 }
 
 // An explicit local rehearsal never dispatches to a provider.

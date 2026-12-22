@@ -1,0 +1,6 @@
+import type { Result, Run, Spec } from '../src/data'
+export function taskSnapshot(run: Run): Run
+export function comparisonPlan(run: Run): { remaining: number[]; carried: (Result | undefined)[] } | undefined
+export function comparisonRequest(spec: Spec, remaining: number[]): Spec
+export function unchangedSource(saved: Run[], source: Run): boolean
+export function recordTask(history: Run[], task: Run, sourceId?: string): Run[]

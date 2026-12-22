@@ -41,6 +41,7 @@ export type Draft = {
   tokenLimit?: number
 }
 type Props = {
+  recovery?: React.ReactNode
   draft: Draft
   patch: (data: Partial<Draft>) => void
   clients: Client[]
@@ -242,7 +243,18 @@ function Editor({
   )
 }
 
-export function Composer({ draft, patch, clients, start, saveFlow, connect, busy, notify, outdated }: Props) {
+export function Composer({
+  draft,
+  patch,
+  clients,
+  start,
+  saveFlow,
+  connect,
+  busy,
+  notify,
+  outdated,
+  recovery,
+}: Props) {
   const { prompt, mode, slots, selected, demo } = draft
   const slotsById = new Map(slots.map((s) => [s.id, s]))
   const steps = selected.map((id) => slotsById.get(id)!)
@@ -438,6 +450,7 @@ export function Composer({ draft, patch, clients, start, saveFlow, connect, busy
       <div className="task-details">
         <Roles draft={draft} patch={patch} steps={steps} choose={() => choose(true)} />
       </div>
+      {recovery}
       {choosing && !editing && (
         <ModelPicker
           draft={draft}

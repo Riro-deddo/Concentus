@@ -1,4 +1,5 @@
 import { joinedRelay, validateResume } from './relay-checkpoint.mjs'
+import { assignmentText, validateTeamCheckpoint } from './team-checkpoint.mjs'
 import { blindReview, validateBlind } from './blind-review.mjs'
 import { excerpt, maxContext, reference } from './discussion-context.mjs'
 import { notices } from './run-messages.mjs'
@@ -174,7 +175,16 @@ function freshPeer(speaker, speakers) {
   return first
 }
 
-async function liveDiscussion({ prompt, team, language }, tasks, cap, propose, request, skip, partialPlan) {
+async function liveDiscussion(
+  { prompt, team, language, resumeTeam },
+  tasks,
+  cap,
+  propose,
+  request,
+  skip,
+  partialPlan,
+  emit,
+) {
   const t = translator(language)
   const messages = []
   const speakers = tasks.map((task, i) => ({ id: i + 1, task, turns: 0, seen: 0, addressed: 0 }))
@@ -183,6 +193,53 @@ async function liveDiscussion({ prompt, team, language }, tasks, cap, propose, r
   const row = (speaker, turn) => turn * speakers.length + speaker.id
   let proposalsLeft = speakers.length
   let shortened = false
+
+  // Rebuild the public transcript by completion order, independent of
+  // dispatch order. Silence costs a turn but carries no model text or vote.
+  if (resumeTeam) {
+    const position = (row) => row.sequence ?? row.seenThrough + 0.5
+    const turns = [...resumeTeam.rows.slice(1), ...(resumeTeam.quiet ?? [])].sort(
+      (a, b) => position(a) - position(b) || a.index - b.index,
+    )
+    for (const saved of turns) {
+      const { index, output, sequence, replyTo, seenThrough = 0 } = saved
+      const opening = index <= speakers.length
+      const speaker = speakers[(index - 1) % speakers.length]
+      speaker.turns++
+      speaker.seen = seenThrough
+      if (opening) {
+        speaker.proposed = !!sequence
+        proposalsLeft--
+      } else policy?.reserve()
+      if (replyTo) speakers[replyTo - 1].addressed++
+      const base = {
+        index,
+        carried: true,
+        ...(policy && { attempted: true }),
+        ...(opening ? { assignment: resumeTeam.tasks[index - 1] } : { seenThrough }),
+        ...(replyTo && { replyTo }),
+      }
+      if (!sequence) {
+        emit({ ...base, status: 'skipped', note: t(...notices.priorTurn) })
+        continue
+      }
+      policy?.restore(output)
+      const message = {
+        id: speaker.id,
+        sequence,
+        ...(opening ? { task: speaker.task } : { ...(replyTo && { replyTo }), seenThrough }),
+        report: excerpt(output, cap, t),
+        shortened: output.length > cap,
+      }
+      shortened ||= message.shortened
+      speaker.last = message
+      messages[sequence - 1] = message
+      emit({ ...base, status: 'done', sequence, output })
+    }
+    for (const speaker of speakers) {
+      if (speaker.turns && !speaker.proposed && !speaker.last) speaker.failed = true
+    }
+  }
 
   async function speak(speaker) {
     const { id } = speaker
@@ -199,6 +256,7 @@ async function liveDiscussion({ prompt, team, language }, tasks, cap, propose, r
       complete = !partialPlan && !shortened && speakers.every((s) => s.proposed && !s.failed)
       return {
         ...(peer && { replyTo: peer.id }),
+        seenThrough: speaker.seen,
         prompt: [
           originalTask(prompt, t),
           t(`你是 #${id}。`, `You are #${id}. `) +
@@ -277,7 +335,7 @@ async function liveDiscussion({ prompt, team, language }, tasks, cap, propose, r
       scheduled = false
       if (stopped) return
       try {
-        if (!policy?.unanimous) {
+        if (!policy?.unanimous && !resumeTeam?.reviewOnly) {
           for (const speaker of speakers) {
             if (policy?.remaining === 0) break
             if (pending.has(speaker) || speaker.failed || speaker.turns > team.rounds) continue
@@ -296,7 +354,8 @@ async function liveDiscussion({ prompt, team, language }, tasks, cap, propose, r
         fail(error)
       }
     }
-    for (const speaker of speakers) launch(speaker)
+    for (const speaker of speakers) if (!speaker.turns) launch(speaker)
+    if (!pending.size) dispatch()
   })
   const summary = policy?.summary(
     speakers.every((s) => s.turns > team.rounds),
@@ -335,14 +394,15 @@ async function liveDiscussion({ prompt, team, language }, tasks, cap, propose, r
   return { material, note }
 }
 
-async function collaborate({ prompt, steps, team, language, demo }, request, skip) {
+async function collaborate({ prompt, steps, team, language, demo, resumeTeam }, request, skip, emit) {
   const t = translator(language)
   const count = steps.length
   const rounds = validateRounds(team.rounds)
   validateBudget(team, count)
   if ((team.live !== undefined && typeof team.live !== 'boolean') || (team.live && !rounds))
     throw Error('实时讨论需设置每个模型回应 1 至 3 次。')
-  if (validateBlind(team, steps, demo)) return blindReview({ prompt, steps, team, language }, request, skip)
+  if (validateBlind(team, steps, demo))
+    return blindReview({ prompt, steps, team, language, resumeTeam }, request, skip)
   const review = count * (rounds + 1) + 1
   const plan = await request({
     index: 0,
@@ -369,7 +429,7 @@ async function collaborate({ prompt, steps, team, language, demo }, request, ski
     ].join('\n\n'),
   })
   if (!plan) return skip(1, review, t(...notices.noPlan))
-  const assigned = readPlan(plan.text, count)
+  const assigned = resumeTeam?.tasks ?? readPlan(plan.text, count)
   const defaults = fallbackAssignments(rounds, t)
   const tasks =
     assigned ??
@@ -380,8 +440,9 @@ async function collaborate({ prompt, steps, team, language, demo }, request, ski
           defaults[i % defaults.length],
     )
   plan.finish({
-    output: tasks.map((task, i) => i + 1 + '. ' + task).join('\n'),
-    ...(!assigned && {
+    output: assignmentText(tasks),
+    tasks,
+    ...((!assigned || resumeTeam?.fallback) && {
       note: rounds ? t(...notices.fallbackAngles) : t(...notices.fallbackTasks),
     }),
   })
@@ -448,7 +509,16 @@ async function collaborate({ prompt, steps, team, language, demo }, request, ski
     return { material: rounds ? { proposals: reports, exchanges } : reports, note }
   }
   const { material, note: outcome } = team.live
-    ? await liveDiscussion({ prompt, team, language }, sharedTasks, cap, propose, request, skip, partialPlan)
+    ? await liveDiscussion(
+        { prompt, team, language, resumeTeam },
+        sharedTasks,
+        cap,
+        propose,
+        request,
+        skip,
+        partialPlan,
+        emit,
+      )
     : await byRound()
   if (!material) return skip(review, review, outcome || t(...notices.noReports))
   const note = [outcome, partialPlan ? t(...notices.shortPlan) : ''].filter(Boolean).join(t('', ' '))
@@ -601,6 +671,9 @@ export async function workflow(spec, { call, signal, emit, schedule = (_, run) =
   } else if (mode !== 'relay' || !Number.isInteger(tokenLimit) || tokenLimit < 256 || tokenLimit > 32768)
     throw Error('请指定 256 至 32768 的接力 Token 预算。')
 
+  const resumed = validateTeamCheckpoint(spec.resumeTeam, spec)
+  const saved = new Map(resumed?.rows.map((row) => [row.index, row.output]))
+
   function skip(from, to, note) {
     for (let index = from; index <= to; index++) {
       signal.throwIfAborted()
@@ -644,14 +717,19 @@ export async function workflow(spec, { call, signal, emit, schedule = (_, run) =
     signal.throwIfAborted()
     let answer
     try {
-      answer = await schedule(args.stepIndex, async () => {
-        signal.throwIfAborted()
-        if (prepare) Object.assign(args, prepare())
-        if (team?.live && args.replyTo) base.replyTo = args.replyTo
-        emit({ ...base, status: 'running' })
-        signal.throwIfAborted()
-        return team?.live ? liveCall(args, base) : call(args)
-      })
+      if (saved.has(args.index)) {
+        base.carried = true
+        answer = saved.get(args.index)
+      } else
+        answer = await schedule(args.stepIndex, async () => {
+          signal.throwIfAborted()
+          if (prepare) Object.assign(args, prepare())
+          if (team?.live && args.replyTo) base.replyTo = args.replyTo
+          if (team?.live && args.seenThrough !== undefined) base.seenThrough = args.seenThrough
+          emit({ ...base, status: 'running' })
+          signal.throwIfAborted()
+          return team?.live ? liveCall(args, base) : call(args)
+        })
     } catch (error) {
       signal.throwIfAborted()
       emit({
@@ -700,5 +778,5 @@ export async function workflow(spec, { call, signal, emit, schedule = (_, run) =
 
   const run = mode === 'parallel' ? collaborate : continueTask
   const resume = validateResume(spec.resume, mode, tokenLimit, steps.length)
-  await run(resume ? { ...spec, resume } : spec, request, skip)
+  await run(resume ? { ...spec, resume } : spec, request, skip, emit)
 }

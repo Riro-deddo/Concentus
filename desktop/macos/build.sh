@@ -61,9 +61,17 @@ xcrun lipo -create "$stage/node-$runtime-darwin-arm64/bin/node" \
   "$stage/node-$runtime-darwin-x64/bin/node" -output "$bin/node"
 
 sdk=$(xcrun --sdk macosx --show-sdk-path)
+# Compile the same fixed test script used by the Windows CI host. No external
+# JavaScript file or command-line expression is accepted at runtime.
+{
+  printf 'let recoveryCheck = #"""\n'
+  cat desktop/recovery-check.js
+  printf '\n"""#\n'
+} > "$stage/RecoveryCheck.swift"
 for arch in arm64 x86_64; do
   xcrun swiftc -parse-as-library -swift-version 5 -O -sdk "$sdk" -target "$arch-apple-macosx$minimum" \
-    -framework AppKit -framework WebKit "$src/main.swift" "$src/Updates.swift" -o "$stage/Concentus-$arch"
+    -framework AppKit -framework WebKit "$src/main.swift" "$src/Updates.swift" "$stage/RecoveryCheck.swift" \
+    -o "$stage/Concentus-$arch"
 done
 xcrun lipo -create "$stage/Concentus-arm64" "$stage/Concentus-x86_64" -output "$bin/Concentus"
 for file in "$bin/Concentus" "$bin/node"; do

@@ -27,7 +27,7 @@ import {
   type Run,
   type Step,
 } from './data'
-import { ResumeRelay } from './ResumeRelay'
+import { ResumeTask } from './ResumeTask'
 import { UsageSummary, usageMarkdown } from './UsageSummary'
 import { AnswerBody } from './AnswerBody'
 import { completionLabel } from './completionLabel'
@@ -83,6 +83,8 @@ function Prompt({ text }: { text: string }) {
 }
 
 function roleName(run: Run, index: number, item: Result) {
+  if (item.carried && run.mode !== 'relay')
+    return t('沿用上次结果 · 本次未调用', 'Saved result · No new call')
   if (run.team) {
     if (index === run.results.length - 1)
       return item.final ? t('检验与汇总', 'Review and synthesis') : t('检验', 'Review')
@@ -525,7 +527,7 @@ export function Results({
   stop: () => void
   edit: () => void
   saveFlow: () => void
-  resumeProps: { clients: Client[]; native: boolean; execute: (spec: Spec) => void }
+  resumeProps: { clients: Client[]; native: boolean; teamSupported: boolean; execute: (spec: Spec) => void }
 } & Replies) {
   const rows = runRows(run)
   const [diffRun, setDiffRun] = useState<string>()
@@ -616,7 +618,7 @@ export function Results({
         {!active && <UsageSummary run={run} />}
       </div>
       <Prompt text={run.prompt} />
-      {!active && run.tokenLimit && <ResumeRelay key={run.id} source={run} {...resumeProps} />}
+      {!active && <ResumeTask key={run.id} source={run} {...resumeProps} />}
       {open && <AnswerDiff key={run.id} answers={answers} />}
 
       {run.team?.live ? (

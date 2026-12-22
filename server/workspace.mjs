@@ -1,4 +1,6 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
+import { lstat } from 'node:fs/promises'
+import { validNotes } from '../shared/project-memory.mjs'
 import {
   WorkspaceFileError,
   applyChanges,
@@ -24,6 +26,15 @@ function expired() {
 }
 function stale() {
   fail('这次修改已失效，请重新检查。', 'These changes are no longer current. Review again.')
+}
+
+// Use the validated canonical path and directory identity, not a user-supplied
+// project label. Replacing a folder at the same path must not inherit its notes.
+async function identity(root) {
+  const stats = await lstat(root, { bigint: true })
+  if (!stats.isDirectory() || stats.isSymbolicLink()) expired()
+  const created = process.platform === 'linux' ? '' : stats.birthtimeNs
+  return createHash('sha256').update([root, stats.ino, created].join('\0')).digest('hex')
 }
 
 // Only the server constructs a change set. A model cannot supply the original text,
@@ -92,6 +103,21 @@ async function ask(clients, session, body, signal, emit, resources, timings) {
     fail('请先应用或放弃上次方案。', 'Apply or discard the pending proposal first.')
   const files = await snapshotFiles(session.root, paths)
   if (files.some((f) => f.content === null)) stale()
+  if (body.memory !== undefined) {
+    const { projectKey, notes } = body.memory ?? {}
+    if (
+      body.action !== 'develop' ||
+      projectKey !== session.projectKey ||
+      !validNotes(notes) ||
+      !notes.trim() ||
+      notes.length + prompt.length > 12000
+    )
+      fail(
+        '请检查项目笔记和任务，总长度不能超过 12000 个字符。',
+        'Check the project notes and task. Their combined length cannot exceed 12,000 characters.',
+      )
+    if ((await identity(session.root)) !== session.projectKey) expired()
+  }
   const { text, usage, reports } = await runModels(clients, body, files, signal, emit, resources, timings)
   signal.throwIfAborted()
   const plan =
@@ -134,6 +160,7 @@ export function createWorkspace(clients, resources) {
     if (action === 'pick') return { path: await pickFolder(signal) }
     if (action === 'open') {
       const folder = await openFolder(body.path)
+      const projectKey = await identity(folder.root)
       signal.throwIfAborted()
       // Opening a separate window may also carry an id. Retire the previous
       // session only on an explicit switch, after the new folder was read.
@@ -153,8 +180,8 @@ export function createWorkspace(clients, resources) {
         sessions.delete(oldest[0])
       }
       const id = randomUUID()
-      sessions.set(id, { root: folder.root, used: Date.now() })
-      return { id, ...folder }
+      sessions.set(id, { root: folder.root, projectKey, used: Date.now() })
+      return { id, projectKey, ...folder }
     }
     const session = sessions.get(body.id)
     if (!session) expired()

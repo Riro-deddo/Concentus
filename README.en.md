@@ -50,6 +50,18 @@ On Mac, move the app from the disk image to a writable Applications folder. The 
 
 When upgrading, stop the old service before launching the new one. Keep the same browser profile and port to retain history, presets and language preferences. Set the `PORT` environment variable before launch if you need a different port.
 
+## Task checkpoints and project memory
+
+Starting with v0.24.0, **New task** saves a local checkpoint at launch and after each completed step. After a stop or unexpected exit, choose **Review progress** on the home screen or open the unfinished task in **History**. Select **Resume task**, review the saved answers, remaining models and call limit, then choose **Confirm and resume**. Long-form tasks with a handoff use the relay continuation controls.
+
+- Independent comparisons retry only missing answers. Team runs can reuse completed assignments, contributions and reviews. Rounds that depend on missing answers run again. Live discussions account for saved contributions and recorded silent turns against the budget.
+- Restarting the app sends no new task requests. Partial streams must be retried and previous calls may already have been billed. Reconnect expired sessions first. A continuation creates a new entry, with earlier entries subject to history limits.
+- History includes prompts and replies in plain text in the current app or browser profile. It holds up to 20 entries, fewer if space runs low. Team and relay checkpoints each have a 2 MiB JSON limit. Export important work.
+
+Use **Workspace → Project memory** to save conventions and next steps. **Extract from result** creates a local draft to review before saving. Notes are limited to 4,000 characters and isolated by folder. Moving or recreating a folder may start a new memory. Edit or clear notes at any time. Only **Share project memory for this task** sends the notes to the selected models for that run. Changing models or editing notes clears consent. Keep credentials out of notes.
+
+Workspace records the last task’s time, status, file and model counts, and execution settings locally. You can reuse settings manually. Automatic write permission never carries over. Project memory does not automatically save files, replies or pending changes. Review proposed edits before closing the workspace.
+
 ## Develop a local project with one or more models
 
 1. Open **Workspace** and choose a project folder or enter its absolute path. Click a name to preview a file and select the files to share. Switching projects clears the model selection.

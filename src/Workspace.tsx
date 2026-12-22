@@ -14,6 +14,7 @@ import { workspacePolicy, type WorkspaceSpeed } from '../shared/workspace-speed.
 import { api, type Client } from './data'
 import { language, t } from './i18n'
 import { Modal } from './ui'
+import { ProjectMemory, useProjectMemory, type TaskStats } from './ProjectMemory'
 import {
   memberName,
   ModelProgress,
@@ -21,7 +22,7 @@ import {
   useWorkspaceModels,
   WorkspaceModels,
 } from './WorkspaceModels'
-import { runWorkspace, workspaceProgress, type WorkspaceResult as Result } from './workspaceRun'
+import { runWorkspace, workspaceProgress, type WorkspaceResult } from './workspaceRun'
 import './workspace.css'
 
 type Props = {
@@ -31,7 +32,8 @@ type Props = {
   onBusy?: (busy: boolean) => void
   onPending?: (pending: boolean) => void
 }
-type Folder = { id: string; root: string; files: string[]; truncated: boolean }
+type Folder = { id: string; projectKey?: string; root: string; files: string[]; truncated: boolean }
+type Result = WorkspaceResult & { stats: TaskStats }
 type Change = Result['changes'][number]
 type ConsoleResult = { command: string; output: string; exitCode: number | null }
 type Command = { path: string; paths: string[]; kind: string }
@@ -135,6 +137,8 @@ export default function Workspace({ clients, busy, connect, onBusy, onPending }:
   const [testAfterApply, setTestAfterApply] = useState(false)
   const models = useWorkspaceModels(clients)
   const { steps, team, ready } = models
+  const memory = useProjectMemory(folder?.projectKey, steps)
+  const overLimit = memory.shared && memory.record.notes.length + prompt.length > 12000
   const [progress, setProgress] = useState(workspaceProgress)
   const [result, showResult] = useState<Result>()
   function setResult(next?: Result) {
@@ -204,6 +208,7 @@ export default function Workspace({ clients, busy, connect, onBusy, onPending }:
         token: pending ? result.token : undefined,
       })
       setFolder(next)
+      memory.load(next.projectKey)
       // A new project may have a different audience. Choose recipients explicitly.
       models.change({ steps: [], lead: 0, reviewer: 0 })
       setEditing(false)
@@ -232,18 +237,31 @@ export default function Workspace({ clients, busy, connect, onBusy, onPending }:
     })
   }
   function run() {
-    if (!folder || pending || !ready) return
+    if (!folder || pending || !ready || overLimit) return
     const start = () =>
       void perform('run', async (signal) => {
+        const shared = memory.consume()
+        const stats: TaskStats = {
+          files: selected.length,
+          models: steps.length,
+          speed,
+          mode: mode === 'read' ? 'read' : 'review',
+        }
+        memory.progress(stats, 'started')
         const stream = workspaceProgress()
         setProgress(stream)
         setTestAfterApply(false)
         setResult(undefined)
-        const response = await runWorkspace(
-          { id: folder.id, prompt, paths: selected, mode, speed, steps, team },
+        const answer = await runWorkspace(
+          { id: folder.id, prompt, paths: selected, mode, speed, steps, team, memory: shared },
           signal,
           stream.update,
-        )
+        ).catch((error) => {
+          memory.progress(stats, 'stopped')
+          throw error
+        })
+        const response = { ...answer, stats }
+        memory.progress(stats, response.status)
         setResult(response)
         if (response.status === 'applied') {
           setUndo(response)
@@ -259,7 +277,13 @@ export default function Workspace({ clients, busy, connect, onBusy, onPending }:
         '允许按最终方案创建文件或改写所选文件。涉及删除时仍需确认。只能撤销最近一次写入。',
         'Allow the final proposal to create files or update selected files. Deletions still need review. Only the latest write can be undone.',
       ),
-      details: [folder.root, ...steps.map(memberName)],
+      details: [
+        folder.root,
+        ...steps.map(memberName),
+        ...(memory.shared
+          ? [t('本次共享项目记忆', 'Share project memory for this task'), memory.record.notes]
+          : []),
+      ],
       requiresModels: true,
       label: t('允许并执行', 'Allow and run'),
       accept: start,
@@ -272,6 +296,10 @@ export default function Workspace({ clients, busy, connect, onBusy, onPending }:
     const accept = () =>
       void perform(action, async () => {
         await request(action, { token: target.token })
+        memory.progress(
+          target.stats,
+          action === 'apply' ? 'applied' : action === 'discard' ? 'discarded' : 'undone',
+        )
         if (action === 'discard') {
           setResult(undefined)
           return
@@ -498,6 +526,18 @@ export default function Workspace({ clients, busy, connect, onBusy, onPending }:
           )}
         </div>
         <div className="ws-main">
+          {folder.projectKey && (
+            <ProjectMemory
+              memory={memory}
+              locked={locked}
+              pending={pending}
+              count={steps.length}
+              reuse={({ speed, mode }) => {
+                setSpeed(speed)
+                setMode(mode)
+              }}
+            />
+          )}
           <div className="ws-compose">
             <textarea
               aria-label={t('工作区任务', 'Workspace task')}
@@ -511,6 +551,14 @@ export default function Workspace({ clients, busy, connect, onBusy, onPending }:
               onChange={(e) => setPrompt(e.target.value)}
             />
             <WorkspaceModels models={models} disabled={locked || pending} connect={connect} />
+            {overLimit && (
+              <small className="error" role="alert">
+                {t(
+                  '项目笔记和任务合计不能超过 12000 个字符。',
+                  'The combined notes and task must fit in 12,000 characters.',
+                )}
+              </small>
+            )}
             <div className="ws-row">
               <select
                 aria-label={t('执行权限', 'Permissions')}
@@ -542,7 +590,7 @@ export default function Workspace({ clients, busy, connect, onBusy, onPending }:
               )}
               <button
                 className="primary"
-                disabled={locked || pending || !ready || !prompt.trim()}
+                disabled={locked || pending || !ready || !prompt.trim() || overLimit}
                 onClick={run}
               >
                 <ArrowUp />
@@ -625,6 +673,15 @@ export default function Workspace({ clients, busy, connect, onBusy, onPending }:
               </div>
               <ModelReports reports={result.reports} />
               <pre>{result.summary}</pre>
+              {folder.projectKey && (
+                <button
+                  className="text ws-memory-extract"
+                  disabled={locked}
+                  onClick={() => memory.open(result.summary)}
+                >
+                  {t('从结果提取摘要', 'Extract from result')}
+                </button>
+              )}
               <Changes changes={result.changes} />
               {test && (
                 <label className="ws-test">
