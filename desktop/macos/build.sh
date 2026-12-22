@@ -59,7 +59,7 @@ xcrun lipo -create "$stage/node-$runtime-darwin-arm64/bin/node" \
 
 sdk=$(xcrun --sdk macosx --show-sdk-path)
 for arch in arm64 x86_64; do
-  xcrun swiftc -swift-version 5 -O -sdk "$sdk" -target "$arch-apple-macosx$minimum" \
+  xcrun swiftc -parse-as-library -swift-version 5 -O -sdk "$sdk" -target "$arch-apple-macosx$minimum" \
     -framework AppKit -framework WebKit "$src/main.swift" -o "$stage/Concentus-$arch"
 done
 xcrun lipo -create "$stage/Concentus-arm64" "$stage/Concentus-x86_64" -output "$bin/Concentus"

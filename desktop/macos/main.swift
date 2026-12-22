@@ -38,7 +38,7 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
         window.center()
         window.setFrameAutosaveName("Concentus")
         let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .default
+        configuration.websiteDataStore = .default()
         view = WKWebView(frame: bounds, configuration: configuration)
         view.navigationDelegate = self
         view.uiDelegate = self
@@ -322,8 +322,13 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
     }
 }
 
-let application = NSApplication.shared
-let workspace = Workspace()
-application.setActivationPolicy(.regular)
-application.delegate = workspace
-application.run()
+@main
+struct Concentus {
+    @MainActor static func main() {
+        let application = NSApplication.shared
+        let workspace = Workspace()
+        application.setActivationPolicy(.regular)
+        application.delegate = workspace
+        withExtendedLifetime(workspace) { application.run() }
+    }
+}
