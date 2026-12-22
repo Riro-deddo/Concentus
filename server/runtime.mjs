@@ -6,7 +6,7 @@ import { createIconCache } from './icon-cache.mjs'
 
 // The browser launcher keeps its existing cache locations. An installed
 // desktop app keeps writable files in the current user's data directory.
-export function createRuntime({ dataDir, desktopSecret, webKit } = {}) {
+export function createRuntime({ dataDir, desktopSecret, webKit, updates } = {}) {
   const cacheFile = (name) => (dataDir ? join(dataDir, name) : undefined)
   const library = createCatalog({
     file: cacheFile('catalog-v1.json'),
@@ -20,7 +20,7 @@ export function createRuntime({ dataDir, desktopSecret, webKit } = {}) {
     routerModels: library.routerModels,
     discoverAccounts: library.discoverAccounts,
   })
-  const app = createApp(clients, library, { desktopSecret, webKit })
+  const app = createApp(clients, library, { desktopSecret, webKit, updates })
   return {
     app,
     start: () => library.start(clients.refreshModels),

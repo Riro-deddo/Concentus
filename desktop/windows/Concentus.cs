@@ -27,7 +27,27 @@ namespace Concentus
         }
 
         [STAThread]
-        static void Main()
+        static void Main(string[] args)
+        {
+            if (args.Length == 1 && args[0] == "--finish-update")
+            {
+                Environment.ExitCode = ClientUpdate.Worker(ClientUpdate.Launch, Rollback);
+                return;
+            }
+            OpenDesktop();
+        }
+
+        static void Rollback(string root)
+        {
+            MessageBox.Show(T("更新未完成，和声将尝试重新打开之前的版本。", "Update failed. Concentus will try to reopen the previous version."),
+                "Concentus", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            try { Process.Start(new ProcessStartInfo(Path.Combine(root, "Concentus.exe")) {
+                WorkingDirectory = root, UseShellExecute = false }); }
+            catch (Exception) { }
+        }
+
+        // Keep WebView2 dependencies out of the updater process.
+        static void OpenDesktop()
         {
             bool first;
             using (var instance = new Mutex(true, @"Local\Concentus.Desktop", out first))
@@ -56,6 +76,7 @@ namespace Concentus
                 }
                 catch (Exception)
                 {
+                    if (ClientUpdate.IsProbe) return;
                     MessageBox.Show(T("无法启动和声。请确认应用文件完整且用户目录可写。",
                         "Concentus could not start. Check that the app is complete and your user folder is writable."),
                         "Concentus", MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -73,7 +94,7 @@ namespace Concentus
         readonly string root = AppDomain.CurrentDomain.BaseDirectory;
         readonly string data;
         Process service;
-        bool closing, checking, loaded;
+        bool closing, checking, loaded, updating;
         string origin;
 
         internal Workspace(string dataDirectory)
@@ -100,11 +121,14 @@ namespace Concentus
                 var start = new ProcessStartInfo(Path.Combine(root, @"runtime\node.exe"), "server/desktop.mjs") {
                     WorkingDirectory = Path.Combine(root, "app"),
                     UseShellExecute = false, CreateNoWindow = true,
-                    RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
+                    RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+                    StandardOutputEncoding = System.Text.Encoding.UTF8
                 };
                 start.EnvironmentVariables.Remove("NODE_OPTIONS");
                 start.EnvironmentVariables.Remove("NODE_PATH");
                 start.EnvironmentVariables["CONCENTUS_DESKTOP_DATA"] = data;
+                start.EnvironmentVariables["CONCENTUS_UPDATE_TARGET"] = ClientUpdate.Target(root);
+                start.EnvironmentVariables.Remove("CONCENTUS_UPDATE_PROBE");
                 service = Process.Start(start);
                 service.BeginErrorReadLine();
                 var handshake = service.StandardOutput.ReadLineAsync();
@@ -133,10 +157,12 @@ namespace Concentus
                 if (closing) return;
                 Configure(view.CoreWebView2, key);
                 view.CoreWebView2.Navigate(origin + "/");
+                ListenForUpdates();
             }
             catch (WebView2RuntimeNotFoundException)
             {
                 if (closing) return;
+                if (ClientUpdate.IsProbe) { Close(); return; }
                 if (MessageBox.Show(this, Desktop.T(
                     "和声需要 Microsoft Edge WebView2 运行时。现在打开微软官网下载页？安装后请重新打开和声。",
                     "Concentus requires the Microsoft Edge WebView2 Runtime. Open Microsoft’s download page, then reopen Concentus after installation?"),
@@ -149,6 +175,53 @@ namespace Concentus
                 Fail(Desktop.T("无法启动本地工作台。请确认已完整解压或安装，并已安装最新版 WebView2。",
                     "Could not start the workspace. Check the installation or extract all files and update WebView2."));
             }
+        }
+
+        async void ListenForUpdates()
+        {
+            while (!closing)
+            {
+                string line;
+                try { line = await service.StandardOutput.ReadLineAsync(); }
+                catch (Exception) { return; }
+                if (closing || line == null) return;
+                if (!line.StartsWith("UPDATE ", StringComparison.Ordinal)) continue;
+                updating = true;
+                try
+                {
+                    if (loaded && !checking && await ClientUpdate.Begin(line.Substring(7)))
+                    {
+                        closing = true;
+                        Close();
+                        return;
+                    }
+                }
+                catch (Exception) { }
+                updating = false;
+                try { service.StandardInput.WriteLine("UPDATE_FAILED"); }
+                catch (Exception) { return; }
+                if (!closing) MessageBox.Show(this, Desktop.T("无法准备更新。原版本未更改，请检查目录权限或重新下载。",
+                    "Could not prepare the update. The current version is unchanged. Check folder permissions or download again."), Text);
+            }
+        }
+
+        async void CheckStartup(CoreWebView2 core)
+        {
+            if (!ClientUpdate.IsProbe) return;
+            try
+            {
+                for (int i = 0; i < 40 && !closing; i++)
+                {
+                    if (await core.ExecuteScriptAsync("!!document.getElementById('root')?.firstElementChild") == "true")
+                    {
+                        ClientUpdate.Confirm();
+                        return;
+                    }
+                    await Task.Delay(250);
+                }
+            }
+            catch (Exception) { }
+            if (!closing) { closing = true; Close(); }
         }
 
         void Configure(CoreWebView2 core, string key)
@@ -197,6 +270,7 @@ namespace Concentus
                 loaded = true;
                 loading.Hide();
                 view.Focus();
+                CheckStartup(core);
             };
         }
 
@@ -216,7 +290,7 @@ namespace Concentus
         {
             if (closing || IsDisposed) return;
             closing = true;
-            MessageBox.Show(this, message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            if (!ClientUpdate.IsProbe) MessageBox.Show(this, message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
             Close();
         }
 
@@ -224,6 +298,7 @@ namespace Concentus
         {
             base.OnFormClosing(e);
             if (e.Cancel || closing) return;
+            if (updating && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; return; }
             if (loaded && e.CloseReason == CloseReason.UserClosing)
             {
                 e.Cancel = true;

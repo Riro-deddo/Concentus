@@ -145,6 +145,7 @@ jobs:
   publish:
     if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
     needs: [prepare, macos, install, browser]
+    environment: concentus-updates
     runs-on: ubuntu-latest
     timeout-minutes: 12
     permissions:
@@ -172,6 +173,10 @@ jobs:
         with:
           name: Concentus-Browser
           path: release
+      - name: Sign the verified desktop packages for in-app updates
+        run: node scripts/update-feed.mjs
+        env:
+          CONCENTUS_UPDATE_KEY: ${{ secrets.CONCENTUS_UPDATE_KEY }}
       - name: Verify tag, stage checksums, verify draft and publish
         run: node scripts/release.mjs publish
         env:

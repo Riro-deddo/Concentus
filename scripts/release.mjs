@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { tmpdir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
+import { feed, targets, verifiedManifest } from '../server/update-manifest.mjs'
 
 const manifest = 'SHA256SUMS.txt'
 const stable = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
@@ -39,8 +40,8 @@ export function releaseFiles(version) {
   ]
 }
 
-export function stage(folder, version) {
-  const names = releaseFiles(version)
+export function stage(folder, version, key) {
+  const names = [...releaseFiles(version), feed]
   const entries = readdirSync(folder)
   requireThat(
     entries.length === names.length && entries.every((name) => names.includes(name)),
@@ -55,7 +56,18 @@ export function stage(folder, version) {
     assets.set(name, { size: file.size, digest: 'sha256:' + digest })
     return digest + '  ' + name
   }
-  writeFileSync(join(folder, manifest), names.map(inspect).join('\n') + '\n', { flag: 'wx' })
+  const hashes = names.map(inspect)
+  const signed = verifiedManifest(readFileSync(join(folder, feed), 'utf8'), key)
+  requireThat(signed.version === version, 'Signed update version mismatch')
+  for (const name of Object.values(targets)) {
+    const actual = assets.get(name)
+    const expected = signed.files[name]
+    requireThat(
+      actual.size === expected.size && actual.digest === 'sha256:' + expected.sha256,
+      'Signed update package mismatch',
+    )
+  }
+  writeFileSync(join(folder, manifest), hashes.join('\n') + '\n', { flag: 'wx' })
   inspect(manifest)
   return assets
 }

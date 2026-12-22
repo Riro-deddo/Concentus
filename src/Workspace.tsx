@@ -24,7 +24,13 @@ import {
 import { runWorkspace, workspaceProgress, type WorkspaceResult as Result } from './workspaceRun'
 import './workspace.css'
 
-type Props = { clients: Client[]; busy: boolean; connect: () => void; onBusy?: (busy: boolean) => void }
+type Props = {
+  clients: Client[]
+  busy: boolean
+  connect: () => void
+  onBusy?: (busy: boolean) => void
+  onPending?: (pending: boolean) => void
+}
 type Folder = { id: string; root: string; files: string[]; truncated: boolean }
 type Change = Result['changes'][number]
 type ConsoleResult = { command: string; output: string; exitCode: number | null }
@@ -116,7 +122,7 @@ function Changes({ changes }: { changes: Change[] }) {
   ))
 }
 
-export default function Workspace({ clients, busy, connect, onBusy }: Props) {
+export default function Workspace({ clients, busy, connect, onBusy, onPending }: Props) {
   const [folder, setFolder] = useState<Folder>()
   const [path, setPath] = useState('')
   const [editing, setEditing] = useState(false)
@@ -130,7 +136,11 @@ export default function Workspace({ clients, busy, connect, onBusy }: Props) {
   const models = useWorkspaceModels(clients)
   const { steps, team, ready } = models
   const [progress, setProgress] = useState(workspaceProgress)
-  const [result, setResult] = useState<Result>()
+  const [result, showResult] = useState<Result>()
+  function setResult(next?: Result) {
+    showResult(next)
+    onPending?.(next?.status === 'pending')
+  }
   const [undo, setUndo] = useState<Result>()
   const [kind, setKind] = useState('check')
   const [script, setScript] = useState('')

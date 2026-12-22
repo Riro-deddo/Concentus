@@ -414,6 +414,42 @@ header b {
 .flow-more svg {
   color: inherit;
 }
+.update-notice {
+  color: var(--blue);
+  background: var(--select);
+  margin-bottom: 0.55em;
+  font-weight: 550;
+}
+.update-notice:hover:not(:disabled) {
+  background: var(--tab);
+}
+.update-notice svg {
+  color: inherit;
+}
+.update-notice span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.92em;
+}
+.update-notice svg:last-child {
+  margin-left: auto;
+  width: 1em;
+}
+.update-indicator {
+  position: relative;
+}
+.update-indicator::after {
+  content: '';
+  width: 8px;
+  height: 8px;
+  background: var(--blue);
+  border: 2px solid var(--paper);
+  border-radius: 50%;
+  position: absolute;
+  top: 2px;
+  right: 1px;
+}
 .bottom {
   margin-top: auto;
   border-top: 1px solid var(--border);
@@ -442,6 +478,12 @@ header b {
 .settings-list i {
   margin-left: auto;
   color: var(--muted);
+}
+.update-setting small {
+  margin-left: auto;
+}
+.update-setting svg:last-child {
+  margin-left: 0;
 }
 .settings-list i {
   width: 38px;

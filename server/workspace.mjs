@@ -206,6 +206,10 @@ export function createWorkspace(clients, resources) {
   return {
     handle,
     message,
+    hasPending() {
+      prune()
+      return [...sessions.values()].some((session) => session.pending)
+    },
     close() {
       clearInterval(cleanup)
       sessions.clear()

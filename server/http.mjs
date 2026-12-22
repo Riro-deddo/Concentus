@@ -72,13 +72,14 @@ function matchesKey(key, supplied) {
 export function createApp(
   clients = createConnections(),
   library,
-  { desktopSecret, webKit = false, resources } = {},
+  { desktopSecret, webKit = false, resources, updates } = {},
 ) {
   const desktopKey = desktopSecret === undefined ? null : Buffer.from(desktopSecret)
   if (desktopKey && desktopKey.length !== 64) throw Error('无效的客户端。')
   // WKWebView sets a native header on the initial page load only. Exchange it for
   // a separate API-only session cookie, confined to the app's own WebKit store.
   if (webKit && !desktopKey) throw Error('无效的客户端。')
+  if (updates && !desktopKey) throw Error('Updates require an authenticated desktop session.')
   const session = webKit ? Buffer.from(randomBytes(32).toString('hex')) : null
   const attempts = new Map()
   const pending = new Map()
@@ -104,6 +105,7 @@ export function createApp(
   const state = (data) => ({
     ...data,
     ...(desktopKey && { desktop: true }),
+    ...(updates && { desktopUpdates: true }),
     workflows: true,
     workspace: true,
     workspaceTeam: true,
@@ -170,6 +172,7 @@ export function createApp(
     }
     if (library && method === 'GET' && url === '/api/publisher-icons') return json(200, library.images())
     if (library && method === 'GET' && url === '/api/catalog') return json(200, library.snapshot())
+    if (updates && method === 'GET' && url === '/api/updates') return json(200, updates.snapshot())
     if (method === 'GET' && (url === '/api/clients' || url === '/api/watch')) {
       try {
         const data = await snapshot()
@@ -189,6 +192,7 @@ export function createApp(
         '/api/connect',
         '/api/disconnect',
         ...(library ? ['/api/catalog'] : []),
+        ...(updates ? ['/api/updates'] : []),
       ].includes(url)
     )
       return json(404, { error: '地址无效。' })
@@ -210,6 +214,14 @@ export function createApp(
     } catch (error) {
       return json(400, { error: error.message })
     }
+    if (updates && url === '/api/updates') {
+      try {
+        return json(200, updates.request(body, busy || workspace.hasPending()))
+      } catch {
+        return json(400, { error: 'Invalid update request.' })
+      }
+    }
+    if (updates?.installing()) return json(409, { error: 'Concentus is restarting.' })
     if (url === '/api/reply') {
       const { ticket, output } = body ?? {}
       if (
@@ -347,6 +359,7 @@ export function createApp(
     }
   })
   server.once('shutdown', () => {
+    updates?.close()
     workspace.close()
     library?.close()
     void clients.clear?.()

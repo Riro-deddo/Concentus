@@ -1,4 +1,7 @@
 import test from 'node:test'
+import { generateKeyPairSync } from 'node:crypto'
+import { signManifest } from '../scripts/update-feed.mjs'
+import { feed } from '../server/update-manifest.mjs'
 import assert from 'node:assert/strict'
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -50,17 +53,19 @@ test('wrong tags, unexpected triggers, lockfile drift and manual publishing are 
   )
 })
 
+const { publicKey, privateKey } = generateKeyPairSync('ed25519')
 function fixtures(t) {
   const dir = mkdtempSync(join(tmpdir(), 'concentus-release-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const names = releaseFiles(version)
   for (const name of names) writeFileSync(join(dir, name), name)
-  return { dir, names }
+  writeFileSync(join(dir, feed), signManifest(dir, version, '', privateKey))
+  return { dir, names: [...names, feed] }
 }
 
-test('the manifest covers only the four supported downloads', (t) => {
+test('checksums cover all four packages and the signed desktop update manifest', (t) => {
   const { dir, names } = fixtures(t)
-  const assets = stage(dir, version)
+  const assets = stage(dir, version, publicKey)
   assert.deepEqual([...assets.keys()], [...names, 'SHA256SUMS.txt'])
   const entries = readFileSync(join(dir, 'SHA256SUMS.txt'), 'utf8').trim().split('\n')
   assert.deepEqual(
@@ -88,8 +93,18 @@ test('empty installers, partial builds and extra files cannot be staged', (t) =>
   assert.throws(() => stage(dir, version), /Unexpected/)
 })
 
+test('a signed update list must match the embedded key, version and exact package bytes', (t) => {
+  const { dir, names } = fixtures(t)
+  assert.throws(() => stage(dir, version), /signature/)
+  writeFileSync(join(dir, feed), signManifest(dir, '2.0.0', '', privateKey))
+  assert.throws(() => stage(dir, version, publicKey), /version mismatch/)
+  writeFileSync(join(dir, feed), signManifest(dir, version, '', privateKey))
+  writeFileSync(join(dir, names[0]), 'modified')
+  assert.throws(() => stage(dir, version, publicKey), /package mismatch/)
+})
+
 test('only a verified draft owned by this run can become public', async (t) => {
-  const assets = stage(fixtures(t).dir, version)
+  const assets = stage(fixtures(t).dir, version, publicKey)
   for (const scenario of [
     'clean',
     'delayed',

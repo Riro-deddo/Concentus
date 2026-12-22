@@ -138,9 +138,16 @@ Copy-Item -LiteralPath "$repo\LICENSE","$repo\THIRD_PARTY_NOTICES.md" -Destinati
 New-ConcentusIcon "$payload\Concentus.ico"
 $metadata = '[assembly:System.Reflection.AssemblyVersion("' + $version + '.0")]'
 [IO.File]::WriteAllText("$stage\Version.cs",$metadata)
-& $csc /nologo /target:winexe /optimize+ /platform:x64 /codepage:65001 /warnaserror+ "/out:$payload\Concentus.exe" "/win32icon:$payload\Concentus.ico" "/win32manifest:$PSScriptRoot\Concentus.manifest" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll "/r:$payload\Microsoft.Web.WebView2.Core.dll" "/r:$payload\Microsoft.Web.WebView2.WinForms.dll" "$PSScriptRoot\Concentus.cs" "$stage\Version.cs"
+& $csc /nologo /target:winexe /optimize+ /platform:x64 /codepage:65001 /warnaserror+ "/out:$payload\Concentus.exe" "/win32icon:$payload\Concentus.ico" "/win32manifest:$PSScriptRoot\Concentus.manifest" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /r:System.IO.Compression.dll "/r:$payload\Microsoft.Web.WebView2.Core.dll" "/r:$payload\Microsoft.Web.WebView2.WinForms.dll" "$PSScriptRoot\Concentus.cs" "$PSScriptRoot\Update.cs" "$stage\Version.cs"
 if ($LASTEXITCODE) { throw 'Could not compile the desktop host.' }
 Complete-ConcentusBinary "$payload\Concentus.exe"
+
+# Only these application-owned files may be moved during a desktop update.
+$inventory = 'app\client-files.txt'
+$owned = @(Get-ChildItem -LiteralPath $payload -Recurse -File | ForEach-Object {
+    $_.FullName.Substring($payload.Length + 1)
+}) + $inventory
+[IO.File]::WriteAllLines("$payload\$inventory",[string[]]$owned)
 
 $entries = foreach ($sub in 'app','runtime','ThirdParty') {
     Get-Item -LiteralPath "$payload\$sub"

@@ -3,7 +3,8 @@
 param(
     [Parameter(Mandatory)][string]$Directory,
     [Parameter(Mandatory)][ValidatePattern('\A[0-9]+\.[0-9]+\.[0-9]+\z')][string]$Version,
-    [switch]$PortableOnly
+    [switch]$PortableOnly,
+    [switch]$TestPortableUpdate
 )
 
 Set-StrictMode -Version Latest
@@ -32,7 +33,13 @@ if ((Get-Item -LiteralPath "$portable\Concentus.exe").VersionInfo.FileVersion -n
 }
 Assert-ConcentusSignature "$portable\Concentus.exe" $signer
 Write-Output "Concentus $Version installer and portable version and signature checks passed."
-if ($PortableOnly) { return }
+. "$PSScriptRoot\update-check.ps1"
+if ($PortableOnly) {
+    if ($TestPortableUpdate) {
+        Test-ConcentusUpdates -Scratch $scratch -Portable $portable -Package $zip -Version $Version
+    }
+    return
+}
 
 $dir = Join-Path $env:LOCALAPPDATA 'Programs\Concentus'
 $data = Join-Path $env:LOCALAPPDATA 'Concentus\Data'
@@ -62,6 +69,8 @@ New-Item -ItemType Directory -Path $data -Force | Out-Null
 Set-Content -LiteralPath "$data\keep.txt" 'profile'
 Set-Content -LiteralPath "$dir\keep.txt" 'user file'
 Invoke-ConcentusSetup $setup
+Assert-ConcentusInstallation
+Test-ConcentusUpdates -Scratch $scratch -Portable $portable -Package $zip -Version $Version -Installation $dir -Installer $setup
 Assert-ConcentusInstallation
 Invoke-ConcentusSetup "$dir\Uninstall.exe"
 for ($i = 0; $i -lt 30 -and (Test-Path -LiteralPath $key); $i++) { Start-Sleep -Milliseconds 500 }

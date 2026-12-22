@@ -61,3 +61,4 @@ for pass in first second; do
   fi
 done
 echo "Two native launches and shutdown checks passed on $(uname -m)."
+bash "$out/../desktop/macos/test-update.sh" "$stage" "$version" "$saved"

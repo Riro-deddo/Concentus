@@ -1,0 +1,61 @@
+.update-header {
+  display: flex;
+  align-items: center;
+  gap: 0.9em;
+  margin: 1.35em 0 1.2em;
+}
+.update-header img {
+  width: 2.7em;
+  height: 2.7em;
+}
+.update-header small {
+  margin-top: 0.15em;
+  font-variant-numeric: tabular-nums;
+}
+.update-panel p {
+  margin: 1em 0 0;
+  font-size: 0.89em;
+  line-height: 1.6;
+  color: var(--muted);
+}
+.update-panel .update-error {
+  color: var(--red);
+}
+.update-notes {
+  max-height: min(35dvh, 18em);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+  white-space: pre-line;
+  line-height: 1.72;
+  font-size: 0.93em;
+  color: var(--sub);
+  background: var(--tint);
+  padding: 0.9em 1em;
+  border-radius: 10px;
+}
+.update-panel progress {
+  display: block;
+  width: 100%;
+  height: 0.6em;
+  accent-color: var(--blue);
+}
+.update-panel .actions {
+  flex-wrap: wrap;
+  gap: 0.6em;
+}
+.update-panel .actions .left {
+  color: var(--muted);
+  min-height: 2.6em;
+  font-size: 0.88em;
+}
+.update-panel .actions .left:hover {
+  color: var(--blue);
+}
+@media (max-width: 460px) {
+  .update-panel .actions .left {
+    order: 1;
+    width: 100%;
+    justify-content: center;
+  }
+}

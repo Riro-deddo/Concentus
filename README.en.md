@@ -29,6 +29,14 @@ Open **My models** to connect a model or choose **Offline demo** to try the app.
 
 Both desktop editions share `%LOCALAPPDATA%\Concentus\Data`. Uninstalling preserves this folder. Browser history, presets and preferences stay in the browser profile. To update, finish running tasks, quit the app and run the new installer. [Desktop details and build instructions](docs/windows.md#building-on-windows)
 
+## In-app updates
+
+Coming from v0.22.0 or earlier? Install v0.23.0 or later manually once. The Windows installer, portable app and Mac app then check for stable releases at startup and every six hours. Check manually in **Settings → Check for updates**. Offline mode disables network checks.
+
+Confirm to download the matching package in the background. The client verifies the signed release metadata, version, file size and SHA-256. It waits for tasks and outstanding edit approvals before restarting. Save any unsubmitted work first. You can cancel, snooze or skip a version. If the new app fails to start, the updater attempts to restore the previous version. Keep your profile directory to retain local history and presets.
+
+On Mac, move the app from the disk image to a writable Applications folder. The update signature is independent of OS code signing and notarization. System security prompts may still appear. Use the official release links above for manual recovery.
+
 ## Run in a browser
 
 1. Install [Node.js](https://nodejs.org/) 22.12 or later. Download and extract the versioned browser ZIP from [Releases](https://github.com/Riro-deddo/Concentus/releases/latest). The automatically generated source archives require a build.

@@ -21,6 +21,13 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
     private var ready = false
     private var checking = false
     private var stopping = false
+    private var installing = false
+    private var dataDirectory: URL!
+    private var restartID = ProcessInfo.processInfo.environment["CONCENTUS_RESTART_ID"]
+        .flatMap { UUID(uuidString: $0) }
+    private let installCheck = ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true"
+        && ProcessInfo.processInfo.environment["CONCENTUS_OFFLINE"] == "1"
+        && CommandLine.arguments.contains("--desktop-update-smoke")
     private let smoke = ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true"
         && ProcessInfo.processInfo.environment["CONCENTUS_OFFLINE"] == "1"
         && CommandLine.arguments.contains("--desktop-smoke")
@@ -43,6 +50,7 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
         view.navigationDelegate = self
         view.uiDelegate = self
         window.contentView = view
+        window.ignoresMouseEvents = restartID != nil
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
         do { try launch() }
@@ -81,6 +89,7 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
         let data = try fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
             .appendingPathComponent("Concentus/Data", isDirectory: true)
         try fm.createDirectory(at: data, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        dataDirectory = data
         guard let resources = Bundle.main.resourceURL, let bin = Bundle.main.executableURL?.deletingLastPathComponent()
         else { throw CocoaError(.fileNoSuchFile) }
         let folder = fm.homeDirectoryForCurrentUser.path
@@ -89,6 +98,8 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
         env["NODE_PATH"] = nil
         env["CONCENTUS_DESKTOP_DATA"] = data.path
         env["CONCENTUS_MAC_APP"] = "1"
+        env["CONCENTUS_RESTART_ID"] = nil
+        env["CONCENTUS_UPDATE_TARGET"] = MacUpdate.canReplace ? "macos" : "macos-readonly"
         // Finder does not run login-shell initializers. Don't source arbitrary user scripts.
         let search = ["/opt/homebrew/bin", "/usr/local/bin", folder + "/.local/bin", folder + "/.volta/bin",
                       folder + "/.npm-global/bin", "/Applications/Codex.app/Contents/Resources", bin.path]
@@ -112,15 +123,26 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
         }
         try service.run()
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            var buffer = Data()
-            while buffer.count < 1024 {
+            var buffer = Data(), started = false
+            let updatePrefix = Data("UPDATE ".utf8)
+            while buffer.count < 16384 {
                 let chunk = output.fileHandleForReading.availableData
                 if chunk.isEmpty { break }
                 buffer.append(chunk)
-                if buffer.contains(10) { break }
+                while let end = buffer.firstIndex(of: 10) {
+                    let line = Data(buffer[..<end])
+                    buffer.removeSubrange(...end)
+                    if !started {
+                        let result = try? JSONDecoder().decode(LaunchReply.self, from: line.prefix(1024))
+                        started = true
+                        DispatchQueue.main.async { self?.openWorkspace(result) }
+                    } else if line.starts(with: updatePrefix) {
+                        let update = try? JSONDecoder().decode(MacUpdate.self, from: line.dropFirst(updatePrefix.count))
+                        DispatchQueue.main.async { self?.install(update) }
+                    }
+                }
             }
-            let result = try? JSONDecoder().decode(LaunchReply.self, from: buffer.prefix(1024))
-            DispatchQueue.main.async { self?.openWorkspace(result) }
+            if !started { DispatchQueue.main.async { self?.openWorkspace(nil) } }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 40) { [weak self] in
             if let self = self, !self.ready { self.fail(t("启动超时，请重新打开和声。", "Startup timed out. Reopen Concentus.")) }
@@ -171,7 +193,8 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
         window.title = t("Concentus · 和声", "Concentus")
         window.makeFirstResponder(view)
         ready = true
-        if smoke { runCheck() }
+        if restartID != nil { verifyRestart() }
+        else if smoke { runCheck() }
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
@@ -226,6 +249,7 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if installing { return .terminateCancel }
         if !ready || stopping { return .terminateNow }
         if checking { return .terminateCancel }
         checking = true
@@ -270,7 +294,7 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
     private func fail(_ message: String) {
         guard !stopping else { return }
         stopping = true
-        if smoke {
+        if smoke || installCheck || restartID != nil {
             FileHandle.standardError.write(Data((message + "\n").utf8))
             stopService()
             exit(1)
@@ -281,6 +305,105 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
         alert.informativeText = message
         alert.runModal()
         NSApp.terminate(nil)
+    }
+
+    private func verifyRestart() {
+        let script = """
+        for (let i = 0; i < 150; i++) {
+            if (document.querySelector('.service .on')) return true
+            await new Promise(done => setTimeout(done, 100))
+        }
+        return false
+        """
+        view.callAsyncJavaScript(script, arguments: [:], in: nil, in: .page) { [weak self] result in
+            guard let self = self, self.restartID != nil else { return }
+            guard case let .success(value) = result, value as? Bool == true else {
+                self.fail("The updated workspace could not connect.")
+                return
+            }
+            if self.smoke { self.runCheck() }
+            else { self.acknowledgeRestart() }
+        }
+    }
+
+    private func acknowledgeRestart() {
+        guard let id = restartID,
+              let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        else { return }
+        let receipt = dataDirectory.appendingPathComponent(".restart-" + id.uuidString)
+        do { try Data("\(getpid()) \(version)".utf8).write(to: receipt, options: .atomic) }
+        catch { fail("Restart confirmation failed."); return }
+        restartID = nil
+        window.ignoresMouseEvents = false
+    }
+
+    private func updateMessage(_ message: String) {
+        if installCheck { print(message); return }
+        let alert = NSAlert()
+        alert.messageText = t("无法完成更新", "Could not finish the update")
+        alert.informativeText = message
+        alert.runModal()
+    }
+
+    private func install(_ request: MacUpdate?) {
+        guard !installing && !stopping else { return }
+        guard ready, !checking, restartID == nil, let request = request,
+              let data = dataDirectory,
+              let previous = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String else {
+            try? input.fileHandleForWriting.write(contentsOf: Data("UPDATE_FAILED\n".utf8))
+            if installCheck { fail("Unexpected handoff") }
+            return
+        }
+        installing = true
+        window.ignoresMouseEvents = true
+        window.title = t("正在验证更新…", "Checking the update…")
+        Task {
+            let prepared: StagedUpdate
+            do {
+                prepared = try await Task.detached(priority: .userInitiated) {
+                    try request.prepare(in: data)
+                }.value
+            } catch {
+                installing = false
+                window.ignoresMouseEvents = false
+                window.title = t("Concentus · 和声", "Concentus")
+                try? input.fileHandleForWriting.write(contentsOf: Data("UPDATE_FAILED\n".utf8))
+                if installCheck { print("Update refused: \(error)"); NSApp.terminate(nil); return }
+                updateMessage(t("更新包验证失败或应用目录不可写。原版本未更改。请从“应用程序”打开和声后重试。",
+                                "Verification or staging failed. The current version is unchanged. Open Concentus from Applications and try again."))
+                return
+            }
+            // The original app supervises relaunch. Stop its local service first
+            // so the new process can reclaim the same port and WebKit profile.
+            stopping = true
+            window.orderOut(nil)
+            view.stopLoading()
+            window.contentView = nil
+            view = nil
+            stopService()
+            var exchanged = false
+            do {
+                try prepared.exchange()
+                exchanged = true
+                try await prepared.relaunch(in: data, expecting: request.version, smoke: installCheck)
+                prepared.discard()
+                if installCheck { print("Update health confirmed \(request.version)") }
+            } catch {
+                if installCheck { print("Update launch error: \(error)") }
+                do {
+                    if exchanged { try prepared.exchange() }
+                    prepared.discard()
+                    try await prepared.relaunch(in: data, expecting: previous, smoke: installCheck)
+                    if installCheck && exchanged { print("Rollback health confirmed \(previous)") }
+                    updateMessage(t("已恢复并重新打开原版本。", "The previous version has been restored and reopened."))
+                } catch {
+                    updateMessage(t("请重新打开和声，必要时重新安装。用户数据已保留。",
+                                    "Reopen Concentus or reinstall it if needed. Your data was preserved."))
+                }
+            }
+            installing = false
+            NSApp.terminate(nil)
+        }
     }
 
     // The packaged client is exercised on disposable Mac runners without model calls.
@@ -305,6 +428,11 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
             guard let self = self else { return }
             guard case let .success(value) = result, value as? String == "ok" else {
                 self.fail("WebKit check failed: \(result)")
+                return
+            }
+            if self.restartID != nil {
+                self.acknowledgeRestart()
+                NSApp.terminate(nil)
                 return
             }
             self.view.takeSnapshot(with: nil) { image, _ in

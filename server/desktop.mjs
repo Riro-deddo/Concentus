@@ -3,6 +3,8 @@ import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
+import { createInterface } from 'node:readline'
+import { createUpdates } from './desktop-updates.mjs'
 import { createRuntime } from './runtime.mjs'
 
 // The WebView profile keys local history by origin. Reserve a random loopback
@@ -40,6 +42,8 @@ process.stdin.resume()
 
 async function launch() {
   const dataDir = process.env.CONCENTUS_DESKTOP_DATA
+  const target = process.env.CONCENTUS_UPDATE_TARGET
+  delete process.env.CONCENTUS_UPDATE_TARGET
   delete process.env.CONCENTUS_DESKTOP_DATA
   if (!dataDir || !isAbsolute(dataDir) || !existsSync(new URL('../dist/index.html', import.meta.url)))
     throw Error()
@@ -49,7 +53,23 @@ async function launch() {
   if (closed) return
   const secret = randomBytes(32).toString('hex')
   const webKit = process.platform === 'darwin' && process.env.CONCENTUS_MAC_APP === '1'
-  runtime = createRuntime({ dataDir, desktopSecret: secret, webKit })
+  let updates
+  if (target) {
+    const { version: current } = JSON.parse(
+      await readFile(new URL('../package.json', import.meta.url), 'utf8'),
+    )
+    updates = createUpdates({
+      current,
+      target,
+      dataDir,
+      offline: process.env.CONCENTUS_OFFLINE === '1',
+      send: (payload) => process.stdout.write('UPDATE ' + JSON.stringify(payload) + '\n'),
+    })
+    createInterface({ input: process.stdin, terminal: false }).on('line', (line) => {
+      if (line === 'UPDATE_FAILED') updates.installFailed()
+    })
+  }
+  runtime = createRuntime({ dataDir, desktopSecret: secret, webKit, updates })
   const { app } = runtime
   app.listen(preferred, '127.0.0.1')
   await once(app, 'listening')

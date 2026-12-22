@@ -3,6 +3,8 @@ import { useEffect, useLayoutEffect, useId, useMemo, useRef, useState, type Reac
 import {
   BookOpen,
   Download,
+  ExternalLink,
+  RefreshCw,
   Bookmark,
   BookmarkPlus,
   FolderOpen,
@@ -26,6 +28,10 @@ import { recentCombinations } from '../shared/recent-combinations.mjs'
 import { groupHistory } from '../shared/history-search.mjs'
 import type { SavedFlow } from '../shared/saved-flows.mjs'
 import { brand, display, modelName, pages, sources, type Provider, type Run, type View } from './data'
+import { useDesktopUpdates } from './desktopUpdates'
+import { onDemand } from './onDemand'
+
+const UpdatePanel = onDemand(() => import('./UpdatePanel').then((m) => m.default))
 
 export function Logo({ id }: { id: Provider }) {
   return <img className={'logo ' + id} src={sources[id].logo} alt="" />
@@ -76,7 +82,14 @@ function DesktopDownloads({ desktop }: { desktop: boolean }) {
       </a>
     )
   }
-  if (desktop) return link(release, t('查看最新版本', 'View latest release'))
+  if (desktop)
+    return (
+      <a href={release} target="_blank" rel="noreferrer">
+        <ExternalLink />
+        {t('GitHub 发布页', 'Releases on GitHub')}
+        <ChevronRight />
+      </a>
+    )
 
   const mac = link(`${release}/download/Concentus-macOS.dmg`, t('下载 macOS 客户端', 'Download for macOS'))
   const windows = link(
@@ -89,6 +102,8 @@ function DesktopDownloads({ desktop }: { desktop: boolean }) {
 type ShellProps = {
   view: View
   desktop: boolean
+  desktopUpdates: boolean
+  workspacePending: boolean
   dark: boolean
   online: boolean | undefined
   active: boolean
@@ -192,6 +207,7 @@ export function Shell(p: ShellProps) {
     return () => button?.focus({ preventScroll: true })
   }, [drawer])
   const [settings, setSettings] = useState(false)
+  const updates = useDesktopUpdates(p.desktopUpdates, p.active || p.workspaceBusy, p.workspacePending)
   const [hideFlows, setHideFlows] = useState(false)
   const [hideRecent, setHideRecent] = useState(false)
   const recent = useMemo(() => recentCombinations(p.history, sources), [p.history])
@@ -401,6 +417,11 @@ export function Shell(p: ShellProps) {
             </nav>
           )}
         </div>
+        {updates.notice && (
+          <button className="update-notice" onClick={() => updates.show()} aria-haspopup="dialog">
+            <Download /> <span>{updates.notice}</span> <ChevronRight />
+          </button>
+        )}
         <div className="bottom">
           <button onClick={() => setSettings(true)}>
             <Settings />
@@ -434,6 +455,21 @@ export function Shell(p: ShellProps) {
               <BookOpen />
               {t('使用指南', 'Guide')} <ChevronRight />
             </button>
+            {p.desktopUpdates && updates.status && (
+              <button
+                className="update-setting"
+                aria-haspopup="dialog"
+                onClick={() => {
+                  setSettings(false)
+                  updates.show(true)
+                }}
+              >
+                <RefreshCw />
+                {t('检查更新', 'Check for updates')}
+                <small>v{updates.status.current}</small>
+                <ChevronRight />
+              </button>
+            )}
             <DesktopDownloads desktop={p.desktop} />
             <a href="https://github.com/Riro-deddo/Concentus" target="_blank" rel="noreferrer">
               <img alt="" src={github} />
@@ -442,11 +478,17 @@ export function Shell(p: ShellProps) {
           </div>
         </Modal>
       )}
+      {p.desktopUpdates && updates.open && updates.status && (
+        <Modal title={t('软件更新', 'Software update')} close={updates.close}>
+          <UpdatePanel {...updates} />
+        </Modal>
+      )}
       <div className="body" inert={drawer}>
         <header>
           <button
             aria-label={t('切换侧栏', 'Toggle sidebar')}
-            className="icon"
+            className={updates.notice && !p.menu ? 'icon update-indicator' : 'icon'}
+            title={updates.notice || undefined}
             ref={opener}
             aria-expanded={p.menu}
             aria-controls="sidebar"

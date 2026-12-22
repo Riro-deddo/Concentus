@@ -1,0 +1,180 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { api } from './data'
+import { t } from './i18n'
+
+type Action = 'check' | 'download' | 'install' | 'discard'
+type Status = {
+  current: string
+  phase: 'idle' | 'checking' | 'available' | 'downloading' | 'ready' | 'installing' | 'error'
+  release?: { version: string; size: number; notes: string; notesEn: string }
+  received?: number
+  error?: Action | 'verify' | 'busy' | 'offline'
+  offline?: boolean
+  canInstall: boolean
+}
+
+const preference = 'concentus:update-reminder'
+const hour = 3600000
+
+type Reminder = { version: string; until: number }
+function readReminder(): Reminder | undefined {
+  try {
+    const saved = JSON.parse(localStorage.getItem(preference) || 'null')
+    if (typeof saved?.version === 'string' && Number.isFinite(saved.until)) return saved
+  } catch {
+    // Session-only preferences.
+  }
+}
+
+export function downloadPercent({ received, release }: Status) {
+  return release?.size ? Math.min(100, Math.floor(((received || 0) / release.size) * 100)) : 0
+}
+
+function notification(status: Status, queued: boolean, reminder?: Reminder) {
+  switch (status.phase) {
+    case 'downloading':
+      return t('正在下载 ', 'Downloading ') + downloadPercent(status) + '%'
+    case 'ready':
+      return queued ? t('等待重启', 'Restart pending') : t('更新已就绪', 'Update ready')
+    case 'installing':
+      return t('正在安装', 'Installing')
+    case 'error':
+      if (status.error !== 'check' && status.error !== 'offline') return t('更新失败', 'Update failed')
+      break
+    case 'available': {
+      const version = status.release?.version
+      if (!version || (reminder?.version === version && (!reminder.until || reminder.until > Date.now())))
+        return ''
+      return t('更新至 v', 'Update to v') + version
+    }
+  }
+  return ''
+}
+
+export function useDesktopUpdates(enabled: boolean, busy: boolean, pending: boolean) {
+  const [status, setStatus] = useState<Status>()
+  const [reminder, setReminder] = useState<Reminder>()
+  const [open, setOpen] = useState(false)
+  const [requesting, setRequesting] = useState<Action>()
+  // Installation consent is for this version and this session only.
+  const [approved, approve] = useState<string>()
+  const sequence = useRef(0)
+
+  const request = useCallback(async (action?: Action, version?: string) => {
+    const id = ++sequence.current
+    if (action) setRequesting(action)
+    try {
+      const data: Status = await (await api('updates', action && { action, version })).json()
+      if (id !== sequence.current) return
+      setStatus(data)
+      if (!data.canInstall || (data.phase !== 'downloading' && data.phase !== 'ready')) approve(undefined)
+      if (data.phase === 'installing') setOpen(true)
+      return data
+    } catch {
+      if (id !== sequence.current) return
+      approve(undefined)
+      setStatus((previous) => {
+        if (!previous) return
+        // The app normally exits during installation. A dropped connection isn't a failed update.
+        if (previous.phase === 'installing') return { ...previous }
+        return {
+          ...previous,
+          phase: 'error',
+          error: action ?? (previous.phase === 'downloading' ? 'download' : 'check'),
+        }
+      })
+    } finally {
+      if (id === sequence.current) setRequesting(undefined)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!enabled) return
+    setReminder(readReminder())
+    void request().then((state) => {
+      if (state?.phase === 'idle' && !state.offline) void request('check')
+    })
+    return () => {
+      sequence.current++
+    }
+  }, [enabled, request])
+
+  const version = status?.release?.version
+  const queued = !!version && version === approved
+  const phase = status?.phase
+  useEffect(() => {
+    if (!enabled || !status || status.offline || requesting || phase === 'ready') return
+    const poll = phase === 'checking' || phase === 'downloading' || phase === 'installing'
+    const timeout = window.setTimeout(
+      () => void request(poll ? undefined : 'check'),
+      phase === 'installing' ? 1000 : poll ? 500 : 6 * hour,
+    )
+    return () => clearTimeout(timeout)
+  }, [enabled, phase, status, requesting, request])
+
+  useEffect(() => {
+    // Never discard a workspace proposal or interrupt a task to restart.
+    if (!enabled || phase !== 'ready' || !queued || busy || pending || requesting || !status?.canInstall)
+      return
+    const timeout = window.setTimeout(
+      () => void request('install', version),
+      status.error === 'busy' ? 5000 : 300,
+    )
+    return () => clearTimeout(timeout)
+  }, [enabled, busy, pending, queued, version, phase, status, requesting, request])
+
+  function dismiss(skip: boolean) {
+    if (!version) return
+    const next = { version, until: skip ? 0 : Date.now() + 24 * hour }
+    setReminder(next)
+    try {
+      localStorage.setItem(preference, JSON.stringify(next))
+    } catch {
+      // Storage may be disabled by the host.
+    }
+    setOpen(false)
+  }
+
+  function cancel() {
+    if (!version || requesting || (phase !== 'ready' && phase !== 'downloading')) return
+    approve(undefined)
+    void request('discard', version)
+  }
+
+  function update() {
+    if (!version || !status?.canInstall || requesting) return
+    approve(version)
+    if (phase !== 'ready') void request('download', version)
+  }
+
+  function show(check = false) {
+    setOpen(true)
+    if (
+      check &&
+      !status?.offline &&
+      !requesting &&
+      (phase === 'idle' || phase === 'available' || phase === 'error')
+    ) {
+      void request('check')
+    }
+  }
+
+  return {
+    status,
+    open,
+    show,
+    notice: enabled && status ? notification(status, queued, reminder) : '',
+    busy,
+    pending,
+    queued,
+    requesting,
+    close: () => setOpen(false),
+    later: () => dismiss(false),
+    skip: () => dismiss(true),
+    cancel,
+    retry: () => void request('check'),
+    update,
+  }
+}
+
+export type UpdateControls = ReturnType<typeof useDesktopUpdates>

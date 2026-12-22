@@ -89,6 +89,7 @@ function App() {
   const [view, show] = useState<View>('compose')
   const [visitedWorkspace, setVisitedWorkspace] = useState(false)
   const [workspaceBusy, setWorkspaceBusy] = useState(false)
+  const [workspacePending, setWorkspacePending] = useState(false)
   const [hasWorkspace, setHasWorkspace] = useState(false)
   const [target, setTarget] = useState<Provider>()
   const [mineVisit, setMineVisit] = useState(0)
@@ -102,6 +103,7 @@ function App() {
   const [canLogin, setLogin] = useState(false)
   const [loading, setLoading] = useState(true)
   const [desktop, setDesktop] = useState(false)
+  const [desktopUpdates, setDesktopUpdates] = useState(false)
   const [online, setOnline] = useState<boolean>()
   const [draft, setDraft] = useState<Draft>(initial)
   const [history, setHistory] = useState(readHistory)
@@ -176,6 +178,7 @@ function App() {
         if (ticket !== scan.current) return
         revision.current = data.revision
         setDesktop(data.desktop === true)
+        setDesktopUpdates(data.desktop === true && data.desktopUpdates === true)
         setWatching(!!data.revision)
         setSupportsWorkflows(data.workflows === true)
         setHasWorkspace(data.workspaceSpeed === true)
@@ -702,6 +705,7 @@ function App() {
   useEffect(() => {
     if (view !== 'compose') return
     const key = (e: KeyboardEvent) => {
+      if (document.querySelector('dialog[open]')) return
       if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !e.isComposing) {
         e.preventDefault()
         start()
@@ -800,6 +804,8 @@ function App() {
       dark={dark}
       online={online}
       desktop={desktop}
+      desktopUpdates={desktopUpdates}
+      workspacePending={workspacePending}
       active={!!active}
       workspaceBusy={workspaceBusy}
       toggle={() => {
@@ -848,6 +854,7 @@ function App() {
               clients={clients}
               busy={!!active}
               onBusy={setWorkspaceBusy}
+              onPending={setWorkspacePending}
               connect={() => connect()}
             />
           ) : (
