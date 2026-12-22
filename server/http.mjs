@@ -107,6 +107,7 @@ export function createApp(
     workflows: true,
     workspace: true,
     workspaceTeam: true,
+    workspaceSpeed: true,
     discussions: true,
     liveDiscussion: true,
     adaptiveDiscussion: true,
@@ -245,7 +246,9 @@ export function createApp(
 
     if (busy) return json(409, { error: '本机正在处理其他请求，请稍后再试。' })
     if (url === '/api/workspace') {
-      busy = true
+      // Warming local weights does not take the task lock or delay Run.
+      const warm = body?.action === 'warm'
+      if (!warm) busy = true
       const controller = new AbortController()
       const cancel = () => controller.abort()
       res.once('close', cancel)
@@ -262,14 +265,17 @@ export function createApp(
         res.write(JSON.stringify({ progress: event }) + '\n')
       }
       try {
-        const result = await workspace.handle(body, controller.signal, stream ? progress : undefined)
+        const signal = warm
+          ? AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)])
+          : controller.signal
+        const result = await workspace.handle(body, signal, stream ? progress : undefined)
         send(200, stream ? { result } : result)
       } catch (error) {
         send(400, { error: workspace.message(error, body?.language) })
       } finally {
         res.off('close', cancel)
         server.off('shutdown', cancel)
-        busy = false
+        if (!warm) busy = false
       }
       return
     }

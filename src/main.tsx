@@ -178,7 +178,7 @@ function App() {
         setDesktop(data.desktop === true)
         setWatching(!!data.revision)
         setSupportsWorkflows(data.workflows === true)
-        setHasWorkspace(data.workspaceTeam === true)
+        setHasWorkspace(data.workspaceSpeed === true)
         setSupportsDiscussions(data.discussions === true)
         setSupportsResume(data.resumeRelay === true)
         setSupportsBlind(data.blindReview === true)
@@ -853,8 +853,8 @@ function App() {
           ) : (
             <p className="feature-status" role="status">
               {t(
-                '请启动 v0.20.0 或更高版本的本地服务以使用多模型工作区。',
-                'Start the local service with v0.20.0 or later to use the multi-model workspace.',
+                '请启动 v0.21.0 或更高版本的本地服务以使用工作区速度策略。',
+                'Start the local service with v0.21.0 or later to use workspace speed settings.',
               )}
             </p>
           )}

@@ -194,6 +194,76 @@ const sharedTask = {
   steps: pair,
   team: { lead: 1, reviewer: 1 },
 }
+
+test(
+  'speed and warm requests require valid input, and warming cannot block a real run',
+  { timeout: 5000 },
+  async (t) => {
+    const { clients, post } = await setup(t, async () => 'ready')
+    const started = Promise.withResolvers()
+    const finish = Promise.withResolvers()
+    clients.warmOllama = t.mock.fn(async (model, signal) => {
+      started.resolve({ model, signal })
+      return finish.promise
+    })
+    for (const speed of ['unknown', null, true, ['fast']])
+      await post('develop', { ...sharedTask, speed }, 400)
+    for (const model of ['', 1, 'bad id', 'x'.repeat(129)]) await post('warm', { model }, 400)
+    const model = 'qwen:1.5b'
+    await post('warm', { model, id: 'expired' }, 400)
+    assert.equal(clients.warmOllama.mock.callCount(), 0)
+    assert.equal(clients.invoke.mock.callCount(), 0)
+    const warming = post('warm', { model })
+    const request = await started.promise
+    assert.equal(request.model, model)
+    assert.ok(request.signal instanceof AbortSignal)
+    try {
+      assert.equal((await post('run', { ...spec, mode: 'read' })).summary, 'ready')
+    } finally {
+      finish.resolve(true)
+    }
+    assert.deepEqual(await warming, { ready: true })
+    assert.equal(clients.invoke.mock.callCount(), 1)
+  },
+)
+
+test('fast incremental edits still require a current ticket, preserve CRLF and support undo', async (t) => {
+  const patch = { path: file, edits: [{ find: 'original\n', replace: 'corrected\n' }] }
+  const { post, root, read } = await setup(t, async ({ model }) => (model ? 'First draft' : answer([patch])))
+  const task = { ...sharedTask, speed: 'fast', mode: 'review' }
+  const pending = await post('develop', task)
+  assert.equal(pending.status, 'pending')
+  assert.deepEqual(pending.changes, [{ path: file, before: source, after: 'corrected\r\n' }])
+  assert.equal(await read(), source)
+  await writeFile(join(root, file), 'user edit')
+  await post('apply', { token: pending.token }, 400)
+  assert.equal(await read(), 'user edit')
+  await post('discard', { token: pending.token })
+  await writeFile(join(root, file), source)
+  const { token } = await post('develop', task)
+  await post('apply', { token, changes: edits })
+  assert.equal(await read(), 'corrected\r\n')
+  await post('undo', { token })
+  assert.equal(await read(), source)
+})
+
+test('fast mode never falls back to a draft or partially writes a rejected proposal', async (t) => {
+  let result
+  const { post, read, root, clients } = await setup(t, async ({ model }) => (model ? answer() : result))
+  for (result of [
+    'incomplete response',
+    answer([edits[1], { path: file, edits: [{ find: 'missing text', replace: 'x' }] }]),
+    answer([edits[1], { path: 'unselected.txt', edits: [{ find: 'do not forward', replace: 'x' }] }]),
+    answer([edits[1], { ...edits[0], edits: [{ find: 'original', replace: 'x' }] }]),
+  ]) {
+    await post('develop', { ...sharedTask, speed: 'fast' }, 400)
+    assert.equal(await read(), source)
+    assert.deepEqual((await readdir(root)).sort(), [file, 'unselected.txt'])
+    assert.equal(await readFile(join(root, 'unselected.txt'), 'utf8'), 'do not forward')
+  }
+  assert.equal(clients.invoke.mock.callCount(), 8)
+})
+
 const plan = JSON.stringify({
   tasks: [
     { id: 2, task: 'Write tests' },

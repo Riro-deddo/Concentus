@@ -43,13 +43,31 @@ When upgrading, stop the old service before launching the new one. Keep the same
 ## Develop a local project with one or more models
 
 1. Open **Workspace** and choose a project folder or enter its absolute path. Click a name to preview a file and select the files to share. Switching projects clears the model selection.
-2. Click **Choose models** and select one or more models across providers. For example, have DeepSeek and Ollama fix a shopping cart total and add tests. The lead assigns work, all members contribute code or tests in parallel and the reviewer resolves conflicts into one proposal. One model can fill both roles. Watch progress and expand **Assignments and contributions** to see each reply.
+2. Click **Choose models** to select one or more models across providers. For a team, choose the speed, lead and reviewer. One model can fill both roles. Check the estimated calls before starting and expand **Assignments and contributions** afterward to see replies and timings.
 3. **Review edits** is the default. Expand each diff, then apply or discard the batch. **Read only** returns an analysis. **Auto-write** requires confirmation and allows new files and edits to selected files. Deletions always require review. An incomplete plan, a failed member or an invalid final proposal stops the task without applying partial results. Models cannot directly run commands in this folder.
 4. In **Terminal**, choose a `.js`, `.cjs` or `.mjs` file, select its JavaScript and JSON dependencies and confirm a syntax check, script or test run. Each command is limited to 15 seconds and 64 KiB of output. Run only trusted code. Node permissions do not isolate the operating system or prevent network access.
 
 **Available models** include signed-in Codex, Antigravity and Claude Code clients, local Ollama models and verified API or account connections. If a model such as DeepSeek, Kimi or Doubao is missing, run a non-sensitive task successfully in **New task** first. Gemini CLI and Qwen Code rely on successful calls during the current service session. Restart the service and verify again after switching accounts externally. Manual web handoffs cannot participate in automated development.
 
-**Sharing and usage**. Each selected model receives the prompt, relative paths and contents of all selected files. Members receive their assignments and the reviewer receives all contributions. A single model takes one call. A team uses one call per member plus two more for planning and review. Each account may incur charges. Concurrency adjusts to available resources. Split the task if contributions exceed 256 KiB in total.
+### Workspace speed options (v0.21.0)
+
+A single model takes one call. For teams, `n` counts all selected models, including the lead and reviewer.
+
+| Speed | How the team works | Estimated calls |
+| --- | --- | --- |
+| Fast | Concentus assigns work locally. Other members work in parallel. The reviewer completes its own assignment and integrates the results in the final call. | `n` |
+| Balanced (default) | Concentus assigns simple tasks locally. The lead plans complex tasks. All members work in parallel, then the reviewer integrates the results in a separate call. | Simple `n + 1`, complex `n + 2` |
+| Deep | The lead assigns work. All members work in parallel, then each reviews a peer’s contribution before the reviewer integrates the results. | `2n + 2` |
+
+Balanced uses local planning for up to 3 selected files and 1,600 prompt characters unless it detects keywords such as “cross-module”, “migration” or “security audit”. To assign work explicitly, put `Member #1 Fix the cart total.` and `Member #2 Add tests.` on separate lines. Local planning honors these assignments first, then uses coding specialization and response times from the current service session to distribute remaining work.
+
+Workspace tries to preload the first selected local Ollama model and asks Ollama to keep it in memory for 5 minutes. The warmup sends an empty message list, downloads no models and shares no task or project data. During a task, supported connections show replies as they arrive. Other connections show elapsed time until the reply is ready.
+
+Models can return targeted replacements for selected files or full file contents. Replacements must match unique, non-overlapping excerpts. Preliminary checks are advisory. **Review edits** remains the default. If the proposal changes exactly one eligible JavaScript test file, you can select **Run test after applying** and confirm the command and readable dependencies. A failing test leaves the edits in place.
+
+### Workspace sharing and usage
+
+Each selected model receives the task and the relative paths and contents of selected files. The reviewer sees member contributions. In Deep mode, each member also sees one peer’s contribution. Each call may use account credits. Concurrency adjusts to available resources. Split the task if contributions and peer reviews exceed 256 KiB in total.
 
 The local scan inspects files and lists up to 500 eligible entries. It skips hidden paths, common credential files, links and build outputs. Name filters cannot identify all secrets. Select up to 32 UTF-8 files per task, 128 KiB each and 256 KiB in total.
 

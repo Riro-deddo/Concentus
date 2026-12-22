@@ -1,10 +1,10 @@
-import { useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Plus, Search, X } from 'lucide-react'
 import { workspaceChoices } from '../shared/workspace-models.mjs'
 import { sources, type Client } from './data'
 import { t } from './i18n'
 import { Logo, Modal } from './ui'
-import type { WorkspaceProgress, WorkspaceReport } from './workspaceRun'
+import type { WorkspaceProgress, WorkspaceReport, workspaceProgress } from './workspaceRun'
 
 type Member = ReturnType<typeof workspaceChoices>[number]
 type Lineup = { steps: Member[]; lead: number; reviewer: number }
@@ -190,6 +190,8 @@ function phaseLabel(phase: WorkspaceProgress['phase']) {
       return t('分工', 'Planning')
     case 'develop':
       return t('协作', 'Contributions')
+    case 'peer':
+      return t('交叉审阅', 'Peer review')
     case 'review':
       return t('检验与整合', 'Review and integration')
     case 'single':
@@ -197,19 +199,118 @@ function phaseLabel(phase: WorkspaceProgress['phase']) {
   }
 }
 
-export function ModelProgress({ steps, events }: { steps: Member[]; events: WorkspaceProgress[] }) {
-  const phase = events.at(-1)?.phase
-  if (!phase) return t('正在准备任务…', 'Preparing task…')
-  if ((phase === 'review' || phase === 'single') && events.at(-1)?.status === 'done')
-    return t('正在核对最终结果…', 'Checking the final result…')
-  const done = events.filter((e) => e.status === 'done').length
-  const active = events.filter((e) => e.status === 'running')
+function callLabel(call: WorkspaceProgress | WorkspaceReport, member: Member) {
+  if (call.local) return t('本地分工', 'Local assignments')
+  return phaseLabel(call.phase) + ' · #' + (call.index + 1) + ' ' + memberName(member)
+}
+
+function stats({ elapsedMs, checks, local }: WorkspaceProgress | WorkspaceReport) {
+  if (local) return ''
+  const parts = []
+  if (elapsedMs != null) parts.push((elapsedMs / 1000).toFixed(1) + ' s')
+  if (checks != null)
+    parts.push(
+      checks === 0 ? t('初检无提示', 'No flags') : t('初检提示 ' + checks + ' 处', 'Flags · ' + checks),
+    )
+  return parts.length ? ' · ' + parts.join(' · ') : ''
+}
+
+function Timer({ start }: { start: number }) {
+  const [now, setNow] = useState(() => performance.now())
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(performance.now()), 1000)
+    return () => window.clearInterval(id)
+  }, [])
+  return <span> · {Math.floor((now - start) / 1000)} s</span>
+}
+
+// Preview only the human-readable fields while a plan or file response is still incomplete.
+function preview(text: string) {
+  if (!/^\s*(?:```(?:json)?\s*)?\{/i.test(text)) return text
+  const lines: string[] = []
+  const fields = /"(summary|task|path|content|find|replace)"\s*:\s*"((?:[^"\\]|\\.)*)/g
+  for (const [, field, content] of text.matchAll(fields)) {
+    let value = content
+    try {
+      value = JSON.parse('"' + content + '"')
+    } catch {
+      // A partial escape can be completed by the next chunk.
+    }
+    const prefix = field === 'task' ? '• ' : field === 'find' ? '− ' : field === 'replace' ? '+ ' : ''
+    if (value) lines.push(prefix + value)
+  }
+  if (lines.length) return lines.join('\n')
+  if (/"[^"]+"\s*:/.test(text) && !/"(tasks|files|summary)"\s*:/.test(text)) return text
+  return t('正在接收内容…', 'Receiving output…')
+}
+
+const LiveCall = memo(function LiveCall({ call, member }: { call: WorkspaceProgress; member: Member }) {
+  const output = useRef<HTMLPreElement>(null)
+  const follow = useRef(true)
+  const running = call.status === 'running'
+  useEffect(() => {
+    const el = output.current
+    if (el && running && follow.current) el.scrollTop = el.scrollHeight
+  }, [call.text, running])
+  const label = (
+    <>
+      {callLabel(call, member)}
+      <span className={running ? 'ws-running' : 'ws-finished'}>
+        {running ? <Timer start={call.started} /> : ' · ' + t('已完成', 'Done') + stats(call)}
+      </span>
+    </>
+  )
+  if (!call.text) return <div>{label}</div>
   return (
-    <div className="ws-progress">
-      {phaseLabel(phase)}
-      {steps.length > 1 && ' · ' + done + ' / ' + (steps.length + 2)}
-      {!!active.length && <small>{active.map((e) => memberName(steps[e.index])).join(t('、', ', '))}</small>}
-    </div>
+    <details open={running}>
+      <summary>{label}</summary>
+      <pre
+        ref={output}
+        onScroll={(e) => {
+          const el = e.currentTarget
+          follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 20
+        }}
+      >
+        {preview(call.text)}
+      </pre>
+    </details>
+  )
+})
+
+type ProgressProps = {
+  steps: Member[]
+  progress: ReturnType<typeof workspaceProgress>
+  calls: number
+  stop: ReactNode
+}
+
+export function ModelProgress({ steps, progress, calls, stop }: ProgressProps) {
+  const events = useSyncExternalStore(progress.subscribe, progress.snapshot)
+  const last = events.at(-1)
+  const final = (last?.phase === 'review' || last?.phase === 'single') && last.status === 'done'
+  const done = events.filter((e) => !e.local && e.status === 'done').length
+  return (
+    <>
+      <div role="status" className="ws-row">
+        <i className="spinner" />
+        <div className="ws-progress">
+          {!last || last.local
+            ? t('正在准备任务…', 'Preparing task…')
+            : final
+              ? t('正在核对最终结果…', 'Checking the final result…')
+              : phaseLabel(last.phase)}
+          {steps.length > 1 && ' · ' + done + ' / ' + calls}
+        </div>
+        {!final && stop}
+      </div>
+      {!!events.length && (
+        <div className="ws-live">
+          {events.map((call) => (
+            <LiveCall key={call.phase + call.index} call={call} member={steps[call.index]} />
+          ))}
+        </div>
+      )}
+    </>
   )
 }
 
@@ -222,6 +323,7 @@ export function ModelReports({ reports }: { reports: WorkspaceReport[] }) {
         <Logo id={last.provider} />
         {last.phase === 'review' && t('检验模型 ', 'Reviewer ')}
         {memberName(last)}
+        {stats(last)}
       </small>
       {reports.length > 1 && (
         <details className="ws-reports">
@@ -229,8 +331,10 @@ export function ModelReports({ reports }: { reports: WorkspaceReport[] }) {
           {reports.slice(0, -1).map((r) => (
             <details key={r.phase + r.index} open={r.phase === 'plan'}>
               <summary>
-                {phaseLabel(r.phase)} · #{r.index + 1} {memberName(r)}
-                {r.usage?.inputTokens != null &&
+                {callLabel(r, r)}
+                {stats(r)}
+                {!r.local &&
+                  r.usage?.inputTokens != null &&
                   r.usage.outputTokens != null &&
                   ' · ' + (r.usage.inputTokens + r.usage.outputTokens) + ' Tokens'}
               </summary>

@@ -9,6 +9,7 @@
 .ws-members,
 .ws-members > span,
 .ws-byline,
+.ws-test,
 .ws-search,
 .ws-terminal h3,
 .ws-file {
@@ -131,6 +132,7 @@
   color: var(--blue);
 }
 .ws-file input[type='checkbox'],
+.ws-test input[type='checkbox'],
 .ws-options input[type='checkbox'] {
   accent-color: var(--action);
   width: 1.06em;
@@ -269,9 +271,51 @@
   min-width: 0;
   flex: 1;
 }
+.ws-live {
+  font-size: 0.91em;
+  max-height: min(55vh, 32em);
+  overflow: auto;
+  padding: 0 0.9em;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--sub);
+  font-variant-numeric: tabular-nums;
+}
+.ws-live > * {
+  background: transparent;
+  padding: 0.75em 0;
+  border-radius: 0;
+  font-size: inherit;
+}
+.ws-live > * + * {
+  border-top: 1px solid var(--line);
+}
+.ws-live pre {
+  margin: 0.6em 0 0;
+  background: var(--tint);
+  color: var(--ink);
+  border-radius: 8px;
+  padding: 0.55em 0.8em;
+  overflow: auto;
+  max-height: min(28vh, 10em);
+  scrollbar-width: thin;
+}
+.ws-running {
+  color: var(--blue);
+}
+.ws-finished {
+  color: var(--muted);
+}
+.ws-test {
+  margin: 1em 0 0;
+  flex-wrap: wrap;
+  font-size: 0.94em;
+  cursor: pointer;
+}
 .ws-byline {
   --logo: 1.18em;
   margin-top: 0.54em;
+  flex-wrap: wrap;
 }
 .ws-reports {
   margin-top: 0.85em;
@@ -416,6 +460,12 @@
   }
 }
 @container (max-width: 470px) {
+  .ws-compose > .ws-row > select {
+    padding-inline: 0.47em;
+  }
+  .ws-compose > .ws-row .primary {
+    padding-inline: 0.72em;
+  }
   .ws-compose > .ws-row > small {
     order: -1;
     width: 100%;

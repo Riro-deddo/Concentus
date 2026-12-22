@@ -65,6 +65,45 @@ export function createConnections({
   discoverAccounts = () => true,
 } = {}) {
   const sessions = new Map()
+  // Warm at most one local model. No background polling or automatic retries.
+  let warming, lastWarm
+  let localCalls = 0
+  let closed = false
+  async function warmOllama(model, signal) {
+    if (closed || localCalls || signal?.aborted || !native.warmOllama) return false
+    if (typeof model !== 'string' || !validModel.test(model)) return false
+    if (lastWarm?.model === model && lastWarm.until > Date.now()) return lastWarm.ok
+    if (!warming || warming.signal.aborted) {
+      lastWarm = undefined
+      const controller = new AbortController()
+      const deadline = AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)])
+      const job = { model, controller, signal: deadline, users: 0 }
+      warming = job
+      job.result = Promise.resolve()
+        .then(() => !deadline.aborted && native.warmOllama(model, deadline))
+        .catch(() => false)
+        .then((ok) => {
+          if (warming === job) warming = undefined
+          if (deadline.aborted) return false
+          lastWarm = { model, ok, until: Date.now() + (ok ? 240_000 : 5_000) }
+          return ok
+        })
+    }
+    const job = warming
+    if (job.model !== model) return false
+    // Cancelling a picker request must not cancel a second tab's identical request.
+    const caller = signal ? AbortSignal.any([signal, job.signal]) : job.signal
+    const cancelled = Promise.withResolvers()
+    const abort = () => cancelled.resolve(false)
+    caller.addEventListener('abort', abort, { once: true })
+    job.users++
+    try {
+      return await Promise.race([job.result, cancelled.promise])
+    } finally {
+      caller.removeEventListener('abort', abort)
+      if (--job.users === 0 && warming === job) job.controller.abort()
+    }
+  }
   // These CLIs have no login or model probe. Keep only the exact routes that
   // returned text in this service session. '' confirms the CLI default alone.
   const cliConfirmed = new Map([
@@ -90,6 +129,16 @@ export function createConnections({
   }
   async function invokeNative(step) {
     const { provider, model = '', signal } = step
+    if (provider === 'ollama') {
+      if (warming && warming.model !== model) warming.controller.abort()
+      if (lastWarm?.model !== model) lastWarm = undefined
+      localCalls++
+      try {
+        return await native.invoke(step)
+      } finally {
+        localCalls--
+      }
+    }
     const confirmed = cliConfirmed.get(provider)
     if (!confirmed || typeof model !== 'string' || (model && !validModel.test(model)))
       return native.invoke(step)
@@ -256,6 +305,9 @@ export function createConnections({
   }
   return {
     async clear() {
+      closed = true
+      warming?.controller.abort()
+      warming = lastWarm = undefined
       watch?.close()
       cliConfirmed.clear()
       for (const id of sessions.keys()) forget(id)
@@ -278,6 +330,7 @@ export function createConnections({
       return target
     },
     refreshModels,
+    warmOllama,
     connect,
     disconnect,
     invoke,

@@ -1,3 +1,6 @@
+import { workspacePolicy } from '../shared/workspace-speed.mjs'
+import { createTimings, routeWork } from './workspace-routing.mjs'
+import { checkContribution } from './workspace-edits.mjs'
 import { availableParallelism, freemem } from 'node:os'
 import { createScheduler } from '../shared/concurrency.mjs'
 import { readPlan } from '../shared/workflow.mjs'
@@ -36,7 +39,7 @@ function participants({ steps, team }, clients) {
   })
 }
 
-function instructions({ prompt, mode, language }, files, phase, context) {
+function instructions({ prompt, mode, language, speed }, files, phase, context) {
   const read = mode === 'read'
   const lines = [
     'You are a coding assistant for Concentus. Follow only the user task and these rules.',
@@ -59,7 +62,25 @@ function instructions({ prompt, mode, language }, files, phase, context) {
         ? 'Provide concise findings supported by the selected files. Read only, no edits.'
         : 'Supply concrete code changes or tests for your part as a patch or exact code blocks with relative paths. Only edit selected files or propose new files. Explain any assumptions briefly.',
     )
+    if (speed && !read) {
+      lines.push(
+        'Only supply the assigned part. Leave integration to the reviewer. Use concise, exact code blocks. Do not repeat the full task or unmodified files.',
+      )
+      if (
+        /测试|用例|\btests?\b/i.test(context.assignment) &&
+        !/实现函数|业务逻辑|implement (?:the )?function/i.test(context.assignment)
+      )
+        lines.push(
+          'For a tests-only assignment, return only the test module. Import the implementation. Group cases in a compact table if possible.',
+        )
+    }
+  } else if (phase === 'peer') {
+    lines.push(
+      'Cross-check the target contribution against the task and selected files. Report concrete defects, missed cases and concise corrections only. If there are none, say so. Do not repeat the whole solution.',
+    )
+    if (read) lines.push('Analysis only. Do not propose file edits.')
   } else {
+    if (context?.ownAssignment) lines.push('Complete ownAssignment yourself as part of this final answer.')
     if (phase === 'review')
       lines.push(
         'Review all contributions against the original task and selected files. Reconcile conflicts, verify interfaces and reject unsupported claims. Produce one integrated result. Explain what you combined or corrected.',
@@ -77,6 +98,10 @@ function instructions({ prompt, mode, language }, files, phase, context) {
         'Keep changes minimal. If no change is needed return an empty files array. Never include commands as actions.',
       )
   }
+  if (speed && !read && ['review', 'single'].includes(phase))
+    lines.push(
+      'For small changes to selected files, prefer {"path":"relative/path.js","edits":[{"find":"unique original text","replace":"new text"}]} instead of content. Each find must match exactly once in the original, without overlap. Use content for new files or a full rewrite. Keep summary short.',
+    )
   lines.push(JSON.stringify({ task: prompt, selectedFiles: files, ...context }))
   return lines.join('\n')
 }
@@ -91,9 +116,46 @@ function totals(reports) {
   return Object.keys(result).length ? result : undefined
 }
 
-export async function runModels(clients, body, files, signal, emit = () => {}, resources) {
+function preview(emit, phase, index, signal) {
+  let left = 16384,
+    pending = '',
+    last
+  function flush() {
+    if (!pending || signal.aborted) return
+    emit({ phase, index, status: 'running', delta: pending })
+    last = performance.now()
+    pending = ''
+  }
+  function append(chunk) {
+    if (!left || signal.aborted || typeof chunk !== 'string') return
+    const part = chunk.slice(0, left)
+    left -= part.length
+    pending += part
+    if (last === undefined || performance.now() - last > 65 || pending.length >= 128) flush()
+  }
+  return {
+    append,
+    finish(text) {
+      // Command-line clients may return only a finished answer.
+      if (left === 16384) append(text)
+      flush()
+    },
+  }
+}
+
+export async function runModels(
+  clients,
+  body,
+  files,
+  signal,
+  emit = () => {},
+  resources,
+  timings = createTimings(),
+) {
   const steps = participants(body, await clients.discover())
-  const { team, language } = body
+  const { team, language, speed } = body
+  // Old clients have no cost selector. Keep their original model-led plan and progress contract.
+  const policy = speed ? workspacePolicy(body) : { localPlan: false, peerReview: false }
   const stop = new AbortController()
   const combined = AbortSignal.any([signal, stop.signal])
   const schedule = createScheduler({
@@ -109,6 +171,8 @@ export async function runModels(clients, body, files, signal, emit = () => {}, r
     const deadline = AbortSignal.any([combined, AbortSignal.timeout(300_000)])
     deadline.throwIfAborted()
     emit({ phase, index, status: 'running' })
+    const live = speed && body.stream === true ? preview(emit, phase, index, deadline) : undefined
+    const start = performance.now()
     let text, usage
     try {
       text = await clients.invoke({
@@ -116,6 +180,7 @@ export async function runModels(clients, body, files, signal, emit = () => {}, r
         language,
         signal: deadline,
         prompt: instructions(body, files, phase, context),
+        ...(live ? { onDelta: live.append } : {}),
         onUsage: (counts) =>
           reportUsage((value) => (usage = value), counts?.inputTokens, counts?.outputTokens),
       })
@@ -131,7 +196,7 @@ export async function runModels(clients, body, files, signal, emit = () => {}, r
     if (typeof text !== 'string' || !text.trim())
       fail('模型没有返回内容，文件未写入。', 'A model returned no result. Nothing was written.')
     text = text.trim()
-    if (phase === 'develop') {
+    if (phase === 'develop' || phase === 'peer') {
       remaining -= Buffer.byteLength(text)
       if (remaining < 0)
         fail(
@@ -139,44 +204,96 @@ export async function runModels(clients, body, files, signal, emit = () => {}, r
           'Contributions exceed 256 KiB. Reduce the scope of the task. Nothing was written.',
         )
     }
-    const report = { phase, index, ...step, summary: text, usage }
-    emit({ phase, index, status: 'done' })
-    return report
+    live?.finish(text)
+    const elapsedMs = Math.round(performance.now() - start)
+    const stats = speed ? { elapsedMs } : {}
+    const notes =
+      speed && phase === 'develop' && body.mode !== 'read' ? checkContribution(text, files) : undefined
+    if (notes) stats.checks = notes.length
+    if (phase === 'develop') timings.record(step, elapsedMs)
+    emit({ phase, index, status: 'done', ...stats })
+    return { phase, index, ...step, summary: text, usage, ...stats, ...(notes?.length ? { notes } : {}) }
   }
 
   if (!team) reports.push(await call('single', 0))
   else {
     const members = steps.map((_, i) => i + 1)
-    const plan = await call('plan', team.lead, { members })
-    const tasks = readPlan(plan.summary, members.length)
-    if (!tasks)
-      fail(
-        '主模型没有给出完整分工。已停止，未写入文件。请重试或更换主模型。',
-        'The lead returned an incomplete plan. Nothing was written. Retry or choose a different lead.',
-      )
+    const route = routeWork(body, steps, timings)
+    const order = speed ? route.order : steps.map((_, i) => i)
+    let tasks, plan
+    if (policy.localPlan) {
+      tasks = route.tasks
+      plan = { phase: 'plan', index: team.lead, ...steps[team.lead], local: true, elapsedMs: 0 }
+    } else {
+      plan = await call('plan', team.lead, { members })
+      tasks = readPlan(plan.summary, members.length)
+      if (!tasks)
+        fail(
+          '主模型没有给出完整分工。已停止，未写入文件。请重试或更换主模型。',
+          'The lead returned an incomplete plan. Nothing was written. Retry or choose a different lead.',
+        )
+    }
     plan.summary = tasks.map((task, i) => '#' + (i + 1) + '  ' + task).join('\n')
+    if (plan.local)
+      emit({
+        phase: 'plan',
+        index: team.lead,
+        local: true,
+        status: 'done',
+        elapsedMs: 0,
+        delta: plan.summary.slice(0, 16384),
+      })
     reports.push(plan)
 
-    // The lead delegates by numeric ID only. All writes are reserved for the
-    // validated reviewer proposal, regardless of which contributor finishes first.
-    const work = tasks.map((assignment, index) =>
-      schedule(index, async () => {
-        try {
-          return await call('develop', index, { member: index + 1, assignment })
-        } catch (error) {
-          stop.abort(error)
-          throw error
-        }
-      }),
-    )
-    const answers = await Promise.allSettled(work)
-    combined.throwIfAborted()
-    const contributions = answers.map((answer, i) => {
-      if (answer.status === 'rejected') throw answer.reason
-      reports.push(answer.value)
-      return { id: i + 1, assignment: tasks[i], contribution: answer.value.summary }
-    })
-    reports.push(await call('review', team.reviewer, { contributions }))
+    // Queue by expected latency, but always present members in selection order.
+    async function round(phase, indexes, context) {
+      const work = indexes.map((index) =>
+        schedule(index, async () => {
+          try {
+            return await call(phase, index, context(index))
+          } catch (error) {
+            stop.abort(error)
+            throw error
+          }
+        }),
+      )
+      const settled = await Promise.allSettled(work)
+      combined.throwIfAborted()
+      const results = settled
+        .map((answer) => {
+          if (answer.status === 'rejected') throw answer.reason
+          return answer.value
+        })
+        .sort((a, b) => a.index - b.index)
+      reports.push(...results)
+      return results
+    }
+    const fast = speed === 'fast'
+    const developers = order.filter((i) => !fast || i !== team.reviewer)
+    const answers = await round('develop', developers, (index) => ({
+      member: index + 1,
+      assignment: tasks[index],
+    }))
+    const contributions = answers.map(({ index, summary, notes }) => ({
+      id: index + 1,
+      assignment: tasks[index],
+      contribution: summary,
+      ...(notes ? { notes } : {}),
+    }))
+    const context = { contributions }
+    if (fast) context.ownAssignment = tasks[team.reviewer]
+    if (policy.peerReview) {
+      const feedback = await round('peer', order, (index) => ({
+        member: index + 1,
+        target: contributions[(index + 1) % steps.length],
+      }))
+      context.peerReviews = feedback.map(({ index, summary }) => ({
+        id: index + 1,
+        target: ((index + 1) % steps.length) + 1,
+        feedback: summary,
+      }))
+    }
+    reports.push(await call('review', team.reviewer, context))
   }
-  return { text: reports.at(-1).summary, reports, usage: totals(reports) }
+  return { text: reports.at(-1).summary, reports, usage: totals(reports.filter((report) => !report.local)) }
 }

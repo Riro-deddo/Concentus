@@ -7,6 +7,9 @@ import {
   snapshotFiles,
   validateChanges,
 } from './workspace-files.mjs'
+import { expandEdits } from './workspace-edits.mjs'
+import { createTimings } from './workspace-routing.mjs'
+import { validModel } from '../shared/model-id.mjs'
 import { runModels } from './workspace-team.mjs'
 import { runTerminal } from './workspace-terminal.mjs'
 
@@ -38,16 +41,14 @@ async function proposal(root, selected, text) {
     !result.summary.trim() ||
     result.summary.length > 12000 ||
     !Array.isArray(result.files) ||
-    result.files.length > 32 ||
-    result.files.some(
-      (f) => typeof f?.path !== 'string' || (typeof f.content !== 'string' && f.content !== null),
-    )
+    result.files.length > 32
   )
     fail(
       '模型没有返回完整的文件方案，未写入。请缩小任务后重试。',
       'The model did not return a complete file proposal. Nothing was written. Try a smaller task.',
     )
 
+  result.files = expandEdits(result.files, selected)
   const originals = new Map(selected.map((f) => [f.path, f.content]))
   const current = await snapshotFiles(
     root,
@@ -76,10 +77,11 @@ async function checkInputs(root, files) {
   if (current.some((f, i) => f.content !== files[i].content)) stale()
 }
 
-async function ask(clients, session, body, signal, emit, resources) {
+async function ask(clients, session, body, signal, emit, resources, timings) {
   const { mode, paths, prompt } = body
   if (
     !['read', 'review', 'auto'].includes(mode) ||
+    (body.speed !== undefined && !['fast', 'balanced', 'deep'].includes(body.speed)) ||
     typeof prompt !== 'string' ||
     !prompt.trim() ||
     prompt.length > 12000 ||
@@ -90,7 +92,7 @@ async function ask(clients, session, body, signal, emit, resources) {
     fail('请先应用或放弃上次方案。', 'Apply or discard the pending proposal first.')
   const files = await snapshotFiles(session.root, paths)
   if (files.some((f) => f.content === null)) stale()
-  const { text, usage, reports } = await runModels(clients, body, files, signal, emit, resources)
+  const { text, usage, reports } = await runModels(clients, body, files, signal, emit, resources, timings)
   signal.throwIfAborted()
   const plan =
     mode === 'read' ? { summary: text.trim(), changes: [] } : await proposal(session.root, files, text)
@@ -117,6 +119,7 @@ const lifetime = 2 * 60 * 60 * 1000
 export function createWorkspace(clients, resources) {
   // File contents stay out of browser storage, task history and logs.
   const sessions = new Map()
+  const timings = createTimings()
   function prune() {
     const now = Date.now()
     for (const [id, item] of sessions) if (now - item.used >= lifetime) sessions.delete(id)
@@ -140,6 +143,10 @@ export function createWorkspace(clients, resources) {
     if (!session) expired()
     session.used = Date.now()
     const { root } = session
+    if (action === 'warm') {
+      if (typeof body.model !== 'string' || !validModel.test(body.model)) invalid()
+      return { ready: !!(await clients.warmOllama?.(body.model, signal)) }
+    }
     if (action === 'list') return openFolder(root)
     if (action === 'read') {
       const [file] = await snapshotFiles(root, [body.path])
@@ -161,6 +168,7 @@ export function createWorkspace(clients, resources) {
         AbortSignal.any([signal, AbortSignal.timeout(limit)]),
         emit,
         resources,
+        timings,
       )
     }
     if (action === 'terminal') return runTerminal(root, body, signal)

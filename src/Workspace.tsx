@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowUp,
   FileText,
@@ -10,6 +10,7 @@ import {
   SquareTerminal,
 } from 'lucide-react'
 import { diffLines } from 'diff'
+import { workspacePolicy, type WorkspaceSpeed } from '../shared/workspace-speed.mjs'
 import { api, type Client } from './data'
 import { language, t } from './i18n'
 import { Modal } from './ui'
@@ -20,13 +21,14 @@ import {
   useWorkspaceModels,
   WorkspaceModels,
 } from './WorkspaceModels'
-import { runWorkspace, type WorkspaceProgress, type WorkspaceResult as Result } from './workspaceRun'
+import { runWorkspace, workspaceProgress, type WorkspaceResult as Result } from './workspaceRun'
 import './workspace.css'
 
 type Props = { clients: Client[]; busy: boolean; connect: () => void; onBusy?: (busy: boolean) => void }
 type Folder = { id: string; root: string; files: string[]; truncated: boolean }
 type Change = Result['changes'][number]
 type ConsoleResult = { command: string; output: string; exitCode: number | null }
+type Command = { path: string; paths: string[]; kind: string }
 type Confirmation = {
   title: string
   message: string
@@ -34,6 +36,53 @@ type Confirmation = {
   details: string[]
   requiresModels?: boolean
   accept: () => void
+}
+
+function testCommand(root: string, selected: string[], changes: Change[]): Command | undefined {
+  const files = new Set(selected)
+  for (const { path, after } of changes) {
+    if (after === null) files.delete(path)
+    else files.add(path)
+  }
+  const tests = changes.filter((c) => c.after !== null && /\.(test|spec)\.[cm]?js$/i.test(c.path))
+  if (tests.length !== 1 || /[*?,]/.test(root)) return
+  const path = tests[0].path
+  files.delete(path)
+  const paths = [...files].filter((p) => /\.(?:[cm]?js|json)$/i.test(p))
+  if (paths.length >= 32 || [path, ...paths].some((p) => /[*,?\[\]{}]/.test(p))) return
+  return { path, paths, kind: 'test' }
+}
+
+function commandDetails({ kind, path, paths }: Command) {
+  const entry = './' + path
+  return [
+    'node ' +
+      (kind === 'check' ? '--check ' : kind === 'test' ? '--test ' : '') +
+      (/\s/.test(entry) ? JSON.stringify(entry) : entry),
+    ...(paths.length ? ['', t('可读取的依赖', 'Readable dependencies'), ...paths] : []),
+  ]
+}
+
+const commandWarning = () =>
+  t(
+    '仅运行可信代码。网络未隔离，命令产生的副作用无法撤销。运行上限 15 秒。',
+    'Run trusted code only. Network access is not isolated. Side effects cannot be undone. Time limit 15 seconds.',
+  )
+
+function useWarmModel(id?: string, model?: string) {
+  useEffect(() => {
+    if (!id || !model) return
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => {
+      void api('workspace', { action: 'warm', id, language: language(), model }, controller.signal).catch(
+        () => {},
+      ) // Best effort. Loading a model must never block a task.
+    }, 400)
+    return () => {
+      window.clearTimeout(timer)
+      controller.abort()
+    }
+  }, [id, model])
 }
 
 function Changes({ changes }: { changes: Change[] }) {
@@ -76,9 +125,11 @@ export default function Workspace({ clients, busy, connect, onBusy }: Props) {
   const [preview, setPreview] = useState<{ path: string; content: string }>()
   const [prompt, setPrompt] = useState('')
   const [mode, setMode] = useState('review')
+  const [speed, setSpeed] = useState<WorkspaceSpeed>('balanced')
+  const [testAfterApply, setTestAfterApply] = useState(false)
   const models = useWorkspaceModels(clients)
   const { steps, team, ready } = models
-  const [progress, setProgress] = useState<WorkspaceProgress[]>([])
+  const [progress, setProgress] = useState(workspaceProgress)
   const [result, setResult] = useState<Result>()
   const [undo, setUndo] = useState<Result>()
   const [kind, setKind] = useState('check')
@@ -90,6 +141,11 @@ export default function Workspace({ clients, busy, connect, onBusy }: Props) {
   const controller = useRef<AbortController | null>(null)
   const pending = result?.status === 'pending'
   const locked = !!operation || busy
+  const test =
+    folder && pending && mode === 'review' ? testCommand(folder.root, selected, result.changes) : undefined
+  const policy = workspacePolicy({ speed, steps, paths: selected, prompt, mode })
+  const local = steps.find((m) => m.provider === 'ollama')
+  useWarmModel(folder?.id, local && !models.missing.includes(local) ? local.model : undefined)
   const scripts = folder?.files.filter((p) => /\.[cm]?js$/i.test(p)) ?? []
   const file = scripts.includes(script)
     ? script
@@ -124,6 +180,7 @@ export default function Workspace({ clients, busy, connect, onBusy }: Props) {
     } finally {
       controller.current = null
       setOperation('')
+      if (action === 'run') setProgress(workspaceProgress())
       if (active) onBusy?.(false)
     }
   }
@@ -140,6 +197,7 @@ export default function Workspace({ clients, busy, connect, onBusy }: Props) {
       setSelected([])
       setQuery('')
       setMode('review')
+      setSpeed('balanced')
       setPrompt('')
       setResult(undefined)
       setUndo(undefined)
@@ -163,16 +221,14 @@ export default function Workspace({ clients, busy, connect, onBusy }: Props) {
     if (!folder || pending || !ready) return
     const start = () =>
       void perform('run', async (signal) => {
-        setProgress([])
+        const stream = workspaceProgress()
+        setProgress(stream)
+        setTestAfterApply(false)
         setResult(undefined)
         const response = await runWorkspace(
-          { id: folder.id, prompt, paths: selected, mode, steps, team },
+          { id: folder.id, prompt, paths: selected, mode, speed, steps, team },
           signal,
-          (event) =>
-            setProgress((current) => [
-              ...current.filter((p) => p.phase !== event.phase || p.index !== event.index),
-              event,
-            ]),
+          stream.update,
         )
         setResult(response)
         if (response.status === 'applied') {
@@ -198,6 +254,7 @@ export default function Workspace({ clients, busy, connect, onBusy }: Props) {
   function resolve(action: 'apply' | 'discard' | 'undo') {
     const target = action === 'undo' ? undo : result
     if (!folder || !target?.token) return
+    const runTest = action === 'apply' && testAfterApply ? test : undefined
     const accept = () =>
       void perform(action, async () => {
         await request(action, { token: target.token })
@@ -215,6 +272,10 @@ export default function Workspace({ clients, busy, connect, onBusy }: Props) {
         }
         setOutput(undefined)
         await refresh(action === 'apply' ? target.changes : [])
+        if (runTest) {
+          setOperation('terminal')
+          await execute(runTest)
+        }
       })
     const labels = {
       apply: [
@@ -244,47 +305,42 @@ export default function Workspace({ clients, busy, connect, onBusy }: Props) {
     }
     const [title, message, label] = labels[action]
     setConfirm({
-      title,
-      message,
-      label,
-      details: [folder.root, ...target.changes.map((c) => c.path)],
+      title: runTest ? t('应用修改并运行测试？', 'Apply changes and run test?') : title,
+      message: runTest ? message + ' ' + commandWarning() : message,
+      label: runTest ? t('确认应用并测试', 'Apply and run test') : label,
+      details: [
+        folder.root,
+        ...(runTest ? ['', ...commandDetails(runTest), '', t('将写入的文件', 'Files to change')] : []),
+        ...target.changes.map((c) => c.path),
+      ],
       accept,
     })
+  }
+  async function execute(command: Command) {
+    setOutput(undefined)
+    setOutput(await request<ConsoleResult>('terminal', { ...command, confirm: true }))
+    setOperation('list')
+    await refresh()
   }
   function terminal() {
     if (!folder || !file) return
     const paths = kind === 'check' ? [] : selected.filter((p) => p !== file && /\.(?:[cm]?js|json)$/i.test(p))
-    const entry = './' + file
+    const command = { path: file, paths, kind }
     setConfirm({
       title: t('执行本地命令？', 'Run local command?'),
       message:
-        kind === 'check'
-          ? t('仅检查 JavaScript 语法。', 'Check JavaScript syntax only.')
-          : t(
-              '仅运行可信代码。网络未隔离，命令产生的副作用无法撤销。运行上限 15 秒。',
-              'Run trusted code only. Network access is not isolated. Side effects cannot be undone. Time limit 15 seconds.',
-            ),
-      details: [
-        folder.root,
-        'node ' +
-          (kind === 'check' ? '--check ' : kind === 'test' ? '--test ' : '') +
-          (/\s/.test(entry) ? JSON.stringify(entry) : entry),
-        ...(paths.length ? ['', t('可读取的依赖', 'Readable dependencies'), ...paths] : []),
-      ],
+        kind === 'check' ? t('仅检查 JavaScript 语法。', 'Check JavaScript syntax only.') : commandWarning(),
+      details: [folder.root, ...commandDetails(command)],
       label: t('确认执行', 'Confirm run'),
-      accept: () =>
-        void perform('terminal', async () => {
-          setOutput(undefined)
-          setOutput(await request<ConsoleResult>('terminal', { path: file, paths, kind, confirm: true }))
-          setOperation('list')
-          await refresh()
-        }),
+      accept: () => void perform('terminal', () => execute(command)),
     })
   }
-  const finalCallDone = progress.some(
-    (p) => (p.phase === 'review' || p.phase === 'single') && p.status === 'done',
+  const stop = (
+    <button className="outline" onClick={() => controller.current?.abort()}>
+      <Square />
+      {t('停止', 'Stop')}
+    </button>
   )
-  const cancel = (operation === 'run' && !finalCallDone) || operation === 'terminal'
   const errorMessage = error && (
     <p className="error" role="alert">
       {error}
@@ -452,8 +508,23 @@ export default function Workspace({ clients, busy, connect, onBusy }: Props) {
                 <option value="review">{t('修改前确认', 'Review edits')}</option>
                 <option value="auto">{t('自动写入', 'Auto-write')}</option>
               </select>
-              {team && (
-                <small>{t(`预计 ${steps.length + 2} 次调用`, `Est. ${steps.length + 2} calls`)}</small>
+              <select
+                aria-label={t('速度策略', 'Speed')}
+                value={speed}
+                onChange={(e) => setSpeed(e.target.value as WorkspaceSpeed)}
+                disabled={locked || pending}
+              >
+                <option value="fast">{t('极速', 'Fast')}</option>
+                <option value="balanced">{t('均衡', 'Balanced')}</option>
+                <option value="deep">{t('深度', 'Deep')}</option>
+              </select>
+              {!!steps.length && (
+                <small>
+                  {t(
+                    `预计 ${policy.calls} 次调用`,
+                    policy.calls === 1 ? 'Est. 1 call' : `Est. ${policy.calls} calls`,
+                  )}
+                </small>
               )}
               <button
                 className="primary"
@@ -467,15 +538,38 @@ export default function Workspace({ clients, busy, connect, onBusy }: Props) {
           </div>
           {ready && (
             <small>
-              {team
-                ? t(
-                    '主模型分工，所有成员并行处理，检验模型汇总。任务、所选文件和协作内容将在所选模型间共享。',
-                    'The lead assigns work, everyone contributes in parallel and the reviewer integrates. Selected models share the task, selected files and contributions.',
-                  )
-                : t(
-                    '运行时会将任务和所选文件发送给所选模型。',
-                    'The selected model receives the task and selected files.',
-                  )}{' '}
+              {team ? (
+                <>
+                  {speed === 'fast'
+                    ? t(
+                        '本地分工，检验模型一次完成自己的任务和整合。',
+                        'Local assignments. The reviewer contributes and integrates in one call.',
+                      )
+                    : policy.peerReview
+                      ? t(
+                          '主模型分工，成员并行协作、互审，检验模型整合。',
+                          'The lead assigns work. Models work in parallel, then cross-review before the reviewer integrates.',
+                        )
+                      : policy.localPlan
+                        ? t(
+                            '本地分工，成员并行处理，检验模型整合。',
+                            'Local assignments. Models work in parallel, then the reviewer integrates.',
+                          )
+                        : t(
+                            '主模型分工，成员并行处理，检验模型整合。',
+                            'The lead assigns work. Models work in parallel, then the reviewer integrates.',
+                          )}{' '}
+                  {t(
+                    '任务、所选文件和协作内容将在所选模型间共享。',
+                    'Selected models share the task, selected files and contributions.',
+                  )}
+                </>
+              ) : (
+                t(
+                  '运行时会将任务和所选文件发送给所选模型。',
+                  'The selected model receives the task and selected files.',
+                )
+              )}{' '}
               {mode === 'read'
                 ? t('只分析，不修改文件。', 'Analysis only.')
                 : mode === 'review'
@@ -483,23 +577,18 @@ export default function Workspace({ clients, busy, connect, onBusy }: Props) {
                   : t('修改会直接写入工作目录。', 'Changes are written automatically.')}
             </small>
           )}
-          {operation && (
-            <div role="status" className="ws-row">
-              <i className="spinner" />
-              {operation === 'run' ? (
-                <ModelProgress steps={steps} events={progress} />
-              ) : operation === 'terminal' ? (
-                t('正在执行命令…', 'Running command…')
-              ) : (
-                t('正在处理…', 'Working…')
-              )}
-              {cancel && (
-                <button className="outline" onClick={() => controller.current?.abort()}>
-                  <Square />
-                  {t('停止', 'Stop')}
-                </button>
-              )}
-            </div>
+          {operation === 'run' ? (
+            <ModelProgress steps={steps} progress={progress} calls={policy.calls} stop={stop} />
+          ) : (
+            operation && (
+              <div role="status" className="ws-row">
+                <i className="spinner" />
+                {operation === 'terminal'
+                  ? t('正在执行命令…', 'Running command…')
+                  : t('正在处理…', 'Working…')}
+                {operation === 'terminal' && stop}
+              </div>
+            )
           )}
           {!editing && errorMessage}
           {result && (
@@ -512,13 +601,30 @@ export default function Workspace({ clients, busy, connect, onBusy }: Props) {
                       ? t('已应用修改', 'Changes applied')
                       : t('执行结果', 'Result')}
                 </h3>
-                {result.usage?.inputTokens != null && result.usage.outputTokens != null && (
-                  <small>{result.usage.inputTokens + result.usage.outputTokens} Tokens</small>
-                )}
+                <small>
+                  {t('总耗时 ', 'Total ')}
+                  {(result.durationMs / 1000).toFixed(1)} s
+                  {result.usage?.inputTokens != null &&
+                    result.usage.outputTokens != null &&
+                    ' · ' + (result.usage.inputTokens + result.usage.outputTokens) + ' Tokens'}
+                </small>
               </div>
               <ModelReports reports={result.reports} />
               <pre>{result.summary}</pre>
               <Changes changes={result.changes} />
+              {test && (
+                <label className="ws-test">
+                  <input
+                    type="checkbox"
+                    aria-label={t('应用后运行测试', 'Run test after applying')}
+                    disabled={locked}
+                    checked={testAfterApply}
+                    onChange={(e) => setTestAfterApply(e.target.checked)}
+                  />
+                  {t('应用后运行测试', 'Run test after applying')}
+                  <small>{test.path}</small>
+                </label>
+              )}
               {pending && (
                 <div className="actions">
                   <button className="outline" disabled={locked} onClick={() => resolve('discard')}>

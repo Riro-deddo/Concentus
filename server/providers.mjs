@@ -343,6 +343,25 @@ async function localModels(signal) {
     .map((m) => m.name)
 }
 
+// Ollama loads weights on an empty chat. Never preload from cached catalog
+// entries or allow the caller to supply a prompt, endpoint or generation options.
+export async function warmOllama(model, signal = AbortSignal.timeout(30_000)) {
+  if (signal.aborted || typeof model !== 'string' || !modelName.test(model)) return false
+  try {
+    if (!(await localModels(signal)).includes(model) || signal.aborted) return false
+    const data = await ollama('chat', signal, { model, messages: [], stream: false, keep_alive: '5m' })
+    return (
+      !signal.aborted &&
+      !data.error &&
+      data.done === true &&
+      (!data.done_reason || data.done_reason === 'load')
+    )
+  } catch {
+    // The actual invocation will check the model again and surface any error.
+    return false
+  }
+}
+
 export async function probeOllama() {
   const info = { id: 'ollama', name: 'Ollama' }
   try {
