@@ -63,29 +63,47 @@ foreach ($dir in @('app\server','app\shared','runtime','ThirdParty')) {
     [void][IO.Directory]::CreateDirectory((Join-Path $payload $dir))
 }
 
-function Get-PinnedArtifact([string]$Uri,[string]$Name,[string]$Sha256) {
+function Get-PinnedArtifact([string[]]$Sources,[string]$Name,[string]$Sha256) {
     $path = Join-Path $cache $Name
     if (!(Test-Path -LiteralPath $path)) {
         $download = Join-Path $stage $Name
-        for ($attempt = 1; ; $attempt++) {
+        $verified = $false
+        foreach ($uri in $Sources) {
+            $server = ([uri]$uri).Host
+            Write-Host "Fetching $Name from $server"
             try {
-                Invoke-WebRequest -Uri $Uri -UseBasicParsing -OutFile $download -TimeoutSec 120
-                break
+                Invoke-WebRequest -Uri $uri -UseBasicParsing -OutFile $download -TimeoutSec 120
             } catch {
-                if ($attempt -ge 3) { throw }
-                Start-Sleep -Seconds (3 * $attempt)
+                Write-Warning "Failed to fetch $Name from $server. $($_.Exception.Message)"
+                continue
             }
+            if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -eq $Sha256) {
+                $verified = $true
+                break
+            }
+            Write-Warning "Unexpected SHA-256 for $Name from $server."
         }
-        if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -ne $Sha256) { throw "Unexpected download: $Name" }
+        if (!$verified) { throw "No verified download available for $Name" }
         Copy-Item -LiteralPath $download -Destination $path
     }
     if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $Sha256) { throw "Cache mismatch: $Name" }
     return $path
 }
 
-$nodeZip = Get-PinnedArtifact 'https://nodejs.org/dist/v24.24.0/node-v24.24.0-win-x64.zip' 'node-v24.24.0.zip' '97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc'
-$sdk = Get-PinnedArtifact 'https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.4402.50/microsoft.web.webview2.1.0.4402.50.nupkg' 'webview2-1.0.4402.50.nupkg' 'ce932a5fc2e49a050839434eec3d31f8ff0b7cb8e2ffcc79cb541b256f4b1f2b'
-$compiler = Get-PinnedArtifact 'https://mirror.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-nsis-3.13-3-any.pkg.tar.zst' 'nsis-3.13-3.zst' 'd3a37a8df98b8da0369d501d30e434696e7bfdc36651cc5c006f1d7e3749636b'
+$nodeZip = Get-PinnedArtifact @(
+    'https://nodejs.org/dist/v24.24.0/node-v24.24.0-win-x64.zip',
+    'https://nodejs.org/download/release/v24.24.0/node-v24.24.0-win-x64.zip'
+) 'node-v24.24.0.zip' '97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc'
+$sdk = Get-PinnedArtifact @(
+    'https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.4402.50/microsoft.web.webview2.1.0.4402.50.nupkg',
+    'https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/1.0.4402.50'
+) 'webview2-1.0.4402.50.nupkg' 'ce932a5fc2e49a050839434eec3d31f8ff0b7cb8e2ffcc79cb541b256f4b1f2b'
+$nsis = 'mingw/ucrt64/mingw-w64-ucrt-x86_64-nsis-3.13-3-any.pkg.tar.zst'
+$compiler = Get-PinnedArtifact @(
+    "https://repo.msys2.org/$nsis",
+    "https://mirror.umd.edu/msys2/$nsis",
+    "https://mirror.msys2.org/$nsis"
+) 'nsis-3.13-3.zst' 'd3a37a8df98b8da0369d501d30e434696e7bfdc36651cc5c006f1d7e3749636b'
 $tar = "$env:SystemRoot\System32\tar.exe"
 & $tar -xf $nodeZip -C $stage node-v24.24.0-win-x64/node.exe node-v24.24.0-win-x64/LICENSE
 if ($LASTEXITCODE) { throw 'Unable to extract Node.js' }
