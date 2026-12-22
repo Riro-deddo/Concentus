@@ -198,7 +198,11 @@ export default function Workspace({ clients, busy, connect, onBusy, onPending }:
     void perform('open', async () => {
       const root = pick ? (await request<{ path: string | null }>('pick')).path : path.trim()
       if (!root) return
-      const next = await request<Folder>('open', { path: root })
+      const next = await request<Folder>('open', {
+        path: root,
+        replace: !!folder,
+        token: pending ? result.token : undefined,
+      })
       setFolder(next)
       // A new project may have a different audience. Choose recipients explicitly.
       models.change({ steps: [], lead: 0, reviewer: 0 })

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import test from 'node:test'
 import { createConnections } from '../server/connections.mjs'
+import { execute, validate } from '../server/engine.mjs'
 import { createApp } from '../server/http.mjs'
 
 const native = { discover: async () => [] }
@@ -42,6 +43,85 @@ test('presets, login and public catalogs do not grant model permissions; only ex
   assert.deepEqual((await info(c)).verifiedModels, [])
 })
 
+test('a truncated live proposal fails once without removing an authorized model from the workspace', async () => {
+  let calls = 0
+  const c = createConnections({
+    native: { ...native, invoke: async () => 'other model' },
+    fetchImpl: async (_, options) => {
+      calls++
+      if (!JSON.parse(options.body).stream) return ok()
+      return new Response('data: {"choices":[{"delta":{"content":"partial"},"finish_reason":"length"}]}\n\n')
+    },
+  })
+  await c.connect(credentials)
+  await c.invoke(call)
+  const rows = []
+  await execute(
+    validate({
+      mode: 'parallel',
+      prompt: call.prompt,
+      steps: [call, { provider: 'codex' }],
+      team: { lead: 1, reviewer: 1, rounds: 1, live: true, callBudget: 4 },
+    }),
+    { signal: new AbortController().signal, invoke: c.invoke, emit: (event) => (rows[event.index] = event) },
+  )
+  assert.equal(calls, 2)
+  assert.equal(rows[1].status, 'error')
+  assert.match(rows[1].error, /截断/)
+  assert.equal(rows.at(-1).final, true)
+  assert.deepEqual((await info(c)).verifiedModels, [call.model])
+})
+
+test('an interrupted stream or a bad prompt neither grants nor revokes model access', async () => {
+  let response
+  const c = createConnections({ native, fetchImpl: async () => response })
+  await c.connect(credentials)
+  const stream = { ...call, onDelta() {} }
+  for (const confirmed of [false, true]) {
+    if (confirmed) {
+      response = ok()
+      await c.invoke(call)
+    }
+    for (response of [
+      new Response('data: {"choices":[{"delta":{"content":"partial"}}]}\n\n'),
+      new Response('data: {"error":{"code":429,"message":"model_not_found"}}\n\n'),
+      Response.json({ error: { code: 'context_length_exceeded' } }, { status: 400 }),
+      Response.json({ error: { message: 'model_not_found' } }, { status: 400 }),
+      Response.json({ choices: [{ finish_reason: 'content_filter' }] }),
+    ]) {
+      await assert.rejects(c.invoke(stream))
+      assert.deepEqual((await info(c)).verifiedModels, confirmed ? [call.model] : [])
+    }
+  }
+})
+
+test('structured JSON and streaming model denials revoke only the requested route without exposing details', async () => {
+  let response
+  const c = createConnections({ native, fetchImpl: async () => response })
+  await c.connect(credentials)
+  const other = { ...call, model: 'another-route' }
+  response = ok()
+  await c.invoke(other)
+  const error = { code: 'model_not_found', message: 'private-detail' }
+  for (const denial of [
+    Response.json({ error }, { status: 400 }),
+    Response.json({ error }),
+    new Response(
+      'data: ' + JSON.stringify({ error: { type: 'permission_error', message: error.message } }) + '\n\n',
+    ),
+    new Response(
+      'data: ' + JSON.stringify({ choices: [{ error: { code: 403, message: error.message } }] }) + '\n\n',
+    ),
+    new Response(null, { status: 404 }),
+  ]) {
+    response = ok()
+    await c.invoke(call)
+    response = denial
+    await assert.rejects(c.invoke({ ...call, onDelta() {} }), (e) => !e.message.includes(error.message))
+    assert.deepEqual((await info(c)).verifiedModels, [other.model])
+  }
+})
+
 test('revoked account lists and key replacement invalidate prior model confirmations', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: 1700000000000 })
   let denied = false
@@ -66,6 +146,7 @@ test('revoked account lists and key replacement invalidate prior model confirmat
 
 test('OpenRouter user list grants only the exact route, a subsequent denial takes priority', async () => {
   let enabled = true
+  let failed = Response.json({ error: { code: 'context_length_exceeded' } }, { status: 400 })
   const c = createConnections({
     native,
     discoverAccounts: () => enabled,
@@ -81,7 +162,7 @@ test('OpenRouter user list grants only the exact route, a subsequent denial take
               },
             ],
           })
-        : new Response(null, { status: 403 }),
+        : failed,
   })
   await c.connect({ provider: 'openrouter', apiKey: 'test-router-key' })
   await c.refreshModels()
@@ -90,7 +171,11 @@ test('OpenRouter user list grants only the exact route, a subsequent denial take
   enabled = false
   assert.deepEqual(await visible(), [])
   enabled = true
-  await assert.rejects(c.invoke({ ...call, provider: 'openrouter', model: 'test/allowed' }))
+  const ask = { ...call, provider: 'openrouter', model: 'test/allowed' }
+  await assert.rejects(c.invoke(ask))
+  assert.deepEqual(await visible(), ['test/allowed'])
+  failed = new Response(null, { status: 403 })
+  await assert.rejects(c.invoke(ask))
   assert.deepEqual(await visible(), [])
 })
 

@@ -466,7 +466,7 @@ export function Shell(p: ShellProps) {
               >
                 <RefreshCw />
                 {t('检查更新', 'Check for updates')}
-                <small>v{updates.status.current}</small>
+                  {updates.status.current && <small>v{updates.status.current}</small>}
                 <ChevronRight />
               </button>
             )}

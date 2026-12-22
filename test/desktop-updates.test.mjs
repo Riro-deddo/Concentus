@@ -9,6 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { createUpdates } from '../server/desktop-updates.mjs'
 import { newer, feed, targets, verifiedManifest } from '../server/update-manifest.mjs'
 import { signManifest } from '../scripts/update-feed.mjs'
+import { guardUpdateRestart, retryUpdateCheck } from '../shared/update-events.mjs'
 import { createApp } from '../server/http.mjs'
 
 const keys = generateKeyPairSync('ed25519')
@@ -78,6 +79,80 @@ async function prepare(client) {
   client.request(download)
   return waitFor(client, 'ready')
 }
+
+test('a failed check gets a single retry on reconnect or after five minutes, unless cancelled', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const target = new EventTarget()
+  let calls = 0
+  const start = () => retryUpdateCheck(target, () => calls++)
+  const reconnect = () => target.dispatchEvent(new Event('online'))
+  start()
+  t.mock.timers.tick(299999)
+  assert.equal(calls, 0)
+  reconnect()
+  reconnect()
+  t.mock.timers.tick(1)
+  assert.equal(calls, 1)
+  start()
+  t.mock.timers.tick(300000)
+  reconnect()
+  assert.equal(calls, 2)
+  const stop = start()
+  stop()
+  t.mock.timers.tick(300000)
+  reconnect()
+  assert.equal(calls, 2)
+})
+
+test('new input or IME composition pauses an approved restart during download, countdown and busy retry', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const target = new EventTarget()
+  const log = []
+  const start = (delay) =>
+    guardUpdateRestart(
+      target,
+      () => log.push('pause'),
+      () => log.push('install'),
+      delay,
+    )
+  for (const delay of [undefined, 300, 5000]) {
+    for (const type of ['input', 'compositionstart']) {
+      start(delay)
+      if (delay) t.mock.timers.tick(delay - 1)
+      target.dispatchEvent(new Event(type))
+      target.dispatchEvent(new Event('input'))
+      t.mock.timers.tick(5000)
+      assert.deepEqual(log.splice(0), ['pause'])
+    }
+  }
+  const cancel = start(300)
+  cancel()
+  start(300)
+  t.mock.timers.tick(300)
+  target.dispatchEvent(new Event('input'))
+  assert.deepEqual(log, ['install'])
+})
+
+test('a network failure never downloads automatically and a successful retry refreshes the timestamp', async (t) => {
+  let online = false
+  const { client, requests, sent } = await fixture(t, {
+    fetch: async (_url, _options, doc) => {
+      if (!online) throw new Error('Network unavailable')
+      return new Response(doc)
+    },
+  })
+  client.request(check)
+  const failed = await waitFor(client, 'error')
+  assert.equal(failed.error, 'check')
+  assert.equal(failed.checkedAt, undefined)
+  online = true
+  client.request(check)
+  const recovered = await waitFor(client, 'available')
+  assert.ok(recovered.checkedAt > 0)
+  assert.equal(recovered.error, undefined)
+  assert.deepEqual(requests, [feedURL, feedURL])
+  assert.deepEqual(sent, [])
+})
 
 test('stable ordering rejects downgrades, malformed tags and prereleases', () => {
   assert.ok(newer('0.10.1', '0.9.23'))

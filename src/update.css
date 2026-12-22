@@ -21,6 +21,12 @@
 .update-panel .update-error {
   color: var(--red);
 }
+.update-meta:not(:empty) {
+  margin-top: 0.7em;
+  font-size: 0.82em;
+  line-height: 1.65;
+  color: var(--muted);
+}
 .update-notes {
   max-height: min(35dvh, 18em);
   overflow: auto;

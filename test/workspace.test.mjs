@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { createApp } from '../server/http.mjs'
+import { createWorkspace } from '../server/workspace.mjs'
 
 const source = 'original\r\n'
 const file = 'main.mjs'
@@ -15,7 +16,7 @@ const edits = [
 ]
 const answer = (files = edits) => JSON.stringify({ summary: 'Fix the problem', files })
 
-async function setup(t, generate, ready = true) {
+async function project(t, generate, ready = true) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'concentus-workspace-')))
   t.after(() => rm(root, { recursive: true, force: true, maxRetries: 3 }))
   await writeFile(join(root, file), source)
@@ -24,6 +25,11 @@ async function setup(t, generate, ready = true) {
     discover: async () => [{ id: 'codex', status: ready ? 'ready' : 'login', verifiedModels: ['verified'] }],
     invoke: t.mock.fn(generate),
   }
+  return { root, clients }
+}
+
+async function setup(t, generate, ready) {
+  const { root, clients } = await project(t, generate, ready)
   const app = createApp(clients, undefined, { resources: () => ({ cores: 4, freeBytes: 2 ** 32 }) })
   app.listen(0, '127.0.0.1')
   await once(app, 'listening')
@@ -106,6 +112,64 @@ test('review, discard, confirm only the server proposal, and undo the latest wri
   assert.equal(await read(), source)
   await post('undo', { token }, 400)
   assert.deepEqual((await post('list')).files, [file, 'unselected.txt'])
+})
+
+test('switching folders releases only the replaced review and its desktop update lock', async (t) => {
+  const { root, clients } = await project(t, async () => answer())
+  const next = join(root, 'other')
+  await mkdir(next)
+  const workspace = createWorkspace(clients)
+  t.after(() => workspace.close())
+  const signal = new AbortController().signal
+  const call = (action, body) => workspace.handle({ action, language: 'en', ...body }, signal)
+  const { id } = await call('open', { path: root })
+  const first = await call('run', { id, ...spec })
+  const change = { id, replace: true, token: first.token, path: next }
+  const cancel = new AbortController()
+  const switching = workspace.handle({ action: 'open', language: 'en', ...change }, cancel.signal)
+  cancel.abort()
+  await assert.rejects(switching, { name: 'AbortError' })
+  await assert.rejects(call('open', { ...change, path: join(root, 'missing') }))
+  await assert.rejects(call('open', { ...change, token: 'stale' }))
+  await assert.rejects(call('open', { ...change, token: undefined }))
+  assert.equal(workspace.hasPending(), true)
+  const other = await call('open', { id, path: root })
+  const second = await call('run', { id: other.id, ...spec })
+  const opened = await call('open', change)
+  assert.equal(opened.root, next)
+  await assert.rejects(call('apply', { id, token: first.token }))
+  assert.equal(workspace.hasPending(), true)
+  await call('open', { ...change, id: other.id, token: second.token })
+  assert.equal(workspace.hasPending(), false)
+  assert.equal(await readFile(join(root, file), 'utf8'), source)
+})
+
+test('a folder switch tolerates a cleared or expired review and retires the old undo ticket', async (t) => {
+  const { root, post, read } = await setup(t, async () => answer())
+  const { token } = await post('run', spec)
+  await post('apply', { token })
+  const next = await post('open', { replace: true, token, path: root })
+  await post('undo', { token }, 400)
+  assert.equal(await read(), 'fixed\n')
+  await post('list', { id: next.id })
+  await post('open', { replace: true, token, path: root })
+})
+
+test('session capacity never silently discards a pending review in another window', async (t) => {
+  const { root, post } = await setup(t, async () => answer())
+  const { token } = await post('run', spec)
+  const spare = await post('open', { path: root })
+  for (let i = 0; i < 7; i++) {
+    const { id } = await post('open', { path: root })
+    await post('run', { id, ...spec })
+  }
+  await post('list', { id: spare.id }, 400)
+  const rejected = await post('open', { path: root }, 400)
+  assert.match(rejected.error, /review/i)
+  const zh = await post('open', { path: root, language: 'zh' }, 400)
+  assert.match(zh.error, /等待确认/)
+  const next = await post('open', { path: root, replace: true, token })
+  await post('list', { id: next.id })
 })
 
 test('automatic writing does not silently delete and rollback preserves an intervening edit', async (t) => {

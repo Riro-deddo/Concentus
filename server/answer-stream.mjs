@@ -4,6 +4,28 @@ const limit = 1024 * 1024
 const interrupted = '模型回复流中断，请重试。'
 const invalid = '模型服务返回了无效的数据。'
 
+// Some APIs report a route denial inside a successful HTTP response or an SSE event.
+// Keep only that classification. Error messages can quote the prompt or credentials.
+const denied = new Set([
+  '403',
+  '404',
+  'invalid_model',
+  'invalid_model_id',
+  'model_not_found',
+  'model_access_denied',
+  'not_found_error',
+  'permission_denied',
+  'permission_error',
+])
+
+export function modelDenied(data) {
+  const error = data?.error ?? data?.choices?.[0]?.error
+  return [error?.code, error?.type, error?.status, data?.error_code].some(
+    (value) =>
+      value === 403 || value === 404 || (typeof value === 'string' && denied.has(value.toLowerCase())),
+  )
+}
+
 // Neither transport boundaries nor UTF-8 characters line up with protocol records.
 // Bound framing overhead separately from the existing 1 MiB answer limit.
 async function* lines(body, signal) {
@@ -123,7 +145,9 @@ export async function readCloudStream(body, provider, key, onDelta, signal, onUs
     }
     const data = parse(payload)
     if (data.error || data.error_code || data.base_resp?.status_code || data.type === 'error')
-      throw Error('模型服务未能完成请求，请检查权限和额度。')
+      throw Object.assign(Error('模型服务未能完成请求，请检查权限和额度。'), {
+        modelDenied: modelDenied(data),
+      })
 
     if (provider === 'openai') {
       if (data.type === 'response.output_item.added') {
@@ -149,7 +173,8 @@ export async function readCloudStream(body, provider, key, onDelta, signal, onUs
         answer.finish()
         return final
       }
-      if (data.type === 'response.failed' || data.type === 'response.incomplete') throw Error(interrupted)
+      if (data.type === 'response.failed' || data.type === 'response.incomplete')
+        throw Object.assign(Error(interrupted), { modelDenied: modelDenied(data.response) })
     } else if (provider === 'anthropic') {
       if (data.type === 'message_start') {
         const start = data.message?.usage
@@ -200,6 +225,7 @@ export async function readCloudStream(body, provider, key, onDelta, signal, onUs
       if (data.usage) usage = data.usage
       const choice = data.choices?.[0]
       if (!choice || (choice.index != null && choice.index !== 0)) continue
+      if (choice.error && modelDenied(data)) throw Object.assign(Error(interrupted), { modelDenied: true })
       const message = choice.delta ?? choice.message
       if (message?.role) assistant = message.role === 'assistant'
       const part = answerText(provider, { choices: [{ ...choice, message }] })

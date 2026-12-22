@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { guardUpdateRestart, retryUpdateCheck } from '../shared/update-events.mjs'
 import { api } from './data'
 import { t } from './i18n'
 
@@ -8,6 +9,7 @@ type Status = {
   phase: 'idle' | 'checking' | 'available' | 'downloading' | 'ready' | 'installing' | 'error'
   release?: { version: string; size: number; notes: string; notesEn: string }
   received?: number
+  checkedAt?: number
   error?: Action | 'verify' | 'busy' | 'offline'
   offline?: boolean
   canInstall: boolean
@@ -74,7 +76,8 @@ export function useDesktopUpdates(enabled: boolean, busy: boolean, pending: bool
       if (id !== sequence.current) return
       approve(undefined)
       setStatus((previous) => {
-        if (!previous) return
+        // A failed first read must leave Settings usable and schedule another check.
+        if (!previous) return { current: '', canInstall: false, phase: 'error', error: 'check' }
         // The app normally exits during installation. A dropped connection isn't a failed update.
         if (previous.phase === 'installing') return { ...previous }
         return {
@@ -104,6 +107,8 @@ export function useDesktopUpdates(enabled: boolean, busy: boolean, pending: bool
   const phase = status?.phase
   useEffect(() => {
     if (!enabled || !status || status.offline || requesting || phase === 'ready') return
+    if (phase === 'error' && status.error === 'check')
+      return retryUpdateCheck(window, () => void request('check'))
     const poll = phase === 'checking' || phase === 'downloading' || phase === 'installing'
     const timeout = window.setTimeout(
       () => void request(poll ? undefined : 'check'),
@@ -113,14 +118,15 @@ export function useDesktopUpdates(enabled: boolean, busy: boolean, pending: bool
   }, [enabled, phase, status, requesting, request])
 
   useEffect(() => {
-    // Never discard a workspace proposal or interrupt a task to restart.
-    if (!enabled || phase !== 'ready' || !queued || busy || pending || requesting || !status?.canInstall)
-      return
-    const timeout = window.setTimeout(
+    if (!enabled || !queued || requesting === 'install') return
+    const ready = phase === 'ready' && !busy && !pending && !requesting && status?.canInstall
+    const delay = status?.error === 'busy' ? 5000 : 300
+    return guardUpdateRestart(
+      document,
+      () => approve(undefined),
       () => void request('install', version),
-      status.error === 'busy' ? 5000 : 300,
+      ready ? delay : undefined,
     )
-    return () => clearTimeout(timeout)
   }, [enabled, busy, pending, queued, version, phase, status, requesting, request])
 
   function dismiss(skip: boolean) {

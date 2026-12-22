@@ -78,10 +78,12 @@ export default function UpdatePanel(props: UpdateControls) {
         <img src="/mark.svg" alt="" />
         <div>
           <h3 role="status">{title}</h3>
-          <small>
-            {t('当前版本 ', 'Current version ')}v{current}
-            {offer && ' · ' + size(release.size)}
-          </small>
+          {current && (
+            <small>
+              {t('当前版本 ', 'Current version ')}v{current}
+              {offer && ' · ' + size(release.size)}
+            </small>
+          )}
         </div>
       </div>
       {checking || installing ? (
@@ -114,9 +116,14 @@ export default function UpdatePanel(props: UpdateControls) {
                   '请先将 Concentus 移至「应用程序」文件夹，再从那里打开并更新。',
                   'Move Concentus to Applications and open it there to install updates.',
                 )
-              : downloading && !queued
-                ? t('下载完成后可手动安装。', 'Install manually when the download finishes.')
-                : restart}
+              : phase === 'ready' && !queued
+                ? t(
+                    '自动重启已暂停。请先保存正在编辑的内容，再安装并重启。',
+                    'Automatic restart is paused. Save your work before installing and restarting.',
+                  )
+                : downloading && !queued
+                  ? t('下载完成后可手动安装。', 'Install manually when the download finishes.')
+                  : restart}
           </p>
         </>
       ) : (
@@ -126,6 +133,22 @@ export default function UpdatePanel(props: UpdateControls) {
             'Concentus checks for updates on startup and every 6 hours.',
           )}
         </p>
+      )}
+      {!checking && !installing && !offline && (
+        <div className="update-meta">
+          {status.checkedAt && (
+            <div>
+              {t('上次成功检查', 'Last successful check')}{' '}
+              {new Date(status.checkedAt).toLocaleString(locale(), {
+                dateStyle: 'short',
+                timeStyle: 'short',
+              })}
+            </div>
+          )}
+          {failed && error === 'check' && (
+            <div>{t('恢复联网时或 5 分钟后自动重试。', 'Retrying when back online or in 5 minutes.')}</div>
+          )}
+        </div>
       )}
       {!installing && (
         <div className="actions">

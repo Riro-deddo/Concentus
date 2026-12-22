@@ -35,6 +35,8 @@ Coming from v0.22.0 or earlier? Install v0.23.0 or later manually once. The Wind
 
 Confirm to download the matching package in the background. The client verifies the signed release metadata, version, file size and SHA-256. It waits for tasks and outstanding edit approvals before restarting. Save any unsubmitted work first. You can cancel, snooze or skip a version. If the new app fails to start, the updater attempts to restore the previous version. Keep your profile directory to retain local history and presets.
 
+Starting with v0.23.1, failed network checks retry when connectivity returns or after five minutes. Typing during a download or while waiting for a restart pauses automatic installation. Save your work, then choose **Update ready → Install and restart** in the sidebar. This safeguard does not store drafts or preserve session-only connections across restarts.
+
 On Mac, move the app from the disk image to a writable Applications folder. The update signature is independent of OS code signing and notarization. System security prompts may still appear. Use the official release links above for manual recovery.
 
 ## Run in a browser

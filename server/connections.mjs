@@ -2,7 +2,7 @@ import catalog from '../shared/cloud.json' with { type: 'json' }
 import routes from '../shared/routes.json' with { type: 'json' }
 import { canDiscover, refreshAccount } from './discovery.mjs'
 import { requestParts, apiAnswer, relayResult } from './protocols.mjs'
-import { readCloudStream } from './answer-stream.mjs'
+import { modelDenied, readCloudStream } from './answer-stream.mjs'
 import * as providers from './providers.mjs'
 import { createWebUI } from './openwebui.mjs'
 import { createPangu } from './pangu.mjs'
@@ -41,18 +41,26 @@ async function readJson(response) {
 
 async function readAnswer(response, key, provider, tokenLimit, onDelta, signal, onUsage) {
   if (!response.ok) {
-    if (tokenLimit && response.status === 400) {
-      // Never infer token exhaustion from free-form error text, rate or billing limits.
-      const data = await readJson(response).catch(() => null)
-      if (data?.error?.code === 'context_length_exceeded') return relayResult('', true, undefined, false)
-    } else await response.body?.cancel().catch(() => {})
     const { status } = response
-    throw Object.assign(Error(apiErrors[status] || '模型服务请求失败，状态码 ' + status + '。'), { status })
+    let data
+    if (status === 400) {
+      // Never infer token exhaustion from free-form error text, rate or billing limits.
+      data = await readJson(response).catch(() => null)
+      if (tokenLimit && data?.error?.code === 'context_length_exceeded')
+        return relayResult('', true, undefined, false)
+    } else await response.body?.cancel().catch(() => {})
+    throw Object.assign(Error(apiErrors[status] || '模型服务请求失败，状态码 ' + status + '。'), {
+      status,
+      modelDenied: status === 403 || status === 404 || modelDenied(data),
+    })
   }
   // Some compatible endpoints accept stream=true but return their ordinary JSON response.
   if (onDelta && !response.headers.get('content-type')?.includes('application/json'))
     return readCloudStream(response.body, provider, key, onDelta, signal, onUsage)
-  return apiAnswer(provider, await readJson(response), key, tokenLimit, onUsage)
+  const data = await readJson(response)
+  if (modelDenied(data))
+    throw Object.assign(Error('模型服务未能完成请求，请检查权限和额度。'), { modelDenied: true })
+  return apiAnswer(provider, data, key, tokenLimit, onUsage)
 }
 
 // Each local service owns a separate set of credentials. No provider accepts a client-supplied URL.
@@ -289,7 +297,8 @@ export function createConnections({
       answer = await readAnswer(response, session.key, provider, tokenLimit, onDelta, signal, onUsage)
     } catch (error) {
       signal?.throwIfAborted()
-      if ([400, 403, 404].includes(response.status) || response.ok) {
+      // A cutoff, a filtered answer or a broken stream says nothing about model access.
+      if (error.modelDenied) {
         session.confirmed.delete(model)
         session.denied.add(model)
       }

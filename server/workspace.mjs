@@ -134,8 +134,25 @@ export function createWorkspace(clients, resources) {
     if (action === 'pick') return { path: await pickFolder(signal) }
     if (action === 'open') {
       const folder = await openFolder(body.path)
+      signal.throwIfAborted()
+      // Opening a separate window may also carry an id. Retire the previous
+      // session only on an explicit switch, after the new folder was read.
+      if (body.replace === true) {
+        const previous = sessions.get(body.id)
+        if (previous?.pending && previous.pending.token !== token) stale()
+        sessions.delete(body.id)
+      }
+      if (sessions.size >= 8) {
+        const available = [...sessions].filter(([, item]) => !item.pending)
+        const oldest = available.find(([, item]) => !item.undo) ?? available[0]
+        if (!oldest)
+          fail(
+            '已有 8 个工作区等待确认，请先应用或放弃其中一份修改。',
+            'Eight workspaces have pending reviews. Apply or discard one proposal first.',
+          )
+        sessions.delete(oldest[0])
+      }
       const id = randomUUID()
-      if (sessions.size >= 8) sessions.delete(sessions.keys().next().value)
       sessions.set(id, { root: folder.root, used: Date.now() })
       return { id, ...folder }
     }
