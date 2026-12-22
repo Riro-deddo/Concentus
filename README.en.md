@@ -10,7 +10,7 @@ Connect the AI tools you already use on your computer. Ask models to discuss a p
 
 ## Start locally
 
-1. Install [Node.js](https://nodejs.org/) 22.12 or later. Download and extract `Concentus-0.13.0.zip` from [Releases](https://github.com/Riro-deddo/Concentus/releases/latest). The automatically generated source archives require a build.
+1. Install [Node.js](https://nodejs.org/) 22.12 or later. Download and extract `Concentus-0.14.0.zip` from [Releases](https://github.com/Riro-deddo/Concentus/releases/latest). The automatically generated source archives require a build.
 2. On Windows, double-click `start.cmd`. On macOS or Linux, run `node server/index.mjs --open` in the extracted folder. Keep the terminal open. Press Ctrl+C to stop the service.
 3. Open [the workspace](http://127.0.0.1:43121/) and select **My models**. Choose a connected model or add a connection. To explore without using account credits, choose **Offline demo** and then **Start demo**.
 4. Enter a prompt under **New task**. The plus button inserts UTF-8 text files. Select a mode and models, then use the arrow to check the providers and call count before confirming.
@@ -48,6 +48,18 @@ A task keeps the coordination instructions it started with. For team discussions
 **Relay budgets** limit output tokens per step where the provider supports it. Other providers rely on the model following instructions. The workspace cannot infer remaining account credit from this setting.
 
 Use **Presets** to save a model group, mode, roles and budget. You can include a prompt. **Recent** lists the last ten distinct multi-model setups. Restoring a setup never starts a task.
+
+### Resume an unfinished relay
+
+Open the interrupted task in History and choose **Resume relay**. Check the end of the draft, the next step, the per-step budget and the maximum number of new calls. Follow the remaining order or select one model, including when the original list ran out. Choose **Confirm continuation** to start a separate task. Completed steps are skipped and their usage stays with the original task.
+
+After each handoff, the browser saves progress in plain text in local history. Use the same browser and address after a refresh, stop or error. Recovery needs some saved text. It restores the last completed handoff and excludes any reply still being generated. A checkpoint can contain up to 2 MiB of JSON. Long drafts are excerpted for the next model. Export important drafts before history fills up.
+
+### Check token usage
+
+The composer and confirmation screen estimate the prompt locally with `o200k_base`, including inserted file text. Models tokenize differently. The estimate excludes system instructions, discussion and replies.
+
+Expand **Token usage** in Results to see reported input and output by provider and model. For example, `2/3` means two out of three steps reported that count. A dash means unavailable. The table is hidden if no counts were reported. Markdown exports include the same breakdown. Tracking makes no extra model calls and cannot determine remaining credit or fees.
 
 ## Connect models
 

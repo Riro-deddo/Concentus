@@ -116,8 +116,7 @@
   min-height: 42px;
   border-radius: 9px;
   color: var(--sub);
-  padding: 8px 10px;
-  margin-inline: -10px;
+  padding-block: 8px;
   list-style: none;
 }
 .exchange > summary::-webkit-details-marker {

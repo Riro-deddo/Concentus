@@ -24,6 +24,21 @@
 
 后两项均在浏览器本地运行，使用锁定版本的 npm 包。[第三方组件声明](../THIRD_PARTY_NOTICES.md) 包含各自的许可。
 
+## Token 统计和接力存档
+
+| GitHub 项目 | 在 Concentus 中的应用 |
+| --- | --- |
+| [gpt-tokenizer](https://github.com/niieani/gpt-tokenizer) | 直接引入 4.1.2 的 `o200k_base` 分词器。[浏览器工作线程](../src/token-worker.ts)按需加载本机词表，只计输入框文本。用户输入不会送到外部分词服务。 |
+| [Vercel AI SDK](https://github.com/vercel/ai/blob/main/packages/openai/src/responses/convert-openai-responses-usage.ts) | 参考各渠道用量字段的归一化方法。[适配层](../server/usage.mjs)只提取有效的输入和输出计数。OpenAI 输入总数已含缓存命中，Anthropic 则把普通输入、写入缓存和读取缓存分别计数。 |
+| [Simon Willison 的 LLM](https://github.com/simonw/llm/blob/main/docs/changelog.md) | 借鉴随记录回看用量的做法。[用量表](../shared/usage-summary.mjs)按渠道和模型汇总，输入、输出分别显示数据覆盖率。实际发出但未产生正文的表态也算一步。没有上报、上报为零和未调用分别处理。 |
+| [LangGraph.js Checkpoint](https://github.com/langchain-ai/langgraphjs/blob/main/libs/checkpoint/README.md) | 参考在步骤边界保存进度的做法。[接力存档](../shared/relay-checkpoint.mjs)沿用浏览器历史。保存已交接正文和进度，不保存正在生成的片段、网页回填凭据或未发出的回填内容。 |
+
+后面三项在工作台内独立实现。用量适配还对照了 [Codex](https://github.com/openai/codex/blob/main/sdk/typescript/src/events.ts)、[Gemini CLI](https://github.com/google-gemini/gemini-cli/blob/main/packages/core/src/output/stream-json-formatter.ts) 和 [Qwen Code](https://github.com/QwenLM/qwen-code/blob/main/packages/cli/src/nonInteractive/nonInteractiveHelpers.ts) 的输出。各渠道对推理、缓存和工具调用的计量方式有差异。部分兼容接口在流式模式下省略用量。工作台不查询账单，也不为补齐统计而重复请求。
+
+- 每次交接更新同一条本地记录，结束时替换为最终结果。恢复另起一条任务，历史步骤标为已沿用，不参与新任务的调度或用量统计。没有可用正文时不提供续写。
+- 续写时保留自然段分隔，长度截断的半个词直接与后文相连。最后一棒若展示的是完整草稿，先核对并去掉已保存的前缀。旧版中英文记录可从交接说明还原下一步。
+- 用户核对原始任务、交接内容、接手模型和最多调用次数，确认后才执行。自动续写走专用的 `/api/resume-relay` 路径。服务重新校验存档的格式与大小，仅接受正文和交接信息。存档不能改写路由或附加指令。纯网页续写可在浏览器内完成。
+
 ## 怎样在模型之间传递结果
 
 [协作流程](../shared/workflow.mjs)只允许用户选定的渠道和模型。除匿名互评外，主模型按参与者编号分工，没有权力新增参与者、指定其他渠道或追加调用。平台逐条校验分工，每人恰好一项。分工格式异常时显示本地备用方案，主模型调用失败则停止。并行任务结束后，检验模型会收到编号、子任务、已返回报告和缺失标记。

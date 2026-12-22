@@ -14,6 +14,7 @@ const taskPaths = [
   '/api/live',
   '/api/live-budget',
   '/api/blind-review',
+  '/api/resume-relay',
 ]
 const maxBytes = 128 * 1024
 // Up to 1 MiB of prior text plus instructions and JSON escaping, for a mixed relay only.
@@ -27,7 +28,11 @@ async function readBody(req) {
     // A 1 MiB reply of control characters may occupy six times that in JSON.
     if (
       size >
-      (req.url === '/api/reply' ? 6 * 1024 * 1024 + 1024 : req.url === '/api/run' ? maxRelayBytes : maxBytes)
+      (req.url === '/api/reply'
+        ? 6 * 1024 * 1024 + 1024
+        : ['/api/run', '/api/resume-relay'].includes(req.url)
+          ? maxRelayBytes
+          : maxBytes)
     )
       throw Error('请求太大。')
     chunks.push(chunk)
@@ -38,7 +43,13 @@ async function readBody(req) {
   } catch {
     throw Error('请求内容无效。')
   }
-  if (size > maxBytes && req.url !== '/api/reply' && data?.handoff !== true) throw Error('请求太大。')
+  if (
+    size > maxBytes &&
+    req.url !== '/api/reply' &&
+    req.url !== '/api/resume-relay' &&
+    data?.handoff !== true
+  )
+    throw Error('请求太大。')
   return data
 }
 
@@ -70,6 +81,7 @@ export function createApp(clients = createConnections(), library) {
     liveDiscussion: true,
     adaptiveDiscussion: true,
     blindReview: true,
+    resumeRelay: true,
     languages: ['zh', 'en'],
     canLogin: !!loginTarget(),
     ...(library && { catalog: library.snapshot() }),
@@ -139,6 +151,7 @@ export function createApp(clients = createConnections(), library) {
       body = await readBody(req)
       if (taskPaths.includes(url)) {
         spec = validate(body)
+        if ((url === '/api/resume-relay') !== !!spec.resume) throw Error('请指定待恢复的接力。')
         if ((url === '/api/blind-review') !== !!spec.team?.blind) throw Error('请选择匿名互评。')
         if (url === '/api/live-budget' && !spec.team?.callBudget) throw Error('请指定实时讨论的调用预算。')
         if (url === '/api/live' && !spec.team?.live) throw Error('请选择实时讨论。')

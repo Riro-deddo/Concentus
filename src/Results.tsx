@@ -21,10 +21,14 @@ import {
   runRows,
   runTitle,
   stateNames,
+  type Client,
+  type Spec,
   type Result,
   type Run,
   type Step,
 } from './data'
+import { ResumeRelay } from './ResumeRelay'
+import { UsageSummary, usageMarkdown } from './UsageSummary'
 import { AnswerBody } from './AnswerBody'
 import { AnswerDiff } from './AnswerDiff'
 import { ModelLogo } from './ModelLogo'
@@ -112,6 +116,11 @@ function roleName(run: Run, index: number, item: Result) {
     if (index === 0) return item.note ? t('默认分工', 'Default assignments') : t('主模型分工', 'Assignments')
     return t('子任务 ', 'Subtask ') + index
   }
+  if (item.carried)
+    return t(
+      '沿用已保存的第 ' + (index + 1) + ' 棒 · 本次未调用',
+      'Step ' + (index + 1) + ' restored · No new call',
+    )
   if (run.mode === 'relay')
     return (
       t('第 ', 'Step ') + (index + 1) + t(' 棒', '') + (item.final ? t(' · 最终结果', ' · Final answer') : '')
@@ -197,7 +206,8 @@ function Turn({ run, index, step, active, replies }: TurnProps) {
               ))}
             </small>
           )}
-          {run.tokenLimit &&
+          {!item.carried &&
+            run.tokenLimit &&
             !run.demo &&
             ['done', 'error'].includes(item.status) &&
             (item.outputTokens !== undefined ||
@@ -524,6 +534,7 @@ export function Results({
   stop,
   edit,
   saveFlow,
+  resumeProps,
   ...replies
 }: {
   run: Run
@@ -531,6 +542,7 @@ export function Results({
   stop: () => void
   edit: () => void
   saveFlow: () => void
+  resumeProps: { clients: Client[]; native: boolean; execute: (spec: Spec) => void }
 } & Replies) {
   const rows = runRows(run)
   const [diffRun, setDiffRun] = useState<string>()
@@ -575,7 +587,7 @@ export function Results({
               <BookmarkPlus />
               {t('保存为常用组合', 'Save as preset')}
             </button>
-            <button onClick={() => exportRun(run)}>
+            <button onClick={() => exportRun(run, usageMarkdown(run))}>
               <Download />
               {t('导出', 'Export')}
             </button>
@@ -608,7 +620,9 @@ export function Results({
           </button>
         )}
       </div>
+      {!active && <UsageSummary run={run} />}
       <Prompt text={run.prompt} />
+      {!active && run.tokenLimit && <ResumeRelay key={run.id} source={run} {...resumeProps} />}
       {open && <AnswerDiff key={run.id} answers={answers} />}
 
       {run.team?.live ? (

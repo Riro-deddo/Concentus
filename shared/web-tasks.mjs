@@ -31,11 +31,13 @@ export async function runMixed(
     return
   }
   const legacyBatch = !supportsDiscussions && exceedsLegacyCapacity(spec)
-  if (legacyBatch && spec.tokenLimit && !spec.demo && spec.steps.some((step) => !isWeb(step)))
+  const webResume = spec.resume && spec.steps.slice(spec.resume.length).every(isWeb)
+  if (legacyBatch && spec.tokenLimit && !spec.demo && !webResume && spec.steps.some((step) => !isWeb(step)))
     throw Error('请重启新版服务以便设置每棒的 Token 上限。')
   // For older services keep automatic token-limited relays native. A single
   // browser handoff does not enforce provider token limits.
   if (
+    (spec.resume && (spec.demo || webResume)) ||
     (localEnglish && (spec.team || (spec.tokenLimit && (spec.demo || spec.steps.every(isWeb))))) ||
     (!supportsDiscussions && (spec.team?.rounds || (legacyBatch && (spec.team || spec.tokenLimit))))
   ) {

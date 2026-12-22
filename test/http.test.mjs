@@ -129,6 +129,57 @@ test('blind review requires its own endpoint and keeps the author key in local e
   )
 })
 
+test('resume endpoint validates the checkpoint before calling only the remaining model', async (t) => {
+  const calls = []
+  const post = await localApi(t, {
+    invoke: async ({ prompt, provider, tokenLimit, onUsage }) => {
+      calls.push(provider)
+      assert.equal(tokenLimit, 900)
+      assert.match(prompt, /last paragraph/)
+      assert.match(prompt, /first paragraph/)
+      onUsage({ inputTokens: 1024, outputTokens: 123, extra: 'do not persist' })
+      return { text: 'rest of draft', limited: false }
+    },
+  })
+  const relay = {
+    mode: 'relay',
+    steps: [{ provider: 'codex' }, { provider: 'agy' }],
+    prompt: 'Continue the article',
+    tokenLimit: 900,
+  }
+  const resume = [
+    {
+      text: 'first paragraph' + '中'.repeat(70000) + 'last paragraph',
+      handoff: { progress: 'done', next: 'wrap up' },
+    },
+  ]
+  const spec = { ...relay, resume }
+  for (const [path, body] of [
+    ['/api/resume-relay', relay],
+    ['/api/resume-relay', { ...spec, resume: [{ text: '' }] }],
+    ['/api/run', { ...spec, resume: [{ text: 'x' }] }],
+    ['/api/workflow', { ...spec, resume: [{ text: 'x' }] }],
+  ]) {
+    const bad = await post(body, {}, path)
+    assert.equal(bad.statusCode, 400)
+    bad.resume()
+  }
+  assert.equal(calls.length, 0)
+  const response = await post(spec, {}, '/api/resume-relay')
+  assert.equal(response.statusCode, 200)
+  const events = (await text(response))
+    .trim()
+    .split('\n')
+    .map((r) => JSON.parse(r))
+  assert.deepEqual(calls, ['agy'])
+  assert.ok(events.filter((e) => !e.finished).every((e) => e.index === 1))
+  const result = events.find((e) => e.final)
+  assert.equal(result.output, resume[0].text + '\n\nrest of draft')
+  assert.equal(result.inputTokens, 1024)
+  assert.equal(result.outputTokens, 123)
+  assert.ok(!JSON.stringify(events).includes('do not persist'))
+})
+
 async function localApi(t, clients, library) {
   const server = createApp(clients, library)
   server.listen(0, '127.0.0.1')

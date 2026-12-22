@@ -23,6 +23,19 @@ const vite = await createServer({
   ],
 })
 try {
+  const packets = []
+  globalThis.self = { postMessage: (message) => packets.push(message) }
+  try {
+    await vite.ssrLoadModule('/src/token-worker.ts')
+    self.onmessage({ data: { id: 1, text: 'Hello, world!' } })
+    self.onmessage({ data: { id: 2, text: '<|endofprompt|>' } })
+    assert.deepEqual(packets, [
+      { id: 1, count: 4 },
+      { id: 2, count: 7 },
+    ])
+  } finally {
+    delete globalThis.self
+  }
   const { AnswerBody } = await vite.ssrLoadModule('/src/AnswerBody.tsx')
   const { diffAnswers } = await vite.ssrLoadModule('/src/diffText.ts')
   const render = (text) => renderToStaticMarkup(createElement(AnswerBody, { text }))

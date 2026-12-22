@@ -39,7 +39,7 @@ async function readJson(response) {
   }
 }
 
-async function readAnswer(response, key, provider, tokenLimit, onDelta, signal) {
+async function readAnswer(response, key, provider, tokenLimit, onDelta, signal, onUsage) {
   if (!response.ok) {
     if (tokenLimit && response.status === 400) {
       // Never infer token exhaustion from free-form error text, rate or billing limits.
@@ -51,8 +51,8 @@ async function readAnswer(response, key, provider, tokenLimit, onDelta, signal) 
   }
   // Some compatible endpoints accept stream=true but return their ordinary JSON response.
   if (onDelta && !response.headers.get('content-type')?.includes('application/json'))
-    return readCloudStream(response.body, provider, key, onDelta, signal)
-  return apiAnswer(provider, await readJson(response), key, tokenLimit)
+    return readCloudStream(response.body, provider, key, onDelta, signal, onUsage)
+  return apiAnswer(provider, await readJson(response), key, tokenLimit, onUsage)
 }
 
 // Each local service owns a separate set of credentials. No provider accepts a client-supplied URL.
@@ -168,10 +168,17 @@ export function createConnections({
     return info(provider)
   }
   async function invoke(step) {
-    const { provider, model, prompt, signal, tokenLimit } = step
+    const { provider, model, prompt, signal, tokenLimit, onUsage } = step
     const onDelta = !tokenLimit && typeof step.onDelta === 'function' ? step.onDelta : undefined
     const account = accounts.get(provider)
-    if (account) return account.invoke({ model, prompt, signal, ...(tokenLimit && { tokenLimit }) })
+    if (account)
+      return account.invoke({
+        model,
+        prompt,
+        signal,
+        ...(tokenLimit && { tokenLimit }),
+        ...(onUsage && { onUsage }),
+      })
     if (!Object.hasOwn(catalog, provider)) return native.invoke(step)
     const session = sessions.get(provider)
     if (!session) throw Error('请先到「模型连接」配置 API Key。')
@@ -192,7 +199,7 @@ export function createConnections({
     if (response.status === 401 && sessions.get(provider) === session) forget(provider)
     let answer
     try {
-      answer = await readAnswer(response, session.key, provider, tokenLimit, onDelta, signal)
+      answer = await readAnswer(response, session.key, provider, tokenLimit, onDelta, signal, onUsage)
     } catch (error) {
       signal?.throwIfAborted()
       if ([400, 403, 404].includes(response.status) || response.ok) {

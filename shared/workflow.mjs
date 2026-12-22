@@ -1,3 +1,4 @@
+import { joinedRelay, validateResume } from './relay-checkpoint.mjs'
 import { blindReview, validateBlind } from './blind-review.mjs'
 import { excerpt, maxContext, reference } from './discussion-context.mjs'
 import { notices } from './run-messages.mjs'
@@ -527,13 +528,11 @@ function splitHandoff(text, limited, prompt) {
   return { part: limited ? body.slice(0, start).trimEnd() : text }
 }
 
-async function continueTask({ prompt, steps, tokenLimit, language }, request, skip) {
+async function continueTask({ prompt, steps, tokenLimit, language, resume }, request, skip) {
   const t = translator(language)
   const last = steps.length - 1
-  const progress = []
-  let content = ''
-  let separator = ''
-  for (let i = 0; i <= last; i++) {
+  let { content, separator, progress } = joinedRelay(resume)
+  for (let i = progress.length; i <= last; i++) {
     const messages = [
       originalTask(prompt, t),
       t(
@@ -577,6 +576,8 @@ async function continueTask({ prompt, steps, tokenLimit, language }, request, sk
         output: content,
         note,
         error: t(...notices.exhausted),
+        exhausted: true,
+        ...(handoff && { handover: handoff }),
       })
       return
     }
@@ -585,6 +586,7 @@ async function continueTask({ prompt, steps, tokenLimit, language }, request, sk
       output: part,
       note: note + (content.length > maxContext ? t(...notices.shortHandoff) : ''),
       continued: true,
+      ...(handoff && { handover: handoff }),
     })
   }
 }
@@ -697,5 +699,6 @@ export async function workflow(spec, { call, signal, emit, schedule = (_, run) =
   }
 
   const run = mode === 'parallel' ? collaborate : continueTask
-  await run(spec, request, skip)
+  const resume = validateResume(spec.resume, mode, tokenLimit, steps.length)
+  await run(resume ? { ...spec, resume } : spec, request, skip)
 }

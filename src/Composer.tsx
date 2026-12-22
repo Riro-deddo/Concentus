@@ -19,6 +19,7 @@ import {
 } from './data'
 import { Modal } from './ui'
 import { ModelLogo } from './ModelLogo'
+import { TokenEstimate } from './TokenEstimate'
 import { policyLabels } from './catalog'
 import { callBudgetError, ModeSelect, ModelPicker, Roles } from './TaskControls'
 
@@ -388,7 +389,12 @@ export function Composer({ draft, patch, clients, start, saveFlow, connect, busy
             </span>
             <ChevronDown className="down" />
           </button>
-          {prompt.length >= 10800 && <small className="near-cap">{prompt.length} / 12000</small>}
+          {!!prompt.length && (
+            <small className="near-cap draft-count">
+              <TokenEstimate text={prompt} compact />
+              {prompt.length >= 10800 && <span>{prompt.length} / 12000</span>}
+            </small>
+          )}
           <button
             className="save-flow"
             aria-label={saveLabel}

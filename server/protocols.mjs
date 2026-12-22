@@ -1,3 +1,5 @@
+import { apiUsage } from './usage.mjs'
+
 // Use each model's default reasoning level. Never send API keys in a prompt or body.
 export function requestParts(provider, model, prompt, key, tokenLimit, stream = false) {
   const headers = { 'Content-Type': 'application/json' }
@@ -84,7 +86,7 @@ export function answerText(provider, data, limited = false) {
   return Array.isArray(content) ? textBlocks(content, 'text') : content
 }
 
-export function apiAnswer(provider, data, secret, tokenLimit) {
+export function apiAnswer(provider, data, secret, tokenLimit, onUsage) {
   if (data?.error || data?.error_code || data?.base_resp?.status_code)
     throw Error('服务商拒绝了请求，请检查权限、额度和任务内容。')
   const limited = !!tokenLimit && hitLimit(provider, data)
@@ -95,10 +97,6 @@ export function apiAnswer(provider, data, secret, tokenLimit) {
         ? 'Open WebUI 未返回有效文本。'
         : '服务商未返回可用的文本，请检查模型 ID 和调用权限。',
     )
-  if (!tokenLimit) return text.trim()
-  const tokens =
-    provider === 'openai' || provider === 'anthropic'
-      ? data.usage?.output_tokens
-      : data.usage?.completion_tokens
-  return relayResult(text, limited, tokens)
+  const tokens = apiUsage(provider, data.usage, secret, onUsage)
+  return tokenLimit ? relayResult(text, limited, tokens) : text.trim()
 }

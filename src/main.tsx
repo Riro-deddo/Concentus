@@ -1,6 +1,8 @@
 import { language, systemText, t, useLanguage } from './i18n'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { carriedResults, relaySnapshot } from '../shared/relay-checkpoint.mjs'
+import { TokenEstimate } from './TokenEstimate'
 import { maxCalls, validateBudget } from '../shared/budget.mjs'
 import { exceedsLegacyCapacity, runMixed } from '../shared/web-tasks.mjs'
 import { hideRecent } from '../shared/recent-combinations.mjs'
@@ -123,6 +125,7 @@ function App() {
   const [supportsWorkflows, setSupportsWorkflows] = useState(false)
   const [supportsDiscussions, setSupportsDiscussions] = useState(false)
   const [englishService, setEnglishService] = useState(false)
+  const [supportsResume, setSupportsResume] = useState(false)
   const [supportsBlind, setSupportsBlind] = useState(false)
   const [adaptive, setAdaptive] = useState(false)
   const [flowId, setFlowId] = useState<string>()
@@ -167,6 +170,7 @@ function App() {
         setWatching(!!data.revision)
         setSupportsWorkflows(data.workflows === true)
         setSupportsDiscussions(data.discussions === true)
+        setSupportsResume(data.resumeRelay === true)
         setSupportsBlind(data.blindReview === true)
         setAdaptive(data.adaptiveDiscussion === true)
         setEnglishService(data.languages?.includes('en') === true)
@@ -455,11 +459,13 @@ function App() {
     const cancel = new AbortController()
     controller.current = cancel
     setReplies({})
+    const { resume, ...base } = spec
+    const carried = resume ? carriedResults(resume, spec.language) : []
     let task: Run = {
-      ...spec,
+      ...base,
       time: Date.now(),
       id: crypto.randomUUID(),
-      results: runRows(spec).map(() => ({ status: 'waiting' })),
+      results: runRows(spec).map((_, i) => carried[i] ?? { status: 'waiting' }),
     }
     setCurrent(null)
     setActive(task)
@@ -482,6 +488,23 @@ function App() {
       }
       task = { ...task, results: task.results.map((r, i) => (i === index ? result : r)) }
       setActive(task)
+      if (result.continued && spec.tokenLimit) {
+        const snapshot = relaySnapshot(task)
+        if (snapshot) {
+          try {
+            // Persist the last complete boundary before accepting the next step.
+            // The active task stays separate from this tab's finished history.
+            saveHistory([snapshot, ...readHistory().filter((r) => r.id !== task.id)])
+          } catch {
+            notify(
+              t(
+                '无法保存接力进度，请在关闭页面前导出正文。',
+                'Could not save relay progress. Export your draft before closing.',
+              ),
+            )
+          }
+        }
+      }
     }
     function handoff(index: number, webPrompt: string) {
       return new Promise<string | null>((resolve, reject) => {
@@ -534,7 +557,7 @@ function App() {
       setReplies({})
       setCurrent(task)
       setActive(null)
-      save([task, ...readHistory()])
+      save([task, ...readHistory().filter((r) => r.id !== task.id)])
       if (!spec.demo && spec.steps.some((s) => category(s.provider) !== '本机客户端')) void refresh()
     }
   }
@@ -837,6 +860,7 @@ function App() {
       {view === 'results' && result && (
         <Results
           run={result}
+          resumeProps={{ clients, native: supportsResume, execute: run }}
           drafts={draftReplies}
           setDraft={(index, value) => setReplies((old) => ({ ...old, [index]: value }))}
           submit={(index, value) => pendingReplies.current.get(index)?.(value)}
@@ -898,6 +922,7 @@ function App() {
             </>
           ) : (
             <>
+              <TokenEstimate text={review.prompt} />
               {review.team && (
                 <div className="run-plan">
                   <span>

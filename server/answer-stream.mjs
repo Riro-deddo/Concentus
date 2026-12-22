@@ -108,10 +108,11 @@ export async function readOllamaStream(body, onDelta, signal) {
   throw Error(interrupted)
 }
 
-export async function readCloudStream(body, provider, key, onDelta, signal) {
+export async function readCloudStream(body, provider, key, onDelta, signal, onUsage) {
   const answer = output(onDelta, signal, key)
   const items = new Map()
-  let reason,
+  let usage,
+    reason,
     assistant = true
   for await (const payload of events(body, signal)) {
     if (!payload) continue
@@ -144,12 +145,21 @@ export async function readCloudStream(body, provider, key, onDelta, signal) {
         answer.append(data.delta)
       if (data.type === 'response.output_item.done') items.delete(data.output_index)
       if (data.type === 'response.completed') {
-        const final = apiAnswer(provider, data.response, key)
+        const final = apiAnswer(provider, data.response, key, undefined, onUsage)
         answer.finish()
         return final
       }
       if (data.type === 'response.failed' || data.type === 'response.incomplete') throw Error(interrupted)
     } else if (provider === 'anthropic') {
+      if (data.type === 'message_start') {
+        const start = data.message?.usage
+        // The initial output count is provisional, not the final total.
+        usage = {
+          input_tokens: start?.input_tokens,
+          cache_creation_input_tokens: start?.cache_creation_input_tokens,
+          cache_read_input_tokens: start?.cache_read_input_tokens,
+        }
+      }
       if (
         data.type === 'content_block_start' &&
         Number.isInteger(data.index) &&
@@ -161,16 +171,33 @@ export async function readCloudStream(body, provider, key, onDelta, signal) {
       if (data.type === 'content_block_delta' && data.delta?.type === 'text_delta' && items.has(data.index))
         answer.append(data.delta.text)
       if (data.type === 'content_block_stop') items.delete(data.index)
-      if (data.type === 'message_delta') reason = data.delta?.stop_reason
+      if (data.type === 'message_delta') {
+        reason = data.delta?.stop_reason ?? reason
+        // Counters are cumulative, not increments. Retain prior fields if omitted.
+        if (data.usage) {
+          usage ??= {}
+          for (const field of [
+            'input_tokens',
+            'cache_creation_input_tokens',
+            'cache_read_input_tokens',
+            'output_tokens',
+          ])
+            if (data.usage[field] != null) usage[field] = data.usage[field]
+        }
+      }
       if (data.type === 'message_stop')
         return apiAnswer(
           provider,
-          { content: [{ type: 'text', text: answer.finish() }], stop_reason: reason },
+          { content: [{ type: 'text', text: answer.finish() }], stop_reason: reason, usage },
           key,
+          undefined,
+          onUsage,
         )
     } else {
       // Treat only assistant content as visible. Never forward reasoning_content,
       // tool arguments, heartbeat events, metadata or alternate choices.
+      // Compatible providers may send a final usage-only chunk with choices: [].
+      if (data.usage) usage = data.usage
       const choice = data.choices?.[0]
       if (!choice || (choice.index != null && choice.index !== 0)) continue
       const message = choice.delta ?? choice.message
@@ -183,7 +210,9 @@ export async function readCloudStream(body, provider, key, onDelta, signal) {
   if (provider === 'openai' || provider === 'anthropic' || !reason) throw Error(interrupted)
   return apiAnswer(
     provider,
-    { choices: [{ message: { content: answer.finish() }, finish_reason: reason }] },
+    { choices: [{ message: { content: answer.finish() }, finish_reason: reason }], usage },
     key,
+    undefined,
+    onUsage,
   )
 }

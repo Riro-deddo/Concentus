@@ -2,6 +2,7 @@ import { availableParallelism, freemem } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 import catalog from '../shared/cloud.json' with { type: 'json' }
 import { translator } from '../shared/language.mjs'
+import { validateResume } from '../shared/relay-checkpoint.mjs'
 import { relayPrompt } from '../shared/relay.mjs'
 import web from '../shared/web.json' with { type: 'json' }
 import { validateRounds, workflow } from '../shared/workflow.mjs'
@@ -54,6 +55,8 @@ export function validate(input) {
       throw Error('每棒输出预算应为 256 至 32768 个 Token 的整数。')
     options.tokenLimit = tokenLimit
   }
+  const resume = validateResume(input.resume, mode, tokenLimit, steps.length)
+  if (resume) options.resume = resume
   const clean = steps.map((step) => {
     const { provider, model = '', instruction = '' } = step ?? {}
     if ((team || tokenLimit) && typeof provider === 'string' && Object.hasOwn(web, provider))
@@ -87,11 +90,32 @@ function hostResources() {
 
 export async function execute(
   spec,
-  { invoke, signal, emit, manual, timeoutMs = 300_000, resources = hostResources },
+  { invoke, signal, emit: send, manual, timeoutMs = 300_000, resources = hostResources },
 ) {
   const t = translator(spec.language)
   const language = spec.language === 'en' ? { language: 'en' } : {}
   const schedule = createScheduler({ steps: spec.steps, signal, demo: spec.demo, resources })
+
+  // Keep usage out of prompts and provider output. Attach only counters from
+  // this invocation to its terminal event, regardless of completion order.
+  const counters = new Map()
+  function onUsage(index) {
+    return (usage) => {
+      if (signal.aborted) return
+      const row = counters.get(index) ?? {}
+      for (const key of ['inputTokens', 'outputTokens']) {
+        const value = usage?.[key]
+        if (Number.isSafeInteger(value) && value >= 0) row[key] = value
+      }
+      counters.set(index, row)
+    }
+  }
+  function emit(event) {
+    if (!counters.has(event.index) || !['done', 'error', 'skipped'].includes(event.status)) return send(event)
+    const usage = counters.get(event.index)
+    counters.delete(event.index)
+    send({ ...usage, ...event })
+  }
 
   // Start each deadline on admission, never while waiting in the queue.
   async function timed(action) {
@@ -132,6 +156,7 @@ export async function execute(
             prompt,
             ...language,
             signal: combined,
+            onUsage: onUsage(index),
             ...(onDelta && {
               onDelta: (text) => {
                 if (!combined.aborted) onDelta(text)
@@ -153,7 +178,7 @@ export async function execute(
         return timed((combined) =>
           spec.demo
             ? rehearse(spec, index, combined, previous)
-            : invoke({ provider, model, prompt, ...language, signal: combined }),
+            : invoke({ provider, model, prompt, ...language, signal: combined, onUsage: onUsage(index) }),
         )
       })
       signal.throwIfAborted()

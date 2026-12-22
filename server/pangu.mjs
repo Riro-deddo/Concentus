@@ -167,7 +167,7 @@ export function createPangu({ fetchImpl = globalThis.fetch } = {}) {
     }
   }
 
-  async function invoke({ model, prompt, signal, tokenLimit }) {
+  async function invoke({ model, prompt, signal, tokenLimit, onUsage }) {
     const active = current()
     if (!active) throw new PanguError('请先登录华为云盘古。')
     if (model !== active.model) throw new PanguError('请选择当前会话绑定的盘古部署 ID。')
@@ -188,7 +188,7 @@ export function createPangu({ fetchImpl = globalThis.fetch } = {}) {
       active.verified = false
       throw new PanguError('盘古未返回有效文本，请检查模型和任务内容。')
     }
-    const answer = apiAnswer('pangu', data, active.token, tokenLimit)
+    const answer = apiAnswer('pangu', data, active.token, tokenLimit, onUsage)
     if (current() === active && (!tokenLimit || answer.text.trim())) active.verified = true
     return answer
   }

@@ -255,7 +255,7 @@ export function createWebUI({
     }
   }
 
-  async function invoke({ model, prompt, signal, tokenLimit }) {
+  async function invoke({ model, prompt, signal, tokenLimit, onUsage }) {
     const active = current()
     if (!active) throw new WebUIError('请先登录本机 Open WebUI。')
     if (!active.models.includes(model)) throw new WebUIError('请选择 Open WebUI 列表中的可用模型。')
@@ -272,7 +272,7 @@ export function createWebUI({
       limit: 1024 * 1024,
     })
     if (data?.error) active.denied.add(model)
-    const answer = apiAnswer('openwebui', data, active.token, tokenLimit)
+    const answer = apiAnswer('openwebui', data, active.token, tokenLimit, onUsage)
     if (!tokenLimit || answer.text.trim()) active.denied.delete(model)
     return answer
   }

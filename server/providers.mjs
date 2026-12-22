@@ -9,6 +9,7 @@ import { translator } from '../shared/language.mjs'
 import { parseAgyModels } from '../shared/agy-models.mjs'
 import { relayResult } from './protocols.mjs'
 import { readOllamaStream } from './answer-stream.mjs'
+import { geminiUsage, reportUsage } from './usage.mjs'
 
 const windows = process.platform === 'win32'
 const system32 = join(process.env.SystemRoot || 'C:\\Windows', 'System32')
@@ -397,7 +398,7 @@ export async function openLogin(provider) {
 // Codex reports usage after a turn, and has no per-call output cap. Its
 // event stream also includes progress, tool results and reasoning: none of
 // those are suitable handoff data, even when a turn runs out of context.
-function codexTurn(output, code) {
+function codexTurn(output, code, tokenLimit, onUsage) {
   let text = ''
   for (const line of output.split('\n')) {
     if (!line.trim()) continue
@@ -405,6 +406,7 @@ function codexTurn(output, code) {
     if (type === 'turn.failed') {
       const message = error?.message
       if (
+        tokenLimit &&
         (code === 1 || code === 0) &&
         typeof message === 'string' &&
         (message.startsWith("Codex ran out of room in the model's context window.") ||
@@ -420,21 +422,24 @@ function codexTurn(output, code) {
       typeof item.text === 'string'
     )
       text = item.text
-    if (type === 'turn.completed' && code === 0 && text.trim())
-      return relayResult(text, false, usage?.output_tokens, false)
+    if (type === 'turn.completed' && code === 0 && text.trim()) {
+      reportUsage(onUsage, usage?.input_tokens, usage?.output_tokens)
+      return tokenLimit ? relayResult(text, false, usage?.output_tokens, false) : text.trim()
+    }
   }
   throw new ProviderError('Codex 未完成任务，请检查客户端版本、登录状态、模型和额度。')
 }
 
-async function askCli(id, model, prompt, signal, tokenLimit, language) {
+async function askCli(id, model, prompt, signal, tokenLimit, language, onUsage) {
   const t = translator(language)
   const { args, name, preface } = clients[id]
   const command = await locate(id)
   if (!command) throw new ProviderError('未找到 ' + name + '，请安装后刷新连接。')
   const argv = model ? [...args, '--model', model] : [...args]
   if (preface) argv.unshift('--prompt', preface(t))
+  const codexJson = id === 'codex' && (tokenLimit || typeof onUsage === 'function')
   if (id === 'codex') {
-    if (tokenLimit) argv.push('--json')
+    if (codexJson) argv.push('--json')
     argv.push('-')
   }
   let input = prompt
@@ -472,7 +477,7 @@ async function askCli(id, model, prompt, signal, tokenLimit, language) {
     }
     return run(command, argv, input, cwd, signal)
   })
-  if (id === 'codex' && tokenLimit) return codexTurn(output, code)
+  if (codexJson && (code === 0 || tokenLimit)) return codexTurn(output, code, tokenLimit, onUsage)
   if (code !== 0) {
     // Never inspect stderr for quota details. Slow this client down on a failed process exit.
     throw Object.assign(
@@ -484,7 +489,12 @@ async function askCli(id, model, prompt, signal, tokenLimit, language) {
     if (typeof text !== 'string' || (!limited && !text.trim())) throw new ProviderError('模型没有返回文本。')
     return tokenLimit ? relayResult(text, limited, undefined, false) : text.trim()
   }
-  if (id === 'gemini') return finish(JSON.parse(output).response)
+  if (id === 'gemini') {
+    const data = JSON.parse(output)
+    const answer = finish(data.response)
+    geminiUsage(onUsage, data.stats?.models)
+    return answer
+  }
   if (id === 'qwencli') {
     const events = JSON.parse(output)
     const result = Array.isArray(events) && events.at(-1)
@@ -496,7 +506,9 @@ async function askCli(id, model, prompt, signal, tokenLimit, language) {
       (!limited && result.terminal_reason !== 'completed')
     )
       throw new ProviderError('Qwen Code 未完成任务，请缩短任务或改为无需调用工具的请求。')
-    return finish(result.result, limited)
+    const answer = finish(result.result, limited)
+    reportUsage(onUsage, result.usage?.input_tokens, result.usage?.output_tokens)
+    return answer
   }
   if (id === 'agy') {
     for (const line of output.split('\n')) {
@@ -516,6 +528,7 @@ export async function invoke({
   signal = AbortSignal.timeout(300_000),
   tokenLimit,
   onDelta,
+  onUsage,
 }) {
   signal.throwIfAborted()
   if (typeof model !== 'string' || (model && !modelName.test(model)))
@@ -545,10 +558,11 @@ export async function invoke({
       if (limited && !tokenLimit) throw new ProviderError('Ollama 回复被截断，请缩短任务后重试。')
       if (typeof text !== 'string' || (!limited && !text.trim()))
         throw new ProviderError('模型没有返回文本。')
+      reportUsage(onUsage, data.prompt_eval_count, data.eval_count)
       return tokenLimit ? relayResult(text, limited, data.eval_count) : text.trim()
     }
     if (typeof provider === 'string' && Object.hasOwn(clients, provider))
-      return await askCli(provider, model, prompt, signal, tokenLimit, language)
+      return await askCli(provider, model, prompt, signal, tokenLimit, language, onUsage)
     throw new ProviderError('不支持该模型来源。')
   } catch (error) {
     signal.throwIfAborted()

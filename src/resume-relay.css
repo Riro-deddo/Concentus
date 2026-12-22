@@ -1,0 +1,43 @@
+.resume-relay {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6em;
+  font-size: 14px;
+  color: var(--sub);
+  margin: 1em 0;
+  padding: 0.72em 1em;
+  background: var(--tint);
+  border-radius: 12px;
+}
+.resume-relay > button {
+  gap: 6px;
+  color: var(--blue);
+  min-height: 32px;
+  font-weight: 600;
+}
+.resume-preview {
+  margin-top: 0.75em;
+  padding: 0.9em 1em;
+  border-radius: 12px;
+  background: var(--side);
+}
+.resume-preview pre {
+  margin-top: 0.4em;
+  font-size: 0.97em;
+  white-space: pre-wrap;
+  max-height: 22vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.resume-model {
+  display: grid;
+  gap: 0.45em;
+  margin: 1em 0;
+}
+.resume-model select {
+  width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
+}

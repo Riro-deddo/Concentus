@@ -314,6 +314,18 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
       <h2>{t('数据与额度', 'Data and usage')}</h2>
       <p>
         {t(
+          '输入框只估算原始任务的 Token 数。结果页的「Token 用量」按模型列出渠道上报的输入和输出。部分渠道不提供用量，账号余额和费用请以服务商为准。',
+          'The input estimate covers your prompt only. Expand Token usage in Results to see input and output by model when reported. Check your provider for remaining credit and fees.',
+        )}
+      </p>
+      <p>
+        {t(
+          '接力每完成一次交接，浏览器就把已有正文和进度存入本机历史。中断后，打开这条记录，点「继续接力」，核对下一棒并确认。已完成的步骤不会重跑。正在生成且尚未交接的文字无法恢复。',
+          'After each handoff, the browser saves the draft and progress in local history. Open an interrupted task, choose Resume relay and confirm the next model. Completed steps are skipped. Text still being generated at interruption cannot be restored.',
+        )}
+      </p>
+      <p>
+        {t(
           '附件正文会插入输入框。云端模型会收到任务内容，以及协作所需的提案、讨论发言、报告或接力成果。Open WebUI 也可能将内容发给云端。每次调用都可能消耗额度或产生费用。',
           'Text files are inserted into the prompt. Cloud models receive the task and any proposals, messages, reports or drafts they need. Open WebUI may forward content to cloud providers. Each call may use credits or incur charges.',
         )}

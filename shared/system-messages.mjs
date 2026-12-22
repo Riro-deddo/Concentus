@@ -1,6 +1,9 @@
 // Translate app-owned messages at the display boundary so older local services
 // and stored error records remain compatible. Do not translate model output.
 export const englishMessages = {
+  '请指定待恢复的接力。': 'Select an unfinished relay to resume.',
+  '接力存档无效或过大，请从历史记录导出正文。':
+    'This checkpoint is invalid or too large. Export the text from History.',
   '匿名互评需要不同的模型，请更换重复的型号。':
     'Blind review requires different models. Replace the duplicate selection.',
   '匿名互评仅支持一轮非实时讨论。': 'Blind review requires exactly one non-live round.',

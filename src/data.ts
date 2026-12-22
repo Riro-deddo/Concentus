@@ -256,6 +256,7 @@ export type Slot = Step & {
   budget?: number
 }
 export type Spec = {
+  resume?: import('../shared/relay-checkpoint.mjs').CheckpointPart[]
   mode: Mode
   language?: 'zh' | 'en'
   prompt: string
@@ -284,6 +285,10 @@ export type Result = {
   error?: string
   assignment?: string
   note?: string
+  inputTokens?: number
+  carried?: boolean
+  handover?: { progress: string; next: string }
+  exhausted?: boolean
   outputTokens?: number
   limitApplied?: boolean
   continued?: boolean
@@ -495,17 +500,19 @@ export async function stream(
   handoff?: (index: number, prompt: string) => Promise<string | null>,
 ) {
   // An older server must reject the new route instead of silently running independent calls.
-  const path = spec.team?.blind
-    ? 'blind-review'
-    : spec.team?.callBudget
-      ? 'live-budget'
-      : spec.team?.live
-        ? 'live'
-        : spec.team?.rounds
-          ? 'discussion'
-          : spec.team || spec.tokenLimit
-            ? 'workflow'
-            : 'run'
+  const path = spec.resume
+    ? 'resume-relay'
+    : spec.team?.blind
+      ? 'blind-review'
+      : spec.team?.callBudget
+        ? 'live-budget'
+        : spec.team?.live
+          ? 'live'
+          : spec.team?.rounds
+            ? 'discussion'
+            : spec.team || spec.tokenLimit
+              ? 'workflow'
+              : 'run'
   const response = await api(path, spec, signal)
   const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader()
   let replyError: unknown
@@ -560,7 +567,7 @@ export function writeHistory(runs: Run[]) {
   localStorage.setItem(historyKey, JSON.stringify(runs))
   return runs
 }
-export function exportRun(run: Run) {
+export function exportRun(run: Run, usage = '') {
   const rows = runRows(run)
   // Unused reply slots share the same stop reason as the review. Keep actual
   // votes, failed calls and the final row, without exporting placeholder turns.
@@ -589,6 +596,8 @@ export function exportRun(run: Run) {
       role,
       r.assignment,
       r.note && systemText(r.note),
+      r.carried && t('沿用已保存的正文，本次未调用。', 'Restored from a saved step. No new call.'),
+      r.inputTokens !== undefined && t('输入 Token 数 ', 'Input tokens · ') + r.inputTokens,
       r.outputTokens !== undefined && t('输出 Token 数 ', 'Output tokens · ') + r.outputTokens,
       r.final && t('### 最终答复', '### Final answer'),
       r.output,
@@ -610,6 +619,7 @@ export function exportRun(run: Run) {
       run.team?.callBudget && t('总调用预算 ', 'Call budget · ') + run.team.callBudget + t(' 次', ' calls'),
       run.tokenLimit &&
         t('每棒输出预算 ', 'Output budget per step · ') + run.tokenLimit + t(' Token', ' tokens'),
+      usage,
       ...items,
     ]
       .filter(Boolean)
