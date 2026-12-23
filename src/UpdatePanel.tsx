@@ -38,14 +38,17 @@ function failure(reason?: string) {
 export default function UpdatePanel(props: UpdateControls) {
   const { status, requesting, pending, busy, queued, cancel, update, retry, later, skip, close } = props
   if (!status) return null
-  const { phase, current, release, error } = status
+  const { phase, current, release, error, retryAt, retryAttempt, maxRetries } = status
   const offline = status.offline || error === 'offline'
   const checking = requesting === 'check' || phase === 'checking'
-  const failed = phase === 'error' && !checking && !offline
   const installing = requesting === 'install' || phase === 'installing'
   const downloading = phase === 'downloading' || requesting === 'download'
+  const failed = phase === 'error' && !checking && !offline && !downloading
   const offer = release && !offline && !failed && !checking
   const percent = downloadPercent(status)
+  const saved = !!status.received && status.canInstall && (phase === 'available' || props.canRetryDownload)
+  const waiting = phase === 'downloading' && retryAt !== undefined
+  const seconds = waiting ? Math.max(0, Math.ceil((retryAt - Date.now()) / 1000)) : 0
   const notes = language() === 'en' ? release?.notesEn || release?.notes : release?.notes || release?.notesEn
   const title = offline
     ? t('离线模式', 'Offline mode')
@@ -56,7 +59,7 @@ export default function UpdatePanel(props: UpdateControls) {
         : installing
           ? t('正在安装并重启…', 'Installing and restarting…')
           : downloading
-            ? t('下载中', 'Downloading') + ' · ' + percent + '%'
+            ? (waiting ? t('等待重试', 'Retry pending') : t('下载中', 'Downloading')) + ' · ' + percent + '%'
             : offer
               ? 'Concentus v' + release.version
               : t('已是最新版本', 'Up to date')
@@ -81,11 +84,27 @@ export default function UpdatePanel(props: UpdateControls) {
           {current && (
             <small>
               {t('当前版本 ', 'Current version ')}v{current}
-              {offer && ' · ' + size(release.size)}
+              {release && (offer || (failed && saved)) && ' · ' + size(release.size)}
             </small>
           )}
         </div>
       </div>
+      {!checking && !installing && !offline && (downloading || saved) && (
+        <div className="update-progress">
+          <progress value={percent} max={100} aria-label={t('下载进度', 'Download progress')} />
+          {waiting && (
+            <span>
+              {seconds
+                ? t(`${seconds} 秒后自动重试`, `Retrying in ${seconds}s`)
+                : t('正在重试…', 'Retrying…')}
+              {retryAttempt && maxRetries && ` · ${retryAttempt}/${maxRetries}`}
+            </span>
+          )}
+          {!downloading && saved && (
+            <span>{t(`已下载 ${percent}%，可继续下载。`, `${percent}% downloaded. You can resume.`)}</span>
+          )}
+        </div>
+      )}
       {checking || installing ? (
         <progress aria-label={title} />
       ) : offline ? (
@@ -96,19 +115,15 @@ export default function UpdatePanel(props: UpdateControls) {
         </p>
       ) : offer ? (
         <>
-          {downloading ? (
-            <progress value={percent} max={100} aria-label={t('下载进度', 'Download progress')} />
-          ) : (
-            notes && (
-              <div
-                className="update-notes"
-                tabIndex={0}
-                role="region"
-                aria-label={t('更新内容', 'Release notes')}
-              >
-                {notes}
-              </div>
-            )
+          {!downloading && notes && (
+            <div
+              className="update-notes"
+              tabIndex={0}
+              role="region"
+              aria-label={t('更新内容', 'Release notes')}
+            >
+              {notes}
+            </div>
           )}
           <p>
             {!status.canInstall
@@ -153,10 +168,17 @@ export default function UpdatePanel(props: UpdateControls) {
       {!installing && (
         <div className="actions">
           {failed ? (
-            <button className="outline" onClick={retry}>
-              <RefreshCw />
-              {t('重试', 'Retry')}
-            </button>
+            <>
+              {props.canRetryDownload && saved && (
+                <button className="left" disabled={!!requesting} onClick={cancel}>
+                  {t('取消更新', 'Cancel update')}
+                </button>
+              )}
+              <button className="outline" disabled={!!requesting} onClick={retry}>
+                <RefreshCw />
+                {props.canRetryDownload ? t('重试下载', 'Retry download') : t('重试', 'Retry')}
+              </button>
+            </>
           ) : offer && status.canInstall ? (
             downloading || queued ? (
               <>
@@ -185,7 +207,7 @@ export default function UpdatePanel(props: UpdateControls) {
                   ) : (
                     <>
                       <Download />
-                      {t('立即更新', 'Update now')}
+                      {saved ? t('继续更新', 'Resume update') : t('立即更新', 'Update now')}
                     </>
                   )}
                 </button>

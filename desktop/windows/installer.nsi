@@ -25,7 +25,7 @@ SetCompressorDictSize 32
 Name "Concentus"
 OutFile "${OUTPUT}"
 InstallDir "${ROOT}"
-BrandingText "Concentus ${VERSION}  ·  Riro-deddo"
+BrandingText "Concentus ${VERSION}  ·  Riro-deddo + RS0077"
 ShowInstDetails nevershow
 ShowUninstDetails nevershow
 
@@ -62,6 +62,7 @@ VIProductVersion "${VERSION}.0"
 !macro VersionInfo lang description
   VIAddVersionKey /LANG=${lang} "ProductName" "Concentus"
   VIAddVersionKey /LANG=${lang} "CompanyName" "Riro-deddo"
+  VIAddVersionKey /LANG=${lang} "Comments" "Developed by Riro-deddo and RS0077"
   VIAddVersionKey /LANG=${lang} "FileDescription" "${description}"
   VIAddVersionKey /LANG=${lang} "ProductVersion" "${VERSION}"
   VIAddVersionKey /LANG=${lang} "FileVersion" "${VERSION}.0"

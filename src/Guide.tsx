@@ -224,7 +224,17 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
         <a className="text" href="https://github.com/Riro-deddo/Concentus" target="_blank" rel="noreferrer">
           {t('Concentus · 和声', 'Concentus')} <ArrowUpRight />
         </a>
-        　Riro-deddo　·　MITNC-1.0
+        {' · MITNC-1.0'}
+      </p>
+      <p>
+        {t('开发者', 'Developers')}{' '}
+        <a className="text" href="https://github.com/Riro-deddo" target="_blank" rel="noreferrer">
+          Riro-deddo
+        </a>
+        {' · '}
+        <a className="text" href="https://github.com/RS0077" target="_blank" rel="noreferrer">
+          RS0077
+        </a>
       </p>
     </div>
   )

@@ -9,6 +9,9 @@ type Status = {
   phase: 'idle' | 'checking' | 'available' | 'downloading' | 'ready' | 'installing' | 'error'
   release?: { version: string; size: number; notes: string; notesEn: string }
   received?: number
+  retryAt?: number
+  retryAttempt?: number
+  maxRetries?: number
   checkedAt?: number
   error?: Action | 'verify' | 'busy' | 'offline'
   offline?: boolean
@@ -35,7 +38,11 @@ export function downloadPercent({ received, release }: Status) {
 function notification(status: Status, queued: boolean, reminder?: Reminder) {
   switch (status.phase) {
     case 'downloading':
-      return t('正在下载 ', 'Downloading ') + downloadPercent(status) + '%'
+      return (
+        (status.retryAt ? t('等待重试 ', 'Retry pending ') : t('正在下载 ', 'Downloading ')) +
+        downloadPercent(status) +
+        '%'
+      )
     case 'ready':
       return queued ? t('等待重启', 'Restart pending') : t('更新已就绪', 'Update ready')
     case 'installing':
@@ -47,7 +54,9 @@ function notification(status: Status, queued: boolean, reminder?: Reminder) {
       const version = status.release?.version
       if (!version || (reminder?.version === version && (!reminder.until || reminder.until > Date.now())))
         return ''
-      return t('更新至 v', 'Update to v') + version
+      return (
+        (status.received ? t('继续更新至 v', 'Resume update to v') : t('更新至 v', 'Update to v')) + version
+      )
     }
   }
   return ''
@@ -105,6 +114,7 @@ export function useDesktopUpdates(enabled: boolean, busy: boolean, pending: bool
   const version = status?.release?.version
   const queued = !!version && version === approved
   const phase = status?.phase
+  const canRetryDownload = phase === 'error' && status?.error === 'download' && !!version && status.canInstall
   useEffect(() => {
     if (!enabled || !status || status.offline || requesting || phase === 'ready') return
     if (phase === 'error' && status.error === 'check')
@@ -130,7 +140,8 @@ export function useDesktopUpdates(enabled: boolean, busy: boolean, pending: bool
   }, [enabled, busy, pending, queued, version, phase, status, requesting, request])
 
   function dismiss(skip: boolean) {
-    if (!version) return
+    if (!version || requesting) return
+    if (skip && status?.received) void request('discard', version)
     const next = { version, until: skip ? 0 : Date.now() + 24 * hour }
     setReminder(next)
     try {
@@ -142,9 +153,17 @@ export function useDesktopUpdates(enabled: boolean, busy: boolean, pending: bool
   }
 
   function cancel() {
-    if (!version || requesting || (phase !== 'ready' && phase !== 'downloading')) return
+    if (!version || requesting || (phase !== 'ready' && phase !== 'downloading' && !canRetryDownload)) return
     approve(undefined)
     void request('discard', version)
+  }
+
+  function retry() {
+    if (requesting) return
+    // Retrying a failed transfer doesn't renew consent to restart.
+    approve(undefined)
+    if (canRetryDownload) void request('download', version)
+    else void request('check')
   }
 
   function update() {
@@ -178,7 +197,8 @@ export function useDesktopUpdates(enabled: boolean, busy: boolean, pending: bool
     later: () => dismiss(false),
     skip: () => dismiss(true),
     cancel,
-    retry: () => void request('check'),
+    retry,
+    canRetryDownload,
     update,
   }
 }

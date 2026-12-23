@@ -46,6 +46,14 @@
   height: 0.6em;
   accent-color: var(--blue);
 }
+.update-progress {
+  display: grid;
+  gap: 0.55em;
+  margin-bottom: 1em;
+  color: var(--sub);
+  font-size: 0.89em;
+  font-variant-numeric: tabular-nums;
+}
 .update-panel .actions {
   flex-wrap: wrap;
   gap: 0.6em;

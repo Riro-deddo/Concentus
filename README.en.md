@@ -2,7 +2,7 @@
 
 **One local workspace for multiple AI models.** Compare independent answers, let a team discuss a proposal, or hand unfinished work to the next model.
 
-Maintained by [Riro-deddo](https://github.com/Riro-deddo) · [简体中文](README.md) · [User guide](docs/guide.en.md) · [Release notes](https://github.com/Riro-deddo/Concentus/releases/latest)
+Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://github.com/RS0077) · [简体中文](README.md) · [User guide](docs/guide.en.md) · [Release notes](https://github.com/Riro-deddo/Concentus/releases/latest)
 
 ![Concentus task editor with model selection, lead and reviewer roles, discussion options and a call budget](docs/workbench-en.png)
 
@@ -16,7 +16,7 @@ Maintained by [Riro-deddo](https://github.com/Riro-deddo) · [简体中文](READ
 
 Desktop apps include Node.js. Windows binaries are unsigned. The Mac app has an ad hoc signature and has not been notarized. Check the [SHA-256 file](https://github.com/Riro-deddo/Concentus/releases/latest/download/SHA256SUMS.txt) for your release. Version 0.23.0 and later support in-app updates from Settings.
 
-> **v0.25.0** adds follow-ups, web reply checks and a desktop side browser for previews and quotes. It fixes Windows update staging and rollback in long paths. If an older app cannot prepare the update, install the new release manually once or extract the portable ZIP into a new folder with a short path.
+> **v0.26.0** adds automatic retries and resumable update downloads on Windows and macOS. You can resume after reopening the app. Your existing downloader still handles the upgrade to this version. See [in-app updates](docs/guide.en.md#in-app-updates).
 
 Choose **My models → Offline demo → Start demo** to explore with sample data. No account or model calls are needed. For a real task, choose a connected model, write a prompt and check the participants and estimated call count before sending.
 
@@ -87,6 +87,9 @@ npm start
 
 ## Credits and license
 
-Copyright © 2026 [Riro-deddo](https://github.com/Riro-deddo). Thanks to the contributors behind [#1](https://github.com/Riro-deddo/Concentus/pull/1), [#2](https://github.com/Riro-deddo/Concentus/pull/2) and [#3](https://github.com/Riro-deddo/Concentus/pull/3) for web reply feedback, follow-up conversations and the original desktop side browser.
+- [Riro-deddo](https://github.com/Riro-deddo) built multi-model collaboration, project memory and in-app updates.
+- [RS0077](https://github.com/RS0077) improved [web reply handling](https://github.com/Riro-deddo/Concentus/pull/1) and added [follow-up conversations](https://github.com/Riro-deddo/Concentus/pull/2) and the [desktop side browser](https://github.com/Riro-deddo/Concentus/pull/3).
+
+Copyright © 2026 [Riro-deddo](https://github.com/Riro-deddo)
 
 Source is available under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE), which restricts use by certain parties. See the [license terms](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md).

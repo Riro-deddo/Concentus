@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { generateKeyPairSync, createHash } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdtemp, readFile, writeFile, readdir, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, writeFile, readdir, rm, utimes } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, dirname, extname } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -43,7 +43,7 @@ async function fixture(t, overrides = {}) {
       requests.push(url)
       assert.equal(options.redirect, 'manual')
       assert.equal(options.credentials, 'omit')
-      assert.equal(options.headers, undefined)
+      if (!overrides.fetch || url === feedURL) assert.equal(options.headers, undefined)
       if (overrides.fetch) return overrides.fetch(url, options, document)
       if (url === feedURL) return new Response(document)
       if (url.startsWith(base + 'download/v' + version + '/'))
@@ -340,4 +340,232 @@ test('only the desktop session can install and the task lock stays held across n
   assert.equal((await (await post('updates', install)).json()).phase, 'installing')
   assert.equal((await post('run', task)).status, 409)
   assert.equal(sent.length, 1)
+})
+
+// Deliberately fail the next read after a chunk was consumed.
+const bytes = content(targets.macos)
+const discard = { action: 'discard', version }
+function interrupted(chunk, start = 0) {
+  return new Response(
+    new ReadableStream({
+      start(controller) {
+        controller.enqueue(chunk)
+      },
+      pull(controller) {
+        controller.error(new TypeError('socket closed'))
+      },
+    }),
+    start
+      ? {
+          status: 206,
+          headers: { 'Content-Range': 'bytes ' + start + '-' + (bytes.length - 1) + '/' + bytes.length },
+        }
+      : {},
+  )
+}
+function remainder(offset, start = offset) {
+  return new Response(bytes.subarray(offset), {
+    status: 206,
+    headers: { 'Content-Range': 'bytes ' + start + '-' + (bytes.length - 1) + '/' + bytes.length },
+  })
+}
+function range(options) {
+  return new Headers(options.headers).get('range')
+}
+
+test('temporary HTTP failures, fresh redirects and interrupted streams resume at the last byte', async (t) => {
+  const seen = []
+  const { client, sent } = await fixture(t, {
+    retryDelays: [2, 2, 2],
+    fetch(url, opts, doc) {
+      if (url === feedURL) return new Response(doc)
+      seen.push(range(opts))
+      if (seen.length === 1) return new Response(null, { status: 503 })
+      if (seen.length === 2) return interrupted(bytes.subarray(0, 5))
+      if (seen.length === 3) return Response.redirect('https://release-assets.githubusercontent.com/reissued')
+      if (seen.length === 4) return interrupted(bytes.subarray(5, 11), 5)
+      return remainder(11)
+    },
+  })
+  const ready = await prepare(client)
+  assert.deepEqual(seen, [null, null, 'bytes=5-', 'bytes=5-', 'bytes=11-'])
+  assert.equal(ready.retryAt, undefined)
+  assert.equal(ready.retryAttempt, undefined)
+  client.request(install)
+  assert.deepEqual(await readFile(sent[0].path), bytes)
+})
+
+test('bounded retries persist progress across sessions without requesting a package on startup', async (t) => {
+  const seen = []
+  const { client, dataDir, document } = await fixture(t, {
+    retryDelays: [1, 1, 1],
+    fetch(url, opts, doc) {
+      if (url === feedURL) return new Response(doc)
+      seen.push(range(opts))
+      if (seen.length === 1) return interrupted(bytes.subarray(0, 8))
+      throw new Error('offline')
+    },
+  })
+  client.request(check)
+  await waitFor(client, 'available')
+  client.request(download)
+  const error = await waitFor(client, 'error')
+  assert.equal(error.error, 'download')
+  assert.equal(error.received, 8)
+  assert.deepEqual(seen, [null, 'bytes=8-', 'bytes=8-', 'bytes=8-'])
+  await client.close()
+  const next = createUpdates({
+    dataDir,
+    current: '0.22.0',
+    target: 'macos',
+    key: keys.publicKey,
+    fetchImpl: async (url, opts) => {
+      if (url === feedURL) return new Response(document)
+      seen.push(range(opts))
+      return remainder(8)
+    },
+  })
+  t.after(() => next.close())
+  next.request(check)
+  assert.equal((await waitFor(next, 'available')).received, 8)
+  assert.equal(seen.length, 4)
+  next.request(download)
+  await waitFor(next, 'ready')
+  assert.equal(seen.at(-1), 'bytes=8-')
+})
+
+test('ignoring Range restarts cleanly, invalid partial responses never install', async (t) => {
+  for (const mode of ['ignored', 'unsatisfiable', 'wrong offset', 'wrong hash']) {
+    let calls = 0
+    const { client, sent, dataDir } = await fixture(t, {
+      retryDelays: [2, 2, 2],
+      fetch(url, opts, doc) {
+        if (url === feedURL) return new Response(doc)
+        if (++calls === 1) return interrupted(mode === 'wrong hash' ? Buffer.alloc(4) : bytes.subarray(0, 4))
+        if (mode === 'ignored' || calls === 3) return new Response(bytes)
+        if (mode === 'unsatisfiable') return new Response(null, { status: 416 })
+        return remainder(4, mode === 'wrong offset' ? 2 : 4)
+      },
+    })
+    client.request(check)
+    await waitFor(client, 'available')
+    client.request(download)
+    if (mode.startsWith('wrong')) {
+      assert.equal((await waitFor(client, 'error')).error, 'verify')
+      assert.deepEqual(await readdir(join(dataDir, 'updates')), [])
+      assert.throws(() => client.request(install))
+      assert.equal(sent.length, 0)
+    } else {
+      await waitFor(client, 'ready')
+      client.request(install)
+      assert.deepEqual(await readFile(sent[0].path), bytes)
+    }
+    assert.equal(calls, mode === 'unsatisfiable' ? 3 : 2)
+  }
+})
+
+test('discard during backoff cancels the retry and serializes immediate redownload', async (t) => {
+  const seen = []
+  const { client, dataDir } = await fixture(t, {
+    retryDelays: [5000],
+    fetch(url, opts, doc) {
+      if (url === feedURL) return new Response(doc)
+      seen.push(range(opts))
+      return seen.length === 1 ? interrupted(bytes.subarray(0, 6)) : new Response(bytes)
+    },
+  })
+  client.request(check)
+  await waitFor(client, 'available')
+  client.request(download)
+  for (let i = 0; i < 50 && !client.snapshot().retryAt; i++) await delay(5)
+  assert.equal(client.snapshot().retryAttempt, 1)
+  assert.equal(client.snapshot().received, 6)
+  assert.equal(client.request(discard).received, 0)
+  client.request(download)
+  await waitFor(client, 'ready')
+  assert.deepEqual(seen, [null, null])
+  assert.equal((await readdir(join(dataDir, 'updates'))).length, 1)
+})
+
+test('closing mid-stream preserves only the matching asset and skipping it forgets progress', async (t) => {
+  const { client, dataDir, document } = await fixture(t, {
+    fetch(url, { signal }, doc) {
+      if (url === feedURL) return new Response(doc)
+      return new Response(
+        new ReadableStream({
+          start(c) {
+            c.enqueue(bytes.subarray(0, 7))
+            signal.addEventListener('abort', () => c.error(signal.reason), { once: true })
+          },
+        }),
+      )
+    },
+  })
+  client.request(check)
+  await waitFor(client, 'available')
+  client.request(download)
+  for (let i = 0; i < 200 && !client.snapshot().received; i++) await delay(5)
+  assert.equal(client.snapshot().received, 7)
+  await client.close()
+  for (const target of ['windows-portable', 'macos']) {
+    const next = createUpdates({
+      dataDir,
+      current: '0.22.0',
+      target,
+      key: keys.publicKey,
+      fetchImpl: async () => new Response(document),
+    })
+    next.request(check)
+    assert.equal((await waitFor(next, 'available')).received, target === 'macos' ? 7 : 0)
+    next.request(discard)
+    await next.close()
+  }
+  assert.deepEqual(await readdir(join(dataDir, 'updates')), [])
+})
+
+test('expired partials are not used and unrelated files are never removed', async (t) => {
+  const seen = []
+  const { client, dataDir } = await fixture(t, {
+    retryDelays: [],
+    fetch(url, opts, doc) {
+      if (url === feedURL) return new Response(doc)
+      seen.push(range(opts))
+      return seen.length === 1 ? interrupted(bytes.subarray(0, 3)) : new Response(bytes)
+    },
+  })
+  client.request(check)
+  await waitFor(client, 'available')
+  client.request(download)
+  await waitFor(client, 'error')
+  const dir = join(dataDir, 'updates')
+  const [partial] = await readdir(dir)
+  const keep = join(dir, 'user.part')
+  await writeFile(keep, 'keep')
+  const old = new Date(Date.now() - 8 * 86400000)
+  for (const path of [join(dir, partial), keep]) await utimes(path, old, old)
+  client.request(check)
+  assert.equal((await waitFor(client, 'available')).received, 0)
+  client.request(download)
+  await waitFor(client, 'ready')
+  assert.deepEqual(seen, [null, null])
+  assert.equal(await readFile(keep, 'utf8'), 'keep')
+})
+
+test('permanent failures and unsafe redirects stop immediately without a retry', async (t) => {
+  for (const [response, expected] of [
+    [new Response(null, { status: 404 }), 'download'],
+    [new Response(null, { status: 429, headers: { 'retry-after': '120' } }), 'download'],
+    [Response.redirect('https://example.com/not-an-update'), 'verify'],
+  ]) {
+    const { client, requests } = await fixture(t, {
+      retryDelays: [1, 1, 1],
+      fetch: (url, _, doc) => (url === feedURL ? new Response(doc) : response),
+    })
+    client.request(check)
+    await waitFor(client, 'available')
+    client.request(download)
+    assert.equal((await waitFor(client, 'error')).error, expected)
+    assert.equal(requests.length, 2)
+    assert.throws(() => client.request(install))
+  }
 })

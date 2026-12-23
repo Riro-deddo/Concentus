@@ -15,6 +15,7 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: System.Reflection.AssemblyTitle("Concentus")]
 [assembly: System.Reflection.AssemblyProduct("Concentus")]
 [assembly: System.Reflection.AssemblyCompany("Riro-deddo")]
+[assembly: System.Reflection.AssemblyDescription("Developed by Riro-deddo and RS0077")]
 [assembly: System.Reflection.AssemblyCopyright("Copyright (c) Riro-deddo")]
 
 namespace Concentus

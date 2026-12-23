@@ -2,7 +2,7 @@
 
 **一个在本机调度多个 AI 模型的工作台。** 你可以让它们各答一份、围绕同一份方案讨论，或接着前一个模型没写完的地方继续。
 
-由 [Riro-deddo](https://github.com/Riro-deddo) 维护　·　[English](README.en.md)　·　[使用手册](docs/guide.md)　·　[发行说明](https://github.com/Riro-deddo/Concentus/releases/latest)
+由 [Riro-deddo](https://github.com/Riro-deddo) 和 [RS0077](https://github.com/RS0077) 共同开发　·　[English](README.en.md)　·　[使用手册](docs/guide.md)　·　[发行说明](https://github.com/Riro-deddo/Concentus/releases/latest)
 
 ![Concentus 中文工作台，输入任务后可以选择参与模型、主模型、检验模型和调用预算](docs/workbench.png)
 
@@ -16,7 +16,7 @@
 
 桌面版自带 Node.js。Windows 版尚未签名，macOS 版使用临时签名，尚未公证。请从发行页下载并核对 [SHA-256 校验值](https://github.com/Riro-deddo/Concentus/releases/latest/download/SHA256SUMS.txt)。从 v0.23.0 起可以在「设置」里检查更新。
 
-> **v0.25.0**　支持在结果下追问、校验网页回复，以及在桌面侧栏预览网页并引用选段。Windows 更新程序修复了长路径下的解压和回滚问题。如果旧版在升级过程中提示准备失败，请从发行页手动安装一次新版，或将免安装包解压到新的短路径目录。
+> **v0.26.0**　Windows 和 macOS 客户端下载更新时，网络中断后会自动重试，重开客户端也能从上次进度继续。首次升级到本版仍由旧版下载器处理。详见[客户端内更新](docs/guide.md#客户端内更新)。
 
 第一次打开，点 **我的模型 → 离线演练 → 开始演练**。这条路径使用内置示例，无需账号，也不会调用模型。准备好后，在「我的模型」选用已连接的型号，输入任务，发送前核对参与者和预计调用次数。
 
@@ -87,6 +87,9 @@ npm start
 
 ## 署名与许可
 
-Copyright © 2026 [Riro-deddo](https://github.com/Riro-deddo)。感谢通过 [#1](https://github.com/Riro-deddo/Concentus/pull/1)、[#2](https://github.com/Riro-deddo/Concentus/pull/2) 和 [#3](https://github.com/Riro-deddo/Concentus/pull/3) 贡献网页回填改进、连续对话和桌面侧边浏览器的开发者。
+- [Riro-deddo](https://github.com/Riro-deddo) 开发了多模型协作、项目记忆和客户端更新功能。
+- [RS0077](https://github.com/RS0077) 改进了[网页回复回填](https://github.com/Riro-deddo/Concentus/pull/1)，并加入了[连续追问](https://github.com/Riro-deddo/Concentus/pull/2)和[桌面侧栏浏览器](https://github.com/Riro-deddo/Concentus/pull/3)。
+
+Copyright © 2026 [Riro-deddo](https://github.com/Riro-deddo)
 
 本项目采用 [MIT + NO CLAUDE License（MITNC-1.0）](LICENSE)，包含针对特定主体的使用限制。详见[许可原文](LICENSE)及[第三方声明](THIRD_PARTY_NOTICES.md)。

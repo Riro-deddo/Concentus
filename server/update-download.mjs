@@ -1,0 +1,236 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { lstat, mkdir, open, readdir, rename, unlink } from 'node:fs/promises'
+import { extname, join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { project } from './update-manifest.mjs'
+
+export const origin = 'https://github.com/' + project + '/releases/'
+const cdn = new Set(['release-assets.githubusercontent.com', 'objects.githubusercontent.com'])
+const day = 86400000
+const partial = /^resume-[a-f0-9]{32}\.part$/
+const complete = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\.(dmg|zip|exe)$/
+
+export class IntegrityError extends Error {}
+class Interrupted extends Error {
+  constructor(retryAfter = 0) {
+    super('Download interrupted')
+    this.retryAfter = retryAfter
+  }
+}
+
+// Start each attempt at GitHub, never at an expired or persisted CDN URL.
+export async function getFile(url, signal, fetchImpl, offset = 0) {
+  for (let i = 0; i < 5; i++) {
+    signal.throwIfAborted()
+    let response
+    try {
+      response = await fetchImpl(url, {
+        redirect: 'manual',
+        credentials: 'omit',
+        cache: 'no-store',
+        signal,
+        headers: offset ? { Range: 'bytes=' + offset + '-' } : undefined,
+      })
+    } catch {
+      signal.throwIfAborted()
+      throw new Interrupted()
+    }
+    const { status, headers } = response
+    if ((status === 200 || (offset && status === 206)) && response.body) return response
+    await response.body?.cancel()
+    if (offset && status === 416) return response
+    if (status === 408 || status === 429 || (status >= 500 && status < 600)) {
+      const retry = headers.get('retry-after') || ''
+      const wait = /^\d+$/.test(retry) ? Number(retry) * 1000 : Date.parse(retry) - Date.now()
+      throw new Interrupted(wait || 0)
+    }
+    if (status === 206) throw new IntegrityError()
+    const location = headers.get('location')
+    if (![301, 302, 303, 307, 308].includes(status) || !location) throw Error('Download failed')
+    const next = new URL(location, url)
+    if (
+      next.protocol !== 'https:' ||
+      next.username ||
+      next.password ||
+      next.port ||
+      !(next.href.startsWith(origin) || cdn.has(next.hostname))
+    )
+      throw new IntegrityError()
+    url = next.href
+  }
+  throw Error('Too many release redirects')
+}
+
+// Reuse only the exact signed release and platform. Never persist credentials,
+// redirect URLs or installation consent. Keep filenames short on Windows.
+export function candidate(dir, name, version, asset) {
+  const id = createHash('sha256').update([name, version, asset.size, asset.sha256].join(':')).digest('hex')
+  return { ...asset, dir, name, version, path: join(dir, 'resume-' + id.slice(0, 32) + '.part') }
+}
+
+async function info(path) {
+  try {
+    return await lstat(path)
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error
+  }
+}
+
+async function inspect(asset) {
+  const folder = await info(asset.dir)
+  if (!folder) return
+  if (!folder.isDirectory() || folder.isSymbolicLink()) throw new IntegrityError()
+  const file = await info(asset.path)
+  if (file && (!file.isFile() || file.nlink !== 1 || file.isSymbolicLink())) throw new IntegrityError()
+  return file
+}
+
+export async function savedBytes(asset) {
+  const file = await inspect(asset)
+  return file && file.size <= asset.size && Date.now() - file.mtimeMs < 7 * day ? file.size : 0
+}
+
+export async function discardPartial(asset) {
+  if (await inspect(asset)) await unlink(asset.path)
+}
+
+async function openPartial(asset) {
+  const { dir, path } = asset
+  await mkdir(dir, { recursive: true, mode: 0o700 })
+  await inspect(asset)
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    if (!entry.isFile()) continue
+    const age = partial.test(entry.name) ? 7 * day : complete.test(entry.name) ? day : 0
+    if (!age) continue
+    const other = join(dir, entry.name)
+    const file = await info(other)
+    if (file?.isFile() && Date.now() - file.mtimeMs >= age) await unlink(other).catch(() => {})
+  }
+  const prior = await inspect(asset)
+  const handle = await open(path, prior ? 'r+' : 'wx+', 0o600)
+  try {
+    const file = await handle.stat()
+    if (
+      !file.isFile() ||
+      file.nlink !== 1 ||
+      file.size > asset.size ||
+      (prior && (prior.dev !== file.dev || prior.ino !== file.ino))
+    )
+      throw new IntegrityError()
+    return handle
+  } catch (error) {
+    await handle.close()
+    throw error
+  }
+}
+
+async function receive(response, handle, asset, offset, signal, progress, timer) {
+  if (response.status === 416) {
+    await handle.truncate(0)
+    progress(0)
+    throw new Interrupted()
+  }
+  const { headers, status } = response
+  const start = status === 206 ? offset : 0
+  const length = headers.get('content-length')
+  const range = headers.get('content-range')
+  const expected = 'bytes ' + start + '-' + (asset.size - 1) + '/' + asset.size
+  if (
+    (status === 206 ? range !== expected : range !== null) ||
+    (length !== null && Number(length) !== asset.size - start)
+  ) {
+    await response.body.cancel()
+    throw new IntegrityError()
+  }
+  // A server may ignore Range and send a full representation instead.
+  if (offset && !start) {
+    await handle.truncate(0)
+    progress(0)
+  }
+  let position = start
+  const reader = response.body.getReader()
+  try {
+    while (true) {
+      signal.throwIfAborted()
+      const { value, done } = await reader.read().catch(() => {
+        throw new Interrupted()
+      })
+      if (done) break
+      if (position + value.byteLength > asset.size) throw new IntegrityError()
+      let written = 0
+      while (written < value.byteLength) {
+        signal.throwIfAborted()
+        const { bytesWritten } = await handle.write(value, written, value.byteLength - written, position)
+        if (!bytesWritten) throw Error('Could not write update')
+        written += bytesWritten
+        position += bytesWritten
+      }
+      if (written) {
+        timer.refresh()
+        progress(position)
+      }
+    }
+    if (position < asset.size) {
+      if (length !== null || status === 206) throw new Interrupted()
+      throw new IntegrityError()
+    }
+  } finally {
+    await reader.cancel().catch(() => {})
+  }
+}
+
+// Hash the actual file, including bytes from any earlier session, before the
+// atomic rename to a UUID path accepted by either native installer.
+async function verify(handle, asset, signal) {
+  await handle.sync()
+  const hash = createHash('sha256')
+  for await (const chunk of handle.createReadStream({ start: 0, autoClose: false, signal })) {
+    hash.update(chunk)
+  }
+  if ((await handle.stat()).size !== asset.size || hash.digest('hex') !== asset.sha256)
+    throw new IntegrityError()
+}
+
+export async function downloadPackage(asset, signal, fetchImpl, delays, progress, retry) {
+  const url = origin + 'download/v' + asset.version + '/' + asset.name
+  try {
+    const handle = await openPartial(asset)
+    try {
+      for (let i = 0; ; i++) {
+        signal.throwIfAborted()
+        const offset = (await handle.stat()).size
+        progress(offset)
+        if (offset === asset.size) break
+        const idle = new AbortController()
+        const timer = setTimeout(() => idle.abort(), 30000)
+        const attempt = AbortSignal.any([signal, idle.signal])
+        let wait
+        try {
+          const response = await getFile(url, attempt, fetchImpl, offset)
+          await receive(response, handle, asset, offset, attempt, progress, timer)
+          break
+        } catch (error) {
+          signal.throwIfAborted()
+          if (!(error instanceof Interrupted) && !idle.signal.aborted) throw error
+          if (i >= delays.length || error.retryAfter > 60000) throw error
+          wait = Math.max(delays[i], error.retryAfter || 0)
+        } finally {
+          clearTimeout(timer)
+        }
+        retry(i + 1, Date.now() + wait)
+        await sleep(wait, undefined, { signal })
+        retry(i + 1)
+      }
+      await verify(handle, asset, signal)
+    } finally {
+      await handle.close()
+    }
+    signal.throwIfAborted()
+    const path = join(asset.dir, randomUUID() + extname(asset.name))
+    await rename(asset.path, path)
+    return path
+  } catch (error) {
+    if (error instanceof IntegrityError) await discardPartial(asset).catch(() => {})
+    throw error
+  }
+}

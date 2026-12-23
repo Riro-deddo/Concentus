@@ -29,7 +29,12 @@ Coming from v0.22.0 or earlier? Install v0.23.0 or later manually once. The Wind
 
 Confirm to download the matching package in the background. The client verifies the signed release metadata, version, file size and SHA-256. It waits for tasks and outstanding edit approvals before restarting. Save any unsubmitted work first. You can cancel, snooze or skip a version. If the new app fails to start, the updater attempts to restore the previous version. Keep your profile directory to retain local history and presets.
 
-Starting with v0.23.1, failed network checks retry when connectivity returns or after five minutes. Typing during a download or while waiting for a restart pauses automatic installation. Save your work, then choose **Update ready → Install and restart** in the sidebar. This safeguard does not store drafts or preserve session-only connections across restarts.
+Starting with v0.26.0, interrupted or stalled downloads and temporary server errors trigger up to three automatic retries. The update panel shows progress and a countdown. If the server ignores range requests, the app downloads a fresh copy. Verification failures stop the update and clear the damaged file.
+
+- **After reopening**, check for updates and choose **Resume update**. The app recognizes partial downloads from the last seven days for the same version, platform and checksum. **Remind me later** keeps progress. **Cancel update** and **Skip version** clear it.
+- **After the last retry**, choose **Retry download**, then **Install and restart** when ready. Upgrading from v0.25.0 or earlier still uses the previous downloader. Use the downloads above if it has trouble.
+
+Failed update checks retry when connectivity returns or after five minutes. Typing during a download or while waiting for a restart pauses automatic installation. Save your work, then choose **Update ready → Install and restart** in the sidebar. This safeguard does not store drafts or preserve session-only connections across restarts.
 
 On Mac, move the app from the disk image to a writable Applications folder. The update signature is independent of OS code signing and notarization. System security prompts may still appear. Use the official release links above for manual recovery.
 
@@ -179,8 +184,10 @@ Push a `vX.Y.Z` tag matching the project version to build the Windows installer 
 
 See the [release guide](releases.md), [Windows signing setup](../desktop/windows/SIGNING.md) and [macOS signing setup](../desktop/macos/SIGNING.md). Check each release for its signing status.
 
-## Author and license
+## Developers and license
 
-[Riro-deddo](https://github.com/Riro-deddo) · Copyright © 2026 Riro-deddo
+Concentus is developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://github.com/RS0077).
+
+Copyright © 2026 Riro-deddo
 
 See the [MIT + NO CLAUDE License (MITNC-1.0)](../LICENSE) and [third-party notices](../THIRD_PARTY_NOTICES.md).

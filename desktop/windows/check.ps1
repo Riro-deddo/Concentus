@@ -36,6 +36,13 @@ Assert-ConcentusSignature "$portable\Concentus.exe" $signer
 Write-Output "Concentus $Version installer and portable version and signature checks passed."
 . "$PSScriptRoot\update-check.ps1"
 if (!$PortableOnly -or $TestPortableUpdate) {
+    # Exercise the shipped updater over loopback with the bundled runtime.
+    # Keep the test fixture outside the portable app and the user's profile.
+    [void](New-Item -ItemType Directory -Path "$scratch\test")
+    Copy-Item -LiteralPath "$PSScriptRoot\..\..\test\update-resume.test.mjs" -Destination "$scratch\test"
+    Copy-Item -LiteralPath "$portable\app\server","$portable\app\shared" -Destination $scratch -Recurse
+    & "$portable\runtime\node.exe" --test --test-reporter=spec "$scratch\test\update-resume.test.mjs"
+    if ($LASTEXITCODE) { throw 'Packaged update download tests failed.' }
     Test-ConcentusLongUpdate -Scratch $scratch -Package $zip -Version $Version
 }
 if (!$PortableOnly -or $TestRecovery) {
