@@ -131,24 +131,29 @@ static class RecoveryCheck
                     var core = view.CoreWebView2;
                     if (!again) await CheckBrowser(form, core);
                     var json = new JavaScriptSerializer();
-                    var invoke = script + "\ncheckRecovery(" + json.Serialize(again) + "," +
-                        json.Serialize(dir) + ").then(value => window.recoveryResult = value)";
-                    // WebView2 serializes the immediate return value of ExecuteScriptAsync,
-                    // so collect the asynchronous test result on a subsequent call.
-                    await core.ExecuteScriptAsync("(()=>{" + invoke + "})()");
-                    string result;
-                    for (;;)
+                    for (int step = again ? 1 : 0; step <= 1; step++)
                     {
-                        result = await core.ExecuteScriptAsync("window.recoveryResult || null");
-                        if (result != "null") break;
-                        if (watch.Elapsed.TotalSeconds > 90) throw new TimeoutException("Recovery test stalled.");
-                        await Task.Delay(50);
+                        var invoke = script + "\nwindow.recoveryResult = null; checkRecovery(" + json.Serialize(again) + "," +
+                            json.Serialize(dir) + "," + json.Serialize(step == 0) + ").then(value => window.recoveryResult = value)";
+                        // ExecuteScriptAsync serializes only the immediate return value.
+                        await core.ExecuteScriptAsync("(()=>{" + invoke + "})()");
+                        string result;
+                        for (;;)
+                        {
+                            result = await core.ExecuteScriptAsync("window.recoveryResult || null");
+                            if (result != "null") break;
+                            if (watch.Elapsed.TotalSeconds > 90) throw new TimeoutException("Recovery test stalled.");
+                            await Task.Delay(50);
+                        }
+                        if (result != json.Serialize(step == 0 ? "login" : again ? "resumed" : "interrupt"))
+                            throw new InvalidDataException(result);
+                        if (step == 0)
+                            File.WriteAllText(Path.Combine(dir, "CLI fixture", "signed-in"), "fixture");
                     }
-                    if (result != json.Serialize(again ? "resumed" : "interrupt"))
-                        throw new InvalidDataException(result);
                     File.WriteAllText(report, again
                         ? "WebView2 resumed a saved task and verified project memory isolation and deletion."
                         : "WebView2 verified isolated preview, quote selection and tab retention.\r\n" +
+                          "WebView2 verified client sign-in and refresh using a local fixture.\r\n" +
                           "WebView2 saved notes and interrupted a running demo at a real checkpoint.");
                     passed = true;
                 }

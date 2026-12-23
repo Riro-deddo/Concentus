@@ -1,9 +1,10 @@
 import childProcess from 'node:child_process'
-import { access, constants, mkdtemp, rm, rmdir, writeFile } from 'node:fs/promises'
-import { homedir, tmpdir } from 'node:os'
-import { delimiter, isAbsolute, join } from 'node:path'
+import { mkdtemp, rm, rmdir, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { loginTarget, spawnLogin } from './login-terminal.mjs'
+import { inspectClient, locateClient } from './client-locations.mjs'
 import { parseCodexModels } from './codex-models.mjs'
 import { translator } from '../shared/language.mjs'
 import { validModel as modelName } from '../shared/model-id.mjs'
@@ -23,7 +24,6 @@ const clients = {
     name: 'Codex',
     status: ['login', 'status'],
     login: 'codex login',
-    npm: '@openai/codex/bin/codex.js',
     args: [
       'exec',
       '--ephemeral',
@@ -69,7 +69,6 @@ const clients = {
   gemini: {
     name: 'Gemini CLI',
     login: 'gemini',
-    npm: '@google/gemini-cli/dist/index.js',
     preface: (t) =>
       t(
         '请按输入的要求直接回复文本，不使用工具。',
@@ -90,10 +89,8 @@ const clients = {
   },
   qwencli: {
     name: 'Qwen Code',
-    command: 'qwen',
     login: 'qwen，进入后输入 /auth',
     loginArgs: [],
-    npm: '@qwen-code/qwen-code/cli.js',
     preface: (t) =>
       t(
         '请处理输入的 JSON 字符串所描述的任务，先还原转义字符。只回复文本，不使用工具。',
@@ -117,7 +114,6 @@ const clients = {
     name: 'Claude Code',
     status: ['auth', 'status'],
     login: 'claude auth login',
-    npm: '@anthropic-ai/claude-code/cli.js',
     args: [
       '--print',
       '--output-format',
@@ -132,43 +128,6 @@ const clients = {
       '--disable-slash-commands',
     ],
   },
-}
-
-async function exists(file, mode = constants.X_OK) {
-  return access(file, mode).then(
-    () => true,
-    () => false,
-  )
-}
-
-// Only resolve fixed program names. Never interpolate prompts into a shell or .cmd.
-async function locate(id) {
-  const program = clients[id].command ?? id
-  const dirs = (process.env.PATH || '').split(delimiter).map((s) => s.replace(/^"|"$/g, ''))
-  dirs.push(join(homedir(), '.local', 'bin'))
-  for (const dir of new Set(dirs.filter(isAbsolute))) {
-    const file = join(dir, program + (windows ? '.exe' : ''))
-    if (await exists(file)) return [file]
-    if (windows && clients[id].npm && (await exists(join(dir, program + '.cmd')))) {
-      const entry = join(dir, 'node_modules', clients[id].npm)
-      if (await exists(entry, constants.R_OK)) return [process.execPath, entry]
-    }
-  }
-  if (windows && id === 'codex') {
-    // The Microsoft Store app may install the CLI without adding it to PATH.
-    const ps = join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe')
-    const query = 'Get-AppxPackage OpenAI.Codex | Select-Object -First 1 -ExpandProperty InstallLocation'
-    const result = await execFile(ps, ['-NoProfile', '-NonInteractive', '-Command', query], {
-      timeout: 3000,
-      maxBuffer: 8192,
-      windowsHide: true,
-    }).catch(() => null)
-    const root = result?.stdout.trim()
-    if (root && isAbsolute(root)) {
-      const file = join(root, 'app', 'resources', 'codex.exe')
-      if (await exists(file)) return [file]
-    }
-  }
 }
 
 function terminate(child) {
@@ -281,8 +240,8 @@ async function clientModels(id, command, chatgpt) {
 
 async function probe(id, discoverModels) {
   const { name, status } = clients[id]
-  const info = { id, name, models: [] }
-  const command = await locate(id)
+  const { command, desktopInstalled, cliInstalled } = await inspectClient(id)
+  const info = { id, name, models: [], desktopInstalled, cliInstalled }
   if (!command) return { ...info, status: 'missing', detail: '未检测到 ' + name + ' 客户端' }
   if (status) {
     try {
@@ -402,7 +361,8 @@ export async function warmOllama(model, signal = AbortSignal.timeout(30_000)) {
 }
 
 export async function probeOllama() {
-  const info = { id: 'ollama', name: 'Ollama' }
+  const { desktopInstalled, cliInstalled } = await inspectClient('ollama')
+  const info = { id: 'ollama', name: 'Ollama', desktopInstalled, cliInstalled }
   try {
     const { models, verifiedModels, nonChatModels } = await localModels(AbortSignal.timeout(2500))
     return {
@@ -434,7 +394,7 @@ export async function openLogin(provider) {
   const { name, login, loginArgs = login.split(' ').slice(1) } = clients[provider]
   const target = loginTarget()
   if (!target) throw new ProviderError('请在终端运行 ' + login + ' 登录。')
-  const command = await locate(provider)
+  const command = await locateClient(provider)
   if (!command) throw new ProviderError('未找到 ' + name + '，请先安装官方客户端。')
   let cwd
   try {
@@ -494,7 +454,7 @@ function codexTurn(output, code, tokenLimit, onUsage) {
 async function askCli(id, model, prompt, signal, tokenLimit, language, onUsage) {
   const t = translator(language)
   const { args, name, preface } = clients[id]
-  const command = await locate(id)
+  const command = await locateClient(id)
   if (!command) throw new ProviderError('未找到 ' + name + '，请安装后刷新连接。')
   const argv = model ? [...args, '--model', model] : [...args]
   if (preface) argv.unshift('--prompt', preface(t))

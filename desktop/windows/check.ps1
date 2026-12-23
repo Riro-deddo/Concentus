@@ -28,7 +28,9 @@ $portable = Join-Path $scratch 'Concentus'
 $verifiedFiles = @(
     'Concentus.exe','app\package.json','app\dist\index.html','app\server\desktop.mjs','runtime\node.exe',
     'app\server\workspace.mjs','app\server\workspace-reviews.mjs','app\server\desktop-updates.mjs',
-    'app\server\update-download.mjs','app\shared\draft-cache.mjs','app\shared\update-events.mjs'
+    'app\server\update-download.mjs','app\shared\draft-cache.mjs','app\shared\update-events.mjs',
+    'app\server\client-locations.mjs','app\server\providers.mjs','app\server\login-terminal.mjs',
+    'app\server\client-setup.mjs','app\server\client-packages.json'
 )
 foreach ($file in $verifiedFiles) {
     if (!(Test-Path -LiteralPath "$portable\$file" -PathType Leaf)) { throw "Missing portable $file" }
@@ -104,3 +106,4 @@ if ((Get-Content -LiteralPath "$data\keep.txt") -ne 'profile' -or (Get-Content -
     throw 'Uninstall did not preserve user files.'
 }
 Write-Output 'Install, same-version upgrade and uninstall checks passed.'
+if ($env:GITHUB_OUTPUT) { Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "portable=$portable" -Encoding utf8 }

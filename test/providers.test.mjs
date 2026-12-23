@@ -12,7 +12,12 @@ import { loginTarget, spawnLogin } from '../server/login-terminal.mjs'
 async function fakeClients(t, program, terminal) {
   const bin = await mkdtemp(join(tmpdir(), 'concentus-fixture-'))
   const initial = process.env.PATH
+  const homeKey = process.platform === 'win32' ? 'USERPROFILE' : 'HOME'
+  const home = process.env[homeKey]
+  process.env[homeKey] = bin
   t.after(async () => {
+    if (home === undefined) delete process.env[homeKey]
+    else process.env[homeKey] = home
     process.env.PATH = initial
     await rm(bin, { recursive: true, force: true })
   })
@@ -243,6 +248,12 @@ test('discovery distinguishes installed, signed-in and signed-out clients withou
     }),
   )
   const services = await discover()
+  for (const service of services) {
+    assert.equal(typeof service.desktopInstalled, 'boolean')
+    assert.equal(typeof service.cliInstalled, 'boolean')
+    if (service.id !== 'ollama') assert.equal(service.cliInstalled, true)
+    assert.ok(!('command' in service))
+  }
   const status = Object.fromEntries(services.map((s) => [s.id, s.status]))
   assert.deepEqual(status, {
     codex: 'ready',

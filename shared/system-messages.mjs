@@ -100,6 +100,8 @@ export const englishMessages = {
   '请提交非空且不超过 1 MiB 的回复。': 'Enter a nonempty reply of up to 1 MiB.',
   '此步骤已结束。': 'This step is already closed.',
   '刷新参数无效。': 'Invalid refresh options.',
+  '客户端安装参数无效。': 'Invalid client setup options.',
+  '请刷新客户端状态后再试。': 'Refresh the client list and try again.',
   '请稍后再试。': 'Try again later.',
   '无法启动登录，请检查客户端和终端是否可用。': 'Cannot start sign-in. Check the client and terminal.',
   '本机正在处理其他请求，请稍后再试。': 'The local service is busy. Try again shortly.',

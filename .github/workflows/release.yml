@@ -82,7 +82,7 @@ jobs:
   install:
     needs: [prepare, windows]
     runs-on: windows-2025
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -97,13 +97,22 @@ jobs:
         with:
           name: Concentus-Windows
           path: desktop-dist
-      - name: Verify portable files, install, upgrade and uninstall on a clean runner
+      - name: Verify portable client, installation, CLI discovery, upgrades and uninstall
+        id: desktop
         shell: pwsh
         run: ./desktop/windows/check.ps1 -Directory desktop-dist -Version $env:VERSION
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
           CONCENTUS_WINDOWS_SIGNING: ${{ needs.prepare.outputs.windows }}
           CONCENTUS_WINDOWS_THUMBPRINT: ${{ vars.CONCENTUS_WINDOWS_THUMBPRINT }}
+      - name: Install real CLI packages in isolation and refresh the portable client
+        shell: pwsh
+        run: |
+          & "$env:PORTABLE\runtime\node.exe" scripts/check-client-setup.mjs "$env:PORTABLE\app"
+          if ($LASTEXITCODE) { throw 'Isolated client setup failed.' }
+        env:
+          PORTABLE: ${{ steps.desktop.outputs.portable }}
+          CONCENTUS_CHECK_CLIENTS: all
 
   browser:
     needs: prepare

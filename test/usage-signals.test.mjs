@@ -200,7 +200,12 @@ test('Ollama reads count fields from JSON and terminal NDJSON, not cached subset
 test('Codex, Gemini and Qwen use only successful terminal usage, never private events or per-turn duplicates', async (t) => {
   const bin = await mkdtemp(join(tmpdir(), 'concentus-usage-'))
   const path = process.env.PATH
+  const homeKey = process.platform === 'win32' ? 'USERPROFILE' : 'HOME'
+  const home = process.env[homeKey]
+  process.env[homeKey] = bin
   t.after(async () => {
+    if (home === undefined) delete process.env[homeKey]
+    else process.env[homeKey] = home
     process.env.PATH = path
     await rm(bin, { recursive: true, force: true })
   })

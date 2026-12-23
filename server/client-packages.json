@@ -1,0 +1,85 @@
+{
+  "common": {
+    "codex": {
+      "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0.tgz",
+      "sha512": "cf34d085ab1ea85c1531e392426644b0d7dd07f59f3709eda6ed8043d2c1a689607423c9b30b1d3d26e3a93e1ee23ceb52333f6dc3720adce85447e4dd450d5c",
+      "bytes": 4956
+    },
+    "gemini": {
+      "url": "https://registry.npmjs.org/@google/gemini-cli/-/gemini-cli-0.74.1.tgz",
+      "sha512": "41e044b53faa87fd67aaff8cc55ea01a518dce2b49d17e41d9ccbbeef980cf7e6f95cc316181ae6b51fb2ac4a7dfc314b0471e2fb22a57b3a4fe482801bfd926",
+      "bytes": 25074423
+    },
+    "qwencli": {
+      "url": "https://registry.npmjs.org/@qwen-code/qwen-code/-/qwen-code-0.31.0.tgz",
+      "sha512": "716a20a00d657a986126a20dd03b041355d76c8f69450298d0c21c25613a50848e7b87ea4780b1c0e9463f8d9c0571392c8fd3b34a83a1bebffdfaa61c64a619",
+      "bytes": 53394290
+    }
+  },
+  "win32-x64": {
+    "agy": {
+      "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.3-6436761342181376/windows-x64/cli_windows_x64.exe",
+      "sha512": "b9948976bc16b9afd21d15c049c57402741eabf16510ed892760c706e2474d82004bdf1f72a9adf730b9ace56e01fffd60005a4f11e00f691210c0d87d1b06f8",
+      "bytes": 333421112
+    },
+    "codex": {
+      "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-win32-x64.tgz",
+      "sha512": "77696f2fcf4f1b622a50ea05eba11e18e50ff6cc215dc5c3ae370452a7f4a04c1aea35166c61a98baa67656ba0af852caac1cd70f80c940e499c720d447ea0d1",
+      "bytes": 173135347
+    },
+    "claude": {
+      "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-win32-x64/-/claude-code-win32-x64-2.1.357.tgz",
+      "sha512": "fc97fee3a6769a20cd19067362e18d0298a44afed99a13b1033330db3d74dafa65ed2cbb132206d006d5d82961a98eb3291bdd47921b001a931df8a1e627d802",
+      "bytes": 168631271
+    },
+    "ollama": {
+      "url": "https://github.com/ollama/ollama/releases/download/v0.40.25/ollama-windows-amd64.zip",
+      "sha256": "200af8fb0c11526e1f35fff6302edd18908e571da77d30a228eeed49a73b0ec1",
+      "bytes": 1808745969
+    }
+  },
+  "darwin-arm64": {
+    "agy": {
+      "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.3-6436761342181376/darwin-arm/cli_mac_arm64.tar.gz",
+      "sha512": "715a299e17b68ae6231e33f5759cc96d8f96294bee14b2774d62559e42a97e65cb9663bf8aeb79f50aaadf0277fc1a013a750a180f8fbe42e607bcf22f65e78d",
+      "bytes": 113038671
+    },
+    "codex": {
+      "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-darwin-arm64.tgz",
+      "sha512": "d7d206f1f3469b034fa9d90ff44bac7c324a08fd627b1afe5aaa6050c4810f97d2b2d2b6e69e06fa0e30e371b5325bb6f3a3c8fa71440d6c80d5b8d5493c4024",
+      "bytes": 147801584
+    },
+    "claude": {
+      "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-darwin-arm64/-/claude-code-darwin-arm64-2.1.357.tgz",
+      "sha512": "a223bc4b904a75bd93836d592e306dd3721a6991cb8b4ca30d790421b1232799ebd93e594f2f58110922645bd816fc0c9192e64ace384ff6187cfbde89ea7903",
+      "bytes": 160555552
+    },
+    "ollama": {
+      "url": "https://github.com/ollama/ollama/releases/download/v0.40.25/ollama-darwin.tgz",
+      "sha256": "156f23311c9c6fe4c103f9f8dcbb9333856993d670991ab77205cfe23eadd988",
+      "bytes": 195338844
+    }
+  },
+  "darwin-x64": {
+    "agy": {
+      "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.3-6436761342181376/darwin-x64/cli_mac_x64.tar.gz",
+      "sha512": "ddf391a886e021effcdbeee9eabaee4650c76c6211a42c7b0031596a04fe36709b34b8a626974e2b4c832851b6f92b8d6ab4487a7eeeb896bdd5bf5f478dd4b1",
+      "bytes": 121424069
+    },
+    "codex": {
+      "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-darwin-x64.tgz",
+      "sha512": "01cb5ac96899d6c395402664644305cd1079784622f016a27ac6aff902d94a4c231fc6533cc45554cffd991907457bf42d876c8d8ac4afca242923cd8aa98708",
+      "bytes": 159255419
+    },
+    "claude": {
+      "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-darwin-x64/-/claude-code-darwin-x64-2.1.357.tgz",
+      "sha512": "cd18b582558695b3199d6a5640d3f44e74ac5f951e5423e11d1ea1827501a4d61c3f008ae24f65b8d8a38cf8e9b669e3c47b298b939edaa29bf9bca9f34dc248",
+      "bytes": 159661747
+    },
+    "ollama": {
+      "url": "https://github.com/ollama/ollama/releases/download/v0.40.25/ollama-darwin.tgz",
+      "sha256": "156f23311c9c6fe4c103f9f8dcbb9333856993d670991ab77205cfe23eadd988",
+      "bytes": 195338844
+    }
+  }
+}

@@ -12,6 +12,9 @@ on:
     paths:
       - '.github/workflows/macos.yml'
       - 'desktop/macos/**'
+      - 'desktop/client-check.mjs'
+      - 'desktop/recovery-check.js'
+      - 'scripts/check-client-setup.mjs'
       - 'server/**'
       - 'shared/**'
       - 'src/**'
@@ -79,7 +82,7 @@ jobs:
       matrix:
         runner: [macos-15, macos-15-intel]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 8
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -88,10 +91,17 @@ jobs:
         with:
           name: Concentus-macOS
           path: desktop-dist
-      - name: Install from disk image and launch the native app twice
+      - name: Install DMG, verify CLI discovery and launch the native app twice
+        id: desktop
         run: bash desktop/macos/check.sh
         env:
           CONCENTUS_MACOS_SIGNING: ${{ inputs.signing || 'adhoc' }}
+      - name: Install real CLI packages in isolation and refresh the installed client
+        shell: bash
+        run: '"$APP/Contents/MacOS/node" scripts/check-client-setup.mjs "$APP/Contents/Resources/app"'
+        env:
+          APP: ${{ steps.desktop.outputs.app }}
+          CONCENTUS_CHECK_CLIENTS: all
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Mac-preview-${{ matrix.runner }}

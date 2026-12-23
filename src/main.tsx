@@ -47,6 +47,7 @@ import {
   runRows,
   reconcileSlots,
   routeAvailable,
+  setupBusy,
   saveHistory,
   writeHistory,
   slot,
@@ -367,6 +368,7 @@ function App() {
     const id = window.setTimeout(() => void refresh(), Math.max(0, next - Date.now()) + 100)
     return () => clearTimeout(id)
   }, [clients, refresh])
+  const settingUp = clients.some(setupBusy)
   useEffect(() => {
     let checking = false
     let focusTimer = 0
@@ -396,7 +398,7 @@ function App() {
           if (!scanning.current) void refresh('return')
         }, 180)
     }
-    const id = window.setInterval(check, watching ? 5000 : 20000)
+    const id = window.setInterval(check, settingUp ? 1200 : watching ? 5000 : 20000)
     window.addEventListener('focus', onReturn)
     document.addEventListener('visibilitychange', onReturn)
     return () => {
@@ -406,7 +408,7 @@ function App() {
       window.removeEventListener('focus', onReturn)
       document.removeEventListener('visibilitychange', onReturn)
     }
-  }, [refresh, watching])
+  }, [refresh, watching, settingUp])
 
   function useClient(provider: Provider) {
     const c = clients.find((item) => item.id === provider)!

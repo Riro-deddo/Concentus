@@ -10,6 +10,9 @@ function Test-ConcentusRecovery {
         [void](New-Item -ItemType Directory -Path "$profileRoot\$name")
     }
     Copy-Item -LiteralPath "$PSScriptRoot\..\recovery-check.js" -Destination $profileRoot
+    $fixture = Join-Path $profileRoot 'CLI fixture'
+    & "$Portable\runtime\node.exe" "$PSScriptRoot\..\client-check.mjs" "$Portable\app" $fixture
+    if ($LASTEXITCODE) { throw 'Packaged client discovery and login failed.' }
     $compiler = "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
     $hostExe = Join-Path $Portable 'RecoveryCheck.exe'
     if (Test-Path -LiteralPath $hostExe) { throw 'Unexpected test host in archive.' }
@@ -21,9 +24,11 @@ function Test-ConcentusRecovery {
         $start.WorkingDirectory = $Portable
         $start.WindowStyle = 'Hidden'
         $start.UseShellExecute = $false
-        $start.Environment['PATH'] = "$env:SystemRoot\System32;$env:SystemRoot"
+        $start.Environment['PATH'] = "$fixture;$env:SystemRoot\System32;$env:SystemRoot"
         $start.Environment['USERPROFILE'] = $profileRoot
         $start.Environment['HOME'] = $profileRoot
+        $start.Environment['LOCALAPPDATA'] = $profileRoot
+        $start.Environment['APPDATA'] = $profileRoot
         $process = [Diagnostics.Process]::Start($start)
         try {
             if (!$process.WaitForExit(100000)) {

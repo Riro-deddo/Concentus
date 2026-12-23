@@ -1,6 +1,6 @@
 // Shared by the disposable WebView2 and WebKit profiles. No direct calls to
 // model APIs or fabricated checkpoints: only the reusable demo preset is seeded.
-async function checkRecovery(again, root) {
+async function checkRecovery(again, root, inspectClient = false) {
   const query = (selector) => document.querySelector(selector)
   const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
   const history = () => JSON.parse(localStorage.getItem('concentus:history:v1') || '[]')
@@ -46,6 +46,22 @@ async function checkRecovery(again, root) {
   }
   try {
     await element('.service .on')
+    if (!again) {
+      const row = '.connection-list article[aria-label="Antigravity"]'
+      if (inspectClient) {
+        await click('aside nav button:nth-child(4)')
+        await click('.connect-tabs button:last-child')
+        await element(row + ' .status.login')
+        const login = await element(row + ' .connect-actions button')
+        assert(!login.disabled && /^(登录|Sign in)$/.test(login.textContent.trim()), 'missing sign-in action')
+        // The host advances only the temporary fixture. Never open a real account prompt.
+        return 'login'
+      }
+      await click('.model-refresh button')
+      await element(row + ' .status.ready')
+      const select = await element(row + ' .connect-actions button')
+      assert(!select.disabled && /^(选用|Use)$/.test(select.textContent.trim()), 'missing use action')
+    }
     await click('aside .bottom > button')
     const toggle = await element('dialog[open] .draft-setting button[role="switch"]')
     if (!again) {

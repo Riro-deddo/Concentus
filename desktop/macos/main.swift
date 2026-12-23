@@ -537,22 +537,32 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
                 try await browser.verifySelection(port, workspace: view)
                 hideBrowser()
                 print("WebKit preview and selection check passed.")
-                checkRecovery(false)
+                checkRecovery(false, inspectClient: true)
             } catch { fail("WebKit side browser check failed: \(error)") }
         }
     }
 
     // Only the disposable offline smoke profile exits with a demo in flight.
     // Keep the normal close confirmation and update probes independent.
-    private func checkRecovery(_ again: Bool) {
-        let script = recoveryCheck + "\nreturn await checkRecovery(again, root)"
-        let args: [String: Any] = ["again": again, "root": FileManager.default.currentDirectoryPath]
+    private func checkRecovery(_ again: Bool, inspectClient: Bool = false) {
+        let script = recoveryCheck + "\nreturn await checkRecovery(again, root, inspectClient)"
+        let root = FileManager.default.currentDirectoryPath
+        let args: [String: Any] = ["again": again, "root": root, "inspectClient": inspectClient]
+        let expected = inspectClient ? "login" : (again ? "resumed" : "interrupt")
         view.callAsyncJavaScript(script, arguments: args, in: nil, in: .page) { [weak self] result in
             guard let self = self else { return }
-            guard case let .success(value) = result, value as? String == (again ? "resumed" : "interrupt") else {
+            guard case let .success(value) = result, value as? String == expected else {
                 self.fail("WebKit recovery check failed: \(result)")
                 return
             }
+            if inspectClient {
+                let marker = URL(fileURLWithPath: root).appendingPathComponent("CLI fixture/signed-in")
+                do { try Data("fixture".utf8).write(to: marker, options: .withoutOverwriting) }
+                catch { self.fail("Cannot advance the offline CLI fixture"); return }
+                self.checkRecovery(false)
+                return
+            }
+            if !again { print("WebKit verified client sign-in and refresh using a local fixture.") }
             print(again ? "WebKit resumed a saved task and verified project memory isolation and deletion."
                         : "WebKit saved notes and interrupted a running demo at a real checkpoint.")
             if !again { self.stopping = true }

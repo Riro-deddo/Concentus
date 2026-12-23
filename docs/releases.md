@@ -16,6 +16,13 @@
 
 构建、测试和安装检查通过后，发布任务下载这次构建的四个包，签署客户端更新清单并生成 `SHA256SUMS.txt`。只有附件的名称、数量、大小和 GitHub 记录的 SHA-256 全部匹配，且远端标签仍指向这次提交，才会将草稿公开。发布任务不会安装项目依赖或执行安装包。
 
+## v0.28.0 起的客户端安装检查
+
+工作台按需下载六款工具的官方组件。[安装清单](../server/client-packages.json) 按平台固定下载地址、版本、字节数和哈希值，独立于 Concentus 自身的更新签名清单。
+
+- 用 `node scripts/refresh-client-packages.mjs --offline` 检查本地清单。去掉 `--offline` 可对照官方元数据。检查包内入口和版本差异后，用 `--write` 更新清单并复核变更。
+- Windows x64 和两种 Mac 的发布流程使用包内 Node.js 运行[隔离安装检查](../scripts/check-client-setup.mjs)。脚本会下载、校验并安装六款工具，检查版本输出和同一会话中的识别结果。请为 Ollama 本机服务留出端口 `11434`。无需下载模型或授权真实账号。
+
 ## 从 v0.23.0 开始的更新签名
 
 发布时会额外上传 `Concentus-update.json`，包含版本、双语更新说明、三个桌面包的大小和 SHA-256 以及 Ed25519 签名。更新说明取自对应版本 Markdown 的前两个二级标题及其正文，分别使用中文、英文。浏览器版不自动安装。更新客户端只接受固定仓库中高于当前版本的正式版本。
@@ -44,5 +51,7 @@
 开启对应平台后，**Signing certificate expiry** 每周一检查证书，也可在主分支手动运行。剩余有效期不超过约 30 天时，监测任务会报错提醒，仍有效的证书可以继续发布。请启用 GitHub Actions 失败通知。证书申请、身份核验、续费和密钥轮换仍由维护者处理。
 
 ## Release checklist
+
+Run `node scripts/refresh-client-packages.mjs --offline` to validate the [client package list](../server/client-packages.json). Omit `--offline` to compare official metadata. Review entry points and versions before using `--write`. The [isolated setup check](../scripts/check-client-setup.mjs) downloads all six tools on Windows x64 and both Mac architectures. It needs port `11434` for Ollama, without model weights or account credentials.
 
 Update the package and lockfile versions, merge the commit to `main`, then push its matching `vX.Y.Z` tag. An optional bilingual entry under `docs/releases/` appears in the release notes. Manual runs of **Desktop release** only exercise certificate-free builds and tests. Re-run failed jobs from the original tag run to resume a matching automation draft. Published files are never replaced. See the platform guides above before enabling signing. The weekly expiry job reports a failed check when a certificate needs renewal within 30 days.

@@ -82,7 +82,7 @@ function matchesKey(key, supplied) {
 export function createApp(
   clients = createConnections(),
   library,
-  { desktopSecret, webKit = false, resources, updates, dataDir } = {},
+  { desktopSecret, webKit = false, resources, updates, dataDir, setup } = {},
 ) {
   const desktopKey = desktopSecret === undefined ? null : Buffer.from(desktopSecret)
   if (desktopKey && desktopKey.length !== 64) throw Error('无效的客户端。')
@@ -108,7 +108,8 @@ export function createApp(
       probing ??= read().finally(() => {
         probing = null
       })
-    const list = await (forcing ?? probing)
+    const rows = await (forcing ?? probing)
+    const list = setup ? rows.map(setup.decorate) : rows
     const revision = createHash('sha256').update(JSON.stringify(list)).digest('hex')
     return { clients: list, revision }
   }
@@ -200,6 +201,7 @@ export function createApp(
         '/api/workspace',
         '/api/login',
         '/api/clients/refresh',
+        ...(setup ? ['/api/clients/setup'] : []),
         '/api/connect',
         '/api/disconnect',
         ...(library ? ['/api/catalog'] : []),
@@ -231,7 +233,7 @@ export function createApp(
     if (updates && url === '/api/updates') {
       try {
         const review = !busy && workspace.hasPending()
-        const status = updates.request(body, busy || review)
+        const status = updates.request(body, busy || review || !!setup?.busy())
         return json(200, review && status.error === 'busy' ? { ...status, error: 'review' } : status)
       } catch {
         return json(400, { error: 'Invalid update request.' })
@@ -257,6 +259,15 @@ export function createApp(
       try {
         if (body.accounts && library?.discoverAccounts?.()) await clients.refreshModels(undefined, true)
         return json(200, state(await snapshot(true)))
+      } catch {
+        return json(503, { error: '检测失败，请稍后刷新。' })
+      }
+    }
+    if (url === '/api/clients/setup') {
+      try {
+        const code = busy ? 409 : await setup.request(body, (force) => clients.discover(force))
+        if (code === 200) return json(code, { ok: true })
+        return json(code, { error: code === 400 ? '客户端安装参数无效。' : '请刷新客户端状态后再试。' })
       } catch {
         return json(503, { error: '检测失败，请稍后刷新。' })
       }
@@ -375,6 +386,7 @@ export function createApp(
     }
   })
   server.once('shutdown', () => {
+    void setup?.close()
     updates?.close()
     workspace.close()
     library?.close()

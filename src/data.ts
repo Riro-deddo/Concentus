@@ -237,6 +237,13 @@ export const sources = {
 export const sideBrowser = 'https://side-browser.concentus.invalid/'
 export type Provider = keyof typeof sources
 export type Client = {
+  desktopInstalled?: boolean
+  cliInstalled?: boolean
+  setupAction?: 'install' | 'start'
+  setupStatus?: 'installing' | 'starting' | 'failed' | 'complete'
+  setupBytes?: number
+  setupPercent?: number
+  setupError?: 'network' | 'verify' | 'storage' | 'unsupported' | 'start' | 'unavailable'
   workspaceDefault?: boolean
   verifiedModels?: string[]
   retiredModels?: string[]
@@ -254,6 +261,9 @@ export type Client = {
   expiresAt?: number
   models: string[]
   detail: string
+}
+export function setupBusy(client: Client) {
+  return client.setupStatus === 'installing' || client.setupStatus === 'starting'
 }
 export type Mode = 'single' | 'parallel' | 'relay'
 export type Step = { provider: Provider; model: string; instruction: string }

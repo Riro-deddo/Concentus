@@ -6,7 +6,7 @@ This guide covers the main branch. Check the [release notes](https://github.com/
 
 ## macOS desktop app
 
-**[Download the universal Mac app (DMG)](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-macOS.dmg)** for Apple silicon and Intel Macs running macOS 14 or later. Node.js is included. No terminal is required.
+**[Download the universal Mac app (DMG)](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-macOS.dmg)** for Apple silicon and Intel Macs running macOS 14 or later. Node.js is included. You can launch the app without a terminal.
 
 Open `Concentus-macOS.dmg`, drag `Concentus.app` into **Applications**, then open it from there. Select **My models** to check available connections or **Offline demo** to explore the app.
 
@@ -14,7 +14,7 @@ This build has a local ad hoc signature only. It lacks Apple Developer ID signin
 
 ## Windows desktop app
 
-Runs in its own window on Windows 10 or 11 x64. Node.js is included. No terminal is required.
+Runs in its own window on Windows 10 or 11 x64. Node.js is included. You can launch the app without a terminal.
 
 - **[Download the installer](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-Setup-x64.exe)** and open Concentus from Start or the optional desktop shortcut.
 - **[Download the portable ZIP](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-Windows-x64.zip)**, extract the whole folder and open `Concentus.exe`. Keep the files together.
@@ -86,7 +86,7 @@ Reload the same window to return to a pending review while the session is valid.
 3. **Review edits** is the default. Expand each diff, then apply or discard the batch. **Read only** returns an analysis. **Auto-write** requires confirmation and allows new files and edits to selected files. Deletions always require review. An incomplete plan, a failed member or an invalid final proposal stops the task without applying partial results. Models cannot directly run commands in this folder.
 4. In **Terminal**, choose a `.js`, `.cjs` or `.mjs` file, select its JavaScript and JSON dependencies and confirm a syntax check, script or test run. Each command is limited to 15 seconds and 64 KiB of output. Run only trusted code. Node permissions do not isolate the operating system or prevent network access.
 
-**Available models** include signed-in Codex, Antigravity and Claude Code clients, local chat-capable Ollama models and verified API or account connections. If a model such as DeepSeek, Kimi or Doubao is missing, run a non-sensitive task successfully in **New task** first. Gemini CLI and Qwen Code rely on successful calls during the current service session. Restart the service and verify again after switching accounts externally. Manual web handoffs cannot participate in automated development.
+**Available models** include signed-in Codex, Antigravity and Claude Code clients, local chat-capable Ollama models and verified API or account connections. If a model such as DeepSeek, Kimi or Doubao is missing, run a non-sensitive task successfully in **New task** first. Gemini CLI and Qwen Code rely on successful calls during the current service session. If you switch accounts outside Concentus, open **My models → Clients**, choose **Sign in** for that client and verify the model again with the new account. Manual web handoffs cannot participate in automated development.
 
 Ollama capability results are cached by model version. Embedding-only models are excluded. If an older server cannot confirm support, select the model manually in All models. Automatic selection skips denied or retired routes and lowers priority for 60 seconds after a supported API reports a rate limit. Network errors do not revoke access. Check the model, provider and selection reason before sending. A manual retry may incur charges.
 
@@ -160,12 +160,24 @@ Expand **Token usage** in Results to see reported input and output by provider a
 
 ## Connect models
 
-- **Clients** uses installed tools such as Codex CLI or Ollama. Sign in through the official client. Ollama uses locally downloaded models.
+- **[Clients](#local-clients)** detects Codex, Antigravity, Claude Code, Gemini CLI, Qwen Code and Ollama.
 - **Web** opens official websites such as DeepSeek, Doubao and Kimi in the desktop side browser or your current browser. Sign in there, send the prompt and paste the full response back. Concentus does not read browser cookies or automate web chats.
 - **API** accepts provider keys for automatic calls. The local service holds keys in memory. Disconnect or stop the service to clear them.
 - **Accounts** supports local Open WebUI and Huawei Cloud Pangu IAM sign-in. Do not enter passwords for unrelated services.
 
 The model library updates daily by default. Rankings use available Artificial Analysis scores from OpenRouter or a personal scoring key. Coverage varies. You can disable online updates in the sync settings. Model visibility does not guarantee access, a successful call or sufficient quota.
+
+### Local clients
+
+Open **My models → Clients**. Concentus checks for the desktop app and a usable command-line tool (CLI) separately. If Antigravity shows **Desktop only**, install the CLI. If your client is already connected, choose **Use** to return to your task.
+
+1. **Install** on Windows 10 / 11 x64 or macOS 14+ (Apple silicon and Intel). Check the source and estimated size before clicking. Concentus downloads a [pinned official package](../server/client-packages.json), checks its size and hash, and installs it under `~/.concentus/clients` for your account only. Your system PATH stays unchanged. Install one component at a time. If setup fails, choose **Retry** or **Manual install**. On unsupported systems, the install link opens the official site.
+2. **Sign in** and complete authorization in the official client. Windows opens a console window and the Mac desktop app opens Terminal. If you launched the browser edition from a terminal on macOS or Linux, return to that terminal. Use **Sign-in guide** if no interactive terminal is available. A website session and CLI authorization are separate. Concentus does not read browser cookies.
+3. **Use** a connected client. Concentus checks again after installation and when you return to the window. You can also choose **Refresh**. If sign-in status is unknown and you have already authorized the CLI, choose **Use** in the description.
+
+Use Antigravity for a personal Google account or Gemini CLI for supported enterprise access. In Qwen Code, enter `/auth` and choose **Qwen Account with Subscription** for an eligible chat.qwen.ai Plus or Pro subscription. Calls use the current CLI configuration, which may bill an API key instead. To use a Gemini CLI or Qwen Code model in Workspace, first run a simple task successfully with that model in the current service session.
+
+**Ollama needs no sign-in.** The Windows download is about 1.81 GB and contains no model weights. Setup starts the local service. If Ollama is installed but stopped, choose **Start**. **Get models** opens the [Ollama library](https://ollama.com/library). Follow its instructions to download a chat model. The copy installed by Concentus lives under `~/.concentus/clients/ollama/`. Use `ollama.exe` on Windows or `ollama` on macOS.
 
 ## Data and limits
 

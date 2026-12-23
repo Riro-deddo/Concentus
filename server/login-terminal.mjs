@@ -2,6 +2,7 @@ import childProcess from 'node:child_process'
 import { rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, posix } from 'node:path'
 import { isatty } from 'node:tty'
+import { npmLoginProgram } from './client-locations.mjs'
 
 export function loginTarget(
   platform = process.platform,
@@ -26,10 +27,13 @@ const macLogins = new Map([
 ])
 
 function macLogin(file, args, cwd) {
-  const allowed = macLogins.get(posix.basename(file))
+  const npm = file === process.execPath
+  const entry = npm ? args[0] : undefined
+  const allowed = macLogins.get(npm ? npmLoginProgram(entry) : posix.basename(file))
+  if (npm) args = args.slice(1)
   if (
     !allowed ||
-    !posix.isAbsolute(file) ||
+    (!npm && !posix.isAbsolute(file)) ||
     /[\r\n\0]/.test(file + process.execPath) ||
     args.length !== allowed.length ||
     args.some((arg, i) => arg !== allowed[i])
@@ -42,13 +46,15 @@ set -eu
 cd -P "\${0%/*}"
 base="$PWD"
 trap 'cd /; /bin/rm -f "$base/paths" "$base/SignIn.command"; /bin/rmdir "$base" 2>/dev/null || :' EXIT
-{ IFS= read -r client; IFS= read -r runtime; } < ./paths
+{ IFS= read -r client; IFS= read -r runtime; ${npm ? 'IFS= read -r entry;' : ''} } < ./paths
 export PATH="$PATH:$runtime"
-"$client" ${allowed.join(' ')}
+"$client"${npm ? ' "$entry"' : ''} ${allowed.join(' ')}
 `
   // The caller owns a new private directory. Keep it nonempty until the
   // actual login ends, even though /usr/bin/open returns much earlier.
-  writeFileSync(paths, file + '\n' + dirname(process.execPath) + '\n', { flag: 'wx', mode: 0o600 })
+  const lines = [file, dirname(process.execPath)]
+  if (npm) lines.push(entry)
+  writeFileSync(paths, lines.join('\n') + '\n', { flag: 'wx', mode: 0o600 })
   const cleanup = () => {
     for (const path of [launcher, paths]) {
       try {

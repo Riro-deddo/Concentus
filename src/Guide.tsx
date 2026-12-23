@@ -176,8 +176,27 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
       <p>
         <b>{t('客户端', 'Clients')}</b>{' '}
         {t(
-          '点「安装」查看官方安装步骤，点「登录」在官方客户端授权。Ollama 只需启动服务并下载本地模型。',
-          'Choose Install for official instructions or Sign in to authorize the client. For Ollama, start the service and download a local model.',
+          '「我的模型 → 客户端」分别检测桌面应用和命令行组件。以 Antigravity 为例，若显示「仅桌面版」，点「安装」补齐组件，再点「登录」完成官方授权。切回工作台后会自动检测，已连接时点「选用」。',
+          'My models → Clients checks for desktop apps and command-line tools separately. If Antigravity shows Desktop only, choose Install, then Sign in and complete authorization. Concentus checks again when you return. Choose Use once connected.',
+        )}
+      </p>
+      <p>
+        {t(
+          'Windows x64 和 Mac 支持一键安装。先核对来源和下载量。工作台会校验指定版本的官方包，仅安装到当前用户的 ~/.concentus/clients。失败可重试或手动安装。',
+          'On Windows x64 and Mac, check the source and size before choosing Install. Concentus verifies the pinned official package and installs it under ~/.concentus/clients for your account only. If it fails, retry or install manually.',
+        )}
+      </p>
+      <p>
+        {t(
+          'Google 个人账号请选 Antigravity，Gemini CLI 适用于受支持的企业授权。Qwen Code 订阅用户可在客户端输入 /auth 选择订阅登录。Gemini CLI 和 Qwen Code 的型号需在本次服务会话中成功调用后才能用于工作区。',
+          'Use Antigravity for a personal Google account or Gemini CLI for supported enterprise access. Qwen Code subscribers can use /auth to select subscription sign-in. Gemini CLI and Qwen Code need a successful call with the model in this session before using it in Workspace.',
+        )}
+      </p>
+      <p>
+        <b>Ollama</b>{' '}
+        {t(
+          '无需登录。Windows 安装包约 1.81 GB，不含模型。安装后会启动本机服务。已安装但未运行时点「启动」，再点「下载模型」前往模型库。',
+          'No sign-in needed. The Windows download is about 1.81 GB and includes no models. Installation starts the local service. If it is stopped, choose Start. Get models opens the model library.',
         )}
       </p>
       <p>

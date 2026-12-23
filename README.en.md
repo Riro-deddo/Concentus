@@ -16,7 +16,7 @@ Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://gi
 
 Desktop apps include Node.js. Windows binaries are unsigned. The Mac app has an ad hoc signature and has not been notarized. Check the [SHA-256 file](https://github.com/Riro-deddo/Concentus/releases/latest/download/SHA256SUMS.txt) for your release. Version 0.23.0 and later support in-app updates from Settings.
 
-> **v0.27.0** keeps separate follow-up drafts when you switch tasks. Open **Include answers** to select one reply or several and preview exactly what the next model will receive. See the [release notes](docs/releases/v0.27.0.md).
+> **v0.28.0** Already have the Antigravity desktop app? Open **My models → Clients**. If you see **Desktop only**, choose **Install** to add the command-line tool (CLI), then **Sign in** to authorize it with Google. See the [release notes](docs/releases/v0.28.0.md).
 
 Choose **My models → Offline demo → Start demo** to explore with sample data. No account or model calls are needed. For a real task, choose a connected model, write a prompt and check the participants and estimated call count before sending.
 
@@ -53,10 +53,12 @@ With focus in the browser, use `Ctrl` on Windows or `⌘` on Mac with `L`, `T`, 
 
 | Connection | What to use |
 | --- | --- |
-| Local clients | An existing sign-in such as Codex CLI, or a model downloaded in Ollama |
+| [Local clients](docs/guide.en.md#local-clients) | Concentus detects Codex, Antigravity, Claude Code, Gemini CLI, Qwen Code and Ollama. Choose **Use** for a connected client |
 | Web apps | Sign in on DeepSeek, Doubao or Kimi. Send the prompt manually and quote or paste the answer into the matching step. Review it before submitting |
 | API | A provider or OpenRouter API key for automatic calls. Chat subscriptions and API usage may be billed separately |
 | Accounts | A local Open WebUI account or Huawei Cloud Pangu IAM. Enter other website passwords only on the provider’s site |
+
+On Windows x64 and Mac, you can install missing command-line tools directly. Concentus downloads and verifies a pinned official package and installs it under `~/.concentus/clients` for your user account only. Ollama needs no sign-in. The Windows download is about 1.81 GB and starts a local service after installation. Download models separately.
 
 The desktop browser has its own sign-in profile. Connections and task handoffs use the same profile. Web replies receive only the selected text to preserve formats such as JSON. The app warns when you paste the task itself or repeat a published contribution in a budgeted live discussion.
 
