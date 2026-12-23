@@ -233,6 +233,8 @@ export const sources = {
     },
   },
 }
+// Desktop hosts intercept this reserved address. It is never requested.
+export const sideBrowser = 'https://side-browser.concentus.invalid/'
 export type Provider = keyof typeof sources
 export type Client = {
   workspaceDefault?: boolean

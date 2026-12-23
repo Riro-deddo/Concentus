@@ -10,7 +10,7 @@
 
 **首次打开**　本版仅带有本地临时签名，尚未使用 Apple Developer ID 签名，也没有经过 Apple 公证。macOS 可能阻止打开。请查看 [Apple 的安全说明](https://support.apple.com/zh-cn/102445)。可以在下载目录运行 `shasum -a 256 Concentus-macOS.dmg`，与同一发布页的 `SHA256SUMS.txt` 比对。如果不一致，请勿运行。受管理的设备请遵守组织的软件安装要求。
 
-**连接模型**　应用自带 Node.js。打开工作台不需要终端。个别客户端需要交互登录，点「登录」后由系统终端运行对应工具的官方登录流程。网页版模型会在默认浏览器中打开，按界面提示交接。各模型的网络、账号、权限及费用要求保持不变。
+**连接模型**　应用自带 Node.js。打开工作台不需要终端。个别客户端需要交互登录，点「登录」后由系统终端运行对应工具的官方登录流程。点「复制任务并打开官网」会在右侧浏览器中打开网页版模型，按界面提示交接。点右上角的侧边栏图标可打开或收起浏览器，支持多个标签页、前进、后退和刷新，拖动分隔线调整宽度。浏览器打开时，其他网站链接也会在其中打开。它使用独立的登录资料，部分网站（如 Google）可能拒绝在内嵌窗口登录。各模型的网络、账号、权限及费用要求保持不变。
 
 **保存和更新**　关闭窗口或按 ⌘Q 会退出程序并停止本地服务，有任务运行时会询问。升级前先完成任务并退出，再把新版本拖入「应用程序」替换旧版本。「设置 → 查看最新版本」打开 GitHub 发布页。
 
@@ -30,6 +30,6 @@ npm run desktop:macos
 
 The output is `desktop-dist/Concentus-macOS.dmg`. Keep its filename stable for the browser download link. Both the native AppKit host and bundled Node runtime contain arm64 and x86_64 slices. The build verifies the SHA-256 of each pinned Node archive, bundles the required notices, signs nested code before the app with local ad hoc signatures, and checks both the bundle and disk image. These signatures do not establish a verified Apple developer identity. See [Apple's guidance on downloaded apps](https://support.apple.com/en-us/102445).
 
-The host opens only its loopback workspace in WKWebView. A private pipe carries a per-launch credential for the first navigation. The local service exchanges it for an HttpOnly session cookie restricted to the API path. The web app uses the same request and streaming interfaces as the browser edition. User-activated external links open in the default browser.
+The host opens only its loopback workspace in WKWebView. A private pipe carries a per-launch credential for the first navigation. The local service exchanges it for an HttpOnly session cookie restricted to the API path. The web app uses the same request and streaming interfaces as the browser edition. Web model steps open the side browser. Other user-activated external links use it while it is visible, otherwise in the default browser. The side browser has a separate website data store and never receives the credential.
 
 Run **macOS universal client** in GitHub Actions to build and test an artifact. After packaging, the Intel and Apple silicon jobs each mount the same image, copy the app, eject the image and run two offline launch checks with a disposable profile. The checks exercise the real WebKit view, local API, mode switch, storage and shutdown. No Apple credentials or model account tokens are needed for this workflow.

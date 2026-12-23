@@ -5,6 +5,9 @@ private func t(_ zh: String, _ en: String) -> String {
     Locale.preferredLanguages.first?.hasPrefix("zh") == true ? zh : en
 }
 
+// The workspace header links here. This reserved address is never requested.
+private let browserToggle = "https://side-browser.concentus.invalid/"
+
 private struct LaunchReply: Decodable {
     let port: Int?
     let secret: String?
@@ -17,6 +20,8 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
     private let input = Pipe()
     private var window: NSWindow!
     private var view: WKWebView!
+    private let split = NSSplitView()
+    private var browser: BrowserPane?
     private var home: URL?
     private var ready = false
     private var checking = false
@@ -49,7 +54,11 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
         view = WKWebView(frame: bounds, configuration: configuration)
         view.navigationDelegate = self
         view.uiDelegate = self
-        window.contentView = view
+        split.isVertical = true
+        split.dividerStyle = .thin
+        split.addArrangedSubview(view)
+        view.widthAnchor.constraint(greaterThanOrEqualToConstant: 260).isActive = true
+        window.contentView = split
         window.ignoresMouseEvents = restartID != nil
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
@@ -183,9 +192,58 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
                let host = url.host?.lowercased(), url.user == nil, url.password == nil,
                ["https", "http"].contains(url.scheme ?? ""), !host.hasPrefix("127."),
                !["localhost", "::1", "[::1]"].contains(host) {
-                NSWorkspace.shared.open(url)
+                if url.absoluteString == browserToggle { toggleBrowser() }
+                else if url.absoluteString.hasPrefix(browserToggle + "?open=") {
+                    // Web model steps ask for the browser even when it is hidden.
+                    let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+                    if let value = query?.first(where: { $0.name == "open" })?.value,
+                       let target = URL(string: value), BrowserPane.allowed(target) {
+                        showBrowser()
+                        browser?.open(target)
+                    }
+                }
+                else if let browser = browser, !browser.isHidden { browser.open(url) }
+                else { NSWorkspace.shared.open(url) }
             }
         }
+    }
+
+    private func toggleBrowser() {
+        if let browser = browser, !browser.isHidden { hideBrowser(); return }
+        showBrowser()
+        if browser?.isEmpty == true { browser?.open(nil) }
+    }
+
+    private func showBrowser() {
+        if let browser = browser, !browser.isHidden { return }
+        let first = browser == nil
+        let pane = browser ?? BrowserPane(translate: t)
+        if first {
+            browser = pane
+            pane.onEmpty = { [weak self] in self?.hideBrowser() }
+            pane.onEnter = { [weak self] in self?.syncTheme() }
+            split.addArrangedSubview(pane)
+            pane.widthAnchor.constraint(greaterThanOrEqualToConstant: 240).isActive = true
+        }
+        pane.isHidden = false
+        split.adjustSubviews()
+        split.layoutSubtreeIfNeeded()
+        if first { split.setPosition(split.bounds.width * 0.55, ofDividerAt: 0) }
+        syncTheme()
+    }
+
+    // Follow the workspace's own light or dark setting, including on websites.
+    private func syncTheme() {
+        view.evaluateJavaScript("!!document.querySelector('.shell.dark')") { [weak self] result, _ in
+            guard let dark = result as? Bool else { return }
+            self?.browser?.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        }
+    }
+
+    private func hideBrowser() {
+        browser?.isHidden = true
+        split.adjustSubviews()
+        window.makeFirstResponder(view)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -379,6 +437,8 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
             window.orderOut(nil)
             view.stopLoading()
             window.contentView = nil
+            browser?.shutdown()
+            browser = nil
             view = nil
             stopService()
             var exchanged = false
@@ -408,6 +468,11 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
 
     // The packaged client is exercised on disposable Mac runners without model calls.
     private func runCheck() {
+        // Opening and hiding the side browser must not disturb the workspace.
+        toggleBrowser()
+        guard let pane = browser, !pane.isHidden, !pane.isEmpty else { fail("Side browser did not open"); return }
+        toggleBrowser()
+        guard pane.isHidden, view.window === window else { fail("Side browser did not close"); return }
         let again = CommandLine.arguments.contains("--verify-relaunch")
         let script = """
         const pause = ms => new Promise(resolve => setTimeout(resolve, ms))

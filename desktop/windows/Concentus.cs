@@ -88,11 +88,17 @@ namespace Concentus
 
     sealed class Workspace : Form
     {
+        // The workspace header links here. This reserved address is never requested.
+        const string BrowserToggle = "https://side-browser.concentus.invalid/";
         readonly WebView2 view = new WebView2 { Dock = DockStyle.Fill };
+        readonly SplitContainer split = new SplitContainer { Dock = DockStyle.Fill, Panel2Collapsed = true,
+            SplitterWidth = 5, TabStop = false };
         readonly Label loading = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter,
             Text = Desktop.T("正在启动和声…", "Starting Concentus…"), Font = SystemFonts.MessageBoxFont };
         readonly string root = AppDomain.CurrentDomain.BaseDirectory;
         readonly string data;
+        BrowserPane browser;
+        CoreWebView2Environment environment;
         Process service;
         bool closing, checking, loaded, updating;
         string origin;
@@ -107,7 +113,9 @@ namespace Concentus
             MinimumSize = new Size(520, 400);
             Size = new Size(Math.Min(1440, area.Width * 9 / 10), Math.Min(960, area.Height * 9 / 10));
             BackColor = Color.White;
-            Controls.Add(view);
+            split.Panel1.Controls.Add(view);
+            view.LostFocus += delegate { if (!split.Panel2Collapsed) SyncTheme(); };
+            Controls.Add(split);
             Controls.Add(loading);
             loading.BringToFront();
         }
@@ -151,7 +159,7 @@ namespace Concentus
                         "The local service stopped. Reopen Concentus."));
                 };
                 service.EnableRaisingEvents = true;
-                var environment = await CoreWebView2Environment.CreateAsync(null, Path.Combine(data, "WebView2"));
+                environment = await CoreWebView2Environment.CreateAsync(null, Path.Combine(data, "WebView2"));
                 if (closing) return;
                 await view.EnsureCoreWebView2Async(environment);
                 if (closing) return;
@@ -248,7 +256,7 @@ namespace Concentus
             core.FrameNavigationStarting += (sender, e) => e.Cancel = true;
             core.NewWindowRequested += (sender, e) => {
                 e.Handled = true;
-                if (e.IsUserInitiated) OpenExternal(e.Uri);
+                if (e.IsUserInitiated) OpenLink(e.Uri);
             };
             core.PermissionRequested += (sender, e) => {
                 // Keep the system prompt for a deliberate Paste click in the local workspace.
@@ -272,6 +280,56 @@ namespace Concentus
                 view.Focus();
                 CheckStartup(core);
             };
+        }
+
+        void OpenLink(string address)
+        {
+            const string open = BrowserToggle + "?open=";
+            if (address == BrowserToggle) ToggleBrowser();
+            else if (address.StartsWith(open, StringComparison.Ordinal))
+            {
+                // Web model steps ask for the browser even when it is hidden.
+                string target = Uri.UnescapeDataString(address.Substring(open.Length));
+                if (!BrowserPane.Allowed(target)) return;
+                ShowBrowser();
+                browser.Open(target);
+            }
+            else if (!split.Panel2Collapsed && BrowserPane.Allowed(address)) browser.Open(address);
+            else OpenExternal(address);
+        }
+
+        void ToggleBrowser()
+        {
+            if (!split.Panel2Collapsed) { split.Panel2Collapsed = true; view.Focus(); return; }
+            ShowBrowser();
+            if (browser.Empty) browser.Open(null);
+        }
+
+        void ShowBrowser()
+        {
+            if (!split.Panel2Collapsed) return;
+            bool first = browser == null;
+            if (first)
+            {
+                browser = new BrowserPane(environment) { Dock = DockStyle.Fill };
+                browser.Emptied += delegate { split.Panel2Collapsed = true; view.Focus(); };
+                split.Panel2.Controls.Add(browser);
+            }
+            split.Panel2Collapsed = false;
+            if (first) split.SplitterDistance = split.Width * 55 / 100;
+            SyncTheme();
+        }
+
+        async void SyncTheme()
+        {
+            try
+            {
+                bool dark = await view.CoreWebView2.ExecuteScriptAsync("!!document.querySelector('.shell.dark')") == "true";
+                if (closing || browser.IsDisposed) return;
+                browser.SetTheme(dark);
+                split.BackColor = (dark ? Theme.Dark : Theme.Light).Line;
+            }
+            catch (Exception) { }
         }
 
         void OpenExternal(string address)
@@ -328,6 +386,7 @@ namespace Concentus
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
             closing = true;
+            if (browser != null) browser.Dispose();
             view.Dispose();
             if (service != null)
             {

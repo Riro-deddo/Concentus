@@ -691,6 +691,13 @@ dialog select {
   color: var(--ink);
   background: var(--side);
 }
+.browser-toggle {
+  flex: none;
+}
+.browser-toggle svg {
+  width: 20px;
+  height: 20px;
+}
 .language-setting {
   display: flex;
   align-items: center;

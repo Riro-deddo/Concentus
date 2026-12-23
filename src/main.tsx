@@ -1022,6 +1022,7 @@ function App() {
             teamSupported: supportsTeamResume,
             execute: (spec) => run(spec, result),
           }}
+          desktop={desktop}
           drafts={draftReplies}
           setDraft={(index, value) => setReplies((old) => ({ ...old, [index]: value }))}
           submit={(index, value) => pendingReplies.current.get(index)?.(value)}
