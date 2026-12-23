@@ -1,6 +1,7 @@
 import childProcess from 'node:child_process'
-import { rmSync, writeFileSync } from 'node:fs'
+import { closeSync, openSync, readSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, posix } from 'node:path'
+import { setTimeout as pause } from 'node:timers/promises'
 import { isatty } from 'node:tty'
 import { npmLoginProgram } from './client-locations.mjs'
 
@@ -26,6 +27,26 @@ const macLogins = new Map([
   ['qwen', []],
 ])
 
+// Terminal launches the script independently of /usr/bin/open. Keep its small
+// status file open so even a fast exit and unlink leaves a readable exit code.
+const macStarts = new WeakMap()
+async function checkMacStart(fd, cleanup) {
+  const buffer = Buffer.alloc(4)
+  let running = 0
+  try {
+    for (let i = 0; i < 65; i++) {
+      const state = buffer.toString('ascii', 0, readSync(fd, buffer, 0, buffer.length, 0))
+      if (state === '0' || (state === 'run' && ++running > 15)) return
+      if (state && state !== 'run') throw Error('Terminal')
+      await pause(100)
+    }
+    cleanup()
+    throw Error('Terminal')
+  } finally {
+    closeSync(fd)
+  }
+}
+
 function macLogin(file, args, cwd) {
   const npm = file === process.execPath
   const entry = npm ? args[0] : undefined
@@ -41,13 +62,15 @@ function macLogin(file, args, cwd) {
     throw Error('无效的登录命令。')
   const launcher = join(cwd, 'SignIn.command')
   const paths = join(cwd, 'paths')
+  const status = join(cwd, 'status')
   const script = `#!/bin/sh
 set -eu
 cd -P "\${0%/*}"
 base="$PWD"
-trap 'cd /; /bin/rm -f "$base/paths" "$base/SignIn.command"; /bin/rmdir "$base" 2>/dev/null || :' EXIT
+trap 'printf "%s" "$?" > "$base/status"; cd /; /bin/rm -f "$base/paths" "$base/SignIn.command" "$base/status"; /bin/rmdir "$base" 2>/dev/null || :' EXIT
 { IFS= read -r client; IFS= read -r runtime; ${npm ? 'IFS= read -r entry;' : ''} } < ./paths
 export PATH="$PATH:$runtime"
+printf run > ./status
 "$client"${npm ? ' "$entry"' : ''} ${allowed.join(' ')}
 `
   // The caller owns a new private directory. Keep it nonempty until the
@@ -56,14 +79,16 @@ export PATH="$PATH:$runtime"
   if (npm) lines.push(entry)
   writeFileSync(paths, lines.join('\n') + '\n', { flag: 'wx', mode: 0o600 })
   const cleanup = () => {
-    for (const path of [launcher, paths]) {
+    for (const path of [launcher, paths, status]) {
       try {
         rmSync(path, { force: true })
       } catch {}
     }
   }
+  let fd
   try {
     writeFileSync(launcher, script, { flag: 'wx', mode: 0o700 })
+    fd = openSync(status, 'wx+', 0o600)
     const child = childProcess.spawn(
       '/usr/bin/open',
       ['-a', '/System/Applications/Utilities/Terminal.app', launcher],
@@ -73,14 +98,53 @@ export PATH="$PATH:$runtime"
         stdio: 'ignore',
       },
     )
+    macStarts.set(child, () => checkMacStart(fd, cleanup))
     child.once('close', (code) => {
-      if (code !== 0) cleanup()
+      if (code !== 0) {
+        closeSync(fd)
+        cleanup()
+      }
     })
     return child
   } catch (error) {
+    if (fd !== undefined) closeSync(fd)
     cleanup()
     throw error
   }
+}
+
+// A successful spawn only means the OS accepted the launcher. Catch an
+// immediate failure without waiting for the user to finish signing in.
+export function waitForLoginStart(target, child) {
+  return new Promise((resolve, reject) => {
+    if (target === 'mac-window') {
+      // /usr/bin/open exits when Terminal accepts the request.
+      child.once('error', reject)
+      child.once('close', (code) => {
+        const check = macStarts.get(child)
+        if (code !== 0 || !check) reject(Error('Terminal'))
+        else resolve(check())
+      })
+      return
+    }
+    let timer
+    function finish(code, signal) {
+      clearTimeout(timer)
+      child.off('spawn', started)
+      child.off('exit', finish)
+      child.off('close', finish)
+      // A client can hand off to a browser and exit successfully right away.
+      if (code === 0 && !signal) resolve()
+      else reject(Error('Terminal'))
+    }
+    function started() {
+      timer = setTimeout(() => finish(child.exitCode ?? 0, child.signalCode), 1500)
+    }
+    child.once('error', () => finish(1))
+    child.once('spawn', started)
+    child.once('exit', finish)
+    child.once('close', finish)
+  })
 }
 
 // Only the provider adapter supplies argv. Never route login prompts through

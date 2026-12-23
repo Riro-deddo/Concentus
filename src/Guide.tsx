@@ -188,8 +188,21 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
       </p>
       <p>
         {t(
-          'Google 个人账号请选 Antigravity，Gemini CLI 适用于受支持的企业授权。Qwen Code 订阅用户可在客户端输入 /auth 选择订阅登录。Gemini CLI 和 Qwen Code 的型号需在本次服务会话中成功调用后才能用于工作区。',
-          'Use Antigravity for a personal Google account or Gemini CLI for supported enterprise access. Qwen Code subscribers can use /auth to select subscription sign-in. Gemini CLI and Qwen Code need a successful call with the model in this session before using it in Workspace.',
+          'Google 个人账号请选 Antigravity。Gemini CLI 适用于受支持的企业授权，在终端选择登录方式，授权后点「刷新状态」。本次运行中成功调用过的型号可用于工作区。',
+          'Use Antigravity for a personal Google account. For supported enterprise access, choose a sign-in method in the Gemini CLI terminal, finish authorization and choose Refresh status. Run a task with the model in this session before using it in Workspace.',
+        )}
+      </p>
+      <p>
+        <b>Qwen Code</b>{' '}
+        {t(
+          '有 chat.qwen.ai Plus 或 Pro 订阅时，点「登录」。官方 CLI 会临时启动受保护的本机服务。已有授权时先核实默认模型，否则会打开浏览器授权页。工作台不显示验证码或令牌。核实后点「选用」，重启后再点「登录」即可重新验证。',
+          'For chat.qwen.ai Plus or Pro, choose Sign in. The official CLI starts a temporary, protected local service. It checks your default model if already authorized, or opens your browser for approval. Concentus hides codes and tokens. Choose Use once verified. After restarting, choose Sign in to verify again.',
+        )}
+      </p>
+      <p>
+        {t(
+          '网页未打开时，点「重新打开授权页」。也可以选「终端登录」后输入 /auth。订阅授权中断后不会自动改用 API Key。要恢复原配置，点「已配置 API Key？」旁的「选用」并确认。后续任务可能按 API 计费。',
+          'If the browser did not open, choose Reopen authorization page. You can also sign in via terminal with /auth. Interrupted subscription sign-in never switches to API billing automatically. To restore your settings, choose Use next to “Already set up an API key?” and confirm. Future tasks may incur API charges.',
         )}
       </p>
       <p>

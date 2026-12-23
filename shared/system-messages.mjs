@@ -104,6 +104,9 @@ export const englishMessages = {
   '请刷新客户端状态后再试。': 'Refresh the client list and try again.',
   '请稍后再试。': 'Try again later.',
   '无法启动登录，请检查客户端和终端是否可用。': 'Cannot start sign-in. Check the client and terminal.',
+  '请重新验证 Qwen 订阅，或在客户端里明确选用已有配置。':
+    'Verify your Qwen subscription again or choose the existing CLI configuration in Clients.',
+  '请重新选择当前 Qwen 账号已验证的模型。': 'Select a verified model for the current Qwen account.',
   '本机正在处理其他请求，请稍后再试。': 'The local service is busy. Try again shortly.',
   '无法更新模型库。': 'Could not update the model library.',
   '登录尝试过于频繁，请等几秒后重试。': 'Too many sign-in attempts. Wait a few seconds and try again.',

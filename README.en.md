@@ -16,7 +16,7 @@ Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://gi
 
 Desktop apps include Node.js. Windows binaries are unsigned. The Mac app has an ad hoc signature and has not been notarized. Check the [SHA-256 file](https://github.com/Riro-deddo/Concentus/releases/latest/download/SHA256SUMS.txt) for your release. Version 0.23.0 and later support in-app updates from Settings.
 
-> **v0.28.0** Already have the Antigravity desktop app? Open **My models → Clients**. If you see **Desktop only**, choose **Install** to add the command-line tool (CLI), then **Sign in** to authorize it with Google. See the [release notes](docs/releases/v0.28.0.md).
+> **v0.28.1** In **My models → Clients**, choose **Sign in** next to Qwen Code to authorize your subscription in your browser. If the page doesn’t open, try again or switch to Terminal. See the [release notes](docs/releases/v0.28.1.md).
 
 Choose **My models → Offline demo → Start demo** to explore with sample data. No account or model calls are needed. For a real task, choose a connected model, write a prompt and check the participants and estimated call count before sending.
 

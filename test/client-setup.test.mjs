@@ -210,3 +210,42 @@ test('failed setup leaves no work in the managed directory and never overwrites 
   await assert.rejects(installClient('agy', options))
   assert.equal(await readFile(existing, 'utf8'), 'keep')
 })
+test('incomplete client folders report a specific setup error without downloading or changing files', async (t) => {
+  const root = await sandbox(t)
+  const dest = join(root, 'agy')
+  await mkdir(dest)
+  const row = missing()
+  const fetchImpl = t.mock.fn(async () => {
+    throw Error('unexpected download')
+  })
+  const { post, poll, state } = await api(t, () => [row], {
+    install: (id, options) => installClient(id, { ...options, root, fetchImpl }),
+  })
+  for (const entries of [[], ['keep.txt']]) {
+    if (entries.length) await writeFile(join(dest, 'keep.txt'), 'unrelated data')
+    assert.equal((await post(install)).status, 200)
+    const result = await poll('failed')
+    assert.equal(result.setupError, 'incomplete')
+    assert.equal(result.setupAction, 'install')
+    assert.doesNotMatch(JSON.stringify(result), /Concentus Setup|keep\.txt|unrelated data/)
+    assert.deepEqual(await readdir(root), ['agy'])
+    assert.deepEqual(await readdir(dest), entries)
+  }
+  assert.equal(fetchImpl.mock.callCount(), 0)
+  assert.equal(await readFile(join(dest, 'keep.txt'), 'utf8'), 'unrelated data')
+  row.cliInstalled = true
+  row.status = 'login'
+  assert.equal((await state()).setupError, undefined)
+  row.cliInstalled = false
+  row.status = 'missing'
+  assert.equal((await state()).setupError, undefined)
+})
+test('a file blocking the client folder remains untouched and reports a storage problem', async (t) => {
+  const root = await sandbox(t)
+  const dest = join(root, 'agy')
+  await writeFile(dest, 'keep')
+  await assert.rejects(installClient('agy', { root, platform: 'win32-x64', fetchImpl: assert.fail }), {
+    reason: 'storage',
+  })
+  assert.equal(await readFile(dest, 'utf8'), 'keep')
+})

@@ -3,7 +3,7 @@ import { mkdtemp, rm, rmdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { loginTarget, spawnLogin } from './login-terminal.mjs'
+import { loginTarget, spawnLogin, waitForLoginStart } from './login-terminal.mjs'
 import { inspectClient, locateClient } from './client-locations.mjs'
 import { parseCodexModels } from './codex-models.mjs'
 import { translator } from '../shared/language.mjs'
@@ -402,13 +402,8 @@ export async function openLogin(provider) {
     const terminal = spawnLogin(target, [...command, ...loginArgs], cwd)
     // Only remove an empty directory. The user may continue working in the client.
     terminal.once('close', () => rmdir(cwd).catch(() => {}))
-    await new Promise((resolve, reject) => {
-      terminal.once('error', reject)
-      if (target === 'mac-window') {
-        terminal.once('close', (code) => (code === 0 ? resolve() : reject(Error('Terminal'))))
-      } else terminal.once('spawn', resolve)
-    })
-    if (target === 'window') terminal.unref()
+    await waitForLoginStart(target, terminal)
+    if (target === 'window') terminal.unref?.()
     return target
   } catch {
     if (cwd) await rmdir(cwd).catch(() => {})
@@ -451,7 +446,7 @@ function codexTurn(output, code, tokenLimit, onUsage) {
   throw new ProviderError('Codex 未完成任务，请检查客户端版本、登录状态、模型和额度。')
 }
 
-async function askCli(id, model, prompt, signal, tokenLimit, language, onUsage) {
+async function askCli(id, model, prompt, signal, tokenLimit, language, onUsage, qwenSubscription) {
   const t = translator(language)
   const { args, name, preface } = clients[id]
   const command = await locateClient(id)
@@ -467,6 +462,7 @@ async function askCli(id, model, prompt, signal, tokenLimit, language, onUsage) 
   if (id === 'agy') input = JSON.stringify({ event: 'user', message: { content: prompt } }) + '\n'
   const { code, output } = await inTempDir(async (cwd) => {
     if (id === 'qwencli') {
+      if (qwenSubscription) argv.push('--auth-type', 'qwen-subscription')
       // Safe mode alone leaves built-in tools enabled. Do not send the task to
       // older releases that cannot enforce a zero tool-call budget.
       const check = await run(
@@ -543,6 +539,7 @@ async function askCli(id, model, prompt, signal, tokenLimit, language, onUsage) 
 
 export async function invoke({
   provider,
+  qwenSubscription = false,
   model = '',
   prompt,
   language,
@@ -583,7 +580,7 @@ export async function invoke({
       return tokenLimit ? relayResult(text, limited, data.eval_count) : text.trim()
     }
     if (typeof provider === 'string' && Object.hasOwn(clients, provider))
-      return await askCli(provider, model, prompt, signal, tokenLimit, language, onUsage)
+      return await askCli(provider, model, prompt, signal, tokenLimit, language, onUsage, qwenSubscription)
     throw new ProviderError('不支持该模型来源。')
   } catch (error) {
     signal.throwIfAborted()

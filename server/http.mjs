@@ -98,8 +98,8 @@ export function createApp(
     probing,
     forcing,
     lastLogin = 0
-  async function snapshot(force = false) {
-    const read = async () => clients.discover(force)
+  async function snapshot(force = false, manual = false) {
+    const read = async () => clients.discover(force, manual && !busy)
     // A focus or background probe can already have sampled the previous
     // account. Coalesce waiters into one fresh scan after that probe settles.
     if (force && (forcing || probing)) await Promise.allSettled([forcing, probing])
@@ -203,6 +203,7 @@ export function createApp(
         '/api/reply',
         '/api/workspace',
         '/api/login',
+        ...(clients.qwenLogin ? ['/api/qwen-login'] : []),
         '/api/clients/refresh',
         ...(setup ? ['/api/clients/setup'] : []),
         '/api/connect',
@@ -261,7 +262,7 @@ export function createApp(
         return json(400, { error: '刷新参数无效。' })
       try {
         if (body.accounts && library?.discoverAccounts?.()) await clients.refreshModels(undefined, true)
-        return json(200, state(await snapshot(true)))
+        return json(200, state(await snapshot(true, body.accounts)))
       } catch {
         return json(503, { error: '检测失败，请稍后刷新。' })
       }
@@ -275,14 +276,35 @@ export function createApp(
         return json(503, { error: '检测失败，请稍后刷新。' })
       }
     }
+    if (url === '/api/qwen-login') {
+      const switching = body?.action !== 'open'
+      if (switching && busy) return json(409, { error: '本机正在处理其他请求，请稍后再试。' })
+      if (switching) busy = true
+      try {
+        const code = await clients.qwenLogin(body).catch(() => 503)
+        if (code === 429) return json(code, { error: '请稍后再试。' })
+        return json(
+          code,
+          code === 200 ? { ok: true } : { error: '无法启动登录，请检查客户端和终端是否可用。' },
+        )
+      } finally {
+        if (switching) busy = false
+      }
+    }
     if (url === '/api/login') {
+      if (busy) return json(409, { error: '本机正在处理其他请求，请稍后再试。' })
+      if (typeof body?.provider !== 'string' || Object.keys(body).length !== 1)
+        return json(400, { error: '此来源不支持客户端登录。' })
       if (Date.now() - lastLogin < 3000) return json(429, { error: '请稍后再试。' })
       lastLogin = Date.now()
+      busy = true
       try {
         const target = await clients.openLogin(body?.provider)
         return json(200, { ok: true, ...(target === 'terminal' && { terminal: true }) })
       } catch {
         return json(400, { error: '无法启动登录，请检查客户端和终端是否可用。' })
+      } finally {
+        busy = false
       }
     }
 

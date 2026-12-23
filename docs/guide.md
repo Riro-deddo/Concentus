@@ -84,7 +84,7 @@ Mac 用户请先把应用从 DMG 拖到可写的「应用程序」目录。更�
 3. 默认**修改前确认**，逐个文件查看差异后应用或放弃整批修改。**只读**仅返回分析。**自动写入**需要先确认，可改写所选文件和创建项目内的新文件，删除仍需人工确认。分工不完整、成员失败或最终方案无效时停止，不应用部分结果。模型无权直接执行项目中的命令。
 4. 要验证代码，在「终端」选择 `.js`、`.cjs` 或 `.mjs` 文件，勾选所需的 JavaScript 和 JSON 依赖，选择语法检查、运行脚本或运行测试。核对命令后再确认。每次最多 15 秒，输出上限 64 KiB。只运行你信任的代码。Node 权限限制不提供完整系统隔离，网络仍可访问。
 
-**可用模型**包括已登录的 Codex、Antigravity、Claude Code，支持对话的本机 Ollama 模型，以及已验证的 API 和账号连接。新接入的 DeepSeek、Kimi、豆包等模型若未出现，先在「新建任务」里用无敏感内容的普通任务成功调用一次。Gemini CLI 和 Qwen Code 依赖本次服务会话的调用记录。若在外部切换账号，请在「我的模型 → 客户端」点对应的「登录」，完成授权后再用新账号验证。仅能手动传递消息的网页版不参与自动开发。
+**可用模型**包括已登录的 Codex、Antigravity、Claude Code，支持对话的本机 Ollama 模型，以及已验证的 API 和账号连接。Qwen Code 订阅的默认模型核实后可直接用于工作区。使用 Gemini CLI 或 Qwen Code 已有的 API 配置时，先在本次运行中用该型号成功完成一次普通任务。新接入的 DeepSeek、Kimi、豆包等模型若未出现，也可在「新建任务」里用无敏感内容的任务验证。切换账号后，请在「我的模型 → 客户端」重新验证。仅能手动传递消息的网页版不参与自动开发。
 
 ### 工作区速度策略（v0.21.0）
 
@@ -326,8 +326,17 @@ Mac 用户请先把应用从 DMG 拖到可写的「应用程序」目录。更�
 打开 **我的模型 → 客户端**。Concentus 分别检测桌面应用和可调用的命令行组件（CLI）。例如，Antigravity 显示「仅桌面版」时，只需补装 CLI。已有可用 CLI 和授权时，点「选用」就能回到任务页。
 
 1. **安装**　在 Windows 10 / 11 x64 和 macOS 14+（Apple 芯片、Intel）上，先看来源和预计下载量，再点「安装」。Concentus 从官方渠道下载[指定版本](../server/client-packages.json)，核对文件大小和哈希值，安装到当前用户的 `~/.concentus/clients`。不会全局安装或修改系统 PATH。一次安装一个组件。失败可点「重试」或「手动安装」。不支持一键安装时，安装入口打开官网。
-2. **登录**　在官方客户端完成授权。Windows 会打开命令行窗口，Mac 桌面版会打开系统终端。从 macOS 或 Linux 终端启动浏览器版时，回到该终端操作。无法打开登录窗口时可查看「登录指引」。网页登录和 CLI 授权相互独立，Concentus 不读取浏览器 Cookie。
-3. **选用**　安装完成或切回工作台时会自动检测，也可以点「刷新」。如果登录状态待确认，已授权的用户可点说明中的「选用」。Gemini CLI 和 Qwen Code 的型号需在本次服务会话中成功调用后才能在工作区使用。实际可用型号和额度取决于账号和客户端配置。
+2. **登录**　按提示完成官方授权。Qwen Code 订阅登录使用默认浏览器。需要终端时，Windows 会打开命令行窗口，Mac 桌面版会打开系统终端。从 macOS 或 Linux 终端启动浏览器版时，回到该终端操作。无法打开登录窗口时可查看「登录指引」。Concentus 不读取浏览器 Cookie。
+3. **选用**　安装完成或切回工作台时会自动检测，也可以点「刷新」。如果登录状态待确认，已授权的用户可点说明中的「选用」。实际可用型号和额度取决于账号和客户端配置。
+
+**Qwen Code** 有两种连接方式。
+
+- **chat.qwen.ai Plus 或 Pro 订阅**　点「登录」，官方 CLI 会临时启动受保护的本机服务。已有授权时先核实默认模型，否则会在默认浏览器打开官方授权页。工作台不显示验证码或令牌。核实后点「选用」。重启后点「刷新」可复核订阅。
+- **已有 API Key**　点「已配置 API Key？」旁的「选用」，沿用 CLI 当前配置和计费方式。若之前选过订阅，切换前会请你确认。此后发送任务可能产生 API 费用。
+
+Concentus 只记住你选择了订阅方式。授权由官方 CLI 管理，任务会带上 `--auth-type qwen-subscription`，不会改写全局 CLI 或 API 设置。授权取消、失败或失效后，任务不会自动改用 API。切换账号后请刷新并重新选用已验证的模型。
+
+授权页没打开时，点「重新打开授权页」。仍然失败可点「终端登录」，输入 `/auth`，选择 **Qwen Account with Subscription**。
 
 **Ollama 无需登录。** Windows 安装包约 1.81 GB，不含模型。安装后会启动本机服务，已有组件但服务未运行时点「启动」。点「下载模型」打开 [Ollama 模型库](https://ollama.com/library)，按官网说明下载对话模型。若使用工作台安装的 Ollama，程序位于 `~/.concentus/clients/ollama/`，Windows 下为 `ollama.exe`，macOS 下为 `ollama`。
 
@@ -336,13 +345,11 @@ Mac 用户请先把应用从 DMG 拖到可写的「应用程序」目录。更�
 | 来源 | 本机准备 | 注意事项 |
 | --- | --- | --- |
 | [Codex](https://developers.openai.com/codex/cli/) | `codex login` | 选择使用 ChatGPT 登录。调用使用只读、临时会话，忽略用户自定义配置，默认模型由客户端决定 |
-| [Qwen Code](https://qwenlm.github.io/qwen-code-docs/en/users/configuration/auth/) | 运行最新版 `qwen` 再输入 `/auth` | 有 chat.qwen.ai Plus 或 Pro 订阅时可选 Qwen Account with Subscription，在官方浏览器页面授权。实际调用使用客户端当前配置。国内百炼密钥另见「API」 |
+| [Qwen Code](https://qwenlm.github.io/qwen-code-docs/en/users/configuration/auth/) | 手动登录时运行 `qwen`，再输入 `/auth` | 请使用支持[非交互模式和工具调用上限](https://qwenlm.github.io/qwen-code-docs/en/users/features/headless/)的版本。国内百炼密钥另见「API」 |
 | [Antigravity CLI](https://antigravity.google/docs/cli/reference/) | `agy login` | Google 个人账号优先选此项。若有多个可用模型，请填写该客户端支持的 ID |
 | [Gemini CLI](https://geminicli.com/docs/get-started/authentication/) | `gemini` | 面向仍受支持的企业授权等场景。个人账号请看 [Google 迁移公告](https://github.com/google-gemini/gemini-cli/discussions/28017) |
 | [Claude Code](https://code.claude.com/docs/en/setup) | `claude auth login` | 直接启动本机官方 CLI，使用该客户端已有的授权 |
 | [Ollama](https://ollama.com/download) | 启动服务，运行 `ollama list` | 从本机已下载的模型中选择。连接固定为 `127.0.0.1:11434`，过滤已标识的云端模型 |
-
-Qwen Code 的订阅登录和百炼 API 是两条独立路径。工作台不会读取订阅凭据或替你切换计费方式。若官方客户端当前使用 API Key，仍会按该配置调用。请使用支持[非交互模式和工具调用上限](https://qwenlm.github.io/qwen-code-docs/en/users/features/headless/)的版本。
 
 ## 数据边界和限制
 

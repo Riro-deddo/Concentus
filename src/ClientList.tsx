@@ -1,8 +1,8 @@
 import { t, systemText } from './i18n'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ArrowUpRight, Download, LogIn, Play, Plus, RefreshCw } from 'lucide-react'
 import { api, setupBusy, sources, statuses, type Client, type Provider } from './data'
-import { Logo } from './ui'
+import { Logo, Modal } from './ui'
 
 type Props = {
   clients: Client[]
@@ -32,6 +32,11 @@ function clientHint({ id, status, models, verifiedModels = [], nonChatModels = [
       return t('在 Ollama 中下载模型后即可选用。', 'Download a model in Ollama to use it here.')
     return models.join(' · ')
   }
+  if (id === 'gemini' && (status === 'installed' || status === 'login'))
+    return t(
+      '在终端选择登录方式，按提示授权。个人 Google 账号请使用 Antigravity。',
+      'Choose a sign-in method in the terminal. For a personal Google account, use Antigravity.',
+    )
   if (id === 'qwencli' && (status === 'installed' || status === 'login'))
     return t(
       '在客户端输入 /auth，选择 Qwen Account with Subscription。',
@@ -76,14 +81,19 @@ function SetupProgress({ starting, percent }: { starting: boolean; percent?: num
   )
 }
 
-function setupFailure(error: Client['setupError']) {
-  switch (error) {
+function setupFailure({ id, setupError }: Client) {
+  switch (setupError) {
     case 'network':
       return t('下载失败，请检查网络。', 'Download failed. Check your connection.')
     case 'verify':
       return t('安装包校验失败。', 'Package verification failed.')
     case 'storage':
       return t('请检查磁盘空间和目录权限。', 'Check free space and folder permissions.')
+    case 'incomplete':
+      return t(
+        `安装目录已有文件，但组件不可用。请先备份并检查 ~/.concentus/clients/${id}，移走残留目录后重试，或手动安装。`,
+        `The CLI is unavailable. Back up and inspect ~/.concentus/clients/${id}. Move the leftover folder before retrying or install manually.`,
+      )
     case 'unsupported':
       return t('当前系统不支持自动安装。', 'Automatic installation is unavailable on this system.')
     case 'start':
@@ -105,7 +115,7 @@ function desktopOnly(client: Client) {
 function stateLabel(client: Client, retry: boolean) {
   const { id, status, setupAction, setupStatus } = client
   if (retry) return setupAction === 'start' ? t('启动失败', 'Start failed') : t('安装失败', 'Install failed')
-  if (setupAction === 'start') return t('未启动', 'Stopped')
+  if (setupAction === 'start' || ollamaStopped(client)) return t('未启动', 'Stopped')
   if (id === 'ollama' && status === 'installed') return t('暂无模型', 'No models')
   if (desktopOnly(client)) return t('仅桌面版', 'Desktop only')
   if (status === 'missing' && (id !== 'ollama' || setupAction)) return t('未安装', 'Not installed')
@@ -114,33 +124,282 @@ function stateLabel(client: Client, retry: boolean) {
   return statuses[status]
 }
 
+function ollamaStopped(client: Client) {
+  return (
+    client.id === 'ollama' &&
+    client.status === 'missing' &&
+    !client.setupAction &&
+    (client.cliInstalled || client.desktopInstalled)
+  )
+}
+
 type ClientAction = NonNullable<Client['setupAction']> | 'login'
+
+type LoginState = 'terminal' | 'window' | 'failed'
+
+function TerminalNotice({
+  id,
+  state,
+  refresh,
+}: Pick<Props, 'refresh'> & { id: Provider; state: LoginState }) {
+  const [checking, setChecking] = useState(false)
+  async function check() {
+    setChecking(true)
+    try {
+      await refresh('return')
+    } finally {
+      setChecking(false)
+    }
+  }
+  return (
+    <>
+      {state === 'failed' ? (
+        <div className="error">
+          {t('未能打开登录窗口，请检查客户端和终端。', 'Could not start sign-in. Check the client and terminal.')}
+        </div>
+      ) : (
+        <div>
+          {state === 'terminal'
+            ? t('请回到启动和声的终端完成登录。', 'Finish signing in where you started Concentus.')
+            : t('请在弹出的终端按提示完成登录。', 'Follow the prompts in the new terminal window.')}
+          {id === 'qwencli' &&
+            t(
+              ' 输入 /auth，选择 Qwen Account with Subscription。',
+              ' Enter /auth and choose Qwen Account with Subscription.',
+            )}
+        </div>
+      )}
+      <div className="client-links">
+        <button className="text" disabled={checking} onClick={check}>
+          <RefreshCw className={checking ? 'spin' : ''} />
+          {checking ? t('刷新中', 'Refreshing') : t('刷新状态', 'Refresh status')}
+        </button>
+        <a className="text" href={sources[id].url} {...external}>
+          {t('官方登录指引', 'Sign-in guide')} <ArrowUpRight />
+        </a>
+      </div>
+    </>
+  )
+}
+
+function qwenFailure(error: Client['qwenError']) {
+  switch (error) {
+    case 'unsupported':
+      return t('当前版本不支持浏览器授权。', 'Browser authorization is unavailable for this version.')
+    case 'network':
+      return t('无法连接 Qwen，请检查网络。', 'Cannot reach Qwen. Check your connection.')
+    case 'expired':
+      return t('授权已过期，请重新登录。', 'Authorization expired. Please sign in again.')
+    case 'subscription':
+      return t('未确认此账号的订阅权限。', 'Could not verify this account’s subscription.')
+    case 'denied':
+      return t('授权被拒绝。', 'Authorization was denied.')
+    case 'busy':
+      return t('已有登录操作，请稍后重试。', 'A sign-in is in progress. Try again shortly.')
+    default:
+      return t('未能完成授权，请重试。', 'Authorization failed. Please try again.')
+  }
+}
+
+type SwitchAction = 'default' | 'terminal'
+type QwenAction = 'start' | 'open' | 'cancel' | SwitchAction
+
+function QwenLogin({
+  client,
+  refresh,
+  use: select,
+  terminal,
+  notice,
+  blocked,
+}: Pick<Props, 'refresh' | 'use'> & {
+  client: Client
+  terminal?: () => Promise<void>
+  notice?: LoginState
+  blocked: boolean
+}) {
+  const [pending, setPending] = useState<QwenAction>()
+  const [failed, setFailed] = useState<QwenAction>()
+  const [confirm, setConfirm] = useState<SwitchAction>()
+  const [restored, setRestored] = useState(false)
+  const { qwenLogin: state, qwenError } = client
+  const connected = client.status === 'ready'
+  const waiting = state === 'starting' || state === 'waiting'
+  const opening = pending === 'start' || state === 'starting'
+  const error = state === 'failed' || (state === 'available' && failed === 'start')
+  const fallback = waiting || connected || error || client.qwenBlocked
+  const source = sources.qwencli
+
+  // Select only after React has received the refreshed CLI model list.
+  useEffect(() => {
+    if (!restored) return
+    setRestored(false)
+    if (state === 'available' && !client.qwenBlocked) select('qwencli')
+    else setFailed('default')
+  }, [restored, state, client.qwenBlocked, select])
+
+  function chooseDefault() {
+    if (state === 'available' && !client.qwenBlocked && !error) select('qwencli')
+    else setConfirm('default')
+  }
+
+  async function act(action: QwenAction) {
+    if (pending) return
+    setConfirm(undefined)
+    setPending(action)
+    setFailed(undefined)
+    try {
+      // The service owns the authorization URL and credentials. Only send intent.
+      if (action === 'terminal') {
+        // The local service handles any in-flight authorization when changing modes.
+        await terminal?.()
+      } else {
+        await api('qwen-login', { action })
+        await refresh()
+        if (action === 'default') setRestored(true)
+      }
+    } catch {
+      setFailed(action)
+      await refresh()
+    } finally {
+      setPending(undefined)
+    }
+  }
+
+  return (
+    <article aria-label={source.name}>
+      <Logo id="qwencli" />
+      <div className="name">
+        <h3>{source.name}</h3>
+        {!waiting && !opening && (
+          <span className={'status ' + (error ? 'error' : client.status)}>
+            {error ? t('登录失败', 'Sign-in failed') : stateLabel(client, false)}
+          </span>
+        )}
+      </div>
+      <div className="client-hint" aria-live="polite">
+        {connected ? (
+          t('已通过 Qwen 订阅授权。', 'Signed in with a Qwen subscription.')
+        ) : notice && state === 'available' ? (
+          <TerminalNotice id="qwencli" state={notice} refresh={refresh} />
+        ) : (
+          <>
+            {error && <div className="error">{qwenFailure(qwenError)}</div>}
+            {waiting || opening
+              ? t('请在系统浏览器中完成 Qwen 授权。', 'Complete Qwen authorization in your browser. ')
+              : t('登录会在默认浏览器中打开 Qwen 授权页。', 'Sign in to Qwen in your default browser. ')}
+            {t('需要 chat.qwen.ai Plus 或 Pro 订阅。', 'Requires a chat.qwen.ai Plus or Pro subscription.')}
+          </>
+        )}
+        {failed === 'default' && (
+          <div className="error">
+            {t(
+              '未能确认原有配置，未选用模型。请刷新后重试。',
+              'Could not confirm the original settings. Refresh and try again.',
+            )}
+          </div>
+        )}
+        {waiting && (failed === 'open' || failed === 'cancel' || qwenError === 'failed') && (
+          <div className="error">
+            {failed !== 'cancel'
+              ? t('未能打开授权页，请重试或使用终端。', 'Could not open the page. Retry or use the terminal.')
+              : t('未能取消授权，请刷新后重试。', 'Could not cancel. Refresh and try again.')}
+          </div>
+        )}
+        {notice === 'failed' && state !== 'available' && (
+          <TerminalNotice id="qwencli" state={notice} refresh={refresh} />
+        )}
+        <div className="client-links">
+          {state === 'waiting' && (
+            <button className="text" disabled={!!pending} onClick={() => act('open')}>
+              {t('重新打开授权页', 'Reopen authorization page')} <ArrowUpRight />
+            </button>
+          )}
+          {waiting && (
+            <button className="text" disabled={!!pending} onClick={() => act('cancel')}>
+              {t('取消', 'Cancel')}
+            </button>
+          )}
+          {fallback && terminal && (
+            <button className="text" disabled={blocked || !!pending} onClick={() => setConfirm('terminal')}>
+              {connected ? t('改用终端', 'Switch to terminal') : t('终端登录', 'Sign in via terminal')}
+            </button>
+          )}
+          {fallback && !terminal && (
+            <a className="text" href={source.url} {...external}>
+              {t('登录指引', 'Sign-in guide')}
+            </a>
+          )}
+          {!connected && (
+            <span>
+              {t('已配置 API Key？', 'Already set up an API key? ')}
+              <button className="text" disabled={!!pending || blocked} onClick={chooseDefault}>
+                {t('选用', 'Use')}
+              </button>
+            </span>
+          )}
+        </div>
+      </div>
+      <div className="connect-actions">
+        {connected ? (
+          <button className="primary" onClick={() => select('qwencli')}>
+            <Plus />
+            {t('选用', 'Use')}
+          </button>
+        ) : waiting || opening ? (
+          <button className="outline" disabled aria-busy="true">
+            <RefreshCw className="spin" />
+            {opening ? t('打开中…', 'Opening…') : t('等待授权', 'Waiting')}
+          </button>
+        ) : (
+          <button className="outline" disabled={blocked || !!pending} onClick={() => act('start')}>
+            <LogIn />
+            {error ? t('重新登录', 'Retry sign-in') : t('登录', 'Sign in')}
+          </button>
+        )}
+      </div>
+      {confirm && (
+        <Modal
+          title={t('改用 Qwen Code 原有配置？', 'Use your existing Qwen Code settings?')}
+          close={() => setConfirm(undefined)}
+        >
+          <p>
+            {t(
+              '确认后将使用 Qwen Code 原有配置，并结束待完成的订阅授权。若已配置 API Key，之后发送任务可能产生 API 费用。本次不会发送任务。',
+              'This switches to your existing Qwen Code settings and ends any pending subscription sign-in. If you use an API key, future tasks may incur API charges. No task will be sent now.',
+            )}
+          </p>
+          <div className="actions">
+            <button className="outline" onClick={() => setConfirm(undefined)}>
+              {t('取消', 'Cancel')}
+            </button>
+            <button className="primary" disabled={!!pending || blocked} onClick={() => act(confirm)}>
+              {confirm === 'default' ? t('确认选用', 'Confirm selection') : t('终端登录', 'Sign in via terminal')}
+            </button>
+          </div>
+        </Modal>
+      )}
+    </article>
+  )
+}
 
 export function ClientList({ clients, canLogin, use: select, notify, refresh }: Props) {
   const [pending, setPending] = useState<{ id: Provider; action: ClientAction }>()
   const [failed, setFailed] = useState<Partial<Record<Provider, ClientAction>>>({})
+  const [notices, setNotices] = useState<Partial<Record<Provider, LoginState>>>({})
   const busy = clients.some(setupBusy)
   const installers = clients.some((c) => c.setupAction === 'install' || c.setupStatus === 'installing')
 
   async function request(id: Provider, action: ClientAction) {
     if (pending || (action !== 'login' && busy)) return
     setPending({ id, action })
+    setNotices((old) => ({ ...old, [id]: undefined }))
     setFailed((old) => ({ ...old, [id]: undefined }))
     try {
       if (action === 'login') {
         const { terminal } = await (await api('login', { provider: id })).json()
-        notify(
-          terminal
-            ? t(
-                '请回到启动和声的终端完成登录。',
-                'Finish signing in from the terminal where you started Concentus.',
-              )
-            : t('请在 ' + sources[id].name + ' 中完成登录。', `Finish signing in to ${sources[id].name}.`),
-        )
-        // The login launcher has a three-second cooldown. Check again even when
-        // authorization completed on another screen without a window focus event.
-        await new Promise((resolve) => window.setTimeout(resolve, 3000))
-        await refresh('return')
+        setNotices((old) => ({ ...old, [id]: terminal ? 'terminal' : 'window' }))
+        // Keep the login button locked during the service's launch cooldown.
+        await Promise.all([refresh('return'), new Promise((resolve) => window.setTimeout(resolve, 3000))])
       } else {
         await api('clients/setup', { provider: id, action })
         // The service owns this job. The regular client watcher tracks it across views.
@@ -178,6 +437,19 @@ export function ClientList({ clients, canLogin, use: select, notify, refresh }: 
         const installing = setupBusy(client) || (pending?.id === id && pending.action !== 'login')
         const starting = setupStatus === 'starting' || setupAction === 'start'
         const retry = !!setupAction && (setupStatus === 'failed' || failed[id] === setupAction)
+        const notice = failed[id] === 'login' ? 'failed' : notices[id]
+        if (id === 'qwencli' && client.qwenLogin && !missing && !installing && !setupAction)
+          return (
+            <QwenLogin
+              key={id}
+              client={client}
+              refresh={refresh}
+              use={select}
+              terminal={canLogin ? () => request(id, 'login') : undefined}
+              notice={notice}
+              blocked={!!pending}
+            />
+          )
         return (
           <article key={id} aria-label={source.name}>
             <Logo id={id} />
@@ -192,7 +464,7 @@ export function ClientList({ clients, canLogin, use: select, notify, refresh }: 
                 <SetupProgress starting={starting} percent={client.setupPercent} />
               ) : (
                 <>
-                  {retry && <div className="error">{setupFailure(client.setupError)}</div>}
+                  {retry && <div className="error">{setupFailure(client)}</div>}
                   {desktopOnly(client) && t('需补装命令行组件。', 'The command-line component is required. ')}
                   {setupAction ? (
                     <>
@@ -201,17 +473,22 @@ export function ClientList({ clients, canLogin, use: select, notify, refresh }: 
                         ? t('仅在本机运行，无需登录。', 'Runs locally. No sign-in needed.')
                         : setupSource(id)}
                       {!starting && downloadSize(client.setupBytes)}
-                      <a className="text" href={source.installUrl} {...external}>
-                        {starting ? t('Ollama 官网', 'Ollama site') : t('手动安装', 'Manual install')}
+                      <a className="text" href={starting ? source.url : source.installUrl} {...external}>
+                        {starting ? t('启动指引', 'Start guide') : t('手动安装', 'Manual install')}
                         <ArrowUpRight />
                       </a>
                     </>
+                  ) : ollamaStopped(client) ? (
+                    t(
+                      '打开 Ollama 应用，或在终端运行 ollama serve 并保持窗口打开。无需登录。',
+                      'Open the Ollama app or run ollama serve in a terminal and keep it open. No sign-in needed.',
+                    )
                   ) : ready && !local && client.verifiedModels?.length ? (
                     t(
                       `已确认 ${client.verifiedModels.length} 款模型，详见「我的模型」。`,
                       `${client.verifiedModels.length} verified ${client.verifiedModels.length === 1 ? 'model' : 'models'} available in My models.`,
                     )
-                  ) : (
+                  ) : notice && !ready && !missing && id === 'qwencli' ? null : (
                     clientHint(client)
                   )}
                   {unknown && (
@@ -222,10 +499,8 @@ export function ClientList({ clients, canLogin, use: select, notify, refresh }: 
                       </button>
                     </div>
                   )}
-                  {failed[id] === 'login' && !missing && !ready && (
-                    <a className="text" href={source.url} {...external}>
-                      {t('查看官方登录指引', 'View sign-in guide')}
-                    </a>
+                  {notice && !missing && !ready && !local && (
+                    <TerminalNotice id={id} state={notice} refresh={refresh} />
                   )}
                 </>
               )}
@@ -250,6 +525,11 @@ export function ClientList({ clients, canLogin, use: select, notify, refresh }: 
                   {retry ? <RefreshCw /> : starting ? <Play /> : <Download />}
                   {retry ? t('重试', 'Retry') : starting ? t('启动', 'Start') : t('安装', 'Install')}
                 </button>
+              ) : ollamaStopped(client) ? (
+                <a className="outline" href={source.url} {...external}>
+                  <ArrowUpRight />
+                  {t('启动指引', 'Start guide')}
+                </a>
               ) : missing || needsModel ? (
                 <a
                   className="outline"
@@ -262,12 +542,20 @@ export function ClientList({ clients, canLogin, use: select, notify, refresh }: 
                   {...external}
                 >
                   <Download />
-                  {needsModel ? t('下载模型', 'Get models') : t('安装', 'Install')}
+                  {needsModel
+                    ? t('下载模型', 'Get models')
+                    : desktopOnly(client)
+                      ? t('安装 CLI', 'Install CLI')
+                      : t('安装', 'Install')}
                 </a>
               ) : canLogin ? (
                 <button className="outline" disabled={!!pending} onClick={() => request(id, 'login')}>
                   <LogIn />
-                  {pending?.id === id ? t('打开中…', 'Opening…') : t('登录', 'Sign in')}
+                  {pending?.id === id
+                    ? t('打开中…', 'Opening…')
+                    : notice === 'failed'
+                      ? t('重试登录', 'Retry sign-in')
+                      : t('登录', 'Sign in')}
                 </button>
               ) : (
                 <a

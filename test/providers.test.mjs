@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import test from 'node:test'
 import { discover, invoke, openLogin, probeClients } from '../server/providers.mjs'
-import { loginTarget, spawnLogin } from '../server/login-terminal.mjs'
+import { loginTarget, spawnLogin, waitForLoginStart } from '../server/login-terminal.mjs'
 
 // Exercise real stdio, cancellation and process exit without invoking an account.
 async function fakeClients(t, program, terminal) {
@@ -90,6 +90,82 @@ test('interactive CLI login runs without a shell and reserves the terminal until
   assert.equal(mock.mock.callCount(), 2)
 })
 
+test('login startup rejects errors, signals and early failures but accepts a successful handoff', async () => {
+  for (const target of ['window', 'terminal']) {
+    for (const [event, ...args] of [
+      ['error', Error('launch failed')],
+      ['exit', 1],
+      ['exit', null, 'SIGTERM'],
+      ['close', 2],
+    ]) {
+      const child = new EventEmitter()
+      const start = waitForLoginStart(target, child)
+      child.emit('spawn')
+      child.emit(event, ...args)
+      await assert.rejects(start)
+    }
+    const child = new EventEmitter()
+    const start = waitForLoginStart(target, child)
+    child.emit('spawn')
+    child.emit('exit', 0)
+    await start
+  }
+})
+
+test('a running login returns after startup, but macOS waits for the open command to close', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const child = new EventEmitter()
+  const failed = new EventEmitter()
+  const terminal = new EventEmitter()
+  const start = waitForLoginStart('window', child)
+  const crash = waitForLoginStart('window', failed)
+  const mac = waitForLoginStart('mac-window', terminal)
+  child.emit('spawn')
+  failed.emit('spawn')
+  terminal.emit('spawn')
+  terminal.emit('exit', 0)
+  t.mock.timers.tick(1000)
+  failed.emit('exit', 23)
+  await assert.rejects(crash)
+  t.mock.timers.tick(1000)
+  await start
+  terminal.emit('close', 1)
+  await assert.rejects(mac)
+})
+
+test(
+  'Windows login reports a launcher that really exits with an error',
+  { skip: process.platform !== 'win32' },
+  async (t) => {
+    const spawn = childProcess.spawn
+    const exits = [23, 0]
+    await fakeClients(t, '', (file, args, options) => {
+      assert.equal(basename(file), 'conhost.exe')
+      assert.equal(args[0], '--')
+      // Exercise real spawn, exit and close events without opening a console or using an account.
+      return spawn(process.execPath, ['-e', 'process.exit(' + exits.shift() + ')'], {
+        cwd: options.cwd,
+        stdio: 'ignore',
+        windowsHide: true,
+      })
+    })
+    await assert.rejects(openLogin('qwencli'), /无法打开登录窗口/)
+    assert.equal(await openLogin('codex'), 'window')
+    assert.equal(exits.length, 0)
+  },
+)
+
+test('macOS checks the CLI exit even if Terminal accepted the command', async (t) => {
+  const cwd = await mkdtemp(join(tmpdir(), 'concentus-terminal-'))
+  t.after(() => rm(cwd, { recursive: true, force: true }))
+  t.mock.method(childProcess, 'spawn', () => new EventEmitter())
+  const child = spawnLogin('mac-window', ['/usr/local/bin/agy', 'login'], cwd)
+  const result = waitForLoginStart('mac-window', child)
+  await writeFile(join(cwd, 'status'), '23')
+  child.emit('close', 0)
+  await assert.rejects(result, /Terminal/)
+})
+
 test('only a macOS desktop launch can open a separate Terminal for fixed CLI sign-ins', async (t) => {
   assert.equal(
     loginTarget('darwin', () => false, true),
@@ -156,12 +232,24 @@ test(
     const fake = join(root, 'claude')
     await writeFile(fake, '#!/bin/sh\nprintf "%s\\n" "$@"\n', { mode: 0o700 })
     const mock = t.mock.method(childProcess, 'spawn', () => new EventEmitter())
-    spawnLogin('mac-window', [fake, 'auth', 'login'], cwd).emit('close', 0)
+    const child = spawnLogin('mac-window', [fake, 'auth', 'login'], cwd)
+    const result = waitForLoginStart('mac-window', child)
+    child.emit('close', 0)
     mock.mock.restore()
     assert.equal(
       childProcess.execFileSync('/bin/sh', [join(cwd, 'SignIn.command')], { encoding: 'utf8' }),
       'auth\nlogin\n',
     )
+    await result
+    assert.deepEqual(await readdir(root), ['claude'])
+    const failed = await mkdtemp(join(root, 'failed-'))
+    await writeFile(fake, '#!/bin/sh\nexit 23\n')
+    t.mock.method(childProcess, 'spawn', () => new EventEmitter())
+    const cli = spawnLogin('mac-window', [fake, 'auth', 'login'], failed)
+    const login = waitForLoginStart('mac-window', cli)
+    cli.emit('close', 0)
+    assert.equal(childProcess.spawnSync('/bin/sh', [join(failed, 'SignIn.command')]).status, 23)
+    await assert.rejects(login, /Terminal/)
     assert.deepEqual(await readdir(root), ['claude'])
   },
 )
@@ -172,7 +260,10 @@ test('login only uses supported official clients and fixed arguments', async (t)
     const processMock = new EventEmitter()
     processMock.unref = () => processMock.emit('close')
     launches.push({ file, args, options, child: processMock })
-    queueMicrotask(() => processMock.emit('spawn'))
+    queueMicrotask(() => {
+      processMock.emit('spawn')
+      processMock.emit('exit', 0)
+    })
     return processMock
   })
   for (const bad of [
@@ -424,6 +515,15 @@ const qwenProgram = String.raw`
   if (prompt === 'tool') result.terminal_reason = 'tool_ended_turn';
   console.log(JSON.stringify([{ type: 'system', message: 'secret' }, result]));
 `
+
+test('Qwen Code uses subscription auth only when explicitly verified for the current session', async (t) => {
+  const calls = await fakeClients(t, qwenProgram)
+  await invoke({ provider: 'qwencli', prompt: 'test', model: 'verified', qwenSubscription: true })
+  const { args } = calls.at(-1)
+  assert.equal(args[args.indexOf('--auth-type') + 1], 'qwen-subscription')
+  await invoke({ provider: 'qwencli', prompt: 'test' })
+  assert.ok(!calls.at(-1).args.includes('--auth-type'))
+})
 
 test('Qwen Code uses fixed safety flags, literal stdin and only completed JSON results', async (t) => {
   const calls = await fakeClients(t, qwenProgram)

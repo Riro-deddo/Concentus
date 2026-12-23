@@ -178,7 +178,12 @@ export const sources = {
   qwencli: {
     name: 'Qwen Code',
     logo: qwen,
-    installUrl: 'https://qwenlm.github.io/qwen-code-docs/zh/users/quickstart/',
+    get installUrl() {
+      return t(
+        'https://qwenlm.github.io/qwen-code-docs/zh/users/quickstart/',
+        'https://qwenlm.github.io/qwen-code-docs/en/users/quickstart/',
+      )
+    },
     url: 'https://qwenlm.github.io/qwen-code-docs/en/users/configuration/auth/',
     get hint() {
       return t(
@@ -191,7 +196,7 @@ export const sources = {
     name: 'Antigravity',
     logo: agy,
     installUrl: 'https://antigravity.google/docs/getting-started/?tab=cli',
-    url: 'https://antigravity.google/docs/cli/overview/',
+    url: 'https://antigravity.google/docs/install/?tab=cli',
     get hint() {
       return t(
         '使用 Google 个人账号连接 Antigravity CLI。',
@@ -214,7 +219,9 @@ export const sources = {
   claude: {
     name: 'Claude Code',
     logo: claude,
-    installUrl: 'https://code.claude.com/docs/zh-CN/quickstart',
+    get installUrl() {
+      return t('https://code.claude.com/docs/zh-CN/quickstart', 'https://code.claude.com/docs/en/quickstart')
+    },
     url: 'https://code.claude.com/docs/en/setup',
     get hint() {
       return t('使用 Claude Code 已授权的模型。', 'Use the models authorized in Claude Code.')
@@ -224,7 +231,7 @@ export const sources = {
     name: 'Ollama',
     logo: ollama,
     installUrl: 'https://ollama.com/download',
-    url: 'https://ollama.com/download',
+    url: 'https://docs.ollama.com/cli#start-ollama',
     get hint() {
       return t(
         '仅使用本机已下载的模型，无需登录。',
@@ -237,13 +244,16 @@ export const sources = {
 export const sideBrowser = 'https://side-browser.concentus.invalid/'
 export type Provider = keyof typeof sources
 export type Client = {
+  qwenLogin?: 'available' | 'starting' | 'waiting' | 'connected' | 'failed'
+  qwenBlocked?: boolean
+  qwenError?: 'unsupported' | 'network' | 'expired' | 'subscription' | 'denied' | 'busy' | 'failed'
   desktopInstalled?: boolean
   cliInstalled?: boolean
   setupAction?: 'install' | 'start'
   setupStatus?: 'installing' | 'starting' | 'failed' | 'complete'
   setupBytes?: number
   setupPercent?: number
-  setupError?: 'network' | 'verify' | 'storage' | 'unsupported' | 'start' | 'unavailable'
+  setupError?: 'network' | 'verify' | 'storage' | 'incomplete' | 'unsupported' | 'start' | 'unavailable'
   workspaceDefault?: boolean
   verifiedModels?: string[]
   retiredModels?: string[]
@@ -456,6 +466,7 @@ export function slot(provider: Provider, model = '', instruction = ''): Slot {
 export function available(client?: Client) {
   return (
     client &&
+    !client.qwenBlocked &&
     (fromList(client.id)
       ? client.models.length > 0 && (client.id === 'ollama' || client.status === 'ready')
       : client.status === 'ready' ||
@@ -489,6 +500,7 @@ export function reconcileSlots(slots: Slot[], selected: string[], clients: Clien
 
 export function routeAvailable(s: Step, c?: Client, manualRetry = false) {
   if (!c || !available(c)) return false
+  if (c.qwenLogin === 'connected' && s.model && c.verifiedModels?.includes(s.model) !== true) return false
   const access = modelAccess(c, s.model)
   if (access === 'retired') return false
   if (access === 'denied' && !manualRetry) return false

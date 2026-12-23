@@ -213,6 +213,16 @@
 .client-hint a.text {
   margin-left: 0.65em;
 }
+.client-links {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.2em 1em;
+  margin-top: 0.25em;
+}
+.client-links > .text {
+  margin-left: 0;
+}
 .setup-size {
   white-space: nowrap;
 }

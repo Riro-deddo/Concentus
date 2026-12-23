@@ -109,6 +109,25 @@ try {
     })
     const version = (stdout + ' ' + stderr).match(/\d+\.\d+\.\d+/)?.[0]
     assert.ok(version, id + ' returned no version')
+    if (id === 'qwencli') {
+      // Check the actual protected loopback endpoint without requesting a
+      // device code, opening a browser or sending a model prompt.
+      const { launchQwen } = await asset('qwen-login.mjs')
+      const daemon = await launchQwen(AbortSignal.timeout(60000))
+      try {
+        let info
+        for (let i = 0; i < 60; i++) {
+          info = await daemon.request('/auth/subscription')
+          if (!info.starting) break
+          await pause(250)
+        }
+        assert.equal(info.enabled, true)
+        assert.equal(info.signedIn, false)
+        console.log('Qwen Code protected subscription endpoint verified in an unsigned-in profile')
+      } finally {
+        await daemon.close()
+      }
+    }
     if (id === 'ollama') assert.equal(verified.status, 'installed')
     console.log(id + ' ' + version + ' installed and executable in the same session')
   }

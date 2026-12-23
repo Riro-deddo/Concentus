@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { access, constants, stat } from 'node:fs/promises'
+import { access, constants, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, posix, win32 } from 'node:path'
 import { promisify } from 'node:util'
@@ -116,6 +116,7 @@ export function createClientInspector({
   home = homedir(),
   env = process.env,
   file = usableFile,
+  resolveFile = file === usableFile ? realpath : undefined,
   windowsInfo = readWindowsInfo,
 } = {}) {
   const windows = platform === 'win32',
@@ -170,24 +171,35 @@ export function createClientInspector({
       desktops.some((d) => d.toLowerCase() === p.toLowerCase()) ||
       (windows && /\\WindowsApps\\OpenAI\.Codex[^\\]*\\app\\codex\.exe$/i.test(p)) ||
       (mac && /\.app\/Contents\/MacOS\//i.test(p))
+    async function cliFile(candidate, mode) {
+      if (isDesktop(candidate) || !(await file(candidate, mode))) return false
+      if (!resolveFile || (!windows && !mac)) return true
+      // Resolve only existing candidates, including links in parent directories.
+      // Keep the original argv so npm and multicall CLI aliases retain their name.
+      try {
+        return !isDesktop(await resolveFile(candidate))
+      } catch {
+        // Store execution aliases can be usable without a readable target.
+        return windows && /\\Microsoft\\WindowsApps\\(?:[^\\]+\\)?[^\\]+\.exe$/i.test(candidate)
+      }
+    }
     async function npm(modules) {
       if (!modules) return
       for (const suffix of npmEntries[id] ?? []) {
         const entry = under(modules, suffix)
         if (suffix.endsWith('.exe')) {
-          if (windows && (await file(entry))) return [entry]
-        } else if (await file(entry, constants.R_OK)) return [process.execPath, entry]
+          if (windows && (await cliFile(entry))) return [entry]
+        } else if (await cliFile(entry, constants.R_OK)) return [process.execPath, entry]
       }
     }
     async function find(dirs) {
       for (const dir of unique(dirs)) {
         const executable = under(dir, exe)
-        if (isDesktop(executable)) continue
         if (mac && path.basename(dir) === 'bin' && npmEntries[id]) {
           const entry = await npm(under(dir, '..', 'lib', 'node_modules'))
           if (entry) return entry
         }
-        if (await file(executable)) return [executable]
+        if (await cliFile(executable)) return [executable]
         if (windows && npmEntries[id] && (await file(under(dir, programs[id] + '.cmd'), constants.R_OK))) {
           const entry = await npm(under(dir, 'node_modules'))
           if (entry) return entry
@@ -197,7 +209,7 @@ export function createClientInspector({
 
     const direct = under(managed, id, exe)
     let command =
-      direct && ['agy', 'ollama', 'claude'].includes(id) && (await file(direct))
+      direct && ['agy', 'ollama', 'claude'].includes(id) && (await cliFile(direct))
         ? [direct]
         : await npm(under(managed, id, 'node_modules'))
     command ??= await find(directories(env.PATH ?? env.Path))

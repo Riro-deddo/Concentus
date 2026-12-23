@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import childProcess from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { spawnLogin } from '../server/login-terminal.mjs'
@@ -11,6 +11,7 @@ import { invoke, probeOllama } from '../server/providers.mjs'
 
 async function fixture(platform) {
   const files = new Set()
+  const links = new Map()
   const windows = platform === 'win32'
   const env = { PATH: windows ? 'C:\\old;relative;\\root;C:local' : '/usr/bin:relative' }
   const registry = { user: '', system: '' }
@@ -19,11 +20,104 @@ async function fixture(platform) {
     home: windows ? 'C:\\Users\\X' : '/Users/X',
     env,
     windowsInfo: async () => registry,
+    resolveFile: async (path) => {
+      const target = links.get(path)
+      if (target instanceof Error) throw target
+      return target ?? path
+    },
     file: async (path) =>
       windows ? [...files].some((name) => name.toLowerCase() === path.toLowerCase()) : files.has(path),
   })
-  return { files, env, registry, inspect }
+  return { files, env, registry, inspect, links }
 }
+
+test('a desktop link in PATH yields to the next CLI on disk', async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'concentus-desktop-link-')))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const win = process.platform === 'win32'
+  const alias = join(root, 'shortcuts')
+  const bin = join(root, 'CLI')
+  const gui = win
+    ? join(root, 'Programs', 'Claude', 'claude.exe')
+    : join(root, 'Applications', 'Claude.app', 'Contents', 'MacOS', 'Claude')
+  const cli = join(bin, win ? 'claude.exe' : 'claude')
+  await mkdir(dirname(gui), { recursive: true })
+  await mkdir(bin)
+  await writeFile(gui, 'desktop', { mode: 0o700 })
+  await writeFile(cli, 'cli', { mode: 0o700 })
+  try {
+    if (win) await symlink(dirname(gui), alias, 'junction')
+    else {
+      await mkdir(alias)
+      await symlink(gui, join(alias, 'claude'))
+    }
+  } catch (error) {
+    if (error.code === 'EPERM') return t.skip('This account cannot create links')
+    throw error
+  }
+  const inspect = createClientInspector({
+    platform: win ? 'win32' : 'darwin',
+    home: root,
+    env: { LOCALAPPDATA: root, PATH: [alias, bin].join(win ? ';' : ':') },
+    windowsInfo: async () => ({}),
+  })
+  assert.deepEqual(await inspect('claude'), { desktopInstalled: true, cliInstalled: true, command: [cli] })
+})
+
+test('Finder skips desktop shortcuts and keeps valid CLI aliases and embedded tools', async () => {
+  const { files, env, inspect, links } = await fixture('darwin')
+  env.PATH = '/usr/local/bin'
+  for (const [id, name, path] of [
+    ['codex', 'Codex', 'codex'],
+    ['agy', 'Antigravity', 'bin/agy'],
+  ]) {
+    const shortcut = '/usr/local/bin/' + id
+    const app = '/Applications/' + name + '.app/Contents'
+    const gui = app + '/MacOS/' + name
+    const cli = app + '/Resources/' + path
+    files.add(gui)
+    files.add(shortcut)
+    links.set(shortcut, gui)
+    assert.deepEqual(await inspect(id), { desktopInstalled: true, cliInstalled: false, command: undefined })
+    files.add(cli)
+    assert.deepEqual((await inspect(id)).command, [cli])
+    links.set(shortcut, cli)
+    assert.deepEqual((await inspect(id)).command, [shortcut])
+  }
+})
+
+test('Windows distinguishes a Store desktop link from a working CLI execution alias', async () => {
+  const { files, env, registry, inspect, links } = await fixture('win32')
+  const apps = 'C:\\Users\\X\\AppData\\Local\\Microsoft\\WindowsApps'
+  const alias = apps + '\\codex.exe'
+  registry.codex = 'C:\\Program Files\\WindowsApps\\OpenAI.Codex_1.2.3'
+  env.PATH = apps
+  const desktop = registry.codex + '\\app\\Codex.exe'
+  const cli = registry.codex + '\\app\\resources\\codex.exe'
+  for (const file of [alias, desktop, cli]) files.add(file)
+  links.set(alias, desktop)
+  assert.deepEqual((await inspect('codex')).command, [cli])
+  links.set(alias, cli)
+  assert.deepEqual((await inspect('codex')).command, [alias])
+  links.set(alias, Error('App execution alias has no resolvable target'))
+  assert.deepEqual((await inspect('codex')).command, [alias])
+})
+
+test('Windows skips a managed GUI link and still checks a CLI installed beside the desktop app', async () => {
+  const { files, env, inspect, links } = await fixture('win32')
+  const dir = 'C:\\Users\\X\\AppData\\Local\\Programs\\Claude'
+  const gui = dir + '\\Claude.exe'
+  const shortcut = 'C:\\Users\\X\\.concentus\\clients\\claude\\claude.exe'
+  env.PATH = dir
+  files.add(gui)
+  files.add(shortcut)
+  links.set(shortcut, gui)
+  assert.deepEqual(await inspect('claude'), { desktopInstalled: true, cliInstalled: false, command: undefined })
+  const cli = dir + '\\node_modules\\@anthropic-ai\\claude-code\\cli.js'
+  files.add(dir + '\\claude.cmd')
+  files.add(cli)
+  assert.deepEqual((await inspect('claude')).command, [process.execPath, cli])
+})
 
 test('a Windows desktop installation is visible without ever executing it as a command', async () => {
   const { inspect, files, env } = await fixture('win32')

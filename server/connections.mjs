@@ -68,6 +68,7 @@ async function readAnswer(response, key, provider, tokenLimit, onDelta, signal, 
 // Each local service owns a separate set of credentials. No provider accepts a client-supplied URL.
 export function createConnections({
   native = providers,
+  qwenLogin,
   webui = createWebUI(),
   pangu = createPangu(),
   fetchImpl = globalThis.fetch,
@@ -122,13 +123,16 @@ export function createConnections({
     ['qwencli', new Set()],
   ])
   function localInfo(local) {
+    if (qwenLogin && !local.some((row) => row.id === 'qwencli')) void qwenLogin.cancel()
     // Replace the set so a late answer cannot restore a previous session.
     for (const [id, confirmed] of cliConfirmed) {
       if (!local.some((c) => c.id === id && c.status === 'installed')) cliConfirmed.set(id, undefined)
       else if (!confirmed) cliConfirmed.set(id, new Set())
     }
-    return local.map((client) => {
+    return local.map((row) => {
+      const client = row.id === 'qwencli' && qwenLogin ? qwenLogin.decorate(row) : row
       if (client.id !== 'ollama' && !discoverAccounts()) return { ...client, verifiedModels: [] }
+      if (client.qwenLogin === 'connected' || client.qwenBlocked) return client
       const confirmed = cliConfirmed.get(client.id)
       if (!confirmed) return client
       return {
@@ -140,6 +144,19 @@ export function createConnections({
   }
   async function invokeNative(step) {
     const { provider, model = '', signal } = step
+    const subscription = provider === 'qwencli' && qwenLogin?.model()
+    if (provider === 'qwencli' && qwenLogin?.blocked())
+      throw new ConnectionError('请重新验证 Qwen 订阅，或在客户端里明确选用已有配置。')
+    if (subscription) {
+      if (model && model !== subscription) throw new ConnectionError('请重新选择当前 Qwen 账号已验证的模型。')
+      try {
+        return await native.invoke({ ...step, model: subscription, qwenSubscription: true })
+      } catch (error) {
+        if (!signal?.aborted && error?.code === 'ECLIEXIT' && qwenLogin.model() === subscription)
+          await qwenLogin.revalidate()
+        throw error
+      }
+    }
     if (provider === 'ollama') {
       if (warming && warming.model !== model) warming.controller.abort()
       if (lastWarm?.model !== model) lastWarm = undefined
@@ -328,19 +345,29 @@ export function createConnections({
     return answer
   }
   return {
+    ...(qwenLogin && {
+      qwenLogin: async (body) => {
+        const result = await qwenLogin.request(body)
+        if (result === 200 && ['start', 'default'].includes(body.action))
+          cliConfirmed.set('qwencli', new Set())
+        return result
+      },
+    }),
     async clear() {
       closed = true
+      const closingLogin = qwenLogin?.cancel()
       warming?.controller.abort()
       warming = lastWarm = undefined
       watch?.close()
       cliConfirmed.clear()
       for (const id of sessions.keys()) forget(id)
-      await Promise.allSettled(Array.from(accounts.values(), (a) => a.disconnect()))
+      await Promise.allSettled([closingLogin, ...Array.from(accounts.values(), (a) => a.disconnect())])
     },
-    async discover(force = false) {
+    async discover(force = false, manual = false) {
       const [local] = await Promise.all([
         watch ? watch.read(force) : native.discover(),
         webui.refreshModels?.(force),
+        manual && discoverAccounts() && qwenLogin?.revalidate(),
       ])
       return [
         ...localInfo(local),
@@ -349,7 +376,11 @@ export function createConnections({
       ]
     },
     async openLogin(id) {
+      // Prevent a pending browser flow from racing the terminal. A failed
+      // terminal launch must preserve a verified subscription.
+      if (id === 'qwencli' && qwenLogin?.blocked()) await qwenLogin.cancel()
       const target = await native.openLogin(id)
+      if (id === 'qwencli') await qwenLogin?.request({ action: 'default' })
       if (cliConfirmed.get(id)) cliConfirmed.set(id, new Set())
       return target
     },

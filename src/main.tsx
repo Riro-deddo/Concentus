@@ -368,7 +368,7 @@ function App() {
     const id = window.setTimeout(() => void refresh(), Math.max(0, next - Date.now()) + 100)
     return () => clearTimeout(id)
   }, [clients, refresh])
-  const settingUp = clients.some(setupBusy)
+  const settingUp = clients.some((c) => setupBusy(c) || c.qwenLogin === 'starting' || c.qwenLogin === 'waiting')
   useEffect(() => {
     let checking = false
     let focusTimer = 0
@@ -395,7 +395,7 @@ function App() {
       window.clearTimeout(focusTimer)
       if (!document.hidden)
         focusTimer = window.setTimeout(() => {
-          if (!scanning.current) void refresh('return')
+          if (!disposed && !document.hidden) void refresh('return')
         }, 180)
     }
     const id = window.setInterval(check, settingUp ? 1200 : watching ? 5000 : 20000)
@@ -414,7 +414,11 @@ function App() {
     const c = clients.find((item) => item.id === provider)!
     const existing = draft.slots.find(
       (s) =>
-        s.provider === provider && routeAvailable(s, c) && (!isCloud(provider) || s.model === c.models[0]),
+        s.provider === provider &&
+        (!s.policy || s.policy === 'fixed') &&
+        routeAvailable(s, c) &&
+        (c.qwenLogin !== 'connected' || s.model === (c.verifiedModels?.[0] ?? '')) &&
+        (!isCloud(provider) || s.model === c.models[0]),
     )
     const s = existing || slot(provider, c.verifiedModels?.[0] || c.models[0])
     const selected = draft.selected.filter((id) => {
@@ -422,6 +426,7 @@ function App() {
       return (
         id !== s.id &&
         current &&
+        !(c.qwenLogin === 'connected' && current.provider === provider) &&
         !isWeb(current.provider) &&
         routeAvailable(
           current,

@@ -117,15 +117,15 @@ export async function installClient(
   const dest = join(root, id)
   await directory(dirname(root))
   await directory(root)
-  const present = async () =>
-    lstat(dest).then(
-      () => true,
-      (e) => {
-        if (e.code !== 'ENOENT') throw e
-        return false
-      },
-    )
-  if (await present()) throw failure('storage')
+  // A missing CLI does not mean we own the directory. Never move or clean it.
+  async function requireVacantDestination() {
+    const existing = await lstat(dest).catch((error) => {
+      if (error.code !== 'ENOENT') throw failure('storage')
+    })
+    if (existing)
+      throw failure(existing.isDirectory() && !existing.isSymbolicLink() ? 'incomplete' : 'storage')
+  }
+  await requireVacantDestination()
   const job = await mkdtemp(join(root, '.install-'))
   const stage = join(job, 'payload')
   try {
@@ -144,7 +144,7 @@ export async function installClient(
     const info = await lstat(exe)
     if (!info.isFile() || info.isSymbolicLink() || !info.size) throw failure('verify')
     if (!plan.entry.endsWith('.js')) await chmod(exe, 0o755)
-    if (await present()) throw failure('storage')
+    await requireVacantDestination()
     signal?.throwIfAborted()
     await rename(stage, dest)
   } finally {
@@ -203,13 +203,14 @@ export function createClientSetup({
   function decorate(row) {
     const job = jobs.get(row.id)
     const action = actionFor(row)
-    if (job?.setupStatus === 'complete' && action) jobs.delete(row.id)
+    if ((job?.setupStatus === 'complete' && action) || (job?.setupStatus === 'failed' && !action))
+      jobs.delete(row.id)
     if (!jobs.has(row.id) && !action) return row
     return {
       ...row,
       ...(action && { setupAction: action }),
       ...(action === 'install' && { setupBytes: packagePlan(row.id, platform).bytes }),
-      ...(job?.setupStatus === 'failed' && !action ? {} : jobs.get(row.id)),
+      ...jobs.get(row.id),
     }
   }
   async function run(id, action, job, discover) {
@@ -243,7 +244,9 @@ export function createClientSetup({
     } catch (err) {
       delete job.setupPercent
       job.setupStatus = 'failed'
-      job.setupError = ['verify', 'storage', 'start', 'unsupported', 'unavailable'].includes(err?.reason)
+      job.setupError = ['verify', 'storage', 'incomplete', 'start', 'unsupported', 'unavailable'].includes(
+        err?.reason,
+      )
         ? err.reason
         : ['ENOSPC', 'EACCES', 'EPERM', 'EROFS', 'ENOTEMPTY'].includes(err?.code)
           ? 'storage'
