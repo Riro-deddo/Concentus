@@ -590,3 +590,51 @@
     padding-inline: 2px;
   }
 }
+
+.earlier-turns {
+  margin-bottom: 1.6em;
+  padding-bottom: 0.4em;
+  border-bottom: 1px solid var(--line);
+}
+.earlier-answer {
+  margin: 0.6em 0 1.4em;
+}
+.earlier-answer summary {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  min-height: 44px;
+  cursor: pointer;
+}
+.earlier-answer summary svg {
+  flex: none;
+  width: 1em;
+}
+.earlier-answer[open] summary svg {
+  transform: rotate(90deg);
+}
+.earlier-answer summary b {
+  flex: none;
+  font-weight: 600;
+}
+.earlier-answer summary span {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.earlier-answer[open] summary span {
+  display: none;
+}
+.conversation .follow-up {
+  width: 100%;
+  margin-top: 2.6em;
+  padding-top: 1.6em;
+  border-top: 1px solid var(--line);
+}
+.follow-up h2 {
+  margin: 0 0 0.9em;
+  font-size: 1.1rem;
+  font-weight: 650;
+}

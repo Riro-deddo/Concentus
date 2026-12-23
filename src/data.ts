@@ -1,3 +1,4 @@
+import { question } from '../shared/conversation.mjs'
 import { systemText, t } from './i18n'
 import openai from '@lobehub/icons-static-svg/icons/openai.svg'
 import agy from '@lobehub/icons-static-svg/icons/antigravity-color.svg'
@@ -256,7 +257,12 @@ export type Slot = Step & {
   policy?: 'fixed' | 'latest' | 'smart' | 'value' | 'domestic'
   budget?: number
 }
+export type Thread = {
+  question: string
+  turns: import('../shared/conversation.mjs').ThreadTurn[]
+}
 export type Spec = {
+  thread?: Thread
   resume?: import('../shared/relay-checkpoint.mjs').CheckpointPart[]
   resumeTeam?: import('../shared/team-checkpoint.mjs').TeamCheckpoint
   mode: Mode
@@ -565,6 +571,13 @@ export function readHistory(): Run[] {
       (r) =>
         typeof r?.id === 'string' &&
         typeof r.prompt === 'string' &&
+        (!r.thread ||
+          (typeof r.thread.question === 'string' &&
+            Array.isArray(r.thread.turns) &&
+            r.thread.turns.every(
+              (turn: { question?: unknown; answer?: unknown }) =>
+                typeof turn?.question === 'string' && typeof turn.answer === 'string',
+            ))) &&
         ['single', 'parallel', 'relay'].includes(r.mode) &&
         Number.isFinite(r.time) &&
         Array.isArray(r.steps) &&
@@ -651,7 +664,11 @@ export function exportRun(run: Run, usage = '') {
     (run.demo ? t(' · 离线演练', ' · Offline demo') : '') +
     '\n\n' +
     [
-      run.prompt,
+      ...(run.thread?.turns ?? []).flatMap((turn) => [
+        t('## 先前提问', '## Earlier question') + '\n\n' + turn.question,
+        t('## 先前回答', '## Earlier answer') + '\n\n' + turn.answer,
+      ]),
+      question(run),
       run.team?.callBudget && t('总调用预算 ', 'Call budget · ') + run.team.callBudget + t(' 次', ' calls'),
       run.tokenLimit &&
         t('每棒输出预算 ', 'Output budget per step · ') + run.tokenLimit + t(' Token', ' tokens'),

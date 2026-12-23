@@ -1,5 +1,6 @@
 import { t, systemText } from './i18n'
 import { useLayoutEffect, useRef, useState } from 'react'
+import { maxPrompt, maxQuestion, type ThreadTurn } from '../shared/conversation.mjs'
 import { comboMode } from '../shared/combo-selection.mjs'
 import { ArrowUp, BookmarkPlus, ChevronDown, Paperclip, Trash2 } from 'lucide-react'
 import {
@@ -39,9 +40,11 @@ export type Draft = {
   rounds?: number
   callBudget?: number
   tokenLimit?: number
+  turns?: ThreadTurn[]
 }
 type Props = {
   recovery?: React.ReactNode
+  followUp?: boolean
   draft: Draft
   patch: (data: Partial<Draft>) => void
   clients: Client[]
@@ -254,8 +257,10 @@ export function Composer({
   notify,
   outdated,
   recovery,
+  followUp = false,
 }: Props) {
-  const { prompt, mode, slots, selected, demo } = draft
+  const { prompt, mode, slots, selected, demo, turns } = draft
+  const limit = turns?.length ? maxQuestion : maxPrompt
   const slotsById = new Map(slots.map((s) => [s.id, s]))
   const steps = selected.map((id) => slotsById.get(id)!)
   const invalidBudget = !!callBudgetError(draft)
@@ -311,11 +316,11 @@ export function Composer({
       const text = new TextDecoder('utf-8', { fatal: true }).decode(await f.arrayBuffer())
       if (!text.trim() || text.includes('\0')) throw Error()
       const next = [input.current?.value, text].filter(Boolean).join('\n\n')
-      if (next.length > 12000)
+      if (next.length > limit)
         return notify(
           t(
-            '加入文件后将超过 12000 字符，请缩短内容。',
-            'Adding this file would exceed the 12,000-character limit. Shorten the text first.',
+            '加入文件后将超过 ' + limit + ' 字符，请缩短内容。',
+            'Adding this file would exceed the ' + limit + '-character limit. Shorten the text first.',
           ),
         )
       patch({ prompt: next })
@@ -333,9 +338,23 @@ export function Composer({
       ? t('开始演练', 'Start demo')
       : t('开始执行', 'Run task')
   return (
-    <div className="task-home">
-      <HarmonyWave />
-      <h1>{t('今天想完成什么？', 'What would you like to do today?')}</h1>
+    <div className={'task-home' + (followUp ? ' follow-up' : '')}>
+      {followUp ? (
+        <h2>{t('继续对话', 'Continue the conversation')}</h2>
+      ) : (
+        <>
+          <HarmonyWave />
+          <h1>{t('今天想完成什么？', 'What would you like to do today?')}</h1>
+        </>
+      )}
+      {!!turns?.length && !followUp && (
+        <button className="tag" onClick={() => patch({ turns: undefined })}>
+          {t(
+            '接着 ' + turns.length + ' 轮对话提问 · 改为独立任务',
+            'Continuing ' + turns.length + (turns.length === 1 ? ' turn' : ' turns') + ' · Start separately',
+          )}
+        </button>
+      )}
       {demo && (
         <button className="tag" onClick={() => patch({ demo: false })}>
           {t('离线演练 · 退出', 'Exit offline demo')}
@@ -352,11 +371,15 @@ export function Composer({
       <ModeSelect draft={draft} change={changeMode} />
       <div className="composer">
         <textarea
-          aria-label={t('任务描述', 'Task description')}
-          placeholder={t('输入任务，或添加文件…', 'Describe a task or add a file…')}
+          aria-label={followUp ? t('继续提问', 'Follow-up question') : t('任务描述', 'Task description')}
+          placeholder={
+            followUp
+              ? t('接着问，模型会参考前面的问答…', 'Ask a follow-up. Earlier answers are included…')
+              : t('输入任务，或添加文件…', 'Describe a task or add a file…')
+          }
           rows={1}
           value={prompt}
-          maxLength={12000}
+          maxLength={limit}
           ref={input}
           onChange={(e) => patch({ prompt: e.target.value })}
           onKeyDown={(e) => {
@@ -365,8 +388,8 @@ export function Composer({
               e.nativeEvent.isComposing ||
               e.keyCode === 229 ||
               e.shiftKey ||
-              e.ctrlKey ||
-              e.metaKey ||
+              // New task handles this shortcut for the whole page.
+              ((e.ctrlKey || e.metaKey) && !followUp) ||
               e.altKey
             )
               return
@@ -421,7 +444,11 @@ export function Composer({
           {!!prompt.length && (
             <small className="near-cap draft-count">
               <TokenEstimate text={prompt} compact />
-              {prompt.length >= 10800 && <span>{prompt.length} / 12000</span>}
+              {prompt.length >= limit * 0.9 && (
+                <span>
+                  {prompt.length} / {limit}
+                </span>
+              )}
             </small>
           )}
           <button
