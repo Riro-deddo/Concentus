@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 
 // AppKit frames and visibleFrame already use points, including on Retina displays.
 enum WindowLayout {
