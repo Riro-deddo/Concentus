@@ -179,7 +179,10 @@ export function WebReply({ drafts, setDraft, submit, provider, prompt, index, ru
   const repeated =
     !!key &&
     opinion &&
-    run.results.some((row, i) => i > 0 && i !== index && row.status === 'done' && !!row.output && contentKey(row.output) === key)
+    run.results.some(
+      (row, i) =>
+        i > 0 && i !== index && row.status === 'done' && !!row.output && contentKey(row.output) === key,
+    )
   const pastedTask = !!reply.trim() && reply.trim() === prompt.trim()
   const last = run.team?.live && opinion && index > speakers ? run.results[index - speakers] : undefined
   const tooLarge = reply.length > limit / 4 && new TextEncoder().encode(reply).length > limit

@@ -126,7 +126,7 @@ function App() {
     return () => window.removeEventListener('storage', syncHistory)
   }, [])
   const [current, setCurrent] = useState<Run | null>(null)
-  const followDraft = useRef<{id:string;draft:Draft} | undefined>(undefined)
+  const followDraft = useRef<{ id: string; draft: Draft } | undefined>(undefined)
   const [active, setActive] = useState<Run | null>(null)
   const [draftReplies, setReplies] = useState<Record<number, string>>({})
   const pendingReplies = useRef(new Map<number, (value: string | null) => void>())
@@ -885,58 +885,8 @@ function App() {
       setUndo(undefined)
     }
   }
-  const shell = (
-    <Shell
-      view={view}
-      menu={menu}
-      mobile={mobile}
-      toggleMenu={() => setMenu(!menu)}
-      dark={dark}
-      online={online}
-      desktop={desktop}
-      desktopUpdates={desktopUpdates}
-      workspacePending={workspacePending}
-      active={!!active}
-      workspaceBusy={workspaceBusy}
-      toggle={() => {
-        localStorage.setItem('concentus:theme', dark ? 'light' : 'dark')
-        setDark(!dark)
-      }}
-      nav={(page) =>
-        page === 'connect' ? connect(undefined, true) : page === 'compose' ? newTask() : nav(page)
-      }
-      history={history}
-      openRun={openRun}
-      removeRun={(run) => askRemoval({ kind: 'history', run })}
-      removeRecent={(flow) => askRemoval({ kind: 'recent', flow })}
-      currentId={current?.id}
-      flows={library.flows}
-      selectedFlow={selectedFlow}
-      loadFlow={loadFlow}
-      addFlow={(recent) => {
-        if (recent) library.saveFlow(restoreFlow(recent))
-        else library.create()
-      }}
-      manageFlow={(flow) =>
-        library.manage(flow, (saved) => {
-          if (flow.id !== flowId) return
-          if (!sameSetup(flow, saved)) {
-            let unchanged = false
-            try {
-              unchanged = sameSetup(flow, snapshotFlow(draft, flow.name, flow.id))
-            } catch {
-              // An incomplete selection also belongs to the unsaved task.
-            }
-            if (!unchanged) return setFlowId(undefined)
-            const next = restoreFlow(saved)
-            if (draft.prompt !== flow.prompt) next.prompt = draft.prompt
-            patch({ ...next, slots: reconcileSlots(next.slots, next.selected, clients) })
-          } else if (draft.prompt === flow.prompt && saved.prompt !== flow.prompt) {
-            patch({ prompt: saved.prompt })
-          }
-        })
-      }
-    >
+  const content = (
+    <BrowserQuotes desktop={desktop} notify={notify}>
       {visitedWorkspace && (
         <div hidden={view !== 'workspace'}>
           {hasWorkspace ? (
@@ -1040,7 +990,9 @@ function App() {
             continueThread(result, display, t) && (
               <FollowUp
                 key={result.id}
-                remember={(draft) => {followDraft.current = {id:result.id,draft}}}
+                remember={(draft) => {
+                  followDraft.current = { id: result.id, draft }
+                }}
                 initial={() => followUpDraft(result)}
                 clients={clients}
                 start={start}
@@ -1390,13 +1342,64 @@ function App() {
           )}
         </div>
       )}
+    </BrowserQuotes>
+  )
+  const shell = (
+    <Shell
+      view={view}
+      menu={menu}
+      mobile={mobile}
+      toggleMenu={() => setMenu(!menu)}
+      dark={dark}
+      online={online}
+      desktop={desktop}
+      desktopUpdates={desktopUpdates}
+      workspacePending={workspacePending}
+      active={!!active}
+      workspaceBusy={workspaceBusy}
+      toggle={() => {
+        localStorage.setItem('concentus:theme', dark ? 'light' : 'dark')
+        setDark(!dark)
+      }}
+      nav={(page) =>
+        page === 'connect' ? connect(undefined, true) : page === 'compose' ? newTask() : nav(page)
+      }
+      history={history}
+      openRun={openRun}
+      removeRun={(run) => askRemoval({ kind: 'history', run })}
+      removeRecent={(flow) => askRemoval({ kind: 'recent', flow })}
+      currentId={current?.id}
+      flows={library.flows}
+      selectedFlow={selectedFlow}
+      loadFlow={loadFlow}
+      addFlow={(recent) => {
+        if (recent) library.saveFlow(restoreFlow(recent))
+        else library.create()
+      }}
+      manageFlow={(flow) =>
+        library.manage(flow, (saved) => {
+          if (flow.id !== flowId) return
+          if (!sameSetup(flow, saved)) {
+            let unchanged = false
+            try {
+              unchanged = sameSetup(flow, snapshotFlow(draft, flow.name, flow.id))
+            } catch {
+              // An incomplete selection also belongs to the unsaved task.
+            }
+            if (!unchanged) return setFlowId(undefined)
+            const next = restoreFlow(saved)
+            if (draft.prompt !== flow.prompt) next.prompt = draft.prompt
+            patch({ ...next, slots: reconcileSlots(next.slots, next.selected, clients) })
+          } else if (draft.prompt === flow.prompt && saved.prompt !== flow.prompt) {
+            patch({ prompt: saved.prompt })
+          }
+        })
+      }
+    >
+      {content}
     </Shell>
   )
-  return (
-    <PublisherImages.Provider value={publisherImages}>
-      <BrowserQuotes desktop={desktop} notify={notify}>{shell}</BrowserQuotes>
-    </PublisherImages.Provider>
-  )
+  return <PublisherImages.Provider value={publisherImages}>{shell}</PublisherImages.Provider>
 }
 
 createRoot(document.getElementById('root')!).render(<App />)

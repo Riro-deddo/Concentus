@@ -202,9 +202,9 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
         // Don't send malformed local addresses, including their paths, to search.
         if lower.hasPrefix("localhost") || lower.hasPrefix("127.") || lower.hasPrefix("[::") ||
             lower.hasPrefix("::") { return nil }
-        if text.contains("://") { return URL(string: text).flatMap { allowed($0) ? $0 : nil } }
+        if text.contains("://") { return URL(string: text).flatMap { Self.allowed($0) ? $0 : nil } }
         if !text.contains(" "), let dot = text.firstIndex(of: "."), dot != text.startIndex,
-           let url = URL(string: "https://" + text) { return allowed(url) ? url : nil }
+           let url = URL(string: "https://" + text) { return Self.allowed(url) ? url : nil }
         var search = URLComponents(string: "https://www.google.com/search")
         search?.queryItems = [URLQueryItem(name: "q", value: text)]
         return search?.url
@@ -547,6 +547,13 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
     // fixture from check.sh. Do not seed any workspace state or browser events.
     func verifySelection(_ port: Int, workspace: WKWebView) async throws {
         enum Failure: Error { case policy, preview, selection, draft }
+        func run(_ script: String, in web: WKWebView) async throws -> Bool {
+            try await withCheckedThrowingContinuation { continuation in
+                web.callAsyncJavaScript(script, arguments: [:], in: nil, in: .page) { result in
+                    continuation.resume(with: result.map { $0 as? Bool == true })
+                }
+            }
+        }
         guard let view = current, port != servicePort,
               resolve("localhost:\(servicePort)") == nil, resolve("127.0.0.1:bad") == nil,
               let addressURL = resolve("127.0.0.1:\(port)/preview?private=fixture"),
@@ -565,8 +572,7 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
         selection.selectAllChildren(document.querySelector('p'))
         return selection.toString() === 'Review spacing: <paper> & text.'
         """
-        let selected = try await view.callAsyncJavaScript(select, arguments: [:], in: nil, in: .page)
-        guard selected as? Bool == true else { throw Failure.selection }
+        guard try await run(select, in: view) else { throw Failure.selection }
         quote.performClick(nil)
         let check = """
         const find = selector => document.querySelector(selector)
@@ -584,7 +590,6 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
         draft.dispatchEvent(new Event('input', {bubbles:true}))
         return true
         """
-        let result = try await workspace.callAsyncJavaScript(check, arguments: [:], in: nil, in: .page)
-        guard result as? Bool == true else { throw Failure.draft }
+        guard try await run(check, in: workspace) else { throw Failure.draft }
     }
 }
