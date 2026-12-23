@@ -1,162 +1,76 @@
-# Concentus
+# Concentus · 和声
 
-[简体中文](README.md) · **English**
+**One local workspace for multiple AI models.** Compare independent answers, let a team discuss a proposal, or hand unfinished work to the next model.
 
-Connect the AI tools you already use on your computer. Ask models to discuss a problem, compare their independent answers, or let the next model continue a long draft.
+Maintained by [Riro-deddo](https://github.com/Riro-deddo) · [简体中文](README.md) · [User guide](docs/guide.en.md) · [Release notes](https://github.com/Riro-deddo/Concentus/releases/latest)
 
-[Download for macOS](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-macOS.dmg) · [Download for Windows](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-Setup-x64.exe) · [All releases](https://github.com/Riro-deddo/Concentus/releases/latest) · [License](LICENSE)
+![Concentus task editor with model selection, lead and reviewer roles, discussion options and a call budget](docs/workbench-en.png)
 
-![A team task with separate controls for the lead, reviewer, discussion and call budget](docs/workbench-en.png)
+## Download and try it
 
-Screenshots use sample data. Your models, presets and history come from your own workspace.
-
-## macOS desktop app
-
-**[Download the universal Mac app (DMG)](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-macOS.dmg)** for Apple silicon and Intel Macs running macOS 14 or later. Node.js is included. No terminal is required.
-
-Open `Concentus-macOS.dmg`, drag `Concentus.app` into **Applications**, then open it from there. Select **My models** to check available connections or **Offline demo** to explore the app.
-
-This build has a local ad hoc signature only. It lacks Apple Developer ID signing and notarization, so Gatekeeper may block the first launch. Check the SHA-256 digest in [Releases](https://github.com/Riro-deddo/Concentus/releases/latest) and review [Apple’s safety guidance](https://support.apple.com/en-us/102445). [Mac details and build instructions](docs/macos.md)
-
-## Windows desktop app
-
-Runs in its own window on Windows 10 or 11 x64. Node.js is included. No terminal is required.
-
-- **[Download the installer](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-Setup-x64.exe)** and open Concentus from Start or the optional desktop shortcut.
-- **[Download the portable ZIP](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-Windows-x64.zip)**, extract the whole folder and open `Concentus.exe`. Keep the files together.
-
-Open **My models** to connect a model or choose **Offline demo** to try the app. The desktop app requires .NET Framework 4.8 and [Microsoft WebView2](https://developer.microsoft.com/microsoft-edge/webview2/#download). If WebView2 is missing, Concentus offers to open Microsoft's download page. The app and installer are unsigned. Windows may display a publisher warning. SHA-256 checksums are available in [Releases](https://github.com/Riro-deddo/Concentus/releases/latest).
-
-Both desktop editions share `%LOCALAPPDATA%\Concentus\Data`. Uninstalling preserves this folder. Browser history, presets and preferences stay in the browser profile. To update, finish running tasks, quit the app and run the new installer. [Desktop details and build instructions](docs/windows.md#building-on-windows)
-
-## In-app updates
-
-Coming from v0.22.0 or earlier? Install v0.23.0 or later manually once. The Windows installer, portable app and Mac app then check for stable releases at startup and every six hours. Check manually in **Settings → Check for updates**. Offline mode disables network checks.
-
-Confirm to download the matching package in the background. The client verifies the signed release metadata, version, file size and SHA-256. It waits for tasks and outstanding edit approvals before restarting. Save any unsubmitted work first. You can cancel, snooze or skip a version. If the new app fails to start, the updater attempts to restore the previous version. Keep your profile directory to retain local history and presets.
-
-Starting with v0.23.1, failed network checks retry when connectivity returns or after five minutes. Typing during a download or while waiting for a restart pauses automatic installation. Save your work, then choose **Update ready → Install and restart** in the sidebar. This safeguard does not store drafts or preserve session-only connections across restarts.
-
-On Mac, move the app from the disk image to a writable Applications folder. The update signature is independent of OS code signing and notarization. System security prompts may still appear. Use the official release links above for manual recovery.
-
-## Run in a browser
-
-1. Install [Node.js](https://nodejs.org/) 22.12 or later. Download and extract the versioned browser ZIP from [Releases](https://github.com/Riro-deddo/Concentus/releases/latest). The automatically generated source archives require a build.
-2. On Windows, double-click `start.cmd`. On macOS or Linux, run `node server/index.mjs --open` in the extracted folder. Keep the terminal open. Press Ctrl+C to stop the service.
-3. Open [the workspace](http://127.0.0.1:43121/) and select **My models**. Choose a connected model or add a connection. To explore without using account credits, choose **Offline demo** and then **Start demo**.
-4. Select a mode above the prompt in **New task**. Type your request or use the paperclip to insert a UTF-8 text file. Select models in the lower left of the composer, then use the blue arrow to review providers and call counts before confirming.
-
-**Team** shows lead, reviewer and discussion settings below the prompt. **Relay** shows the model order and token limit per step. On small screens, use the top left button to open the sidebar and the bookmark icon to save a preset.
-
-When upgrading, stop the old service before launching the new one. Keep the same browser profile and port to retain history, presets and language preferences. Set the `PORT` environment variable before launch if you need a different port.
-
-## Task checkpoints and project memory
-
-Starting with v0.24.0, **New task** saves a local checkpoint at launch and after each completed step. After a stop or unexpected exit, choose **Review progress** on the home screen or open the unfinished task in **History**. Select **Resume task**, review the saved answers, remaining models and call limit, then choose **Confirm and resume**. Long-form tasks with a handoff use the relay continuation controls.
-
-- Independent comparisons retry only missing answers. Team runs can reuse completed assignments, contributions and reviews. Rounds that depend on missing answers run again. Live discussions account for saved contributions and recorded silent turns against the budget.
-- Restarting the app sends no new task requests. Partial streams must be retried and previous calls may already have been billed. Reconnect expired sessions first. A continuation creates a new entry, with earlier entries subject to history limits.
-- History includes prompts and replies in plain text in the current app or browser profile. It holds up to 20 entries, fewer if space runs low. Team and relay checkpoints each have a 2 MiB JSON limit. Export important work.
-
-Use **Workspace → Project memory** to save conventions and next steps. **Extract from result** creates a local draft to review before saving. Notes are limited to 4,000 characters and isolated by folder. Moving or recreating a folder may start a new memory. Edit or clear notes at any time. Only **Share project memory for this task** sends the notes to the selected models for that run. Changing models or editing notes clears consent. Keep credentials out of notes.
-
-Workspace records the last task’s time, status, file and model counts, and execution settings locally. You can reuse settings manually. Automatic write permission never carries over. Project memory does not automatically save files, replies or pending changes. Review proposed edits before closing the workspace.
-
-## Develop a local project with one or more models
-
-1. Open **Workspace** and choose a project folder or enter its absolute path. Click a name to preview a file and select the files to share. Switching projects clears the model selection.
-2. Click **Choose models** to select one or more models across providers. For a team, choose the speed, lead and reviewer. One model can fill both roles. Check the estimated calls before starting and expand **Assignments and contributions** afterward to see replies and timings.
-3. **Review edits** is the default. Expand each diff, then apply or discard the batch. **Read only** returns an analysis. **Auto-write** requires confirmation and allows new files and edits to selected files. Deletions always require review. An incomplete plan, a failed member or an invalid final proposal stops the task without applying partial results. Models cannot directly run commands in this folder.
-4. In **Terminal**, choose a `.js`, `.cjs` or `.mjs` file, select its JavaScript and JSON dependencies and confirm a syntax check, script or test run. Each command is limited to 15 seconds and 64 KiB of output. Run only trusted code. Node permissions do not isolate the operating system or prevent network access.
-
-**Available models** include signed-in Codex, Antigravity and Claude Code clients, local Ollama models and verified API or account connections. If a model such as DeepSeek, Kimi or Doubao is missing, run a non-sensitive task successfully in **New task** first. Gemini CLI and Qwen Code rely on successful calls during the current service session. Restart the service and verify again after switching accounts externally. Manual web handoffs cannot participate in automated development.
-
-### Workspace speed options (v0.21.0)
-
-A single model takes one call. For teams, `n` counts all selected models, including the lead and reviewer.
-
-| Speed | How the team works | Estimated calls |
+| Platform | Download | First launch |
 | --- | --- | --- |
-| Fast | Concentus assigns work locally. Other members work in parallel. The reviewer completes its own assignment and integrates the results in the final call. | `n` |
-| Balanced (default) | Concentus assigns simple tasks locally. The lead plans complex tasks. All members work in parallel, then the reviewer integrates the results in a separate call. | Simple `n + 1`, complex `n + 2` |
-| Deep | The lead assigns work. All members work in parallel, then each reviews a peer’s contribution before the reviewer integrates the results. | `2n + 2` |
+| Windows 10 / 11 x64 | [Installer](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-Setup-x64.exe) · [Portable ZIP](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-Windows-x64.zip) | Launch from Start, or extract the entire ZIP and open `Concentus.exe` |
+| macOS 14+ | [Universal DMG](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-macOS.dmg) | Drag the app to Applications. The same download runs on Apple silicon and Intel |
+| Browser | [Versioned ZIP](https://github.com/Riro-deddo/Concentus/releases/latest) | Install Node.js 22.12+, extract the archive and run `node server/index.mjs --open` |
 
-Balanced uses local planning for up to 3 selected files and 1,600 prompt characters unless it detects keywords such as “cross-module”, “migration” or “security audit”. To assign work explicitly, put `Member #1 Fix the cart total.` and `Member #2 Add tests.` on separate lines. Local planning honors these assignments first, then uses coding specialization and response times from the current service session to distribute remaining work.
+Desktop apps include Node.js. Windows binaries are unsigned. The Mac app has an ad hoc signature and has not been notarized. Check the [SHA-256 file](https://github.com/Riro-deddo/Concentus/releases/latest/download/SHA256SUMS.txt) for your release. Version 0.23.0 and later support in-app updates from Settings.
 
-Workspace tries to preload the first selected local Ollama model and asks Ollama to keep it in memory for 5 minutes. The warmup sends an empty message list, downloads no models and shares no task or project data. During a task, supported connections show replies as they arrive. Other connections show elapsed time until the reply is ready.
+> **Which version?** This page describes `main`. The [v0.24.0 release](https://github.com/Riro-deddo/Concentus/releases/tag/v0.24.0) includes checkpoints and project memory. Follow-ups, web reply checks and the desktop side browser were added after that release. [Build from source](#build-from-source) to try them now.
 
-Models can return targeted replacements for selected files or full file contents. Replacements must match unique, non-overlapping excerpts. Preliminary checks are advisory. **Review edits** remains the default. If the proposal changes exactly one eligible JavaScript test file, you can select **Run test after applying** and confirm the command and readable dependencies. A failing test leaves the edits in place.
+Choose **My models → Offline demo → Start demo** to explore with sample data. No account or model calls are needed. For a real task, choose a connected model, write a prompt and check the participants and estimated call count before sending.
 
-### Workspace sharing and usage
+## Four ways to run a task
 
-Each selected model receives the task and the relative paths and contents of selected files. The reviewer sees member contributions. In Deep mode, each member also sees one peer’s contribution. Each call may use account credits. Concurrency adjusts to available resources. Split the task if contributions and peer reviews exceed 256 KiB in total.
+Imagine building a signup page for a weekend book club.
 
-The local scan inspects files and lists up to 500 eligible entries. It skips hidden paths, common credential files, links and build outputs. Name filters cannot identify all secrets. Select up to 32 UTF-8 files per task, 128 KiB each and 256 KiB in total.
+| Mode | Try it for | How it works |
+| --- | --- | --- |
+| Single | A short event description | One model answers the request |
+| Compare | Alternative headlines | Each model answers independently. Inspect the results side by side |
+| Team | A review of the copy, signup flow and accessibility | A lead coordinates the work. Members can respond to each other, then a designated reviewer synthesizes the result |
+| Relay | A long event handbook | Near the output budget, the next model receives the draft and remaining work. A finished answer ends the relay |
 
-**Undo changes** restores the latest batch of file contents in this workspace and refuses to overwrite external edits. Empty directories may remain. Undo cannot restore metadata, reverse terminal side effects or recall data already sent. Workspace results stay out of task history. Reloading, switching folders, restarting the service or two hours of inactivity ends access to undo. Back up important projects first.
+Teams support task assignment, rounds, live discussion and blind review. Live discussions adjust concurrency to available resources and provider feedback. Consensus or the call budget leads to a final review. Relay budgets measure output tokens per step. They cannot tell you how much account credit remains.
 
-## Switch languages
+- **Follow up** below a result. Keep the same models or switch providers. Comparisons include each successful answer. Teams and relays use the final response. Long conversations may be shortened.
+- **Resume** from the home screen or History. Check saved results, remaining models and the call limit. An interrupted response needs a new request.
+- **Save a preset** to reuse the same lineup, roles and mode for another problem.
 
-Choose **English** or **中文** at the top right, or open **Settings → Language**. The first visit uses the first supported language in your browser’s preferences. The workspace remembers your choice locally. Switching languages keeps your draft, connections and running task intact.
+## Keep a website beside your work
 
-A task keeps the coordination instructions it started with. For team discussions and relays, models are asked to answer in the requested language, or in the language of the original prompt if you do not specify one. Changing the interface leaves user text and model replies untouched. Markdown exports use the current interface language for headings and system labels.
+Open the browser at the top right of the desktop app and drag the divider to resize it. Browse a reference site or type the address of a running development server, such as `localhost:5173`. Hiding the panel keeps your tabs open.
 
-## Choose how to work
+![Windows example in Chinese. Selected text from a book club website appears in the quotation editor beside the page](docs/browser-preview.png)
 
-| Mode | What happens |
+1. Select text on the right and choose **Quote selection**. Review the text and hostname. Add a comment such as “Rewrite this invitation for first-time visitors.”
+2. Choose **Add to draft** to append it to a task, follow-up or workspace prompt. Edit it before sending.
+3. In **Workspace**, open a project and choose which files to share. Review the proposed changes before applying them. Project notes stay separate by folder. Select **Share project memory for this task** to include them in a single run.
+
+With focus in the browser, use `Ctrl` on Windows or `⌘` on Mac with `L`, `T`, `W` and `R` to focus the address bar, open a tab, close a tab and reload. See the [Windows](docs/windows.md) and [Mac](docs/macos.md) guides for details.
+
+## Connect your accounts
+
+| Connection | What to use |
 | --- | --- |
-| Single | One model answers the task. |
-| Compare | Models answer independently. Read the replies side by side. |
-| Team | The lead assigns perspectives or subtasks. The reviewer checks the work and produces the final result. |
-| Relay | Each model continues unfinished work when the previous model approaches its output limit. The relay stops once the task is complete. |
+| Local clients | An existing sign-in such as Codex CLI, or a model downloaded in Ollama |
+| Web apps | Sign in on DeepSeek, Doubao or Kimi. Send the prompt manually and quote or paste the answer into the matching step. Review it before submitting |
+| API | A provider or OpenRouter API key for automatic calls. Chat subscriptions and API usage may be billed separately |
+| Accounts | A local Open WebUI account or Huawei Cloud Pangu IAM. Enter other website passwords only on the provider’s site |
 
-**Live discussion** lets participants respond to completed messages while others are still writing. Participants can agree, pass, or add a new idea. Concentus filters repeated text. Models decide whether differently worded ideas add anything useful. Consensus requires explicit agreement on the same complete record from everyone. Silence and failed calls do not count as agreement.
+The desktop browser has its own sign-in profile. Connections and task handoffs use the same profile. Web replies receive only the selected text to preserve formats such as JSON. The app warns when you paste the task itself or repeat a published contribution in a budgeted live discussion.
 
-**Blind review** is an optional discussion mode in Team and Presets. The lead gives everyone the same criteria. Participants answer independently, then review other drafts under randomized letter labels. The final reviewer checks the anonymous answers and critiques against the task. Inspect each stage in the discussion log.
+The model library refreshes daily by default. When scores are available, the leaderboard shows the top 30 by Artificial Analysis Intelligence Index. Access depends on your connection. See [Connect models](docs/guide.en.md#connect-models).
 
-- One review round uses at most `2 + 2 × model count` calls, or six for two models. A single valid answer goes straight to the final reviewer. If there are no valid answers, the task stops.
-- Choose different provider and model combinations. Different providers can still route to the same underlying model. Labels hide the author metadata. The text itself may reveal identity. Use a fresh web chat for each step. Local history and exports retain the author mapping.
+## Where data goes
 
-**Show changes** compares two completed answers or initial proposals after a Compare or Team task. Select any pair and swap the order to reverse the comparison. Removed text is struck through and insertions are underlined. The comparison runs locally and uses no model calls. Long or very different answers may require reading the originals.
-
-**Formatted replies** support headings, tables, lists and code blocks. Choose **Original** for Markdown or **Copy code** to copy one snippet. Embedded images never load automatically. Streaming, very long and complex answers are shown as plain text.
-
-**Call budget** covers the opening, proposals, replies and final review. For example, a nine-model session with a budget of 14 allows one opening, nine proposals, three replies and one review. Votes, failures and manual steps count. A call budget does not cap fees or tokens. Leave it blank to calculate the maximum from the number of participants and their reply limits.
-
-**Relay budgets** limit output tokens per step where the provider supports it. Other providers rely on the model following instructions. The workspace cannot infer remaining account credit from this setting.
-
-Use **Presets** to save a model group, mode, roles and budget. You can include a prompt. **Recent** lists the last ten distinct multi-model setups. Restoring a setup never starts a task.
-
-### Resume an unfinished relay
-
-Open the interrupted task in History and choose **Resume relay**. Check the end of the draft, the next step, the per-step budget and the maximum number of new calls. Follow the remaining order or select one model, including when the original list ran out. Choose **Confirm continuation** to start a separate task. Completed steps are skipped and their usage stays with the original task.
-
-After each handoff, the browser saves progress in plain text in local history. Use the same browser and address after a refresh, stop or error. Recovery needs some saved text. It restores the last completed handoff and excludes any reply still being generated. A checkpoint can contain up to 2 MiB of JSON. Long drafts are excerpted for the next model. Export important drafts before history fills up.
-
-### Check token usage
-
-The composer and confirmation screen estimate the prompt locally with `o200k_base`, including inserted file text. Models tokenize differently. The estimate excludes system instructions, discussion and replies.
-
-Expand **Token usage** in Results to see reported input and output by provider and model. For example, `2/3` means two out of three steps reported that count. A dash means unavailable. The table is hidden if no counts were reported. Markdown exports include the same breakdown. Tracking makes no extra model calls and cannot determine remaining credit or fees.
-
-## Connect models
-
-- **Clients** uses installed tools such as Codex CLI or Ollama. Sign in through the official client. Ollama uses locally downloaded models.
-- **Web** opens official websites such as DeepSeek, Doubao and Kimi in your browser. Sign in there, send the prompt and paste the full response back. Concentus does not read browser cookies or automate web chats.
-- **API** accepts provider keys for automatic calls. The local service holds keys in memory. Disconnect or stop the service to clear them.
-- **Accounts** supports local Open WebUI and Huawei Cloud Pangu IAM sign-in. Do not enter passwords for unrelated services.
-
-The model library updates daily by default. Rankings use available Artificial Analysis scores from OpenRouter or a personal scoring key. Coverage varies. You can disable online updates in the sync settings. Model visibility does not guarantee access, a successful call or sufficient quota.
-
-## Data and limits
-
-The service listens on the local loopback address. Cloud providers receive your prompt, inserted files and any shared work required by the selected mode. Open WebUI may also forward requests to cloud providers. Calls may incur charges. Stopping a task cannot recall content already sent.
-
-History is stored as plain text in the current browser. It keeps at most 20 tasks, possibly fewer if storage is limited. You can delete individual tasks or clear history. Clearing history clears Recent and keeps presets. Export important results before deleting them.
-
-One task runs at a time. Concurrency adjusts to available processors, free memory and provider feedback. The task prompt limit is 12,000 characters. Automated calls time out after five minutes. Manual steps wait for your reply.
+- History, presets and project notes are stored locally in plain text. History holds up to 20 entries, fewer if space is limited. A follow-up contains a copy of previous turns. Delete related entries separately if you want to remove those copies.
+- The local service keeps API keys in memory. Your browser manages website sessions. Quoting takes the selected text on request and leaves out the address bar path and query parameters.
+- Cloud models receive the task and relevant context. Teams, relays and follow-ups may share one model’s output with another. Review the files, excerpts and recipients before sending.
 
 ## Build from source
+
+Use Node.js 22.12 or later.
 
 ```sh
 git clone https://github.com/Riro-deddo/Concentus.git
@@ -167,16 +81,12 @@ npm test
 npm start
 ```
 
-The React and TypeScript interface is built with Vite and served by Node.js. Tests use local fixtures, simulated providers and loopback connections.
+`npm start` opens the browser edition. For the native side browser, run `npm run desktop:windows` on Windows or `npm run desktop:macos` on a Mac. Check the [Windows build requirements](docs/windows.md#building-on-windows) and [macOS build requirements](docs/macos.md#building-on-macos).
 
-## Automated releases
+[Design and references](docs/design.md) · [Catalog maintenance](docs/maintenance.md) · [Releases](docs/releases.md) · [Report an issue](https://github.com/Riro-deddo/Concentus/issues)
 
-Push a `vX.Y.Z` tag matching the project version to build the Windows installer and portable client, universal Mac disk image and browser ZIP. GitHub Actions publishes only after the tests and SHA-256 checks pass. No certificate is needed for the default builds. Run **Desktop release** manually for a rehearsal without publishing.
+## Credits and license
 
-See the [release guide](docs/releases.md), [Windows signing setup](desktop/windows/SIGNING.md) and [macOS signing setup](desktop/macos/SIGNING.md). Check each release for its signing status.
+Copyright © 2026 [Riro-deddo](https://github.com/Riro-deddo). Thanks to the contributors behind [#1](https://github.com/Riro-deddo/Concentus/pull/1), [#2](https://github.com/Riro-deddo/Concentus/pull/2) and [#3](https://github.com/Riro-deddo/Concentus/pull/3) for web reply feedback, follow-up conversations and the original desktop side browser.
 
-## Author and license
-
-[Riro-deddo](https://github.com/Riro-deddo) · Copyright © 2026 Riro-deddo
-
-See the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md).
+Source is available under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE), which restricts use by certain parties. See the [license terms](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md).
