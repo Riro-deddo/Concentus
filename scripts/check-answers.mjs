@@ -60,6 +60,7 @@ try {
   const { AnswerBody } = await vite.ssrLoadModule('/src/AnswerBody.tsx')
   const { diffAnswers } = await vite.ssrLoadModule('/src/diffText.ts')
   const render = (text) => renderToStaticMarkup(createElement(AnswerBody, { text }))
+  assert.doesNotMatch(render('[browser](https://side-browser.concentus.invalid/?open=https%3A%2F%2Fexample.com)'), /href=/)
   const formatted = render('## Title\n\n|Name|Value|\n|---|---|\n|测试|42|\n\n```js\nconst a = 1\n```')
   assert.match(formatted, /<table>/)
   assert.match(formatted, /<td[^>]*>测试<\/td>/)

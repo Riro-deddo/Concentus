@@ -189,9 +189,7 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
         } else {
             decisionHandler(.cancel)
             if action.navigationType == .linkActivated, action.sourceFrame.isMainFrame,
-               let host = url.host?.lowercased(), url.user == nil, url.password == nil,
-               ["https", "http"].contains(url.scheme ?? ""), !host.hasPrefix("127."),
-               !["localhost", "::1", "[::1]"].contains(host) {
+               ["https", "http"].contains(url.scheme ?? ""), BrowserPane.allowed(url) {
                 if url.absoluteString == browserToggle { toggleBrowser() }
                 else if url.absoluteString.hasPrefix(browserToggle + "?open=") {
                     // Web model steps ask for the browser even when it is hidden.
@@ -216,12 +214,21 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
 
     private func showBrowser() {
         if let browser = browser, !browser.isHidden { return }
+        guard let port = home?.port else { return }
         let first = browser == nil
-        let pane = browser ?? BrowserPane(translate: t)
+        let pane = browser ?? BrowserPane(translate: t, servicePort: port)
         if first {
             browser = pane
-            pane.onEmpty = { [weak self] in self?.hideBrowser() }
+            pane.onHide = { [weak self] in self?.hideBrowser() }
             pane.onEnter = { [weak self] in self?.syncTheme() }
+            pane.onQuote = { [weak self] host, text in
+                guard let self = self, self.ready, !self.stopping, !self.installing,
+                      self.service.isRunning, self.view.url == self.home else { return }
+                self.window.makeFirstResponder(self.view)
+                self.view.callAsyncJavaScript(
+                    "window.dispatchEvent(new CustomEvent('concentus:quote', { detail: { host, text } }))",
+                    arguments: ["host": host, "text": text], in: nil, in: .page, completionHandler: nil)
+            }
             split.addArrangedSubview(pane)
             pane.widthAnchor.constraint(greaterThanOrEqualToConstant: 240).isActive = true
         }
@@ -510,11 +517,26 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
                 catch { self.fail("Cannot save test image"); return }
                 print("Concentus WebKit OK: authenticated GET and POST, four modes, local storage, relaunch=\(again)")
                 if self.smoke && CommandLine.arguments.contains("--verify-recovery") {
-                    self.checkRecovery(again)
+                    if again { self.checkRecovery(true) }
+                    else { self.checkBrowser() }
                     return
                 }
                 NSApp.terminate(nil)
             }
+        }
+    }
+
+    private func checkBrowser() {
+        guard let port = Int(ProcessInfo.processInfo.environment["CONCENTUS_PREVIEW_CHECK_PORT"] ?? ""),
+              (1...65535).contains(port), let browser = browser else { fail("Missing preview fixture"); return }
+        showBrowser()
+        Task {
+            do {
+                try await browser.verifySelection(port, workspace: view)
+                hideBrowser()
+                print("WebKit preview and selection check passed.")
+                checkRecovery(false)
+            } catch { fail("WebKit side browser check failed: \(error)") }
         }
     }
 

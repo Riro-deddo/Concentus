@@ -9,8 +9,8 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
       <p>
         <b>{t('工作区', 'Workspace')}</b>{' '}
         {t(
-          '选择项目文件夹，点文件名预览。勾选的文件和任务会发给已登录的 Codex。默认先看差异再应用，可改为只读或自动写入。只能撤销最近一批文件修改，刷新或切换目录会清空撤销记录。',
-          'Open a project folder and click a file to preview it. Your signed-in Codex client receives the task and selected files. Review edits by default, or choose read only or auto-write. Undo covers only the latest batch and is lost on reload or folder change.',
+          '选择项目文件夹，点文件名预览。任务和勾选的文件会发给所选模型。默认先看差异再应用，可改为只读或自动写入。只能撤销最近一批文件修改，刷新或切换目录会清空撤销记录。',
+          'Open a project folder and click a file to preview it. Your chosen models receive the task and selected files. Review edits by default, or choose read only or auto-write. Undo covers only the latest batch and is lost on reload or folder change.',
         )}
       </p>
       <p>
@@ -128,6 +128,13 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
       </p>
       <h2>{t('常用组合、最近和历史记录', 'Presets, recent setups and history')}</h2>
       <p>
+        <b>{t('继续对话', 'Continue the conversation')}</b>{' '}
+        {t(
+          '在结果下方追问时，可以更换模型。新模型也会收到先前的问答，长内容会节选或省略。每次追问单独保存。删除原记录后，后续记录和导出文件仍保留各自的问答副本。',
+          'Ask a follow-up below the results. If you switch models, the new models also receive earlier turns. Long conversations may be shortened. Each follow-up has its own history entry. Later entries and exports keep their copies even if you delete the original.',
+        )}
+      </p>
+      <p>
         {t(
           '点「常用组合」旁的「＋」，选择执行模式和参与模型。并行协作可指定主模型、检验模型和讨论方式，接力可调整顺序和每棒预算。点组合旁的「…」可修改或删除。也可在任务页点「保存为常用组合」收藏当前配置。',
           'Use the plus button beside Presets to choose a mode and models. For Team, select the lead, reviewer and discussion style. For Relay, set the order and token budget. Use the menu beside a preset to edit or delete it. You can also save the current setup from the task page.',
@@ -170,8 +177,8 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
       <p>
         <b>{t('网页版', 'Web apps')}</b>{' '}
         {t(
-          '在常用浏览器打开官网并登录。下次使用相同的浏览器个人资料时，官网会沿用仍有效的登录状态。和声不会读取密码、Cookie 或网页内容。 执行时点击「复制任务并打开官网」，在官网粘贴并发送，复制回答回到和声，核对后提交。要自动收发，请用对应的 API Key。',
-          'Sign in on the official website in your usual browser profile. The site can reuse your active session. Concentus does not read passwords, cookies or web pages. Choose “Copy task and open website”, paste and send, then paste the full reply back here. Use an API key for automatic calls.',
+          '点「打开官网」登录。桌面客户端使用独立的右侧浏览器，网页版使用当前浏览器。执行时点「复制任务并打开官网」，在官网粘贴并发送，将完整回答贴回和声，核对后提交。和声不会读取网站密码或 Cookie。要自动收发，请用对应的 API Key。',
+          'Choose “Open website” to sign in. The desktop app uses a separate side browser. The web edition uses your current browser. Choose “Copy task and open website”, paste and send the task, then paste the full reply back here for review. Concentus does not read website passwords or cookies. Use an API key for automatic calls.',
         )}
       </p>
       <p>

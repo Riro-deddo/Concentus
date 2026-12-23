@@ -48,6 +48,7 @@ function destination(link: Tokens.Link) {
   if (!/^https?:\/\/[^/\\\s]/i.test(link.href) || /[\u0000-\u001f\\]/.test(link.href)) return
   try {
     const url = new URL(link.href)
+    if (url.hostname === 'side-browser.concentus.invalid') return
     if (!url.username && !url.password) return url
   } catch {
     // An invalid link is still useful as plain text.

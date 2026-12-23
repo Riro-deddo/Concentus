@@ -47,6 +47,20 @@ echo "Checking installed Concentus $version workspace on $(uname -m)"
 
 cd "$out"
 export CONCENTUS_OFFLINE=1
+# A second origin on the isolated runner, entirely separate from the app.
+"$bin/node" --input-type=module - "$stage/browser-port" <<'NODE' &
+import { createServer } from 'node:http'
+import { writeFileSync } from 'node:fs'
+const server = createServer((request, response) => {
+  response.writeHead(200, {'content-type': 'text/html; charset=utf-8'})
+  response.end('<title>Preview</title><p>Review spacing: &lt;paper&gt; &amp; text.</p><input type=password>')
+})
+server.listen(0, '127.0.0.1', () => writeFileSync(process.argv[2], String(server.address().port)))
+NODE
+preview=$!
+trap 'kill "$preview" 2>/dev/null || true' EXIT
+for _ in {1..100}; do [[ ! -s "$stage/browser-port" ]] || break; sleep 0.1; done
+export CONCENTUS_PREVIEW_CHECK_PORT=$(cat "$stage/browser-port")
 mkdir 'Project A' 'Project B'
 for pass in first second; do
   args=(--desktop-smoke --verify-recovery)
@@ -54,6 +68,7 @@ for pass in first second; do
   "$bin/Concentus" "${args[@]}" | tee "$pass.log"
   grep -q "Concentus WebKit OK" "$pass.log"
   if [[ $pass == first ]]; then
+    grep -q 'WebKit preview and selection check passed' "$pass.log"
     grep -q 'WebKit saved notes and interrupted a running demo' "$pass.log"
   else
     grep -q 'WebKit resumed a saved task and verified project memory' "$pass.log"
@@ -66,6 +81,9 @@ for pass in first second; do
     exit 1
   fi
 done
+kill "$preview"
+trap - EXIT
+unset CONCENTUS_PREVIEW_CHECK_PORT
 [[ -z $(find 'Project A' 'Project B' -mindepth 1 -print) ]]
 echo "Two native launches and shutdown checks passed on $(uname -m)."
 bash "$out/../desktop/macos/test-update.sh" "$stage" "$version" "$saved"

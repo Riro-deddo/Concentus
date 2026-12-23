@@ -10,6 +10,7 @@ import {
   SquareTerminal,
 } from 'lucide-react'
 import { diffLines } from 'diff'
+import { useQuoteTarget } from './BrowserQuote'
 import { workspacePolicy, type WorkspaceSpeed } from '../shared/workspace-speed.mjs'
 import { api, type Client } from './data'
 import { language, t } from './i18n'
@@ -139,6 +140,12 @@ export default function Workspace({ clients, busy, connect, onBusy, onPending }:
   const { steps, team, ready } = models
   const memory = useProjectMemory(folder?.projectKey, steps)
   const overLimit = memory.shared && memory.record.notes.length + prompt.length > 12000
+  const editor = useRef<HTMLTextAreaElement>(null)
+  useQuoteTarget(editor, {
+    label: t('工作区任务', 'Workspace task'),
+    insert: setPrompt,
+    limit: 12000 - (memory.shared ? memory.record.notes.length : 0),
+  })
   const [progress, setProgress] = useState(workspaceProgress)
   const [result, showResult] = useState<Result>()
   function setResult(next?: Result) {
@@ -540,6 +547,7 @@ export default function Workspace({ clients, busy, connect, onBusy, onPending }:
           )}
           <div className="ws-compose">
             <textarea
+              ref={editor}
               aria-label={t('工作区任务', 'Workspace task')}
               value={prompt}
               disabled={!!operation || pending}

@@ -22,6 +22,7 @@ import { Modal } from './ui'
 import { ModeSelect } from './ModeSelect'
 import { ModelLogo } from './ModelLogo'
 import { TokenEstimate } from './TokenEstimate'
+import { useQuoteTarget } from './BrowserQuote'
 import { policyLabels } from './catalog'
 import { HarmonyWave } from './HarmonyWave'
 import { callBudgetError, ModelPicker, Roles } from './TaskControls'
@@ -268,6 +269,10 @@ export function Composer({
   const [choosing, choose] = useState(false)
   const file = useRef<HTMLInputElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
+  useQuoteTarget(input, {
+    label: followUp ? t('继续提问', 'Follow-up question') : t('任务描述', 'Task description'),
+    insert: (prompt) => patch({ prompt }),
+  })
 
   useLayoutEffect(() => {
     // Prefer intrinsic sizing so a width change also reflows a long draft.

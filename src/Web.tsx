@@ -3,6 +3,7 @@ import { useRef, useState } from 'react'
 import { ArrowUpRight, ArrowRight, ClipboardPaste, Copy, Check } from 'lucide-react'
 import { cloud, display, isWeb, sideBrowser, web, type Web, type Run } from './data'
 import { contentKey } from '../shared/live-policy.mjs'
+import { useQuoteTarget } from './BrowserQuote'
 
 const linkProps = { target: '_blank', rel: 'noopener noreferrer' }
 
@@ -155,6 +156,15 @@ export function WebReply({ drafts, setDraft, submit, provider, prompt, index, ru
       )
   const reply = drafts[index] || ''
   const field = useRef<HTMLTextAreaElement>(null)
+  useQuoteTarget(field, {
+    label: '#' + (index + 1) + ' · ' + name + t(' 的回复', ' reply'),
+    insert: (value) => {
+      setPasteError('')
+      confirmSkip(false)
+      setDraft(index, value)
+    },
+    reply: true,
+  })
   const details = useRef<HTMLDetailsElement>(null)
   const [copied, setCopied] = useState(false)
   const [note, setNote] = useState('')
@@ -163,13 +173,13 @@ export function WebReply({ drafts, setDraft, submit, provider, prompt, index, ru
   const limit = 1024 * 1024
   // A repeated reply is dropped by the live discussion and still spends a call.
   // Say so before it is sent, and explain why a fresh empty form replaced the last one.
-  const key = reply.trim() && run.team?.live ? contentKey(reply) : ''
+  const key = reply.trim() && run.team?.live && run.team.callBudget ? contentKey(reply) : ''
   const speakers = run.steps.length
   const opinion = index > 0 && index <= speakers * ((run.team?.rounds ?? 0) + 1)
   const repeated =
     !!key &&
     opinion &&
-    run.results.some((row, i) => i > 0 && i !== index && !!row.output && contentKey(row.output) === key)
+    run.results.some((row, i) => i > 0 && i !== index && row.status === 'done' && !!row.output && contentKey(row.output) === key)
   const pastedTask = !!reply.trim() && reply.trim() === prompt.trim()
   const last = run.team?.live && opinion && index > speakers ? run.results[index - speakers] : undefined
   const tooLarge = reply.length > limit / 4 && new TextEncoder().encode(reply).length > limit

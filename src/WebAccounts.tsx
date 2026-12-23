@@ -3,9 +3,10 @@ import { useState } from 'react'
 import { ArrowUpRight, KeyRound, Globe, ShieldCheck, Split, Terminal, Workflow } from 'lucide-react'
 import { AuthForm } from './Accounts'
 import { Logo } from './ui'
-import { available, cloud, web, webIds, type Client, type Provider } from './data'
+import { available, cloud, sideBrowser, web, webIds, type Client, type Provider } from './data'
 
 type Props = {
+  desktop: boolean
   clients: Client[]
   use: (id: Provider) => void
   webGroup: (mode: 'parallel' | 'relay') => void
@@ -19,14 +20,20 @@ export function WebAccounts(p: Props) {
   return (
     <>
       <p className="auth-intro">
-        {t(
-          '在当前浏览器打开官网并登录。只要登录仍有效，再次打开就能继续使用，无需 API Key。',
-          'Sign in on the official website in this browser. You can reuse that session until it expires. No API key needed.',
-        )}
+        {p.desktop
+          ? t(
+              '在右侧浏览器登录官网，任务会沿用这里的登录状态。它与系统浏览器的登录状态相互独立，无需 API Key。',
+              'Sign in on the website in the side browser. Web tasks use that session, separate from your default browser. No API key needed.',
+            )
+          : t(
+              '在当前浏览器打开官网并登录。只要登录仍有效，再次打开就能继续使用，无需 API Key。',
+              'Sign in on the official website in this browser. You can reuse that session until it expires. No API key needed.',
+            )}
       </p>
       <div className="provider-grid web-grid">
         {webIds.map((id) => {
           const { api, url } = web[id]
+          const site = p.desktop ? sideBrowser + '?open=' + encodeURIComponent(url) : url
           const client = p.clients.find((c) => c.id === api)
           const connected = available(client)
           return (
@@ -39,7 +46,7 @@ export function WebAccounts(p: Props) {
                 </div>
               </div>
               <div className="web-choices">
-                <a className="outline" href={url} {...linkProps}>
+                <a className="outline" href={site} {...linkProps}>
                   {t('打开官网', 'Open website')} <ArrowUpRight />
                 </a>
                 <button className="primary" onClick={() => p.use(id)}>

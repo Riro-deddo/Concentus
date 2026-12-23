@@ -1,0 +1,49 @@
+.browser-quote {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  margin-top: 18px;
+}
+.quote-origin {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  color: var(--sub);
+}
+.quote-origin svg {
+  color: var(--blue);
+  flex: none;
+}
+.quote-host {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.quote-origin small {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.browser-quote textarea {
+  width: 100%;
+  line-height: 1.6;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--paper);
+  border: 1px solid var(--border);
+  resize: vertical;
+  max-height: 30dvh;
+}
+.browser-quote .quote-text {
+  background: var(--tint);
+  border-color: transparent;
+  border-left: 3px solid var(--blue);
+}
+.browser-quote small {
+  line-height: 1.55;
+}
+.browser-quote small:not(.error),
+.quote-destination {
+  color: var(--sub);
+}
+.browser-quote .actions {
+  margin-top: 4px;
+}

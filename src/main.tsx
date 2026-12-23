@@ -17,6 +17,7 @@ import { restoreFlow, snapshotFlow, type SavedFlow } from '../shared/saved-flows
 import { useFlowLibrary } from './Flows'
 import { continueThread, maxPrompt, maxQuestion, question, threadPrompt } from '../shared/conversation.mjs'
 import { FollowUp } from './FollowUp'
+import { BrowserQuotes } from './BrowserQuote'
 import { chooseModel } from '../shared/policy.mjs'
 import { builtins, withAccounts, policyLabels, inactive, type Catalog } from './catalog'
 import {
@@ -125,6 +126,7 @@ function App() {
     return () => window.removeEventListener('storage', syncHistory)
   }, [])
   const [current, setCurrent] = useState<Run | null>(null)
+  const followDraft = useRef<{id:string;draft:Draft} | undefined>(undefined)
   const [active, setActive] = useState<Run | null>(null)
   const [draftReplies, setReplies] = useState<Record<number, string>>({})
   const pendingReplies = useRef(new Map<number, (value: string | null) => void>())
@@ -427,17 +429,18 @@ function App() {
     }
   }
   function followUpDraft(run: Run): Draft {
-    const next = draftFromRun(run)
+    const saved = followDraft.current?.id === run.id ? followDraft.current.draft : undefined
+    const next = saved ?? draftFromRun(run)
     // Offer models added on New task too, without duplicating the ones just used.
     const known = new Set(next.slots.map((s) => s.provider + '|' + s.model))
     const extra = draft.slots.filter((s) => !known.has(s.provider + '|' + s.model))
     return {
       ...next,
-      prompt: '',
-      slots: [...next.slots, ...extra],
+      prompt: saved?.prompt ?? '',
+      slots: reconcileSlots([...next.slots, ...extra], next.selected, clients),
       turns: continueThread(run, display, t),
       // A legacy sequential rewrite has no roles or token budget to carry on.
-      tokenLimit: run.tokenLimit ?? 4096,
+      tokenLimit: next.tokenLimit ?? 4096,
     }
   }
   function edit(run: Run) {
@@ -482,6 +485,7 @@ function App() {
       )
     }
     if (removal.kind === 'history' && current && (!removal.run || current.id === removal.run.id)) {
+      followDraft.current = undefined
       setCurrent(null)
       if (!active && view === 'results') nav('history')
     }
@@ -521,6 +525,7 @@ function App() {
   }
   async function dispatchTask(spec: Spec, source?: Run) {
     if (controller.current) return
+    followDraft.current = undefined
     setUndo(undefined)
     setMessage('')
     const cancel = new AbortController()
@@ -980,6 +985,7 @@ function App() {
       )}
       {view === 'connect' && (
         <Connections
+          desktop={desktop}
           key={mineVisit}
           mine={mineVisit > 0}
           catalog={catalog}
@@ -1034,6 +1040,7 @@ function App() {
             continueThread(result, display, t) && (
               <FollowUp
                 key={result.id}
+                remember={(draft) => {followDraft.current = {id:result.id,draft}}}
                 initial={() => followUpDraft(result)}
                 clients={clients}
                 start={start}
@@ -1385,7 +1392,11 @@ function App() {
       )}
     </Shell>
   )
-  return <PublisherImages.Provider value={publisherImages}>{shell}</PublisherImages.Provider>
+  return (
+    <PublisherImages.Provider value={publisherImages}>
+      <BrowserQuotes desktop={desktop} notify={notify}>{shell}</BrowserQuotes>
+    </PublisherImages.Provider>
+  )
 }
 
 createRoot(document.getElementById('root')!).render(<App />)

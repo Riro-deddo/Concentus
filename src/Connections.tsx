@@ -20,6 +20,7 @@ const connectionLabels = [
 ] as const
 
 type ConnectionProps = {
+  desktop: boolean
   mine?: boolean
   catalog?: Catalog
   change: (catalog: Catalog) => void

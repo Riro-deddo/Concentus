@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import WebKit
 
 // A plain browser beside the workspace. It uses its own website data store and
@@ -11,6 +12,7 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
         let close: NSButton
         let item: NSStackView
         var observers: [NSKeyValueObservation] = []
+        var preview: URL?
 
         @MainActor init(view: WKWebView, tab: NSButton, close: NSButton) {
             self.view = view
@@ -25,8 +27,10 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
         }
     }
 
-    var onEmpty: (() -> Void)?
+    var onHide: (() -> Void)?
     var onEnter: (() -> Void)?
+    var onQuote: ((String, String) -> Void)?
+    private let servicePort: Int
     private let translate: (String, String) -> String
     private let tabs = NSStackView()
     private let content = NSView()
@@ -34,18 +38,26 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
     private let blank = NSView()
     private let hint = NSTextField(labelWithString: "")
     private let address = NSTextField()
+    private let notice = NSTextField(labelWithString: "")
+    private var noticeTimer: Timer?
     private var back: NSButton!
     private var forward: NSButton!
     private var reload: NSButton!
+    private var quote: NSButton!
+    private var list: NSButton!
     private var pages: [Page] = []
     private weak var current: WKWebView?
 
-    init(translate: @escaping (String, String) -> String) {
+    init(translate: @escaping (String, String) -> String, servicePort: Int) {
         self.translate = translate
+        self.servicePort = servicePort
         super.init(frame: .zero)
         back = button("chevron.left", translate("后退", "Back"), #selector(goBack))
         forward = button("chevron.right", translate("前进", "Forward"), #selector(goForward))
         reload = button("arrow.clockwise", translate("刷新", "Reload"), #selector(reloadPage))
+        quote = button("text.quote", translate("引用选中文字", "Quote selection"), #selector(quoteSelection))
+        list = button("chevron.down", translate("所有标签页", "All tabs"), #selector(showTabs))
+        let hide = button("sidebar.right", translate("隐藏浏览器", "Hide browser"), #selector(hidePane))
         let add = button("plus", translate("新标签页", "New tab"), #selector(newTab))
         address.placeholderString = translate("搜索或输入网址", "Search or enter address")
         address.setAccessibilityLabel(address.placeholderString)
@@ -54,13 +66,16 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
         address.bezelStyle = .roundedBezel
         address.controlSize = .large
         address.font = .systemFont(ofSize: 13)
+        address.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         address.cell?.sendsActionOnEndEditing = false
         address.target = self
         address.action = #selector(submit)
         tabs.spacing = 4
         tabs.setClippingResistancePriority(.defaultLow, for: .horizontal)
-        let strip = NSStackView(views: [tabs, add])
-        let bar = NSStackView(views: [back, forward, reload, address])
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.init(rawValue: 1), for: .horizontal)
+        let strip = NSStackView(views: [tabs, add, spacer, list, hide])
+        let bar = NSStackView(views: [back, forward, reload, address, quote])
         let line = NSBox()
         line.boxType = .separator
         let globe = NSImageView(image: NSImage(systemSymbolName: "globe", accessibilityDescription: nil) ?? NSImage())
@@ -74,6 +89,15 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
         blank.addSubview(prompt)
         blank.autoresizingMask = [.width, .height]
         content.addSubview(blank)
+        notice.isHidden = true
+        notice.translatesAutoresizingMaskIntoConstraints = false
+        notice.alignment = .center
+        notice.maximumNumberOfLines = 0
+        notice.lineBreakMode = .byWordWrapping
+        notice.font = .systemFont(ofSize: 12, weight: .medium)
+        notice.drawsBackground = true
+        notice.backgroundColor = .controlBackgroundColor
+        content.addSubview(notice)
         for area in [self, header, blank] { area.wantsLayer = true }
         for row in [strip, bar] {
             row.spacing = 4
@@ -85,7 +109,7 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
             item.leadingAnchor.constraint(equalTo: leadingAnchor).isActive = true
         }
         NSLayoutConstraint.activate([
-            strip.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
+            strip.trailingAnchor.constraint(equalTo: trailingAnchor),
             header.trailingAnchor.constraint(equalTo: trailingAnchor),
             header.topAnchor.constraint(equalTo: topAnchor),
             header.heightAnchor.constraint(equalToConstant: 42),
@@ -99,6 +123,9 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
             line.heightAnchor.constraint(equalToConstant: 1),
             prompt.centerXAnchor.constraint(equalTo: blank.centerXAnchor),
             prompt.centerYAnchor.constraint(equalTo: blank.centerYAnchor, constant: -40),
+            notice.topAnchor.constraint(equalTo: content.topAnchor, constant: 8),
+            notice.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            notice.widthAnchor.constraint(lessThanOrEqualTo: content.widthAnchor, constant: -16),
             content.trailingAnchor.constraint(equalTo: trailingAnchor),
             content.topAnchor.constraint(equalTo: line.bottomAnchor),
             content.bottomAnchor.constraint(equalTo: bottomAnchor)
@@ -110,6 +137,15 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
     required init?(coder: NSCoder) { fatalError() }
 
     var isEmpty: Bool { pages.isEmpty }
+
+    private func showNotice(_ message: String) {
+        noticeTimer?.invalidate()
+        notice.stringValue = "  " + message + "  "
+        notice.isHidden = false
+        noticeTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.notice.isHidden = true }
+        }
+    }
 
     private func button(_ symbol: String, _ label: String, _ action: Selector) -> NSButton {
         let image = NSImage(systemSymbolName: symbol, accessibilityDescription: label) ?? NSImage()
@@ -125,23 +161,63 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
         return button
     }
 
-    // Match the workspace's external link policy. Local services stay out of reach.
-    static func allowed(_ url: URL) -> Bool {
-        if url.absoluteString == "about:blank" || url.absoluteString.hasPrefix("blob:https://") { return true }
-        guard ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.user == nil, url.password == nil,
-              let host = url.host?.lowercased() else { return false }
-        return !host.hasPrefix("127.") && !["localhost", "::1", "[::1]"].contains(host)
+    private static func isLocal(_ host: String) -> Bool {
+        let name = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[] ."))
+        if name == "localhost" || name.hasSuffix(".localhost") || name.hasPrefix("127.") ||
+            name == "::1" || name == "::" || name.hasPrefix("::ffff:") { return true }
+        // WebKit also understands abbreviated and numeric IPv4 loopback aliases.
+        var ipv4 = in_addr()
+        if inet_aton(name, &ipv4) != 0 {
+            let first = UInt32(bigEndian: ipv4.s_addr) >> 24
+            return first == 0 || first == 127
+        }
+        return false
     }
 
-    static func resolve(_ value: String) -> URL? {
+    // Links from pages, pop-ups and the workspace cannot start a local preview.
+    static func allowed(_ url: URL) -> Bool {
+        if url.absoluteString == "about:blank" { return true }
+        if url.absoluteString.hasPrefix("blob:https://") {
+            guard let origin = URL(string: String(url.absoluteString.dropFirst(5))) else { return false }
+            return allowed(origin)
+        }
+        guard ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.user == nil, url.password == nil,
+              let host = url.host, !host.isEmpty else { return false }
+        return !isLocal(host)
+    }
+
+    private func resolve(_ value: String) -> URL? {
         let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
+        let lower = text.lowercased()
+        let bare = lower.hasPrefix("localhost:") || lower.hasPrefix("127.0.0.1:")
+        if bare || lower.hasPrefix("http://") || lower.hasPrefix("https://") {
+            guard let url = URL(string: bare ? "http://" + text : text), let host = url.host else { return nil }
+            if Self.allowed(url) { return bare ? nil : url }
+            guard ["127.0.0.1", "localhost"].contains(host.lowercased()),
+                  url.user == nil, url.password == nil, let port = url.port,
+                  (1...65535).contains(port), port != servicePort else { return nil }
+            return url
+        }
+        // Don't send malformed local addresses, including their paths, to search.
+        if lower.hasPrefix("localhost") || lower.hasPrefix("127.") || lower.hasPrefix("[::") ||
+            lower.hasPrefix("::") { return nil }
         if text.contains("://") { return URL(string: text).flatMap { allowed($0) ? $0 : nil } }
         if !text.contains(" "), let dot = text.firstIndex(of: "."), dot != text.startIndex,
            let url = URL(string: "https://" + text) { return allowed(url) ? url : nil }
         var search = URLComponents(string: "https://www.google.com/search")
         search?.queryItems = [URLQueryItem(name: "q", value: text)]
         return search?.url
+    }
+
+    private static func sameOrigin(_ url: URL, _ preview: URL?) -> Bool {
+        guard let preview = preview, url.user == nil, url.password == nil, url.scheme == preview.scheme,
+              url.host?.lowercased() == preview.host?.lowercased() else { return false }
+        return (url.port ?? (url.scheme == "https" ? 443 : 80)) == preview.port
+    }
+
+    private func permitted(_ url: URL, in view: WKWebView) -> Bool {
+        Self.allowed(url) || Self.sameOrigin(url, pages.first(where: { $0.view === view })?.preview)
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -171,6 +247,7 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
     }
 
     func open(_ url: URL?) {
+        if let url = url, !Self.allowed(url) { return }
         // Fill an unused tab first. Otherwise keep pages that may still be answering.
         if let url = url, let view = current, view.url == nil, !view.isLoading {
             view.load(URLRequest(url: url))
@@ -219,10 +296,12 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
 
     private func select(_ view: WKWebView) {
         current = view
+        notice.isHidden = true
         for page in pages { page.view.isHidden = page.view !== view }
         // A focused address belongs to the tab that was just left.
         if address.currentEditor() != nil { window?.makeFirstResponder(nil) }
         refresh()
+        window?.makeFirstResponder(view.url == nil ? address : view)
     }
 
     private func remove(_ view: WKWebView) {
@@ -234,15 +313,46 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
         view.navigationDelegate = nil
         view.uiDelegate = nil
         view.removeFromSuperview()
-        guard current == nil || current === view else { return }
+        guard current == nil || current === view else { arrangeTabs(); return }
         if pages.isEmpty {
             current = nil
             refresh()
-            onEmpty?()
+            onHide?()
         } else { select(pages[min(index, pages.count - 1)].view) }
     }
 
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        arrangeTabs()
+    }
+
+    private func arrangeTabs() {
+        guard let selected = pages.firstIndex(where: { $0.view === current }) else { return }
+        let capacity = max(1, Int((bounds.width - 122) / 98))
+        let first = max(0, min(pages.count - capacity, selected - capacity / 2))
+        for (index, page) in pages.enumerated() {
+            page.item.isHidden = index < first || index >= first + capacity
+        }
+        list.isHidden = pages.count <= capacity
+    }
+
+    @objc private func showTabs() {
+        let menu = NSMenu()
+        for (index, page) in pages.enumerated() {
+            let item = menu.addItem(withTitle: String(page.tab.title.prefix(72)), action: #selector(choose(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = index
+            if page.view === current { item.state = .on }
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: list.bounds.minY), in: list)
+    }
+
+    @objc private func choose(_ item: NSMenuItem) {
+        if pages.indices.contains(item.tag) { select(pages[item.tag].view) }
+    }
+
     private func refresh() {
+        arrangeTabs()
         for page in pages {
             let blank = page.view.url == nil || page.view.url?.absoluteString == "about:blank"
             let title = blank || page.view.title?.isEmpty != false ? translate("新标签页", "New tab") : page.view.title!
@@ -254,7 +364,13 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
         back.isEnabled = current?.canGoBack == true
         forward.isEnabled = current?.canGoForward == true
         let unused = current?.url == nil || current?.url?.absoluteString == "about:blank"
-        reload.isEnabled = !unused
+        let loading = current?.isLoading == true
+        let label = loading ? translate("停止加载", "Stop loading") : translate("刷新", "Reload")
+        reload.image = NSImage(systemSymbolName: loading ? "xmark" : "arrow.clockwise", accessibilityDescription: label)
+        reload.setAccessibilityLabel(label)
+        reload.toolTip = label
+        reload.isEnabled = loading || !unused
+        quote.isEnabled = current?.url?.host != nil && !loading
         blank.isHidden = !unused
         blank.frame = content.bounds
         hint.stringValue = current?.isLoading == true ? translate("正在打开…", "Opening…")
@@ -267,13 +383,37 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
     }
 
     func shutdown() {
-        onEmpty = nil
+        noticeTimer?.invalidate()
+        onHide = nil
+        onQuote = nil
         for page in pages { remove(page.view) }
     }
 
+    // Don't intercept workspace shortcuts. The address field's editor belongs
+    // to the window and may not be a descendant of the pane.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if !isHidden, let focus = window?.firstResponder as? NSView,
+           (focus.isDescendant(of: self) || focus === address.currentEditor()),
+           event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command {
+            switch event.charactersIgnoringModifiers?.lowercased() {
+            case "l": address.selectText(nil)
+            case "t": newTab()
+            case "w": if let view = current { remove(view) }
+            case "r": current?.reload()
+            default: return super.performKeyEquivalent(with: event)
+            }
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    @objc private func hidePane() { onHide?() }
     @objc private func goBack() { current?.goBack() }
     @objc private func goForward() { current?.goForward() }
-    @objc private func reloadPage() { current?.reload() }
+    @objc private func reloadPage() {
+        if current?.isLoading == true { current?.stopLoading() }
+        else { current?.reload() }
+    }
     @objc private func newTab() { open(nil) }
     @objc private func selectTab(_ sender: NSButton) {
         if let page = pages.first(where: { $0.tab === sender }) { select(page.view) }
@@ -281,24 +421,76 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
     @objc private func closeTab(_ sender: NSButton) {
         if let page = pages.first(where: { $0.close === sender }) { remove(page.view) }
     }
+
+    // Isolated world: the page cannot supply a replacement getSelection or
+    // call into the workspace. Read only after a native button click.
+    @objc private func quoteSelection() {
+        guard let view = current, !view.isLoading, let url = view.url,
+              let host = url.host, permitted(url, in: view) else { return }
+        let script = """
+        const s = window.getSelection()
+        if (!s || s.isCollapsed || s.rangeCount !== 1) return ''
+        const blocked = 'input, textarea, select, [contenteditable], [role="textbox"]'
+        const editable = node => (node?.nodeType === 1 ? node : node?.parentElement)?.closest(blocked)
+        if (editable(document.activeElement) || editable(s.anchorNode) || editable(s.focusNode)) return ''
+        const text = s.toString().trim()
+        if (text.length > 4000) return false
+        if (s.getRangeAt(0).cloneContents().querySelector(blocked)) return ''
+        return text
+        """
+        view.callAsyncJavaScript(script, arguments: [:], in: nil, in: .defaultClient) { [weak self, weak view] result in
+            guard let self = self, !self.isHidden, let view = view, self.current === view,
+                  view.url == url, !view.isLoading else { return }
+            if case let .success(value) = result, value is Bool {
+                self.showNotice(self.translate("请选取不超过 4000 个字符。", "Select up to 4,000 characters."))
+            } else if case let .success(value) = result, let text = value as? String, !text.isEmpty, text.utf16.count <= 4000 {
+                self.onQuote?(host, text)
+            } else {
+                self.showNotice(self.translate("请先选中网页正文。", "Select text outside a form first."))
+            }
+        }
+    }
+
     @objc private func submit() {
-        guard let url = Self.resolve(address.stringValue), let view = current else { return }
+        guard let url = resolve(address.stringValue), var view = current else {
+            showNotice(translate("地址不可用。预览请输入 localhost:端口。", "Invalid address. For previews use localhost:port."))
+            return
+        }
+        if !Self.allowed(url) {
+            // Never arm a remote page for local navigation, even briefly.
+            if view.url != nil || view.isLoading {
+                open(nil)
+                guard let fresh = current else { return }
+                view = fresh
+            }
+            pages.first(where: { $0.view === view })?.preview = url
+        }
+        notice.isHidden = true
         window?.makeFirstResponder(view)
         view.load(URLRequest(url: url))
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        // Frames follow normal web rules. Only top-level addresses use this policy.
-        guard action.targetFrame?.isMainFrame != false, let url = action.request.url else {
-            decisionHandler(action.request.url == nil ? .cancel : .allow)
+        guard let url = action.request.url else { decisionHandler(.cancel); return }
+        if action.targetFrame?.isMainFrame == false {
+            let blocked = url.host.map(Self.isLocal) == true && !permitted(url, in: webView)
+            decisionHandler(blocked ? .cancel : .allow)
             return
         }
-        decisionHandler(Self.allowed(url) ? .allow : .cancel)
+        guard permitted(url, in: webView) else { decisionHandler(.cancel); return }
+        if action.targetFrame != nil, Self.allowed(url) {
+            pages.first(where: { $0.view === webView })?.preview = nil
+        }
+        decisionHandler(.allow)
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
                  decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        if response.isForMainFrame, let url = response.response.url {
+            guard permitted(url, in: webView) else { decisionHandler(.cancel); return }
+            if Self.allowed(url) { pages.first(where: { $0.view === webView })?.preview = nil }
+        }
         if response.canShowMIMEType { decisionHandler(.allow); return }
         // Downloads continue in the default browser.
         decisionHandler(.cancel)
@@ -349,5 +541,50 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
         alert.addButton(withTitle: translate("确认", "OK"))
         if cancel { alert.addButton(withTitle: translate("取消", "Cancel")) }
         alert.beginSheetModal(for: window) { done($0 == .alertFirstButtonReturn) }
+    }
+
+    // Only run in the disposable offline smoke profile, using the loopback
+    // fixture from check.sh. Do not seed any workspace state or browser events.
+    func verifySelection(_ port: Int, workspace: WKWebView) async throws {
+        enum Failure: Error { case policy, preview, selection, draft }
+        guard let view = current, port != servicePort,
+              resolve("localhost:\(servicePort)") == nil, resolve("127.0.0.1:bad") == nil,
+              let addressURL = resolve("127.0.0.1:\(port)/preview?private=fixture"),
+              !Self.allowed(addressURL), !permitted(addressURL, in: view) else { throw Failure.policy }
+        address.stringValue = addressURL.absoluteString
+        submit()
+        for _ in 0..<150 {
+            if view.url == addressURL && !view.isLoading && view.title == "Preview" { break }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        guard view.url == addressURL, view.title == "Preview", !view.isLoading, quote.isEnabled,
+              permitted(addressURL, in: view),
+              !permitted(URL(string: "http://localhost:\(port)/")!, in: view) else { throw Failure.preview }
+        let select = """
+        const selection = getSelection()
+        selection.selectAllChildren(document.querySelector('p'))
+        return selection.toString() === 'Review spacing: <paper> & text.'
+        """
+        let selected = try await view.callAsyncJavaScript(select, arguments: [:], in: nil, in: .page)
+        guard selected as? Bool == true else { throw Failure.selection }
+        quote.performClick(nil)
+        let check = """
+        const find = selector => document.querySelector(selector)
+        const delay = () => new Promise(resolve => setTimeout(resolve, 50))
+        for (let i = 0; i < 150 && !find('dialog[open] .browser-quote'); i++) await delay()
+        const draft = find('.composer textarea')
+        const text = 'Review spacing: <paper> & text.'
+        if (!draft || draft.value || find('.quote-host')?.textContent !== '127.0.0.1' ||
+            find('.quote-text')?.value !== text) return false
+        find('.quote-apply').click()
+        for (let i = 0; i < 50 && !draft.value; i++) await delay()
+        if (!draft.value.includes(text) || draft.value.includes('private=fixture') ||
+            find('[data-task-active]') || find('dialog[open]')) return false
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(draft, '')
+        draft.dispatchEvent(new Event('input', {bubbles:true}))
+        return true
+        """
+        let result = try await workspace.callAsyncJavaScript(check, arguments: [:], in: nil, in: .page)
+        guard result as? Bool == true else { throw Failure.draft }
     }
 }
