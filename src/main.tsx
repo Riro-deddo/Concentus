@@ -15,6 +15,8 @@ import { exceedsLegacyCapacity, runMixed } from '../shared/web-tasks.mjs'
 import { hideRecent } from '../shared/recent-combinations.mjs'
 import { restoreFlow, snapshotFlow, type SavedFlow } from '../shared/saved-flows.mjs'
 import { useFlowLibrary } from './Flows'
+import { continueThread, maxPrompt, maxQuestion, question, threadPrompt } from '../shared/conversation.mjs'
+import { FollowUp } from './FollowUp'
 import { chooseModel } from '../shared/policy.mjs'
 import { builtins, withAccounts, policyLabels, inactive, type Catalog } from './catalog'
 import {
@@ -131,6 +133,8 @@ function App() {
     setMessage('')
   }, [uiLanguage])
   const [review, setReview] = useState<Spec | null>(null)
+  // The confirmation can belong to New task or to a follow-up below a result.
+  const reviewed = useRef<{ draft: Draft; patch: (change: Partial<Draft>) => void } | undefined>(undefined)
   const timer = useRef(0)
   const controller = useRef<AbortController | null>(null)
   const seeded = useRef(false)
@@ -406,7 +410,8 @@ function App() {
     const slots = run.steps.map((s) => slot(s.provider, s.model, s.instruction))
     const selected = slots.map((s) => s.id)
     return {
-      prompt: run.prompt,
+      prompt: question(run),
+      turns: run.thread?.turns,
       mode: run.mode,
       demo: run.demo,
       slots: reconcileSlots(slots, selected, clients),
@@ -419,6 +424,20 @@ function App() {
       callBudget: run.team?.callBudget,
       reviewer: run.team && run.team.reviewer !== run.team.lead ? slots[run.team.reviewer].id : undefined,
       tokenLimit: run.tokenLimit,
+    }
+  }
+  function followUpDraft(run: Run): Draft {
+    const next = draftFromRun(run)
+    // Offer models added on New task too, without duplicating the ones just used.
+    const known = new Set(next.slots.map((s) => s.provider + '|' + s.model))
+    const extra = draft.slots.filter((s) => !known.has(s.provider + '|' + s.model))
+    return {
+      ...next,
+      prompt: '',
+      slots: [...next.slots, ...extra],
+      turns: continueThread(run, display, t),
+      // A legacy sequential rewrite has no roles or token budget to carry on.
+      tokenLimit: run.tokenLimit ?? 4096,
     }
   }
   function edit(run: Run) {
@@ -507,7 +526,9 @@ function App() {
     const cancel = new AbortController()
     controller.current = cancel
     setReplies({})
-    const { resume, resumeTeam, ...base } = spec
+    const { resume, resumeTeam, thread = source?.thread, ...base } = spec
+    // Earlier turns are already in the prompt. Keep the display copy in this browser.
+    const request: Spec = { ...base, ...(resume && { resume }), ...(resumeTeam && { resumeTeam }) }
     const comparison = source && comparisonPlan(source)
     const carried: (Result | undefined)[] = resume
       ? carriedResults(resume, spec.language)
@@ -520,6 +541,7 @@ function App() {
     }
     let task: Run = {
       ...base,
+      ...(thread && { thread }),
       time: Date.now(),
       id: crypto.randomUUID(),
       results: runRows(spec).map((_, i) => carried[i] ?? { status: 'waiting' }),
@@ -601,7 +623,7 @@ function App() {
     try {
       const originalIndex = (i: number) => comparison?.remaining[i] ?? i
       await runMixed(
-        comparison ? comparisonRequest(spec, comparison.remaining) : spec,
+        comparison ? comparisonRequest(spec, comparison.remaining) : request,
         cancel.signal,
         (index, row) => update(originalIndex(index), row),
         stream,
@@ -638,12 +660,16 @@ function App() {
       if (!spec.demo && spec.steps.some((s) => category(s.provider) !== '本机客户端')) void refresh()
     }
   }
-  function start() {
+  function start(draft: Draft, patch: (change: Partial<Draft>) => void) {
     if (controller.current || review || document.querySelector('dialog[open]')) return
-    if (!draft.prompt.trim() || draft.prompt.length > 12000) {
+    const limit = draft.turns?.length ? maxQuestion : maxPrompt
+    if (!draft.prompt.trim() || draft.prompt.length > limit) {
       document.querySelector<HTMLTextAreaElement>('.composer textarea')?.focus()
       return notify(
-        t('请输入 1 到 12000 个字符的任务描述。', 'Enter a task between 1 and 12,000 characters.'),
+        t(
+          '请输入 1 到 ' + limit + ' 个字符的任务描述。',
+          'Enter a task between 1 and ' + limit.toLocaleString('en') + ' characters.',
+        ),
       )
     }
     const steps = draft.selected.map((id) => draft.slots.find((s) => s.id === id)!)
@@ -694,12 +720,24 @@ function App() {
         ),
       )
     }
+    const context = draft.turns?.length ? threadPrompt(draft.prompt, draft.turns, t) : undefined
+    if (context)
+      notes.unshift(
+        context.shortened
+          ? t(
+              '会附上先前的问答。内容较长，较早的部分会节选或省略。',
+              'Earlier turns are included. Some content is shortened or omitted to fit.',
+            )
+          : t('会附上先前的完整问答。', 'Earlier turns are included in full.'),
+      )
     setReviewNote(notes)
+    reviewed.current = { draft, patch }
     const spec: Spec = {
       language: language(),
       mode: draft.mode,
       demo: draft.demo,
-      prompt: draft.prompt.trim(),
+      prompt: context?.prompt ?? draft.prompt.trim(),
+      ...(draft.turns?.length && { thread: { question: draft.prompt.trim(), turns: draft.turns } }),
       steps: selected.map((s) => ({ ...s, instruction: '' })),
     }
     if (spec.mode === 'parallel' && !draft.compare) {
@@ -753,7 +791,7 @@ function App() {
       if (document.querySelector('dialog[open]')) return
       if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !e.isComposing) {
         e.preventDefault()
-        start()
+        start(draft, patch)
       }
     }
     window.addEventListener('keydown', key)
@@ -830,10 +868,11 @@ function App() {
     replaceDraft({
       ...draft,
       prompt: '',
+      turns: undefined,
       demo: false,
       slots: draft.slots.map((s) => ({ ...s, instruction: '' })),
     })
-    if (draft.prompt || draft.demo || flowId) {
+    if (draft.prompt || draft.demo || draft.turns || flowId) {
       notify(t('已新建任务', 'New task created'))
       setUndo({ draft, flowId })
     } else if (undo) {
@@ -922,7 +961,7 @@ function App() {
               <div className="recovery-notice">
                 <button onClick={() => openRun(interrupted)}>
                   <span>{t('未完成', 'Interrupted')}</span>
-                  <b>{interrupted.prompt}</b>
+                  <b>{question(interrupted)}</b>
                   <strong>{t('查看断点', 'Review progress')} →</strong>
                 </button>
               </div>
@@ -931,7 +970,7 @@ function App() {
           draft={draft}
           patch={patch}
           clients={clients}
-          start={start}
+          start={() => start(draft, patch)}
           saveFlow={() => library.saveFlow(draft, selectedFlow, (f) => setFlowId(f.id))}
           connect={connect}
           busy={!!active || workspaceBusy}
@@ -990,6 +1029,21 @@ function App() {
           stop={() => controller.current?.abort()}
           edit={() => edit(result)}
           saveFlow={() => library.saveFlow(draftFromRun(result))}
+          followUp={
+            continueThread(result, display, t) && (
+              <FollowUp
+                key={result.id}
+                initial={() => followUpDraft(result)}
+                clients={clients}
+                start={start}
+                saveFlow={(next) => library.saveFlow(next)}
+                connect={connect}
+                busy={!!active || workspaceBusy}
+                notify={notify}
+                outdated={!!online && !supportsWorkflows}
+              />
+            )
+          }
         />
       )}
       {review && (
@@ -1018,11 +1072,13 @@ function App() {
                 <button
                   className="text"
                   onClick={() => {
-                    const id = draft.selected[review.steps.indexOf(only[0])]
-                    patch({ mode: 'single', selected: [id] })
-                    setReviewNote([])
+                    const from = reviewed.current!
+                    const id = from.draft.selected[review.steps.indexOf(only[0])]
+                    from.patch({ mode: 'single', selected: [id] })
+                    setReviewNote(review.thread ? reviewNote.slice(0, 1) : [])
                     setReview({
                       language: review.language,
+                      thread: review.thread,
                       prompt: review.prompt,
                       demo: false,
                       mode: 'single',
@@ -1034,7 +1090,14 @@ function App() {
                 </button>
               )}
               <div className="actions">
-                <button className="outline" onClick={demo}>
+                <button
+                  className="outline"
+                  onClick={() => {
+                    if (view !== 'results') return demo()
+                    reviewed.current?.patch({ demo: true })
+                    setReview(null)
+                  }}
+                >
                   {t('离线演练', 'Offline demo')}
                 </button>
                 <button className="primary" onClick={() => connect(missing[0].provider)}>
@@ -1272,12 +1335,17 @@ function App() {
             <>
               {removal.run && (
                 <p className="summary">
-                  {removal.run.prompt.slice(0, 100)}
-                  {removal.run.prompt.length > 100 && '…'}
+                  {question(removal.run).slice(0, 100)}
+                  {question(removal.run).length > 100 && '…'}
                 </p>
               )}
               <p>
                 {t('删除后无法恢复。', 'This cannot be undone. ')}
+                {removal.run &&
+                  t(
+                    '由它继续的对话会保留这段问答，需另行删除。',
+                    'Later turns keep their own copy of this exchange. Delete them separately. ',
+                  )}
                 {!removal.run && t('「最近」也会清空。', 'Recent setups will also be cleared. ')}
                 {t('常用组合和已导出的文件不受影响。', 'Presets and exported files will stay intact.')}
               </p>

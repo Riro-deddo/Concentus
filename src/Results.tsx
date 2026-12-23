@@ -27,6 +27,7 @@ import {
   type Run,
   type Step,
 } from './data'
+import { question } from '../shared/conversation.mjs'
 import { ResumeTask } from './ResumeTask'
 import { UsageSummary, usageMarkdown } from './UsageSummary'
 import { AnswerBody } from './AnswerBody'
@@ -79,6 +80,28 @@ function Prompt({ text }: { text: string }) {
     <pre className="user-message" aria-label={t('原始任务', 'Original task')}>
       {text}
     </pre>
+  )
+}
+
+function EarlierTurns({ run }: { run: Run }) {
+  const turns = run.thread?.turns
+  if (!turns?.length) return null
+  return (
+    <section className="earlier-turns" aria-label={t('先前对话', 'Earlier conversation')}>
+      {turns.map((turn, i) => (
+        <div key={i}>
+          <Prompt text={turn.question} />
+          <details className="earlier-answer">
+            <summary>
+              <ChevronRight />
+              <b>{t('第 ' + (i + 1) + ' 轮回答', 'Answer ' + (i + 1))}</b>
+              <span>{turn.answer.replace(/[#*|`>\s]+/g, ' ').slice(0, 100)}</span>
+            </summary>
+            <AnswerBody text={turn.answer} />
+          </details>
+        </div>
+      ))}
+    </section>
   )
 }
 
@@ -520,8 +543,10 @@ export function Results({
   edit,
   saveFlow,
   resumeProps,
+  followUp,
   ...replies
 }: {
+  followUp?: ReactNode
   run: Run
   active: boolean
   stop: () => void
@@ -617,7 +642,8 @@ export function Results({
         )}
         {!active && <UsageSummary run={run} />}
       </div>
-      <Prompt text={run.prompt} />
+      <EarlierTurns key={'turns-' + run.id} run={run} />
+      <Prompt text={question(run)} />
       {!active && <ResumeTask key={run.id} source={run} {...resumeProps} />}
       {open && <AnswerDiff key={run.id} answers={answers} />}
 
@@ -642,6 +668,7 @@ export function Results({
           {rows.map(turn)}
         </div>
       )}
+      {!active && followUp}
     </div>
   )
 }

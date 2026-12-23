@@ -1,6 +1,7 @@
 import { locale, systemText, t } from './i18n'
 import { useRef, useState } from 'react'
 import { Clock, Search, Trash2, X } from 'lucide-react'
+import { question } from '../shared/conversation.mjs'
 import { groupHistory, searchHistory } from '../shared/history-search.mjs'
 import { display, modelName, runTitle, type Run } from './data'
 import { completionLabel } from './completionLabel'
@@ -80,7 +81,7 @@ export function History({
                 return (
                   <div className="history-row" key={r.id}>
                     <button className="history-item" onClick={() => select(r)}>
-                      <b>{r.prompt}</b>
+                      <b>{question(r)}</b>
                       {excerpt && (
                         <small className="history-excerpt">
                           {excerpt.before}

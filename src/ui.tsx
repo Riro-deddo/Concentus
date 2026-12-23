@@ -1,3 +1,4 @@
+import { question } from '../shared/conversation.mjs'
 import { language, locale, setLanguage, systemText, t } from './i18n'
 import { useEffect, useLayoutEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
@@ -399,16 +400,16 @@ export function Shell(p: ShellProps) {
                           (p.view === 'results' && !p.active && r.id === p.currentId ? ' active' : '')
                         }
                       >
-                        <button onClick={() => p.openRun(r)} title={r.prompt.slice(0, 120)}>
+                        <button onClick={() => p.openRun(r)} title={question(r).slice(0, 120)}>
                           {r.interrupted && !r.resumedBy && (
                             <span className="interrupted-mark" aria-label={t('未完成', 'Interrupted')} />
                           )}
-                          <span>{r.prompt.slice(0, 120)}</span>
+                          <span>{question(r).slice(0, 120)}</span>
                         </button>
                         <button
                           className="flow-more side-remove"
                           title={t('删除记录', 'Delete task')}
-                          aria-label={t('删除历史记录 ', 'Delete task ') + r.prompt.slice(0, 40)}
+                          aria-label={t('删除历史记录 ', 'Delete task ') + question(r).slice(0, 40)}
                           onClick={() => p.removeRun(r)}
                         >
                           <Trash2 />

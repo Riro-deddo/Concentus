@@ -1,3 +1,5 @@
+import { question } from './conversation.mjs'
+
 export function groupHistory(runs, now = Date.now()) {
   // Use local midnight on each calendar day, even when the clocks change.
   const start = new Date(now)
@@ -17,13 +19,14 @@ export function searchHistory(runs, query, labels) {
   const matches = runs.filter((run) => {
     const metadata = [...labels(run), ...run.steps.flatMap((s) => [s.model, s.provider])]
     if (metadata.some((value) => value.toLowerCase().includes(needle))) return true
-    const fields = [run.prompt, ...run.results.flatMap((r) => [r.output, r.assignment, r.note, r.error])]
+    const title = question(run)
+    const fields = [title, ...run.results.flatMap((r) => [r.output, r.assignment, r.note, r.error])]
     for (const text of fields) {
       if (!text) continue
       const index = text.toLowerCase().indexOf(needle)
       if (index < 0) continue
       // Surface the match even if it's far beyond the visible task title.
-      if (text !== run.prompt || index > 10) {
+      if (text !== title || index > 10) {
         const end = index + needle.length
         excerpts.set(run, {
           before: (index > 8 ? '…' : '') + text.slice(Math.max(0, index - 8), index),
