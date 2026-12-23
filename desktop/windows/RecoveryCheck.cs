@@ -52,6 +52,20 @@ static class RecoveryCheck
                         await Task.Delay(150);
                     }
                     var core = view.CoreWebView2;
+                    if (!again)
+                    {
+                        // Opening and hiding the side browser must not disturb the workspace.
+                        var toggle = type.GetMethod("ToggleBrowser", flags);
+                        toggle.Invoke(form, null);
+                        var pane = type.GetField("browser", flags).GetValue(form);
+                        var ready = pane.GetType().GetProperty("Ready", flags);
+                        while (!(bool)ready.GetValue(pane, null))
+                        {
+                            if (watch.Elapsed.TotalSeconds > 60) throw new TimeoutException("Side browser did not load.");
+                            await Task.Delay(50);
+                        }
+                        toggle.Invoke(form, null);
+                    }
                     var json = new JavaScriptSerializer();
                     var invoke = script + "\ncheckRecovery(" + json.Serialize(again) + "," +
                         json.Serialize(dir) + ").then(value => window.recoveryResult = value)";

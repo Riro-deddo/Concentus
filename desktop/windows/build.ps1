@@ -1,14 +1,17 @@
 # Run after npm ci and npm run build. No machine-wide installs.
 [CmdletBinding()]
 param(
-    [string]$OutputDirectory = (Join-Path $PSScriptRoot '..\..\desktop-dist'),
-    [string]$BuildRoot = (Join-Path $PSScriptRoot '..\..\desktop-dist\build'),
+    [string]$OutputDirectory,
+    [string]$BuildRoot,
     [switch]$CheckCertificate
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+# Windows PowerShell 5.1 leaves $PSScriptRoot empty in parameter defaults with -File.
+if (!$OutputDirectory) { $OutputDirectory = Join-Path $PSScriptRoot '..\..\desktop-dist' }
+if (!$BuildRoot) { $BuildRoot = Join-Path $PSScriptRoot '..\..\desktop-dist\build' }
 . "$PSScriptRoot\signing.ps1"
 $signer = Get-ConcentusSigner
 $nsisOptions = @()
@@ -138,7 +141,7 @@ Copy-Item -LiteralPath "$repo\LICENSE","$repo\THIRD_PARTY_NOTICES.md" -Destinati
 New-ConcentusIcon "$payload\Concentus.ico"
 $metadata = '[assembly:System.Reflection.AssemblyVersion("' + $version + '.0")]'
 [IO.File]::WriteAllText("$stage\Version.cs",$metadata)
-& $csc /nologo /target:winexe /optimize+ /platform:x64 /codepage:65001 /warnaserror+ "/out:$payload\Concentus.exe" "/win32icon:$payload\Concentus.ico" "/win32manifest:$PSScriptRoot\Concentus.manifest" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /r:System.IO.Compression.dll "/r:$payload\Microsoft.Web.WebView2.Core.dll" "/r:$payload\Microsoft.Web.WebView2.WinForms.dll" "$PSScriptRoot\Concentus.cs" "$PSScriptRoot\Update.cs" "$stage\Version.cs"
+& $csc /nologo /target:winexe /optimize+ /platform:x64 /codepage:65001 /warnaserror+ "/out:$payload\Concentus.exe" "/win32icon:$payload\Concentus.ico" "/win32manifest:$PSScriptRoot\Concentus.manifest" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /r:System.IO.Compression.dll "/r:$payload\Microsoft.Web.WebView2.Core.dll" "/r:$payload\Microsoft.Web.WebView2.WinForms.dll" "$PSScriptRoot\Concentus.cs" "$PSScriptRoot\Browser.cs" "$PSScriptRoot\Update.cs" "$stage\Version.cs"
 if ($LASTEXITCODE) { throw 'Could not compile the desktop host.' }
 Complete-ConcentusBinary "$payload\Concentus.exe"
 

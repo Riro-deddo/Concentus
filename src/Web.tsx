@@ -1,12 +1,13 @@
 import { systemText, t } from './i18n'
 import { useRef, useState } from 'react'
 import { ArrowUpRight, ArrowRight, ClipboardPaste, Copy, Check } from 'lucide-react'
-import { cloud, display, isWeb, web, type Web, type Run } from './data'
+import { cloud, display, isWeb, sideBrowser, web, type Web, type Run } from './data'
 import { contentKey } from '../shared/live-policy.mjs'
 
 const linkProps = { target: '_blank', rel: 'noopener noreferrer' }
 
 export type Replies = {
+  desktop?: boolean
   drafts: Record<number, string>
   setDraft: (index: number, value: string) => void
   submit: (index: number, value: string | null) => void
@@ -134,8 +135,10 @@ function forwarding({ team, mode, tokenLimit, steps }: Run, index: number) {
   }
 }
 
-export function WebReply({ drafts, setDraft, submit, provider, prompt, index, run }: ReplyProps) {
-  const { api, url } = web[provider]
+export function WebReply({ drafts, setDraft, submit, provider, prompt, index, run, desktop }: ReplyProps) {
+  const { api, url: site } = web[provider]
+  // The desktop app opens its side browser for this step.
+  const url = desktop ? sideBrowser + '?open=' + encodeURIComponent(site) : site
   const forward = forwarding(run, index)
   const muse = provider === 'museManual'
   const name = muse ? 'Muse Wonder Full' : cloud[api].name

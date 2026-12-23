@@ -15,6 +15,7 @@ import {
   Ellipsis,
   PanelLeft,
   Languages,
+  PanelRight,
   Moon,
   Plus,
   SquarePen,
@@ -28,7 +29,17 @@ import github from '@lobehub/icons-static-svg/icons/github.svg'
 import { recentCombinations } from '../shared/recent-combinations.mjs'
 import { groupHistory } from '../shared/history-search.mjs'
 import type { SavedFlow } from '../shared/saved-flows.mjs'
-import { brand, display, modelName, pages, sources, type Provider, type Run, type View } from './data'
+import {
+  brand,
+  display,
+  modelName,
+  pages,
+  sideBrowser,
+  sources,
+  type Provider,
+  type Run,
+  type View,
+} from './data'
 import { useDesktopUpdates } from './desktopUpdates'
 import { onDemand } from './onDemand'
 
@@ -215,6 +226,7 @@ export function Shell(p: ShellProps) {
   const [hideHistory, setHideHistory] = useState(false)
   const selected = p.view === 'compose' ? p.selectedFlow : undefined
   const groups = groupHistory(p.history)
+  const browserLabel = t('打开或收起浏览器', 'Show or hide browser')
   const serviceStatus =
     p.online === undefined
       ? t('正在连接', 'Connecting')
@@ -514,6 +526,18 @@ export function Shell(p: ShellProps) {
             <Languages />
             {t('English', '中文')}
           </button>
+          {p.desktop && (
+            <a
+              className="icon browser-toggle"
+              href={sideBrowser}
+              target="_blank"
+              rel="noreferrer"
+              aria-label={browserLabel}
+              title={browserLabel}
+            >
+              <PanelRight />
+            </a>
+          )}
         </header>
         <main className={'page-' + p.view}>{p.children}</main>
       </div>

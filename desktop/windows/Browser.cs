@@ -1,0 +1,485 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+namespace Concentus
+{
+    // Colors follow the workspace's light and dark palettes in style.css.
+    sealed class Theme
+    {
+        internal Color Side, Paper, Ink, Muted, Line, Field, Hover, Blue;
+
+        internal static readonly Theme Light = new Theme { Side = Rgb(0xedf3fa), Paper = Color.White,
+            Ink = Rgb(0x1b222d), Muted = Rgb(0x5f6d81), Line = Rgb(0xdce4ef), Field = Rgb(0xf6f9fd),
+            Hover = Rgb(0xdfe8f5), Blue = Rgb(0x1249e8) };
+        internal static readonly Theme Dark = new Theme { Side = Rgb(0x161e2c), Paper = Rgb(0x181f2f),
+            Ink = Rgb(0xeef4ff), Muted = Rgb(0xa5b3ca), Line = Rgb(0x2b374b), Field = Rgb(0x1c2536),
+            Hover = Rgb(0x29364d), Blue = Rgb(0x94b7ff) };
+
+        static Color Rgb(int value) { return Color.FromArgb(255, Color.FromArgb(value)); }
+
+        internal static GraphicsPath Round(RectangleF box, float radius)
+        {
+            float size = Math.Min(radius * 2, Math.Min(box.Width, box.Height));
+            var path = new GraphicsPath();
+            path.AddArc(box.X, box.Y, size, size, 180, 90);
+            path.AddArc(box.Right - size, box.Y, size, size, 270, 90);
+            path.AddArc(box.Right - size, box.Bottom - size, size, size, 0, 90);
+            path.AddArc(box.X, box.Bottom - size, size, size, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+    }
+
+    sealed class Surface : Panel
+    {
+        internal Surface() { DoubleBuffered = true; ResizeRedraw = true; }
+    }
+
+    // A real Button keeps keyboard and screen reader support under the custom look.
+    sealed class FlatButton : Button
+    {
+        internal Theme Theme = Theme.Light;
+        internal string Glyph;
+        internal Image Picture;
+        internal bool Tab, Active;
+        bool over;
+
+        internal FlatButton()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        }
+
+        internal Color Fill
+        {
+            get
+            {
+                if (Tab && Active) return Theme.Paper;
+                return over && Enabled ? Theme.Hover : Parent == null ? Theme.Side : Base;
+            }
+        }
+
+        Color Base
+        {
+            get { var owner = Parent as FlatButton; return owner == null ? Parent.BackColor : owner.Fill; }
+        }
+
+        void Track()
+        {
+            // Moving onto a tab's close button still counts as being over the tab.
+            bool now = ClientRectangle.Contains(PointToClient(MousePosition));
+            if (now == over) return;
+            over = now;
+            Invalidate(true);
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); Track(); }
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            Track();
+            var owner = Parent as FlatButton;
+            if (owner != null) owner.Track();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            float scale = Math.Max(1, DeviceDpi / 96f);
+            g.Clear(Parent == null ? Theme.Side : Base);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            var box = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+            using (var path = Theme.Round(box, 7 * scale))
+            {
+                using (var brush = new SolidBrush(Fill)) g.FillPath(brush, path);
+                bool focus = Focused && ShowFocusCues;
+                if (focus || (Tab && Active))
+                    using (var pen = new Pen(focus ? Theme.Blue : Theme.Line)) g.DrawPath(pen, path);
+            }
+            const TextFormatFlags center = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
+                TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
+            if (!Tab)
+            {
+                TextRenderer.DrawText(g, Glyph, Font, ClientRectangle, Enabled ? Theme.Ink : Theme.Line, center);
+                return;
+            }
+            int icon = (int)(16 * scale), pad = (int)(10 * scale);
+            bool narrow = Width < icon + pad * 4;
+            var mark = new Rectangle(narrow ? (Width - icon) / 2 : pad, (Height - icon) / 2, icon, icon);
+            if (Picture != null)
+            {
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.DrawImage(Picture, mark);
+            }
+            else using (var font = new Font(BrowserPane.IconFont, 10)) TextRenderer.DrawText(g, "\uE774", font, mark, Theme.Muted, center);
+            if (narrow) return;
+            int left = mark.Right + (int)(7 * scale);
+            int right = Controls.Count > 0 && Controls[0].Visible ? Controls[0].Left : Width - pad;
+            TextRenderer.DrawText(g, Text, Font, new Rectangle(left, 0, Math.Max(0, right - left), Height),
+                Active ? Theme.Ink : Theme.Muted, TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
+                TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
+        }
+    }
+
+    // A plain browser beside the workspace. It has its own profile and never
+    // receives the desktop credential, host objects or workspace messages.
+    sealed class BrowserPane : UserControl
+    {
+        // Installed with both Windows 10 and Windows 11.
+        internal const string IconFont = "Segoe MDL2 Assets";
+
+        sealed class Page
+        {
+            internal readonly WebView2 View = new WebView2 { Dock = DockStyle.Fill };
+            internal FlatButton Tab, Close;
+            internal bool Closed, Loading;
+        }
+
+        readonly Surface tabs = new Surface { Dock = DockStyle.Top };
+        readonly Surface bar = new Surface { Dock = DockStyle.Top };
+        readonly Panel content = new Panel { Dock = DockStyle.Fill };
+        readonly Surface blank = new Surface { Dock = DockStyle.Fill };
+        readonly TextBox address = new TextBox { BorderStyle = BorderStyle.None };
+        readonly ToolTip hints = new ToolTip();
+        readonly Font icons = new Font(IconFont, 11), small = new Font(IconFont, 7);
+        readonly FlatButton back, forward, reload, add;
+        readonly List<Page> pages = new List<Page>();
+        readonly CoreWebView2Environment environment;
+        Theme theme = Theme.Light;
+        Page current;
+
+        internal event EventHandler Emptied;
+
+        internal BrowserPane(CoreWebView2Environment shared)
+        {
+            environment = shared;
+            Font = SystemFonts.MessageBoxFont;
+            back = Icon("\uE72B", Desktop.T("后退", "Back"), delegate { Run(core => core.GoBack()); });
+            forward = Icon("\uE72A", Desktop.T("前进", "Forward"), delegate { Run(core => core.GoForward()); });
+            reload = Icon("\uE72C", Desktop.T("刷新", "Reload"), delegate { Run(core => core.Reload()); });
+            add = Icon("\uE710", Desktop.T("新标签页", "New tab"), delegate { Open(null); });
+            address.AccessibleName = Desktop.T("搜索或输入网址", "Search or enter address");
+            address.KeyDown += (sender, e) => {
+                if (e.KeyCode != Keys.Enter) return;
+                e.SuppressKeyPress = true;
+                var target = Resolve(address.Text);
+                if (target == null) return;
+                Run(core => core.Navigate(target));
+                if (current != null) current.View.Focus();
+            };
+            address.GotFocus += delegate { bar.Invalidate(); BeginInvoke(new Action(address.SelectAll)); };
+            address.LostFocus += delegate { bar.Invalidate(); Refresh(current); };
+            bar.Click += delegate { address.Focus(); };
+            bar.Paint += PaintBar;
+            blank.Paint += PaintBlank;
+            tabs.Controls.Add(add);
+            bar.Controls.AddRange(new Control[] { back, forward, reload, address });
+            content.Controls.Add(blank);
+            // The last docked control is laid out first, so tabs sit above the address.
+            Controls.Add(content);
+            Controls.Add(bar);
+            Controls.Add(tabs);
+            SizeChanged += delegate { Arrange(); };
+            SetTheme(false);
+            Refresh(null);
+        }
+
+        internal bool Ready { get { return current != null && current.View.CoreWebView2 != null; } }
+        internal bool Empty { get { return pages.Count == 0; } }
+
+        FlatButton Icon(string glyph, string label, EventHandler click)
+        {
+            var button = new FlatButton { Glyph = glyph, Font = icons, AccessibleName = label, Theme = theme };
+            hints.SetToolTip(button, label);
+            button.Click += click;
+            return button;
+        }
+
+        int Scaled(int value) { return (int)Math.Round(value * Math.Max(1, DeviceDpi / 96.0)); }
+
+        // Follow the workspace's own light or dark setting, including on websites.
+        internal void SetTheme(bool dark)
+        {
+            theme = dark ? Theme.Dark : Theme.Light;
+            BackColor = content.BackColor = blank.BackColor = bar.BackColor = theme.Paper;
+            tabs.BackColor = theme.Side;
+            address.BackColor = theme.Field;
+            address.ForeColor = theme.Ink;
+            foreach (var button in new[] { back, forward, reload, add }) button.Theme = theme;
+            foreach (var page in pages) Dress(page);
+            Invalidate(true);
+        }
+
+        void Dress(Page page)
+        {
+            page.Tab.Theme = page.Close.Theme = theme;
+            page.View.DefaultBackgroundColor = theme.Paper;
+            if (page.View.CoreWebView2 != null)
+                page.View.CoreWebView2.Profile.PreferredColorScheme = theme == Theme.Dark
+                    ? CoreWebView2PreferredColorScheme.Dark : CoreWebView2PreferredColorScheme.Light;
+        }
+
+        void Arrange()
+        {
+            tabs.Height = Scaled(42);
+            bar.Height = Scaled(48);
+            int gap = Scaled(4), pad = Scaled(8), side = Scaled(30), top = (tabs.Height - side) / 2;
+            int room = tabs.Width - pad * 2 - side - gap;
+            int width = pages.Count == 0 ? 0 :
+                Math.Max(Scaled(24), Math.Min(Scaled(190), room / pages.Count - gap));
+            int x = pad;
+            foreach (var page in pages)
+            {
+                page.Tab.SetBounds(x, top, width, side);
+                int close = Scaled(20);
+                page.Close.Visible = width >= Scaled(84) || (page == current && width >= Scaled(60));
+                page.Close.SetBounds(width - close - Scaled(6), (side - close) / 2, close, close);
+                x += width + gap;
+            }
+            add.SetBounds(x, top, side, side);
+            top = (bar.Height - side) / 2;
+            x = pad;
+            foreach (var button in new[] { back, forward, reload })
+            {
+                button.SetBounds(x, top, side, side);
+                x += side + Scaled(2);
+            }
+            x += Scaled(20);
+            address.SetBounds(x, (bar.Height - address.PreferredHeight) / 2,
+                Math.Max(Scaled(40), bar.Width - x - Scaled(24)), address.PreferredHeight);
+            bar.Invalidate();
+        }
+
+        void PaintBar(object sender, PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            int height = Scaled(32);
+            var box = new RectangleF(address.Left - Scaled(14), (bar.Height - height) / 2f, address.Width + Scaled(28), height);
+            using (var path = Theme.Round(box, height / 2f))
+            {
+                using (var brush = new SolidBrush(theme.Field)) g.FillPath(brush, path);
+                using (var pen = new Pen(address.Focused ? theme.Blue : theme.Line, address.Focused ? 1.6f : 1)) g.DrawPath(pen, path);
+            }
+            using (var pen = new Pen(theme.Line)) g.DrawLine(pen, 0, bar.Height - 1, bar.Width, bar.Height - 1);
+        }
+
+        void PaintBlank(object sender, PaintEventArgs e)
+        {
+            int middle = blank.Height * 2 / 5;
+            string text = current != null && current.Loading ? Desktop.T("正在打开…", "Opening…")
+                : Desktop.T("在上方搜索或输入网址", "Search or enter an address above");
+            using (var large = new Font(IconFont, 30))
+                TextRenderer.DrawText(e.Graphics, "\uE774", large, new Rectangle(0, middle - Scaled(64), blank.Width, Scaled(56)),
+                    theme.Line, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            TextRenderer.DrawText(e.Graphics, text, Font, new Rectangle(0, middle, blank.Width, Scaled(28)),
+                theme.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+        }
+
+        void Run(Action<CoreWebView2> action)
+        {
+            if (current != null && current.View.CoreWebView2 != null) action(current.View.CoreWebView2);
+        }
+
+        // Match the workspace's external link policy. Local services stay out of reach.
+        internal static bool Allowed(string address)
+        {
+            if (address == "about:blank" || address.StartsWith("blob:https://", StringComparison.Ordinal)) return true;
+            Uri uri;
+            return Uri.TryCreate(address, UriKind.Absolute, out uri) && uri.UserInfo.Length == 0 && !uri.IsLoopback &&
+                (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp);
+        }
+
+        internal static string Resolve(string text)
+        {
+            text = text.Trim();
+            if (text.Length == 0) return null;
+            Uri uri;
+            if (text.IndexOf("://", StringComparison.Ordinal) > 0)
+                return Allowed(text) && Uri.TryCreate(text, UriKind.Absolute, out uri) ? uri.AbsoluteUri : null;
+            if (text.IndexOf(' ') < 0 && text.IndexOf('.') > 0 &&
+                Uri.TryCreate("https://" + text, UriKind.Absolute, out uri))
+                return Allowed(uri.AbsoluteUri) ? uri.AbsoluteUri : null;
+            return "https://www.google.com/search?q=" + Uri.EscapeDataString(text);
+        }
+
+        static bool IsBlank(Page page)
+        {
+            var core = page.View.CoreWebView2;
+            return core == null || core.Source.Length == 0 || core.Source == "about:blank";
+        }
+
+        internal async void Open(string target)
+        {
+            // Fill an unused tab first. Otherwise keep pages that may still be answering.
+            var page = target != null && Ready && IsBlank(current) && !current.Loading ? current : await Create();
+            if (page == null) return;
+            if (target != null) page.View.CoreWebView2.Navigate(target);
+            else if (page == current) address.Focus();
+        }
+
+        async Task<Page> Create()
+        {
+            var page = new Page();
+            page.Tab = new FlatButton { Tab = true, Font = Font };
+            page.Close = new FlatButton { Glyph = "\uE711", Font = small,
+                AccessibleName = Desktop.T("关闭标签页", "Close tab") };
+            page.Tab.Controls.Add(page.Close);
+            page.Tab.Click += delegate { Select(page); };
+            page.Tab.MouseUp += (sender, e) => { if (e.Button == MouseButtons.Middle) Defer(page); };
+            page.Close.Click += delegate { Defer(page); };
+            hints.SetToolTip(page.Close, page.Close.AccessibleName);
+            pages.Add(page);
+            tabs.Controls.Add(page.Tab);
+            content.Controls.Add(page.View);
+            Dress(page);
+            Select(page);
+            try
+            {
+                var options = environment.CreateCoreWebView2ControllerOptions();
+                options.ProfileName = "SideBrowser";
+                await page.View.EnsureCoreWebView2Async(environment, options);
+            }
+            catch (Exception)
+            {
+                if (!page.Closed && !IsDisposed) Remove(page);
+                return null;
+            }
+            if (page.Closed || IsDisposed) return null;
+            Configure(page);
+            Refresh(page);
+            return page;
+        }
+
+        void Configure(Page page)
+        {
+            var core = page.View.CoreWebView2;
+            core.Settings.AreHostObjectsAllowed = false;
+            core.Settings.IsWebMessageEnabled = false;
+            Dress(page);
+            core.NavigationStarting += (sender, e) => {
+                if (!Allowed(e.Uri)) { e.Cancel = true; return; }
+                page.Loading = true;
+                Refresh(page);
+            };
+            core.NavigationCompleted += delegate { page.Loading = false; Refresh(page); };
+            core.SourceChanged += delegate { Refresh(page); };
+            core.HistoryChanged += delegate { Refresh(page); };
+            core.DocumentTitleChanged += delegate { Refresh(page); };
+            core.FaviconChanged += delegate { LoadIcon(page); };
+            core.WindowCloseRequested += delegate { Defer(page); };
+            core.PermissionRequested += (sender, e) => {
+                if (e.PermissionKind != CoreWebView2PermissionKind.ClipboardRead)
+                    e.State = CoreWebView2PermissionState.Deny;
+            };
+            core.NewWindowRequested += async (sender, e) => {
+                // Attach the requested window so sign-in pop-ups keep their opener.
+                e.Handled = true;
+                if (!e.IsUserInitiated || (e.Uri.Length > 0 && !Allowed(e.Uri))) return;
+                var deferral = e.GetDeferral();
+                try
+                {
+                    var next = await Create();
+                    if (next != null) e.NewWindow = next.View.CoreWebView2;
+                }
+                finally { deferral.Complete(); }
+            };
+        }
+
+        async void LoadIcon(Page page)
+        {
+            Image picture = null;
+            try
+            {
+                using (var stream = await page.View.CoreWebView2.GetFaviconAsync(CoreWebView2FaviconImageFormat.Png))
+                using (var image = Image.FromStream(stream)) picture = new Bitmap(image);
+            }
+            catch (Exception) { }
+            if (page.Closed || IsDisposed)
+            {
+                if (picture != null) picture.Dispose();
+                return;
+            }
+            var old = page.Tab.Picture;
+            page.Tab.Picture = picture;
+            page.Tab.Invalidate();
+            if (old != null) old.Dispose();
+        }
+
+        void Select(Page page)
+        {
+            current = page;
+            foreach (var item in pages)
+            {
+                item.Tab.Active = item == page;
+                item.View.Visible = item == page;
+            }
+            Arrange();
+            tabs.Invalidate(true);
+            Refresh(page);
+        }
+
+        // Never dispose a control from inside its own event.
+        void Defer(Page page) { BeginInvoke(new Action(() => Remove(page))); }
+
+        void Remove(Page page)
+        {
+            if (page.Closed) return;
+            page.Closed = true;
+            int index = pages.IndexOf(page);
+            pages.Remove(page);
+            tabs.Controls.Remove(page.Tab);
+            content.Controls.Remove(page.View);
+            page.View.Dispose();
+            if (page.Tab.Picture != null) page.Tab.Picture.Dispose();
+            page.Tab.Dispose();
+            if (current != page) { Arrange(); return; }
+            current = null;
+            if (pages.Count > 0) Select(pages[Math.Min(index, pages.Count - 1)]);
+            else
+            {
+                Arrange();
+                Refresh(null);
+                if (Emptied != null) Emptied(this, EventArgs.Empty);
+            }
+        }
+
+        void Refresh(Page page)
+        {
+            if (page != null && page.Closed) return;
+            var core = page == null ? null : page.View.CoreWebView2;
+            bool unused = page == null || IsBlank(page);
+            if (page != null)
+            {
+                string title = unused || core.DocumentTitle.Length == 0 ? Desktop.T("新标签页", "New tab") : core.DocumentTitle;
+                page.Tab.Text = page.Tab.AccessibleName = title;
+                hints.SetToolTip(page.Tab, title);
+                page.Tab.Invalidate();
+            }
+            if (page != current) return;
+            back.Enabled = core != null && core.CanGoBack;
+            forward.Enabled = core != null && core.CanGoForward;
+            reload.Enabled = !unused;
+            if (!address.Focused || core == null) address.Text = unused ? "" : core.Source;
+            blank.Visible = unused;
+            if (unused) { blank.BringToFront(); blank.Invalidate(); }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                foreach (var page in pages) { page.Closed = true; page.View.Dispose(); }
+                hints.Dispose();
+            }
+            base.Dispose(disposing);
+            if (disposing) { icons.Dispose(); small.Dispose(); }
+        }
+    }
+}
