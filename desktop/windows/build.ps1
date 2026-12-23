@@ -141,7 +141,7 @@ Copy-Item -LiteralPath "$repo\LICENSE","$repo\THIRD_PARTY_NOTICES.md" -Destinati
 New-ConcentusIcon "$payload\Concentus.ico"
 $metadata = '[assembly:System.Reflection.AssemblyVersion("' + $version + '.0")]'
 [IO.File]::WriteAllText("$stage\Version.cs",$metadata)
-& $csc /nologo /target:winexe /optimize+ /platform:x64 /codepage:65001 /warnaserror+ "/out:$payload\Concentus.exe" "/win32icon:$payload\Concentus.ico" "/win32manifest:$PSScriptRoot\Concentus.manifest" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /r:System.IO.Compression.dll "/r:$payload\Microsoft.Web.WebView2.Core.dll" "/r:$payload\Microsoft.Web.WebView2.WinForms.dll" "$PSScriptRoot\Concentus.cs" "$PSScriptRoot\Browser.cs" "$PSScriptRoot\Update.cs" "$stage\Version.cs"
+& $csc /nologo /target:winexe /optimize+ /platform:x64 /codepage:65001 /warnaserror+ "/out:$payload\Concentus.exe" "/win32icon:$payload\Concentus.ico" "/win32manifest:$PSScriptRoot\Concentus.manifest" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /r:System.IO.Compression.dll "/r:$payload\Microsoft.Web.WebView2.Core.dll" "/r:$payload\Microsoft.Web.WebView2.WinForms.dll" "$PSScriptRoot\Concentus.cs" "$PSScriptRoot\WindowLayout.cs" "$PSScriptRoot\Browser.cs" "$PSScriptRoot\Update.cs" "$stage\Version.cs"
 if ($LASTEXITCODE) { throw 'Could not compile the desktop host.' }
 Complete-ConcentusBinary "$payload\Concentus.exe"
 

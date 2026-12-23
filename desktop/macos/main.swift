@@ -21,6 +21,8 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
     private var window: NSWindow!
     private var view: WKWebView!
     private let split = NSSplitView()
+    private var workspaceWidth: NSLayoutConstraint?
+    private var browserWidth: NSLayoutConstraint?
     private var browser: BrowserPane?
     private var home: URL?
     private var ready = false
@@ -45,7 +47,7 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
                           backing: .buffered, defer: false)
         window.delegate = self
         window.isReleasedWhenClosed = false
-        window.minSize = NSSize(width: 540, height: 420)
+        window.minSize = WindowLayout.minimum(in: CGRect(origin: .zero, size: screen))
         window.title = t("正在启动和声…", "Starting Concentus…")
         window.center()
         window.setFrameAutosaveName("Concentus")
@@ -57,13 +59,42 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
         split.isVertical = true
         split.dividerStyle = .thin
         split.addArrangedSubview(view)
-        view.widthAnchor.constraint(greaterThanOrEqualToConstant: 260).isActive = true
+        workspaceWidth = view.widthAnchor.constraint(greaterThanOrEqualToConstant: 260)
+        workspaceWidth?.priority = .defaultHigh
+        workspaceWidth?.isActive = true
         window.contentView = split
+        fitDisplay()
         window.ignoresMouseEvents = restartID != nil
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
         do { try launch() }
         catch { fail(t("无法启动本地服务。请重新安装完整的应用。", "Could not start the local service. Reinstall the complete app.")) }
+    }
+
+    private func fitDisplay() {
+        guard let window = window, !window.isMiniaturized, !window.inLiveResize,
+              !window.styleMask.contains(.fullScreen),
+              let area = (window.screen ?? NSScreen.main)?.visibleFrame, !area.isEmpty else { return }
+        let minimum = WindowLayout.minimum(in: area)
+        if window.minSize != minimum { window.minSize = minimum }
+        // Clamp the full frame, including the title bar, after AppKit restores a saved position.
+        let frame = WindowLayout.fit(window.frame, in: area)
+        if frame != window.frame { window.setFrame(frame, display: true) }
+        fitPanels()
+    }
+
+    func applicationDidChangeScreenParameters(_ notification: Notification) { fitDisplay() }
+    func windowDidChangeScreen(_ notification: Notification) { fitDisplay() }
+    func windowDidDeminiaturize(_ notification: Notification) { fitDisplay() }
+    func windowDidExitFullScreen(_ notification: Notification) { fitDisplay() }
+    func windowDidEndLiveResize(_ notification: Notification) { fitDisplay() }
+    func windowDidResize(_ notification: Notification) { fitPanels() }
+
+    private func fitPanels() {
+        guard let browser = browser, !browser.isHidden else { return }
+        let sizes = WindowLayout.panes(in: split.bounds.width - split.dividerThickness)
+        workspaceWidth?.constant = sizes.left
+        browserWidth?.constant = sizes.right
     }
 
     private func installMenu() {
@@ -231,9 +262,12 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
                     arguments: ["host": host, "text": text], in: nil, in: .page, completionHandler: nil)
             }
             split.addArrangedSubview(pane)
-            pane.widthAnchor.constraint(greaterThanOrEqualToConstant: 240).isActive = true
+            browserWidth = pane.widthAnchor.constraint(greaterThanOrEqualToConstant: 240)
+            browserWidth?.priority = .defaultHigh
         }
         pane.isHidden = false
+        fitPanels()
+        browserWidth?.isActive = true
         split.adjustSubviews()
         split.layoutSubtreeIfNeeded()
         if first { split.setPosition(split.bounds.width * 0.55, ofDividerAt: 0) }
@@ -249,6 +283,7 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
     }
 
     private func hideBrowser() {
+        browserWidth?.isActive = false
         browser?.isHidden = true
         split.adjustSubviews()
         window.makeFirstResponder(view)

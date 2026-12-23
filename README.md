@@ -16,7 +16,7 @@
 
 桌面版自带 Node.js。Windows 版尚未签名，macOS 版使用临时签名，尚未公证。请从发行页下载并核对 [SHA-256 校验值](https://github.com/Riro-deddo/Concentus/releases/latest/download/SHA256SUMS.txt)。从 v0.23.0 起可以在「设置」里检查更新。
 
-> **v0.28.1**　在 **我的模型 → 客户端** 点 Qwen Code 的「登录」，通过系统浏览器完成订阅授权。如果页面没弹出，可以重新打开或改用终端。详见[更新说明](docs/releases/v0.28.1.md)。
+> **v0.28.2**　Claude Code、Codex 和 Antigravity 可以从「我的模型 → 客户端」发起浏览器授权。修复 Windows 登录窗口一闪而过的问题，并改进高分屏、分屏和多显示器布局。详见[更新说明](docs/releases/v0.28.2.md)。
 
 第一次打开，点 **我的模型 → 离线演练 → 开始演练**。这条路径使用内置示例，无需账号，也不会调用模型。准备好后，在「我的模型」选用已连接的型号，输入任务，发送前核对参与者和预计调用次数。
 

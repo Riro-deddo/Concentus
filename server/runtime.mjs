@@ -4,6 +4,7 @@ import { createCatalog } from './catalog.mjs'
 import { createConnections } from './connections.mjs'
 import { createClientSetup } from './client-setup.mjs'
 import { createQwenLogin } from './qwen-login.mjs'
+import { createBrowserLogin } from './browser-login.mjs'
 import { createApp } from './http.mjs'
 import { createIconCache } from './icon-cache.mjs'
 
@@ -20,6 +21,7 @@ export function createRuntime({ dataDir, desktopSecret, webKit, updates } = {}) 
   // Do not pass an optional data-service key to CLI subprocesses.
   delete process.env.CONCENTUS_AA_KEY
   const clients = createConnections({
+    browserLogin: process.env.CONCENTUS_OFFLINE === '1' ? undefined : createBrowserLogin(),
     qwenLogin:
       process.env.CONCENTUS_OFFLINE === '1'
         ? undefined

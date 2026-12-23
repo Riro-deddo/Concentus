@@ -93,7 +93,7 @@ namespace Concentus
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
-            float scale = Math.Max(1, DeviceDpi / 96f);
+            float scale = Workspace.DpiFor(this) / 96f;
             g.Clear(Parent == null ? Theme.Side : Base);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             var box = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
@@ -215,7 +215,7 @@ namespace Concentus
             return button;
         }
 
-        int Scaled(int value) { return (int)Math.Round(value * Math.Max(1, DeviceDpi / 96.0)); }
+        int Scaled(int value) { return WindowLayout.Pixels(value, Workspace.DpiFor(this)); }
 
         // Follow the workspace's own light or dark setting, including on websites.
         internal void SetTheme(bool dark)
@@ -239,7 +239,7 @@ namespace Concentus
                     ? CoreWebView2PreferredColorScheme.Dark : CoreWebView2PreferredColorScheme.Light;
         }
 
-        void Arrange()
+        internal void Arrange()
         {
             tabs.Height = Scaled(42);
             bar.Height = Scaled(48);

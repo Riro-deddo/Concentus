@@ -167,21 +167,37 @@ export function createClientInspector({
     const desktops = windows
       ? roots.flatMap((dir) => [under(dir, name, id === 'ollama' ? 'ollama app.exe' : name + '.exe')])
       : apps.map((dir) => under(dir, 'MacOS', name))
+    const windowsClaude = windows && id === 'claude'
+    if (windowsClaude) desktops.push(...locals.map((dir) => under(dir, 'AnthropicClaude', 'Claude.exe')))
     const isDesktop = (p) =>
       desktops.some((d) => d.toLowerCase() === p.toLowerCase()) ||
       (windows && /\\WindowsApps\\OpenAI\.Codex[^\\]*\\app\\codex\.exe$/i.test(p)) ||
       (mac && /\.app\/Contents\/MacOS\//i.test(p))
+    const claudeDesktop = (p) =>
+      /\\(?:WindowsApps\\Claude_[^\\]+\\app|AnthropicClaude(?:\\app-[^\\]+)?)\\claude\.exe$/i.test(p)
+    let linkedDesktop = false
     async function cliFile(candidate, mode) {
       if (isDesktop(candidate) || !(await file(candidate, mode))) return false
-      if (!resolveFile || (!windows && !mac)) return true
+      if (!windows && !mac) return true
       // Resolve only existing candidates, including links in parent directories.
       // Keep the original argv so npm and multicall CLI aliases retain their name.
+      let target = candidate
       try {
-        return !isDesktop(await resolveFile(candidate))
+        if (resolveFile) target = await resolveFile(candidate)
       } catch {
         // Store execution aliases can be usable without a readable target.
-        return windows && /\\Microsoft\\WindowsApps\\(?:[^\\]+\\)?[^\\]+\.exe$/i.test(candidate)
+        if (!windows || !/\\Microsoft\\WindowsApps\\(?:[^\\]+\\)?[^\\]+\.exe$/i.test(candidate)) return false
       }
+      if (windowsClaude) {
+        if (claudeDesktop(candidate) || claudeDesktop(target)) {
+          linkedDesktop = true
+          return false
+        }
+        // Claude Desktop claims this execution alias ahead of ~/.local/bin.
+        // Only trust it as a CLI if it resolves to a distinct, non-desktop path.
+        if (/\\Microsoft\\WindowsApps\\(?:Claude_[^\\]+\\)?claude\.exe$/i.test(target)) return false
+      }
+      return !isDesktop(target)
     }
     async function npm(modules) {
       if (!modules) return
@@ -242,7 +258,8 @@ export function createClientInspector({
     }
     command ??= await find(fallback)
     const desktopInstalled =
-      !commandOnly && (await Promise.all(unique(desktops).map((p) => file(p)))).some(Boolean)
+      !commandOnly &&
+      (linkedDesktop || (await Promise.all(unique(desktops).map((p) => file(p)))).some(Boolean))
     return { desktopInstalled, cliInstalled: !!command, command }
   }
 }

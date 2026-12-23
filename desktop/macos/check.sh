@@ -9,6 +9,8 @@ if [[ $mac_signing_mode == developer-id ]]; then
   mac_verify_image "$out/Concentus-macOS.dmg"
 fi
 stage=$(mktemp -d "$RUNNER_TEMP/concentus.XXXXXXXX")
+xcrun swiftc -parse-as-library desktop/macos/WindowLayout.swift desktop/macos/WindowLayoutCheck.swift -o "$stage/layout-check"
+"$stage/layout-check"
 mount="$stage/volume"
 app="$stage/Installed Mac/Concentus.app"
 mkdir -p "$mount" "$stage/Installed Mac"

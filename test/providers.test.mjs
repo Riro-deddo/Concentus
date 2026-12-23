@@ -316,7 +316,7 @@ test('login only uses supported official clients and fixed arguments', async (t)
     assert.deepEqual(launch.args, ['--', ...args])
     assert.equal(launch.options.shell, false)
     assert.equal(launch.options.detached, true)
-    assert.equal(launch.options.stdio, 'ignore')
+    assert.deepEqual(launch.options.stdio, ['pipe', 'ignore', 'ignore'])
     assert.equal(launch.options.windowsHide, false)
     assert.notEqual(launch.options.cwd, process.cwd())
   }

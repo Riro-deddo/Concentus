@@ -34,8 +34,8 @@ function clientHint({ id, status, models, verifiedModels = [], nonChatModels = [
   }
   if (id === 'gemini' && (status === 'installed' || status === 'login'))
     return t(
-      '在终端选择登录方式，按提示授权。个人 Google 账号请使用 Antigravity。',
-      'Choose a sign-in method in the terminal. For a personal Google account, use Antigravity.',
+      '在终端选择登录方式。若已进入对话，输入 /auth。个人 Google 账号请使用 Antigravity。',
+      'Choose a sign-in method in the terminal. At the chat prompt, enter /auth. For personal Google accounts, use Antigravity.',
     )
   if (id === 'qwencli' && (status === 'installed' || status === 'login'))
     return t(
@@ -133,9 +133,14 @@ function ollamaStopped(client: Client) {
   )
 }
 
-type ClientAction = NonNullable<Client['setupAction']> | 'login'
+type BrowserAction = 'authorize' | 'open' | 'cancel'
+type ClientAction = NonNullable<Client['setupAction']> | 'login' | BrowserAction
 
-type LoginState = 'terminal' | 'window' | 'failed'
+type LoginState = 'terminal' | 'window' | 'failed' | 'busy'
+
+function busyMessage() {
+  return t('本机服务正忙或操作过于频繁，请稍后再试。', 'The service is busy or rate limited. Try again shortly.')
+}
 
 function TerminalNotice({
   id,
@@ -153,9 +158,11 @@ function TerminalNotice({
   }
   return (
     <>
-      {state === 'failed' ? (
+      {state === 'failed' || state === 'busy' ? (
         <div className="error">
-          {t('未能打开登录窗口，请检查客户端和终端。', 'Could not start sign-in. Check the client and terminal.')}
+          {state === 'busy'
+            ? busyMessage()
+            : t('未能打开登录窗口，请检查客户端和终端。', 'Could not start sign-in. Check the client and terminal.')}
         </div>
       ) : (
         <div>
@@ -167,6 +174,8 @@ function TerminalNotice({
               ' 输入 /auth，选择 Qwen Account with Subscription。',
               ' Enter /auth and choose Qwen Account with Subscription.',
             )}
+          {(id === 'claude' || id === 'codex' || id === 'agy') &&
+            t(' 如需授权码，仅在官方终端中输入。', ' Enter any authorization code only in the official CLI.')}
         </div>
       )}
       <div className="client-links">
@@ -179,6 +188,127 @@ function TerminalNotice({
         </a>
       </div>
     </>
+  )
+}
+
+function browserFailure(error: Client['browserError']) {
+  switch (error) {
+    case 'unsupported':
+      return t('当前客户端不支持浏览器授权。', 'This client does not support browser sign-in.')
+    case 'open':
+      return t('未能打开授权页，请重试。', 'Could not open the authorization page. Please retry.')
+    case 'expired':
+      return t('授权已过期，请重新登录。', 'Authorization expired. Please sign in again.')
+    case 'unverified':
+      return t('未能验证登录状态，请刷新或重新登录。', 'Sign-in could not be verified. Refresh or sign in again.')
+    default:
+      return t('未能完成授权，请重试。', 'Authorization failed. Please try again.')
+  }
+}
+
+function BrowserLogin({
+  client,
+  canLogin,
+  refresh,
+  act,
+  pending,
+  failed,
+  notice,
+}: Pick<Props, 'canLogin' | 'refresh'> & {
+  client: Client
+  act: (action: BrowserAction | 'login') => void
+  pending?: ClientAction | 'blocked'
+  failed?: ClientAction | 'busy'
+  notice?: LoginState
+}) {
+  const { id, browserLogin: state, browserError } = client
+  const opening = pending === 'authorize' || state === 'starting'
+  const waiting = state === 'waiting'
+  const verifying = state === 'verifying'
+  const active = opening || waiting || verifying
+  const error = !active && (state === 'failed' || failed === 'authorize')
+  const source = sources[id]
+  const account = id === 'codex' ? 'ChatGPT' : id === 'agy' ? t('Google 个人', 'personal Google') : 'Claude'
+  return (
+    <article aria-label={source.name}>
+      <Logo id={id} />
+      <div className="name">
+        <h3>{source.name}</h3>
+        {!active && (
+          <span className={'status ' + (error ? 'error' : client.status)}>
+            {error ? t('登录失败', 'Sign-in failed') : stateLabel(client, false)}
+          </span>
+        )}
+      </div>
+      <div className="client-hint" aria-live="polite">
+        {failed === 'busy' ? (
+          <div className="error">{busyMessage()}</div>
+        ) : failed === 'cancel' && active ? (
+          <div className="error">{t('未能取消授权，请刷新后重试。', 'Could not cancel. Refresh and try again.')}</div>
+        ) : error || (waiting && (failed === 'open' || browserError === 'open')) ? (
+          <div className="error">{browserFailure(waiting ? 'open' : browserError)}</div>
+        ) : null}
+        {notice ? (
+          <TerminalNotice id={id} state={notice} refresh={refresh} />
+        ) : waiting ? (
+          canLogin
+            ? t(
+                '重新打开会发起新授权，请使用最新页面。若需授权码，请改用「终端登录」。',
+                'Reopening starts a new sign-in. Use the newest page. If asked for a code, choose Sign in via terminal.',
+              )
+            : t(
+                '重新打开会发起新授权，请使用最新页面。若需授权码，请在本机终端重新登录。',
+                'Reopening starts a new sign-in. Use the newest page. If asked for a code, sign in again in a local terminal.',
+              )
+        ) : verifying ? (
+          t(`正在验证 ${source.name} 登录状态…`, `Verifying your ${source.name} sign-in…`)
+        ) : !error && failed !== 'busy' ? (
+          t(
+            `使用 ${account} 账号在系统默认浏览器中登录。`,
+            `Sign in with your ${account} account in your default browser.`,
+          )
+        ) : null}
+        <div className="client-links">
+          {waiting && (
+            <button className="text" disabled={!!pending} onClick={() => act('open')}>
+              {t('重新打开授权页', 'Reopen authorization page')} <ArrowUpRight />
+            </button>
+          )}
+          {active && (
+            <button className="text" disabled={!!pending} onClick={() => act('cancel')}>
+              {t('取消', 'Cancel')}
+            </button>
+          )}
+          {canLogin && !verifying && (
+            <button className="text" disabled={!!pending} onClick={() => act('login')}>
+              {t('终端登录', 'Sign in via terminal')}
+            </button>
+          )}
+          {!notice && (!canLogin || error) && (
+            <a className="text" href={source.url} {...external}>
+              {t('官方登录指引', 'Sign-in guide')} <ArrowUpRight />
+            </a>
+          )}
+        </div>
+      </div>
+      <div className="connect-actions">
+        {active || (pending === 'login' && !notice) ? (
+          <button className="outline" disabled aria-busy="true">
+            <RefreshCw className="spin" />
+            {opening || pending === 'login'
+              ? t('打开中…', 'Opening…')
+              : verifying
+                ? t('验证中', 'Verifying')
+                : t('等待授权', 'Waiting')}
+          </button>
+        ) : (
+          <button className="outline" disabled={!!pending} onClick={() => act('authorize')}>
+            <LogIn />
+            {error ? t('重新登录', 'Retry sign-in') : t('登录', 'Sign in')}
+          </button>
+        )}
+      </div>
+    </article>
   )
 }
 
@@ -384,13 +514,23 @@ function QwenLogin({
 
 export function ClientList({ clients, canLogin, use: select, notify, refresh }: Props) {
   const [pending, setPending] = useState<{ id: Provider; action: ClientAction }>()
-  const [failed, setFailed] = useState<Partial<Record<Provider, ClientAction>>>({})
+  const [failed, setFailed] = useState<Partial<Record<Provider, ClientAction | 'busy'>>>({})
   const [notices, setNotices] = useState<Partial<Record<Provider, LoginState>>>({})
   const busy = clients.some(setupBusy)
   const installers = clients.some((c) => c.setupAction === 'install' || c.setupStatus === 'installing')
 
+  // A later sign-out must not revive instructions from an earlier terminal launch.
+  useEffect(() => {
+    for (const { id, status, qwenLogin } of clients) {
+      if (status !== 'ready' || qwenLogin === 'connected') continue
+      if (notices[id]) setNotices((old) => ({ ...old, [id]: undefined }))
+      if (failed[id]) setFailed((old) => ({ ...old, [id]: undefined }))
+    }
+  }, [clients, notices, failed])
+
   async function request(id: Provider, action: ClientAction) {
-    if (pending || (action !== 'login' && busy)) return
+    const setup = action === 'install' || action === 'start'
+    if (pending || (setup && busy)) return
     setPending({ id, action })
     setNotices((old) => ({ ...old, [id]: undefined }))
     setFailed((old) => ({ ...old, [id]: undefined }))
@@ -400,16 +540,23 @@ export function ClientList({ clients, canLogin, use: select, notify, refresh }: 
         setNotices((old) => ({ ...old, [id]: terminal ? 'terminal' : 'window' }))
         // Keep the login button locked during the service's launch cooldown.
         await Promise.all([refresh('return'), new Promise((resolve) => window.setTimeout(resolve, 3000))])
-      } else {
+      } else if (setup) {
         await api('clients/setup', { provider: id, action })
         // The service owns this job. The regular client watcher tracks it across views.
         await refresh()
+      } else {
+        // The service manages the browser URL and callback. No code enters this page.
+        await api('browser-login', { provider: id, action: action === 'authorize' ? 'start' : action })
+        await refresh()
       }
     } catch (error) {
-      setFailed((old) => ({ ...old, [id]: action }))
-      notify(systemText((error as Error).message))
-      // Another window may already have installed or started this client.
-      if (action !== 'login') await refresh()
+      const { status } = error as { status?: number }
+      const limited = !setup && id !== 'qwencli' && (status === 409 || status === 429)
+      if (action === 'login') setNotices((old) => ({ ...old, [id]: limited ? 'busy' : 'failed' }))
+      else setFailed((old) => ({ ...old, [id]: limited ? 'busy' : action }))
+      if (setup || id === 'qwencli') notify(systemText((error as Error).message))
+      // A failed terminal launch may still have cancelled browser authorization.
+      if (action !== 'login' || clients.some((c) => c.id === id && c.browserLogin)) await refresh()
     } finally {
       setPending(undefined)
     }
@@ -434,10 +581,24 @@ export function ClientList({ clients, canLogin, use: select, notify, refresh }: 
         const ready = status === 'ready'
         const unknown = !local && !missing && status === 'installed' && !setupAction
         const needsModel = local && !ready && !missing
-        const installing = setupBusy(client) || (pending?.id === id && pending.action !== 'login')
+        const installing =
+          setupBusy(client) || (pending?.id === id && (pending.action === 'install' || pending.action === 'start'))
         const starting = setupStatus === 'starting' || setupAction === 'start'
         const retry = !!setupAction && (setupStatus === 'failed' || failed[id] === setupAction)
-        const notice = failed[id] === 'login' ? 'failed' : notices[id]
+        const notice = notices[id]
+        if (client.browserLogin && !ready && !missing && !installing && !setupAction)
+          return (
+            <BrowserLogin
+              key={id}
+              client={client}
+              refresh={refresh}
+              canLogin={canLogin}
+              act={(action) => request(id, action)}
+              notice={notice}
+              pending={pending && (pending.id === id ? pending.action : 'blocked')}
+              failed={failed[id]}
+            />
+          )
         if (id === 'qwencli' && client.qwenLogin && !missing && !installing && !setupAction)
           return (
             <QwenLogin

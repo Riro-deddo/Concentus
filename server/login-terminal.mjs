@@ -154,13 +154,18 @@ export function spawnLogin(target, [file, ...args], cwd) {
   if (target === 'mac-window') return macLogin(file, args, cwd)
   if (target === 'window') {
     const conhost = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'conhost.exe')
-    return childProcess.spawn(conhost, ['--', file, ...args], {
+    // A NUL stdin lets conhost exit 0 without launching the requested CLI.
+    // Keep a live handle for conhost only. The CLI gets the visible console's
+    // own input and output, never the server's streams.
+    const child = childProcess.spawn(conhost, ['--', file, ...args], {
       cwd,
       detached: true,
       shell: false,
-      stdio: 'ignore',
+      stdio: ['pipe', 'ignore', 'ignore'],
       windowsHide: false,
     })
+    child.stdin?.unref()
+    return child
   }
   if (target !== 'terminal' || foreground) throw Error('没有空闲的交互终端。')
   const child = childProcess.spawn(file, args, { cwd, shell: false, stdio: 'inherit' })

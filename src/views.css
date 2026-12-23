@@ -250,3 +250,39 @@ pre {
     padding-block: 2.2vh 1.35vh;
   }
 }
+@media (min-width: 851px) and (max-width: 1150px) {
+  .shell {
+    --nav: clamp(204px, 21.5vw, 232px);
+    --gutter: clamp(18px, 2vw, 24px);
+  }
+}
+@media (max-height: 650px) {
+  .wordmark {
+    height: var(--bar);
+    margin-bottom: 0.25em;
+  }
+  aside nav > button {
+    min-height: 42px;
+  }
+  .dialog-inner:has(.settings-list) {
+    padding: 1em 1.2em;
+  }
+  .settings-list {
+    margin-block: 0.5em 0;
+    gap: 0.12em;
+  }
+  .settings-list :is(.language-setting, .language-setting select) {
+    margin-top: 0;
+  }
+  .settings-list :is(button, a) {
+    padding-block: 0.55em;
+    min-height: 42px;
+  }
+  .draft-setting p {
+    margin-bottom: 4px;
+  }
+}
+.page-workspace,
+.page-connect {
+  max-width: clamp(1232px, 74vw, 1540px);
+}

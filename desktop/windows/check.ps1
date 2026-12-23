@@ -43,6 +43,11 @@ Assert-ConcentusSignature "$portable\Concentus.exe" $signer
 Write-Output "Concentus $Version installer and portable version and signature checks passed."
 . "$PSScriptRoot\update-check.ps1"
 if (!$PortableOnly -or $TestPortableUpdate) {
+    $compiler = "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+    & $compiler /nologo /target:exe /platform:x64 /warnaserror+ /r:System.Drawing.dll "/out:$scratch\WindowLayoutCheck.exe" "$PSScriptRoot\WindowLayout.cs" "$PSScriptRoot\WindowLayoutCheck.cs"
+    if ($LASTEXITCODE) { throw 'Window layout check compilation failed.' }
+    & "$scratch\WindowLayoutCheck.exe"
+    if ($LASTEXITCODE) { throw 'Window layout checks failed.' }
     # Match the macOS suite. Keep fixtures and the test feed signer outside the shipped app.
     [void](New-Item -ItemType Directory -Path "$scratch\test","$scratch\scripts")
     Copy-Item -LiteralPath "$PSScriptRoot\..\..\scripts\update-feed.mjs" -Destination "$scratch\scripts"

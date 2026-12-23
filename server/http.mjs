@@ -203,6 +203,7 @@ export function createApp(
         '/api/reply',
         '/api/workspace',
         '/api/login',
+        ...(clients.browserLogin ? ['/api/browser-login'] : []),
         ...(clients.qwenLogin ? ['/api/qwen-login'] : []),
         '/api/clients/refresh',
         ...(setup ? ['/api/clients/setup'] : []),
@@ -276,12 +277,14 @@ export function createApp(
         return json(503, { error: '检测失败，请稍后刷新。' })
       }
     }
-    if (url === '/api/qwen-login') {
-      const switching = body?.action !== 'open'
+    if (url === '/api/qwen-login' || url === '/api/browser-login') {
+      const browser = url === '/api/browser-login'
+      const switching = browser || body?.action !== 'open'
       if (switching && busy) return json(409, { error: '本机正在处理其他请求，请稍后再试。' })
       if (switching) busy = true
       try {
-        const code = await clients.qwenLogin(body).catch(() => 503)
+        const code = await (browser ? clients.browserLogin(body) : clients.qwenLogin(body)).catch(() => 503)
+        if (code === 409) return json(code, { error: '本机正在处理其他请求，请稍后再试。' })
         if (code === 429) return json(code, { error: '请稍后再试。' })
         return json(
           code,

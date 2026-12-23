@@ -34,6 +34,13 @@ export function createModelWatch({ probeClients, probeOllama, now = Date.now }) 
   }
 
   return {
+    async verifyClients() {
+      // A scan that started before the OAuth callback can still be running.
+      await sources[0].pending
+      if (closed) return []
+      await refresh(sources[0], now(), true)
+      return sources[0].rows
+    },
     async read(force = false) {
       if (closed) return []
       const time = now()

@@ -222,7 +222,12 @@ export const sources = {
     get installUrl() {
       return t('https://code.claude.com/docs/zh-CN/quickstart', 'https://code.claude.com/docs/en/quickstart')
     },
-    url: 'https://code.claude.com/docs/en/setup',
+    get url() {
+      return t(
+        'https://code.claude.com/docs/zh-CN/authentication',
+        'https://code.claude.com/docs/en/authentication',
+      )
+    },
     get hint() {
       return t('使用 Claude Code 已授权的模型。', 'Use the models authorized in Claude Code.')
     },
@@ -244,6 +249,8 @@ export const sources = {
 export const sideBrowser = 'https://side-browser.concentus.invalid/'
 export type Provider = keyof typeof sources
 export type Client = {
+  browserLogin?: 'available' | 'starting' | 'waiting' | 'verifying' | 'failed'
+  browserError?: 'unsupported' | 'open' | 'expired' | 'failed' | 'unverified'
   qwenLogin?: 'available' | 'starting' | 'waiting' | 'connected' | 'failed'
   qwenBlocked?: boolean
   qwenError?: 'unsupported' | 'network' | 'expired' | 'subscription' | 'denied' | 'busy' | 'failed'
@@ -467,6 +474,7 @@ export function available(client?: Client) {
   return (
     client &&
     !client.qwenBlocked &&
+    (!client.browserLogin || client.status === 'ready') &&
     (fromList(client.id)
       ? client.models.length > 0 && (client.id === 'ollama' || client.status === 'ready')
       : client.status === 'ready' ||
@@ -540,7 +548,10 @@ export async function api(path: string, body?: object, signal?: AbortSignal) {
     body: body && JSON.stringify(body),
     signal,
   })
-  if (!response.ok) throw Error(systemText((await response.json()).error || t('请求失败', 'Request failed')))
+  if (!response.ok) {
+    const message = systemText((await response.json()).error || t('请求失败', 'Request failed'))
+    throw Object.assign(Error(message), { status: response.status })
+  }
   return response
 }
 

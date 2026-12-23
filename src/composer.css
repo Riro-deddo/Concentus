@@ -223,7 +223,8 @@ html:lang(en) .task-home h1 {
   font-size: 1.075em;
   line-height: 1.65;
   min-height: clamp(78px, 10.9vh, 116px);
-  max-height: max(125px, 38dvh);
+  /* Keep the role controls within reach as the prompt grows. */
+  max-height: clamp(3lh, 50dvh - 11rem, 38dvh);
   margin-bottom: 0.7em;
   scrollbar-width: thin;
 }
@@ -805,27 +806,35 @@ html:lang(en) .task-home h1 {
     min-height: 30px;
   }
 }
-@media (max-height: 670px) {
+@media (max-height: 700px) {
   .page-compose {
-    padding-block: 16px;
+    padding-block: 2dvh;
   }
   .harmony-wave {
-    width: min(58%, 290px);
-    margin-bottom: 12px;
+    width: min(58%, 42dvh);
+    margin-bottom: 1.4dvh;
   }
   .task-home h1,
   html:lang(en) .task-home h1 {
-    margin-bottom: 14px;
-    font-size: 26px;
+    margin-bottom: 2dvh;
+    font-size: clamp(22px, 4.4dvh, 28px);
   }
   .mode-switch {
-    margin-bottom: 16px;
+    margin-bottom: 2dvh;
+  }
+  .composer {
+    padding-block: clamp(12px, 2.4dvh, 16px);
   }
   .composer textarea {
-    min-height: 70px;
+    min-height: clamp(50px, 11dvh, 78px);
+    margin-bottom: 0.4em;
   }
   .task-details {
+    margin-top: 2dvh;
     min-height: 36px;
+  }
+  .role-bar:has(.call-budget) {
+    row-gap: 3px;
   }
 }
 @media (max-height: 500px) {
@@ -833,6 +842,6 @@ html:lang(en) .task-home h1 {
     display: none;
   }
   .page-compose {
-    padding-top: 6px;
+    padding-block: 4px;
   }
 }

@@ -130,7 +130,7 @@ const clients = {
   },
 }
 
-function terminate(child) {
+export function terminate(child) {
   if (!child.pid || child.exitCode !== null || child.signalCode !== null) return
   if (windows) {
     execFile(join(system32, 'taskkill.exe'), ['/PID', String(child.pid), '/T', '/F'], {

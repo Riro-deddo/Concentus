@@ -328,6 +328,8 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
 
     private func arrangeTabs() {
         guard let selected = pages.firstIndex(where: { $0.view === current }) else { return }
+        back.isHidden = bounds.width < 244
+        forward.isHidden = bounds.width < 244
         let capacity = max(1, Int((bounds.width - 122) / 98))
         let first = max(0, min(pages.count - capacity, selected - capacity / 2))
         for (index, page) in pages.enumerated() {

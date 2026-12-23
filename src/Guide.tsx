@@ -188,8 +188,15 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
       </p>
       <p>
         {t(
-          'Google 个人账号请选 Antigravity。Gemini CLI 适用于受支持的企业授权，在终端选择登录方式，授权后点「刷新状态」。本次运行中成功调用过的型号可用于工作区。',
-          'Use Antigravity for a personal Google account. For supported enterprise access, choose a sign-in method in the Gemini CLI terminal, finish authorization and choose Refresh status. Run a task with the model in this session before using it in Workspace.',
+          'Google 个人账号请选 Antigravity。Gemini CLI 适用于受支持的企业授权，点「登录」后在终端选择登录方式。若已进入对话，输入 /auth。授权后点「刷新状态」。本次运行中成功调用过的型号可用于工作区。',
+          'Use Antigravity for a personal Google account. For supported enterprise access, choose Sign in, then select a method in the Gemini CLI terminal. At the chat prompt, enter /auth. After authorization, choose Refresh status. Run a task with the model in this session before using it in Workspace.',
+        )}
+      </p>
+      <p>
+        <b>Codex · Antigravity · Claude Code</b>{' '}
+        {t(
+          '点「登录」，在系统浏览器中完成授权。若网页未打开，点「重新打开授权页」会发起新授权，请使用最新页面。若需手动输入授权码，改用「终端登录」，仅在官方客户端的终端中输入新授权码。验证通过后点「选用」。',
+          'Choose Sign in to authorize in your browser. Reopen authorization page starts a new sign-in. Use the newest page. If asked for a code, restart with Sign in via terminal and enter the new code only in the official CLI. Choose Use once verified.',
         )}
       </p>
       <p>

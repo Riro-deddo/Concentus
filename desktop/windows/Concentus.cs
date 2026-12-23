@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -103,6 +104,18 @@ namespace Concentus
         Process service;
         bool closing, checking, loaded, updating;
         string origin;
+        int windowDpi = 96;
+        string display;
+        bool pendingFit, fitOnRestore;
+
+        [DllImport("user32.dll")]
+        static extern uint GetDpiForWindow(IntPtr window);
+
+        internal static int DpiFor(Control control)
+        {
+            var workspace = control.FindForm() as Workspace;
+            return workspace == null ? Math.Max(96, control.DeviceDpi) : workspace.windowDpi;
+        }
 
         internal Workspace(string dataDirectory)
         {
@@ -110,15 +123,87 @@ namespace Concentus
             Text = Desktop.T("Concentus · 和声", "Concentus");
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             StartPosition = FormStartPosition.CenterScreen;
-            var area = Screen.PrimaryScreen.WorkingArea;
-            MinimumSize = new Size(520, 400);
-            Size = new Size(Math.Min(1440, area.Width * 9 / 10), Math.Min(960, area.Height * 9 / 10));
             BackColor = Color.White;
             split.Panel1.Controls.Add(view);
+            split.SizeChanged += delegate { FitPanels(false); };
+            split.SplitterMoving += (sender, e) => {
+                e.SplitX = WindowLayout.Divider(e.SplitX, split.Width - split.SplitterWidth, windowDpi);
+            };
             view.LostFocus += delegate { if (!split.Panel2Collapsed) SyncTheme(); };
             Controls.Add(split);
             Controls.Add(loading);
             loading.BringToFront();
+        }
+
+        protected override void OnLoad(EventArgs e)
+        {
+            // An embedding host may have explicitly supplied its own bounds.
+            if (StartPosition == FormStartPosition.CenterScreen)
+            {
+                // Move to the selected display before querying this HWND's actual DPI.
+                StartPosition = FormStartPosition.Manual;
+                Bounds = WindowLayout.Initial(Screen.FromPoint(Cursor.Position).WorkingArea, DeviceDpi);
+                FitDisplay(true, null);
+            }
+            base.OnLoad(e);
+        }
+
+        void FitDisplay(bool first, Rectangle? suggested)
+        {
+            var screen = suggested.HasValue ? Screen.FromRectangle(suggested.Value) : Screen.FromHandle(Handle);
+            Rectangle work = screen.WorkingArea;
+            if (work.Width <= 0 || work.Height <= 0) return;
+            display = screen.DeviceName;
+            try { windowDpi = Math.Max(96, (int)GetDpiForWindow(Handle)); }
+            catch (EntryPointNotFoundException) { windowDpi = Math.Max(96, DeviceDpi); }
+            MinimumSize = WindowLayout.Minimum(work, windowDpi);
+            fitOnRestore = WindowState != FormWindowState.Normal;
+            if (!fitOnRestore)
+            {
+                var frame = first ? WindowLayout.Initial(work, windowDpi)
+                    : WindowLayout.Fit(suggested ?? Bounds, work, windowDpi);
+                if (frame != Bounds) Bounds = frame;
+            }
+            split.SplitterWidth = WindowLayout.Pixels(5, windowDpi);
+            FitPanels(false);
+            if (browser != null) browser.Arrange();
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            const int DpiChangedMessage = 0x02E0, DisplayChanged = 0x007E, SettingChanged = 0x001A,
+                SetWorkArea = 0x002F, EndMove = 0x0232, SizeChangedMessage = 0x0005;
+            base.WndProc(ref m);
+            if (display == null || closing || !IsHandleCreated) return;
+            if (m.Msg == DpiChangedMessage && m.LParam != IntPtr.Zero)
+            {
+                // Respect the OS-proposed scaled frame, including a user's manual size.
+                var p = m.LParam;
+                FitDisplay(false, Rectangle.FromLTRB(Marshal.ReadInt32(p), Marshal.ReadInt32(p, 4),
+                    Marshal.ReadInt32(p, 8), Marshal.ReadInt32(p, 12)));
+            }
+            else if (!pendingFit && (m.Msg == DisplayChanged ||
+                (m.Msg == SettingChanged && m.WParam.ToInt64() == SetWorkArea) ||
+                (m.Msg == EndMove && Screen.FromHandle(Handle).DeviceName != display) ||
+                (m.Msg == SizeChangedMessage && fitOnRestore && WindowState == FormWindowState.Normal)))
+            {
+                // Re-read the monitor topology after Windows finishes repositioning windows.
+                pendingFit = true;
+                BeginInvoke((MethodInvoker)delegate {
+                    pendingFit = false;
+                    if (!closing && IsHandleCreated) FitDisplay(false, null);
+                });
+            }
+        }
+
+        void FitPanels(bool first)
+        {
+            if (split.Panel2Collapsed) return;
+            int room = split.Width - split.SplitterWidth;
+            if (room < 60) return;
+            int desired = first ? split.Width * 55 / 100 : split.SplitterDistance;
+            int distance = WindowLayout.Divider(desired, room, windowDpi);
+            if (distance != split.SplitterDistance) split.SplitterDistance = distance;
         }
 
         protected override async void OnShown(EventArgs e)
@@ -317,12 +402,7 @@ namespace Concentus
                 split.Panel2.Controls.Add(browser);
             }
             split.Panel2Collapsed = false;
-            if (first)
-            {
-                split.Panel2MinSize = Math.Min(MinimumSize.Width / 2, 200 * Math.Max(96, DeviceDpi) / 96);
-                split.SplitterDistance = Math.Min(split.Width * 55 / 100,
-                    split.Width - split.Panel2MinSize - split.SplitterWidth);
-            }
+            FitPanels(first);
             SyncTheme();
         }
 

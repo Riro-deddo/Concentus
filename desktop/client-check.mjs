@@ -1,5 +1,5 @@
-// Run the packaged service with a disposable user profile and no interactive
-// terminals. Only the CLI fixture and the OS terminal boundary are substituted.
+// Run the packaged service with a disposable user profile. Windows opens a
+// short-lived fixture console, while macOS substitutes the Terminal boundary.
 import assert from 'node:assert/strict'
 import childProcess, { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -21,13 +21,36 @@ const catalog = JSON.stringify({
 async function makeClient(bin, file) {
   if (windows) {
     const source = join(bin, 'Fixture.cs')
-    await writeFile(source, `using System;
+    await writeFile(
+      source,
+      `using System;
 using System.IO;
+using System.Runtime.InteropServices;
 class Fixture {
+    [DllImport("kernel32.dll")] static extern IntPtr GetConsoleWindow();
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+    static int SignIn(string marker) {
+        if (Console.IsInputRedirected || Console.IsOutputRedirected || Console.IsErrorRedirected) return 3;
+        for (int i = 0; i < 50 && !IsWindowVisible(GetConsoleWindow()); ++i)
+            System.Threading.Thread.Sleep(10);
+        if (!IsWindowVisible(GetConsoleWindow())) return 4;
+        File.WriteAllText(marker, "fixture");
+        return 0;
+    }
     static int Main(string[] args) {
         var marker = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "signed-in");
         switch (String.Join(" ", args)) {
-            case "login": File.WriteAllText(marker, "fixture"); return 0;
+            case "auth login":
+            case "login":
+                if (!Console.IsInputRedirected) return SignIn(marker);
+                Console.Error.WriteLine("Opening browser to sign in: https://example.invalid/private-session");
+                System.Threading.Thread.Sleep(250);
+                File.WriteAllText(marker, "browser");
+                return 0;
+            case "login status":
+            case "auth status":
+                if (Environment.GetEnvironmentVariable("CONCENTUS_TEST_AUTH") != "1") return 2;
+                return File.Exists(marker) ? 0 : 1;
             case "login --status": return File.Exists(marker) ? 0 : 1;
             case "--output-format json models":
                 if (!File.Exists(marker)) return 1;
@@ -35,20 +58,33 @@ class Fixture {
             default: return 2;
         }
     }
-}`)
+}`,
+    )
     const csc = join(process.env.SystemRoot, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe')
     execFileSync(csc, ['/nologo', '/out:' + file, source], { windowsHide: true })
   } else {
-    await writeFile(file, `#!/bin/sh
+    await writeFile(
+      file,
+      `#!/bin/sh
 set -eu
 cd -P "\${0%/*}"
 case "$*" in
-  login) printf fixture > signed-in ;;
+  login|'auth login')
+    if [ "\${CONCENTUS_TEST_TERMINAL:-}" != 1 ]; then
+      echo 'Opening browser to sign in: https://example.invalid/private-session' >&2
+      sleep 0.25
+      printf browser > signed-in
+    else
+      printf fixture > signed-in
+    fi ;;
   'login --status') test -f signed-in ;;
+  'login status'|'auth status') [ "\${CONCENTUS_TEST_AUTH:-}" = 1 ] || exit 2; test -f signed-in ;;
   '--output-format json models') test -f signed-in && printf '%s\\n' '${catalog}' ;;
   *) exit 2 ;;
 esac
-`, { mode: 0o700 })
+`,
+      { mode: 0o700 },
+    )
   }
   // The offline native WebViews reuse this PATH. Do not probe real sign-ins.
   for (const name of ['codex', 'claude']) await copyFile(file, join(bin, name + (windows ? '.exe' : '')))
@@ -69,13 +105,16 @@ async function service(file) {
   childProcess.spawn = (command, args, options) => {
     if (windows && command.toLowerCase().endsWith('\\conhost.exe')) {
       assert.deepEqual(args, ['--', file, 'login'])
-      return original(file, ['login'], { ...options, windowsHide: true })
+      return original(command, args, options)
     }
     if (!windows && command === '/usr/bin/open') {
       const launcher = join(options.cwd, 'SignIn.command')
       assert.deepEqual(args, ['-a', '/System/Applications/Utilities/Terminal.app', launcher])
       assert.equal(readFileSync(join(options.cwd, 'paths'), 'utf8').split('\n')[0], file)
-      return original('/bin/sh', [launcher], options)
+      return original('/bin/sh', [launcher], {
+        ...options,
+        env: { ...process.env, CONCENTUS_TEST_TERMINAL: '1' },
+      })
     }
     assert.equal(dirname(command), bin, 'unexpected external CLI')
     return original(command, args, options)
@@ -111,6 +150,7 @@ async function check(app, bin, file) {
       PATH: windows ? bin + ';' + join(system, 'System32') : bin + ':/usr/bin:/bin',
       ...(windows ? { SystemRoot: system } : { CONCENTUS_MAC_APP: '1' }),
       CONCENTUS_DESKTOP_DATA: dataDir,
+      CONCENTUS_TEST_AUTH: '1',
     },
   })
   const closed = once(child, 'close')
@@ -183,7 +223,27 @@ async function check(app, bin, file) {
     await status('ready', true, [model])
     await rm(marker)
     await status('login', true)
-    console.log('Packaged service verified desktop-only detection, hot CLI login, model discovery and sign-out.')
+    console.log(
+      'Packaged service verified desktop-only detection, hot CLI login, model discovery and sign-out.',
+    )
+    for (const provider of ['claude', 'codex', 'agy']) {
+      const start = await api('browser-login', { provider, action: 'start' })
+      assert.deepEqual(start, { ok: true })
+      let row
+      for (let i = 0; i < 100; i++) {
+        const data = await api('clients')
+        assert.ok(!JSON.stringify(data).includes('private-session'))
+        row = data.clients.find((c) => c.id === provider)
+        if (row?.status === 'ready' && row.browserLogin === 'available') break
+        await delay(50)
+      }
+      assert.equal(row?.status, 'ready', provider)
+      assert.equal(row.browserLogin, 'available')
+      assert.equal(await readFile(marker, 'utf8'), 'browser')
+      await rm(marker)
+      await api('clients/refresh', { accounts: false })
+      console.log('Packaged browser sign-in, status verification and sign-out passed for ' + provider)
+    }
   } finally {
     lines.close()
     child.stdin.end()

@@ -368,7 +368,15 @@ function App() {
     const id = window.setTimeout(() => void refresh(), Math.max(0, next - Date.now()) + 100)
     return () => clearTimeout(id)
   }, [clients, refresh])
-  const settingUp = clients.some((c) => setupBusy(c) || c.qwenLogin === 'starting' || c.qwenLogin === 'waiting')
+  const settingUp = clients.some(
+    (c) =>
+      setupBusy(c) ||
+      c.qwenLogin === 'starting' ||
+      c.qwenLogin === 'waiting' ||
+      c.browserLogin === 'starting' ||
+      c.browserLogin === 'waiting' ||
+      c.browserLogin === 'verifying',
+  )
   useEffect(() => {
     let checking = false
     let focusTimer = 0

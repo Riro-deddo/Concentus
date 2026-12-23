@@ -103,6 +103,68 @@ test('Windows distinguishes a Store desktop link from a working CLI execution al
   assert.deepEqual((await inspect('codex')).command, [alias])
 })
 
+test('Windows Claude desktop execution aliases never shadow the native CLI', async () => {
+  const { files, env, inspect, links } = await fixture('win32')
+  const apps = 'C:\\Users\\X\\AppData\\Local\\Microsoft\\WindowsApps'
+  const alias = apps + '\\claude.exe'
+  const cli = 'C:\\Users\\X\\.local\\bin\\claude.exe'
+  env.PATH = apps
+  files.add(alias)
+  files.add(cli)
+  for (const target of [alias, Error('Opaque Store alias')]) {
+    links.set(alias, target)
+    assert.deepEqual((await inspect('claude')).command, [cli])
+    assert.deepEqual((await inspect('claude', { commandOnly: true })).command, [cli])
+  }
+  files.delete(cli)
+  assert.equal((await inspect('claude')).cliInstalled, false)
+})
+
+test('Windows recognizes Claude Desktop MSIX and Squirrel paths, including linked targets', async () => {
+  for (const dir of [
+    'C:\\Program Files\\WindowsApps\\Claude_1.2.0.0_x64__pzs8sxrjxfjjc\\app',
+    'C:\\Users\\X\\AppData\\Local\\AnthropicClaude',
+    'C:\\Users\\X\\AppData\\Local\\AnthropicClaude\\app-1.2.3',
+  ]) {
+    const { files, env, inspect, links } = await fixture('win32')
+    const gui = dir + '\\Claude.exe'
+    const alias = 'C:\\old\\claude.exe'
+    files.add(gui)
+    files.add(alias)
+    links.set(alias, gui)
+    for (const path of ['C:\\old', dir]) {
+      env.PATH = path
+      assert.deepEqual(await inspect('claude'), {
+        desktopInstalled: true,
+        cliInstalled: false,
+        command: undefined,
+      })
+    }
+  }
+})
+
+test('Windows keeps a resolved Claude CLI alias and gives a managed CLI first priority', async () => {
+  const { files, env, inspect, links } = await fixture('win32')
+  env.PATH = 'C:\\Users\\X\\AppData\\Local\\Microsoft\\WindowsApps'
+  const alias = env.PATH + '\\claude.exe'
+  const cli = 'D:\\Tools\\ClaudeCode\\claude.exe'
+  const managed = 'C:\\Users\\X\\.concentus\\clients\\claude\\claude.exe'
+  files.add(cli)
+  files.add(alias)
+  links.set(alias, cli)
+  assert.deepEqual((await inspect('claude')).command, [alias])
+  files.add(managed)
+  assert.deepEqual((await inspect('claude')).command, [managed])
+})
+
+test('Windows detects a standalone Claude desktop install outside PATH without hiding the managed CLI', async () => {
+  const { files, inspect } = await fixture('win32')
+  const managed = 'C:\\Users\\X\\.concentus\\clients\\claude\\claude.exe'
+  files.add('C:\\Users\\X\\AppData\\Local\\AnthropicClaude\\Claude.exe')
+  files.add(managed)
+  assert.deepEqual(await inspect('claude'), { desktopInstalled: true, cliInstalled: true, command: [managed] })
+})
+
 test('Windows skips a managed GUI link and still checks a CLI installed beside the desktop app', async () => {
   const { files, env, inspect, links } = await fixture('win32')
   const dir = 'C:\\Users\\X\\AppData\\Local\\Programs\\Claude'

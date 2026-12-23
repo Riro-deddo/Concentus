@@ -283,3 +283,15 @@
     width: 100%;
   }
 }
+@media (max-height: 650px) {
+  .catalog-intro {
+    margin-block: 0.65em;
+    row-gap: 0.42em;
+  }
+  .catalog-toolbar {
+    row-gap: 0.5em;
+  }
+  .catalog-caption {
+    padding-block: 0.5em;
+  }
+}

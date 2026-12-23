@@ -68,6 +68,7 @@ async function readAnswer(response, key, provider, tokenLimit, onDelta, signal, 
 // Each local service owns a separate set of credentials. No provider accepts a client-supplied URL.
 export function createConnections({
   native = providers,
+  browserLogin,
   qwenLogin,
   webui = createWebUI(),
   pangu = createPangu(),
@@ -130,7 +131,8 @@ export function createConnections({
       else if (!confirmed) cliConfirmed.set(id, new Set())
     }
     return local.map((row) => {
-      const client = row.id === 'qwencli' && qwenLogin ? qwenLogin.decorate(row) : row
+      const client =
+        row.id === 'qwencli' && qwenLogin ? qwenLogin.decorate(row) : (browserLogin?.decorate(row) ?? row)
       if (client.id !== 'ollama' && !discoverAccounts()) return { ...client, verifiedModels: [] }
       if (client.qwenLogin === 'connected' || client.qwenBlocked) return client
       const confirmed = cliConfirmed.get(client.id)
@@ -345,6 +347,10 @@ export function createConnections({
     return answer
   }
   return {
+    ...(browserLogin && {
+      browserLogin: (body) =>
+        browserLogin.request(body, () => (watch ? watch.verifyClients() : native.discover())),
+    }),
     ...(qwenLogin && {
       qwenLogin: async (body) => {
         const result = await qwenLogin.request(body)
@@ -356,12 +362,17 @@ export function createConnections({
     async clear() {
       closed = true
       const closingLogin = qwenLogin?.cancel()
+      const closingBrowser = browserLogin?.close()
       warming?.controller.abort()
       warming = lastWarm = undefined
       watch?.close()
       cliConfirmed.clear()
       for (const id of sessions.keys()) forget(id)
-      await Promise.allSettled([closingLogin, ...Array.from(accounts.values(), (a) => a.disconnect())])
+      await Promise.allSettled([
+        closingLogin,
+        closingBrowser,
+        ...Array.from(accounts.values(), (a) => a.disconnect()),
+      ])
     },
     async discover(force = false, manual = false) {
       const [local] = await Promise.all([
@@ -376,6 +387,7 @@ export function createConnections({
       ]
     },
     async openLogin(id) {
+      await browserLogin?.cancel(id)
       // Prevent a pending browser flow from racing the terminal. A failed
       // terminal launch must preserve a verified subscription.
       if (id === 'qwencli' && qwenLogin?.blocked()) await qwenLogin.cancel()

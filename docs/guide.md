@@ -326,7 +326,7 @@ Mac 用户请先把应用从 DMG 拖到可写的「应用程序」目录。更�
 打开 **我的模型 → 客户端**。Concentus 分别检测桌面应用和可调用的命令行组件（CLI）。例如，Antigravity 显示「仅桌面版」时，只需补装 CLI。已有可用 CLI 和授权时，点「选用」就能回到任务页。
 
 1. **安装**　在 Windows 10 / 11 x64 和 macOS 14+（Apple 芯片、Intel）上，先看来源和预计下载量，再点「安装」。Concentus 从官方渠道下载[指定版本](../server/client-packages.json)，核对文件大小和哈希值，安装到当前用户的 `~/.concentus/clients`。不会全局安装或修改系统 PATH。一次安装一个组件。失败可点「重试」或「手动安装」。不支持一键安装时，安装入口打开官网。
-2. **登录**　按提示完成官方授权。Qwen Code 订阅登录使用默认浏览器。需要终端时，Windows 会打开命令行窗口，Mac 桌面版会打开系统终端。从 macOS 或 Linux 终端启动浏览器版时，回到该终端操作。无法打开登录窗口时可查看「登录指引」。Concentus 不读取浏览器 Cookie。
+2. **登录**　Claude Code、Codex 和 Antigravity 会调用官方命令行程序发起浏览器授权。没有弹出页面时，点「重新打开授权页」发起新授权，只使用最新打开的页面。若页面要求手动输入授权码，改用「终端登录」重新开始，只在官方客户端的终端输入。登录后工作台会重新检测账号状态。Qwen Code 订阅登录见下文。
 3. **选用**　安装完成或切回工作台时会自动检测，也可以点「刷新」。如果登录状态待确认，已授权的用户可点说明中的「选用」。实际可用型号和额度取决于账号和客户端配置。
 
 **Qwen Code** 有两种连接方式。
@@ -347,8 +347,8 @@ Concentus 只记住你选择了订阅方式。授权由官方 CLI 管理，任�
 | [Codex](https://developers.openai.com/codex/cli/) | `codex login` | 选择使用 ChatGPT 登录。调用使用只读、临时会话，忽略用户自定义配置，默认模型由客户端决定 |
 | [Qwen Code](https://qwenlm.github.io/qwen-code-docs/en/users/configuration/auth/) | 手动登录时运行 `qwen`，再输入 `/auth` | 请使用支持[非交互模式和工具调用上限](https://qwenlm.github.io/qwen-code-docs/en/users/features/headless/)的版本。国内百炼密钥另见「API」 |
 | [Antigravity CLI](https://antigravity.google/docs/cli/reference/) | `agy login` | Google 个人账号优先选此项。若有多个可用模型，请填写该客户端支持的 ID |
-| [Gemini CLI](https://geminicli.com/docs/get-started/authentication/) | `gemini` | 面向仍受支持的企业授权等场景。个人账号请看 [Google 迁移公告](https://github.com/google-gemini/gemini-cli/discussions/28017) |
-| [Claude Code](https://code.claude.com/docs/en/setup) | `claude auth login` | 直接启动本机官方 CLI，使用该客户端已有的授权 |
+| [Gemini CLI](https://geminicli.com/docs/get-started/authentication/) | `gemini` | 在终端选择登录方式。已进入对话时输入 `/auth`。个人账号请看 [Google 迁移公告](https://github.com/google-gemini/gemini-cli/discussions/28017) |
+| [Claude Code](https://code.claude.com/docs/zh-CN/authentication) | `claude auth login` | 在官方页面完成授权。需要手动回填时，只把本次终端会话产生的授权码交给官方 CLI |
 | [Ollama](https://ollama.com/download) | 启动服务，运行 `ollama list` | 从本机已下载的模型中选择。连接固定为 `127.0.0.1:11434`，过滤已标识的云端模型 |
 
 ## 数据边界和限制
