@@ -34,7 +34,9 @@ Starting with v0.26.0, interrupted or stalled downloads and temporary server err
 - **After reopening**, check for updates and choose **Resume update**. The app recognizes partial downloads from the last seven days for the same version, platform and checksum. **Remind me later** keeps progress. **Cancel update** and **Skip version** clear it.
 - **After the last retry**, choose **Retry download**, then **Install and restart** when ready. Upgrading from v0.25.0 or earlier still uses the previous downloader. Use the downloads above if it has trouble.
 
-Failed update checks retry when connectivity returns or after five minutes. Typing during a download or while waiting for a restart pauses automatic installation. Save your work, then choose **Update ready → Install and restart** in the sidebar. This safeguard does not store drafts or preserve session-only connections across restarts.
+Failed update checks retry when connectivity returns or after five minutes. Typing, adding a quote, inserting file text, switching presets or receiving a pending review can pause automatic restart. Save your work and resolve pending changes before choosing **Install and restart**. Reconnect session-only providers after relaunch.
+
+Starting with v0.27.0, completed downloads can also be reused for seven days. After relaunch, the app checks the signed manifest again and verifies the file. You must approve installation again. Your previous downloader handles the initial upgrade to v0.27.0.
 
 On Mac, move the app from the disk image to a writable Applications folder. The update signature is independent of OS code signing and notarization. System security prompts may still appear. Use the official release links above for manual recovery.
 
@@ -51,9 +53,13 @@ When upgrading, stop the old service before launching the new one. Keep the same
 
 ## Follow-ups and browser excerpts
 
-Ask another question below a result. Keep the same participants or switch models and modes. Teams and relays use the final answer. Comparisons include each successful response. Check what you are sharing before switching providers.
+Ask another question below a result. Keep the same participants or switch models and modes. Teams and relays use the final answer by default. For comparisons, open **Include answers** and select one or more responses. Each gets its own share of space. Preview the full text or excerpts before sharing them with a new provider.
 
-A follow-up accepts 8,000 characters. The combined request fits within 12,000 characters, so older turns may be shortened or omitted. Each follow-up stores its own copy of earlier exchanges. Search matches the current question and results. Exports include context. Deleting the original entry leaves copies in later records. Save unfinished text before reloading or quitting.
+A follow-up accepts 8,000 characters. The combined request fits within 12,000 characters, so older turns may be shortened or omitted. Each follow-up stores its own copy of earlier exchanges. Search matches the current question and results. Exports include context. Deleting the original entry leaves copies in later records.
+
+In the same window, each task keeps its own follow-up draft, models and answer selection. Return to the original task after a failed send. A successful send or deletion of the original history entry removes its draft. Deleting a continuation can restore the earlier checkpoint. A new call still requires confirmation.
+
+**Settings → Save drafts on this device** is off by default. Enable it to keep task, follow-up and workspace inputs in plain text for seven days, including inserted text and quotes. Avoid secrets. Turning it off clears saved drafts and the keys to saved reviews. Open drafts and history remain. Unsubmitted web replies stay in the current window only.
 
 On the desktop app, open the browser at the top right. Select up to 4,000 characters of page text and choose **Quote selection**. Check the excerpt, add a comment and choose **Add to draft**. New tasks, follow-ups and workspace tasks receive the hostname and text. Paths and query parameters are left out. Review text for private information before sending.
 
@@ -69,7 +75,9 @@ Starting with v0.24.0, **New task** saves a local checkpoint at launch and after
 
 Use **Workspace → Project memory** to save conventions and next steps. **Extract from result** creates a local draft to review before saving. Notes are limited to 4,000 characters and isolated by folder. Moving or recreating a folder may start a new memory. Edit or clear notes at any time. Only **Share project memory for this task** sends the notes to the selected models for that run. Changing models or editing notes clears consent. Keep credentials out of notes.
 
-Workspace records the last task’s time, status, file and model counts, and execution settings locally. You can reuse settings manually. Automatic write permission never carries over. Project memory does not automatically save files, replies or pending changes. Review proposed edits before closing the workspace.
+Workspace records the last task’s time, status, file and model counts, and execution settings locally. You can reuse settings manually. Automatic write permission never carries over. Project memory does not automatically save files, replies or pending changes.
+
+Reload the same window to return to a pending review while the session is valid. The update panel also links back to the workspace. On desktop, enable local drafts and separately confirm **Save review locally** to encrypt the proposal, original files and selected dependencies for up to seven days. The local profile holds the recovery key. Reopen the same folder to review or delete it. Applying changes requires a file check and your confirmation. Disabling local drafts removes the key. The service cleans up expired files.
 
 ## Develop a local project with one or more models
 
@@ -78,7 +86,9 @@ Workspace records the last task’s time, status, file and model counts, and exe
 3. **Review edits** is the default. Expand each diff, then apply or discard the batch. **Read only** returns an analysis. **Auto-write** requires confirmation and allows new files and edits to selected files. Deletions always require review. An incomplete plan, a failed member or an invalid final proposal stops the task without applying partial results. Models cannot directly run commands in this folder.
 4. In **Terminal**, choose a `.js`, `.cjs` or `.mjs` file, select its JavaScript and JSON dependencies and confirm a syntax check, script or test run. Each command is limited to 15 seconds and 64 KiB of output. Run only trusted code. Node permissions do not isolate the operating system or prevent network access.
 
-**Available models** include signed-in Codex, Antigravity and Claude Code clients, local Ollama models and verified API or account connections. If a model such as DeepSeek, Kimi or Doubao is missing, run a non-sensitive task successfully in **New task** first. Gemini CLI and Qwen Code rely on successful calls during the current service session. Restart the service and verify again after switching accounts externally. Manual web handoffs cannot participate in automated development.
+**Available models** include signed-in Codex, Antigravity and Claude Code clients, local chat-capable Ollama models and verified API or account connections. If a model such as DeepSeek, Kimi or Doubao is missing, run a non-sensitive task successfully in **New task** first. Gemini CLI and Qwen Code rely on successful calls during the current service session. Restart the service and verify again after switching accounts externally. Manual web handoffs cannot participate in automated development.
+
+Ollama capability results are cached by model version. Embedding-only models are excluded. If an older server cannot confirm support, select the model manually in All models. Automatic selection skips denied or retired routes and lowers priority for 60 seconds after a supported API reports a rate limit. Network errors do not revoke access. Check the model, provider and selection reason before sending. A manual retry may incur charges.
 
 ### Workspace speed options (v0.21.0)
 

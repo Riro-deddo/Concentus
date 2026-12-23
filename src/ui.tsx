@@ -41,9 +41,62 @@ import {
   type View,
 } from './data'
 import { useDesktopUpdates } from './desktopUpdates'
+import { setDraftPreference, useDraftPreference } from './draftStorage'
 import { onDemand } from './onDemand'
 
 const UpdatePanel = onDemand(() => import('./UpdatePanel').then((m) => m.default))
+
+function DraftSetting() {
+  const enabled = useDraftPreference()
+  const [confirm, setConfirm] = useState(false)
+  const [failed, setFailed] = useState(false)
+  function change(on: boolean) {
+    setFailed(!setDraftPreference(on))
+    setConfirm(false)
+  }
+  return (
+    <div className="draft-setting">
+      <button
+        role="switch"
+        aria-checked={enabled}
+        aria-describedby="draft-policy"
+        onClick={() => (enabled ? setConfirm(!confirm) : change(true))}
+      >
+        <SquarePen /> {t('本机保存草稿', 'Save drafts on this device')} <i />
+      </button>
+      <p id="draft-policy">
+        {t(
+          '任务、追问和工作区输入在本机明文保存 7 天，含插入的文件文字和网页引用。请勿填写密钥。',
+          'Task, follow-up and workspace drafts, including inserted text and quotes, stay on this device in plain text for 7 days. Avoid secrets.',
+        )}
+      </p>
+      {confirm && enabled && (
+        <>
+          <p role="alert">
+            {t(
+              '关闭将清除本机草稿和暂存方案的恢复凭据，已打开的内容仍可编辑。',
+              'Turning this off clears saved drafts and keys for stashed changes. Open drafts remain editable.',
+            )}
+          </p>
+          <div>
+            <button onClick={() => setConfirm(false)}>{t('取消', 'Cancel')}</button>
+            <button className="danger" onClick={() => change(false)}>
+              {t('关闭并清除', 'Turn off and clear')}
+            </button>
+          </div>
+        </>
+      )}
+      {failed && (
+        <p role="alert">
+          {t(
+            '本机存储不可用，请检查浏览器设置。',
+            'Local storage is unavailable. Check your browser settings.',
+          )}
+        </p>
+      )}
+    </div>
+  )
+}
 
 export function Logo({ id }: { id: Provider }) {
   return <img className={'logo ' + id} src={sources[id].logo} alt="" />
@@ -237,6 +290,7 @@ export function Shell(p: ShellProps) {
     <div
       className={'shell' + (p.menu ? ' menu-open' : '') + (p.dark ? ' dark' : '')}
       data-task-active={p.active || p.workspaceBusy ? 'true' : undefined}
+      data-review-pending={p.workspacePending ? 'true' : undefined}
     >
       {drawer && <div className="shade" aria-hidden onClick={p.toggleMenu} />}
       <aside
@@ -462,6 +516,7 @@ export function Shell(p: ShellProps) {
             <button onClick={p.toggle} role="switch" aria-checked={p.dark}>
               {p.dark ? <Moon /> : <Sun />} {t('深色模式', 'Dark mode')} <i />
             </button>
+            <DraftSetting />
             <button
               onClick={() => {
                 setSettings(false)

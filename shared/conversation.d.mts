@@ -1,9 +1,21 @@
 import type { Run, Step } from '../src/data'
 type T = (zh: string, en: string) => string
-export type ThreadTurn = { question: string; answer: string }
+export type AnswerOption = { id: number; label: string; text: string }
+export type ThreadTurn = { question: string; answer: string; answerOptions?: AnswerOption[] }
 export const maxPrompt: number
 export const maxQuestion: number
 export function question(run: Pick<Run, 'prompt' | 'thread'>): string
 export function finalAnswer(run: Run, label: (step: Step) => string): string
 export function continueThread(run: Run, label: (step: Step) => string, t: T): ThreadTurn[] | undefined
-export function threadPrompt(text: string, turns: ThreadTurn[], t: T): { prompt: string; shortened: boolean }
+export function threadPrompt(
+  text: string,
+  turns: ThreadTurn[],
+  t: T,
+  selection?: number[],
+): {
+  prompt: string
+  shortened: boolean
+  history: ThreadTurn[]
+  answers: AnswerOption[]
+  error?: string
+}

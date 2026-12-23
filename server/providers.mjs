@@ -329,18 +329,57 @@ async function ollama(path, signal, payload, onDelta) {
   return JSON.parse(Buffer.concat(chunks).toString('utf8'))
 }
 
-async function localModels(signal) {
+// A tag only proves that weights are present. Inspect local metadata once per
+// digest. Older servers without capabilities stay available for a manual task.
+const localCapabilities = new Map()
+async function chatSupport(tag, signal) {
+  let caps = tag.capabilities
+  if (!Array.isArray(caps) && typeof tag.digest === 'string' && tag.digest) {
+    const cached = localCapabilities.get(tag.digest)
+    if (cached && cached.until > Date.now()) return cached.chat
+    if (signal.aborted) return
+    try {
+      const detail = await ollama('show', AbortSignal.any([signal, AbortSignal.timeout(1200)]), {
+        model: tag.name,
+      })
+      caps = detail.capabilities
+    } catch {
+      // Do not infer authorization or chat support from a failed metadata request.
+    }
+    const chat = Array.isArray(caps) && caps.length ? caps.includes('completion') : undefined
+    if (localCapabilities.size >= 512) localCapabilities.delete(localCapabilities.keys().next().value)
+    localCapabilities.set(tag.digest, { chat, until: Date.now() + (chat === undefined ? 60000 : 3600000) })
+    return chat
+  }
+  if (Array.isArray(caps) && caps.length) return caps.includes('completion')
+}
+
+async function localModels(signal, selected) {
   const { models } = await ollama('tags', signal)
-  return models
-    .filter(
-      (m) =>
-        typeof m?.name === 'string' &&
-        modelName.test(m.name) &&
-        !m.remote_host &&
-        !m.remote_model &&
-        !/[:-]cloud(?:$|:)/i.test(m.name),
-    )
-    .map((m) => m.name)
+  const tags = models.filter(
+    (m) =>
+      typeof m?.name === 'string' &&
+      (!selected || selected === m.name) &&
+      modelName.test(m.name) &&
+      !m.remote_host &&
+      !m.remote_model &&
+      !/[:-]cloud(?:$|:)/i.test(m.name),
+  )
+  let index = 0
+  const support = new Map()
+  async function inspect() {
+    while (index < tags.length) {
+      const tag = tags[index++]
+      support.set(tag.name, await chatSupport(tag, signal))
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(3, tags.length) }, inspect))
+  const names = tags.map((m) => m.name)
+  return {
+    models: names.filter((name) => support.get(name) !== false),
+    verifiedModels: names.filter((name) => support.get(name) === true),
+    nonChatModels: names.filter((name) => support.get(name) === false),
+  }
 }
 
 // Ollama loads weights on an empty chat. Never preload from cached catalog
@@ -348,7 +387,7 @@ async function localModels(signal) {
 export async function warmOllama(model, signal = AbortSignal.timeout(30_000)) {
   if (signal.aborted || typeof model !== 'string' || !modelName.test(model)) return false
   try {
-    if (!(await localModels(signal)).includes(model) || signal.aborted) return false
+    if (!(await localModels(signal, model)).models.includes(model) || signal.aborted) return false
     const data = await ollama('chat', signal, { model, messages: [], stream: false, keep_alive: '5m' })
     return (
       !signal.aborted &&
@@ -365,11 +404,12 @@ export async function warmOllama(model, signal = AbortSignal.timeout(30_000)) {
 export async function probeOllama() {
   const info = { id: 'ollama', name: 'Ollama' }
   try {
-    const models = await localModels(AbortSignal.timeout(2500))
+    const { models, verifiedModels, nonChatModels } = await localModels(AbortSignal.timeout(2500))
     return {
       ...info,
       models,
-      verifiedModels: models,
+      verifiedModels,
+      nonChatModels,
       status: models.length ? 'ready' : 'installed',
       detail: models.length ? '发现 ' + models.length + ' 个本地模型' : '请先用 ollama pull 下载本地模型',
     }
@@ -557,7 +597,7 @@ export async function invoke({
   if (typeof prompt !== 'string' || !prompt.trim()) throw new ProviderError('请输入任务内容。')
   try {
     if (provider === 'ollama') {
-      if (!model || !(await localModels(signal)).includes(model)) {
+      if (!model || !(await localModels(signal ?? AbortSignal.timeout(2500), model)).models.includes(model)) {
         throw new ProviderError('请选择 Ollama 中已下载的本地模型。')
       }
       const stream = !tokenLimit && typeof onDelta === 'function'

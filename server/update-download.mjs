@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { lstat, mkdir, open, readdir, rename, unlink } from 'node:fs/promises'
 import { extname, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -65,7 +65,23 @@ export async function getFile(url, signal, fetchImpl, offset = 0) {
 // redirect URLs or installation consent. Keep filenames short on Windows.
 export function candidate(dir, name, version, asset) {
   const id = createHash('sha256').update([name, version, asset.size, asset.sha256].join(':')).digest('hex')
-  return { ...asset, dir, name, version, path: join(dir, 'resume-' + id.slice(0, 32) + '.part') }
+  // Stable UUID-shaped name for this signed release only. Native installers
+  // require a UUID and still verify the digest before replacing any files.
+  const uuid = [
+    id.slice(0, 8),
+    id.slice(8, 12),
+    '4' + id.slice(13, 16),
+    '8' + id.slice(17, 20),
+    id.slice(20, 32),
+  ].join('-')
+  return {
+    ...asset,
+    dir,
+    name,
+    version,
+    path: join(dir, 'resume-' + id.slice(0, 32) + '.part'),
+    ready: join(dir, uuid + extname(name)),
+  }
 }
 
 async function info(path) {
@@ -90,6 +106,37 @@ export async function savedBytes(asset) {
   return file && file.size <= asset.size && Date.now() - file.mtimeMs < 7 * day ? file.size : 0
 }
 
+export async function savedPackage(asset, signal) {
+  const path = asset.ready
+  const prior = await inspect({ ...asset, path })
+  if (!prior) return
+  if (Date.now() - prior.mtimeMs >= 7 * day) {
+    await unlink(path)
+    return
+  }
+  try {
+    const handle = await open(path, 'r+')
+    try {
+      const file = await handle.stat()
+      if (
+        !file.isFile() ||
+        file.nlink !== 1 ||
+        file.dev !== prior.dev ||
+        file.ino !== prior.ino ||
+        file.size !== asset.size
+      )
+        throw new IntegrityError()
+      await verify(handle, asset, signal)
+      return path
+    } finally {
+      await handle.close()
+    }
+  } catch (error) {
+    if (error instanceof IntegrityError) await unlink(path).catch(() => {})
+    throw error
+  }
+}
+
 export async function discardPartial(asset) {
   if (await inspect(asset)) await unlink(asset.path)
 }
@@ -100,7 +147,7 @@ async function openPartial(asset) {
   await inspect(asset)
   for (const entry of await readdir(dir, { withFileTypes: true })) {
     if (!entry.isFile()) continue
-    const age = partial.test(entry.name) ? 7 * day : complete.test(entry.name) ? day : 0
+    const age = partial.test(entry.name) || complete.test(entry.name) ? 7 * day : 0
     if (!age) continue
     const other = join(dir, entry.name)
     const file = await info(other)
@@ -226,7 +273,7 @@ export async function downloadPackage(asset, signal, fetchImpl, delays, progress
       await handle.close()
     }
     signal.throwIfAborted()
-    const path = join(asset.dir, randomUUID() + extname(asset.name))
+    const path = asset.ready
     await rename(asset.path, path)
     return path
   } catch (error) {

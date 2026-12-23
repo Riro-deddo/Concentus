@@ -82,7 +82,7 @@ function matchesKey(key, supplied) {
 export function createApp(
   clients = createConnections(),
   library,
-  { desktopSecret, webKit = false, resources, updates } = {},
+  { desktopSecret, webKit = false, resources, updates, dataDir } = {},
 ) {
   const desktopKey = desktopSecret === undefined ? null : Buffer.from(desktopSecret)
   if (desktopKey && desktopKey.length !== 64) throw Error('无效的客户端。')
@@ -93,7 +93,7 @@ export function createApp(
   const session = webKit ? Buffer.from(randomBytes(32).toString('hex')) : null
   const attempts = new Map()
   const pending = new Map()
-  const workspace = createWorkspace(clients, resources)
+  const workspace = createWorkspace(clients, resources, desktopKey ? dataDir : undefined)
   let busy = false,
     probing,
     forcing,
@@ -230,7 +230,9 @@ export function createApp(
     }
     if (updates && url === '/api/updates') {
       try {
-        return json(200, updates.request(body, busy || workspace.hasPending()))
+        const review = !busy && workspace.hasPending()
+        const status = updates.request(body, busy || review)
+        return json(200, review && status.error === 'busy' ? { ...status, error: 'review' } : status)
       } catch {
         return json(400, { error: 'Invalid update request.' })
       }

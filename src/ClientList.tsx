@@ -13,10 +13,20 @@ type Props = {
 
 const external = { target: '_blank', rel: 'noreferrer' }
 
-function clientHint({ id, status, models }: Client) {
+function clientHint({ id, status, models, verifiedModels = [], nonChatModels = [] }: Client) {
   if (id === 'ollama') {
     if (status === 'missing')
       return t('如已安装，请启动本机 Ollama 服务。', 'If Ollama is installed, start it on this computer.')
+    if (verifiedModels.length < models.length)
+      return t(
+        `可对话 ${verifiedModels.length} 款，待确认 ${models.length - verifiedModels.length} 款，已排除 ${nonChatModels.length} 款非对话模型。待确认型号可手动选用。`,
+        `${verifiedModels.length} chat models, ${models.length - verifiedModels.length} unverified, ${nonChatModels.length} non-chat models excluded. Unverified models can be selected manually.`,
+      )
+    if (nonChatModels.length)
+      return t(
+        `可对话 ${verifiedModels.length} 款，已排除 ${nonChatModels.length} 款非对话模型。`,
+        `${verifiedModels.length} chat models, ${nonChatModels.length} non-chat models excluded.`,
+      )
     if (status === 'installed')
       return t('在 Ollama 中下载模型后即可选用。', 'Download a model in Ollama to use it here.')
     return models.join(' · ')

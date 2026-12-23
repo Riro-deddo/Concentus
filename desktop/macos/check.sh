@@ -35,11 +35,13 @@ if [[ $(uname -m) == x86_64 ]]; then expected=x64; fi
 version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
 [[ "$version" == "$("$bin/node" -p "require('./package.json').version")" ]]
 
-# Run workspace and download tests against the installed modules with the bundled runtime.
+# Run workspace, draft and updater tests against installed modules with the bundled runtime.
 # Keep fixtures outside the signed app. All model transports are stubbed.
 resources="$app/Contents/Resources/app"
-mkdir "$stage/test"
-cp test/workspace*.test.mjs test/cli-verified.test.mjs test/update-resume.test.mjs "$stage/test/"
+mkdir "$stage/test" "$stage/scripts"
+cp scripts/update-feed.mjs "$stage/scripts/"
+cp test/workspace*.test.mjs test/cli-verified.test.mjs test/update-resume.test.mjs \
+  test/draft-cache.test.mjs test/desktop-updates.test.mjs "$stage/test/"
 ln -s "$resources/server" "$stage/server"
 ln -s "$resources/shared" "$stage/shared"
 echo "Checking installed Concentus $version workspace on $(uname -m)"

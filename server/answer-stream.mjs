@@ -9,6 +9,7 @@ const invalid = '模型服务返回了无效的数据。'
 const denied = new Set([
   '403',
   '404',
+  'forbidden',
   'invalid_model',
   'invalid_model_id',
   'model_not_found',
@@ -17,6 +18,16 @@ const denied = new Set([
   'permission_denied',
   'permission_error',
 ])
+
+export function rateLimited(data) {
+  const error = data?.error ?? data?.choices?.[0]?.error
+  if (!error && !data?.error_code) return false
+  return [error?.code, error?.type, error?.status, data?.error_code].some(
+    (value) =>
+      value === 429 ||
+      (typeof value === 'string' && /^(429|rate_limit_error|rate_limit_exceeded|rate_limited)$/i.test(value)),
+  )
+}
 
 export function modelDenied(data) {
   const error = data?.error ?? data?.choices?.[0]?.error
@@ -144,6 +155,8 @@ export async function readCloudStream(body, provider, key, onDelta, signal, onUs
       break
     }
     const data = parse(payload)
+    if (rateLimited(data) || rateLimited(data.response))
+      throw Object.assign(Error('请求过于频繁或额度已用完，请在服务商控制台查看。'), { status: 429 })
     if (data.error || data.error_code || data.base_resp?.status_code || data.type === 'error')
       throw Object.assign(Error('模型服务未能完成请求，请检查权限和额度。'), {
         modelDenied: modelDenied(data),

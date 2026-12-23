@@ -25,7 +25,12 @@ if ((Get-Item -LiteralPath $setup).VersionInfo.FileVersion -ne "$Version.0") { t
 $scratch = Join-Path ([IO.Path]::GetTempPath()) ('Concentus-' + [Guid]::NewGuid().ToString('N'))
 Expand-Archive -LiteralPath $zip -DestinationPath $scratch
 $portable = Join-Path $scratch 'Concentus'
-foreach ($file in 'Concentus.exe','app\package.json','app\dist\index.html','app\server\desktop.mjs','runtime\node.exe') {
+$verifiedFiles = @(
+    'Concentus.exe','app\package.json','app\dist\index.html','app\server\desktop.mjs','runtime\node.exe',
+    'app\server\workspace.mjs','app\server\workspace-reviews.mjs','app\server\desktop-updates.mjs',
+    'app\server\update-download.mjs','app\shared\draft-cache.mjs','app\shared\update-events.mjs'
+)
+foreach ($file in $verifiedFiles) {
     if (!(Test-Path -LiteralPath "$portable\$file" -PathType Leaf)) { throw "Missing portable $file" }
 }
 if ((Get-Item -LiteralPath "$portable\Concentus.exe").VersionInfo.FileVersion -ne "$Version.0" -or
@@ -36,13 +41,16 @@ Assert-ConcentusSignature "$portable\Concentus.exe" $signer
 Write-Output "Concentus $Version installer and portable version and signature checks passed."
 . "$PSScriptRoot\update-check.ps1"
 if (!$PortableOnly -or $TestPortableUpdate) {
-    # Exercise the shipped updater over loopback with the bundled runtime.
-    # Keep the test fixture outside the portable app and the user's profile.
-    [void](New-Item -ItemType Directory -Path "$scratch\test")
-    Copy-Item -LiteralPath "$PSScriptRoot\..\..\test\update-resume.test.mjs" -Destination "$scratch\test"
+    # Match the macOS suite. Keep fixtures and the test feed signer outside the shipped app.
+    [void](New-Item -ItemType Directory -Path "$scratch\test","$scratch\scripts")
+    Copy-Item -LiteralPath "$PSScriptRoot\..\..\scripts\update-feed.mjs" -Destination "$scratch\scripts"
+    foreach ($pattern in 'workspace*.test.mjs','cli-verified.test.mjs','update-resume.test.mjs','draft-cache.test.mjs','desktop-updates.test.mjs') {
+        Copy-Item -Path "$PSScriptRoot\..\..\test\$pattern" -Destination "$scratch\test"
+    }
     Copy-Item -LiteralPath "$portable\app\server","$portable\app\shared" -Destination $scratch -Recurse
-    & "$portable\runtime\node.exe" --test --test-reporter=spec "$scratch\test\update-resume.test.mjs"
-    if ($LASTEXITCODE) { throw 'Packaged update download tests failed.' }
+    $tests = @(Get-ChildItem -LiteralPath "$scratch\test" -File | Select-Object -ExpandProperty FullName)
+    & "$portable\runtime\node.exe" --test --test-reporter=spec @tests
+    if ($LASTEXITCODE) { throw 'Packaged workspace, draft or update tests failed.' }
     Test-ConcentusLongUpdate -Scratch $scratch -Package $zip -Version $Version
 }
 if (!$PortableOnly -or $TestRecovery) {
@@ -68,7 +76,7 @@ function Invoke-ConcentusSetup([string]$File) {
     if ($process.ExitCode) { throw "Exit code $($process.ExitCode) from $File" }
 }
 function Assert-ConcentusInstallation {
-    foreach ($file in 'Concentus.exe','app\package.json','app\dist\index.html','app\server\desktop.mjs','runtime\node.exe') {
+    foreach ($file in $verifiedFiles) {
         if ((Get-FileHash -LiteralPath "$dir\$file").Hash -ne (Get-FileHash -LiteralPath "$portable\$file").Hash) {
             throw "Installed $file differs from the portable build."
         }

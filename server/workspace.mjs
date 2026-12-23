@@ -14,6 +14,7 @@ import { createTimings } from './workspace-routing.mjs'
 import { validModel } from '../shared/model-id.mjs'
 import { runModels } from './workspace-team.mjs'
 import { runTerminal } from './workspace-terminal.mjs'
+import { cleanReviews, loadReview, saveReview } from './workspace-reviews.mjs'
 
 function fail(zh, en) {
   throw new WorkspaceFileError(zh, en)
@@ -137,12 +138,24 @@ async function ask(clients, session, body, signal, emit, resources, timings) {
   if (auto) {
     await applyChanges(session.root, edit.changes, signal)
     session.undo = edit
-  } else session.pending = { ...edit, inputs }
+  } else
+    session.pending = {
+      ...edit,
+      inputs,
+      summary: plan.summary,
+      paths,
+      stats: {
+        mode: 'review',
+        speed: body.speed ?? 'balanced',
+        files: paths.length,
+        models: body.steps.length,
+      },
+    }
   return { ...plan, token, usage, reports, status: auto ? 'applied' : 'pending' }
 }
 
 const lifetime = 2 * 60 * 60 * 1000
-export function createWorkspace(clients, resources) {
+export function createWorkspace(clients, resources, dataDir) {
   // File contents stay out of browser storage, task history and logs.
   const sessions = new Map()
   const timings = createTimings()
@@ -151,6 +164,9 @@ export function createWorkspace(clients, resources) {
     for (const [id, item] of sessions) if (now - item.used >= lifetime) sessions.delete(id)
   }
   const cleanup = setInterval(prune, 60_000).unref()
+  void cleanReviews(dataDir).catch(() => {})
+  const archiveCleanup =
+    dataDir && setInterval(() => void cleanReviews(dataDir).catch(() => {}), 3600000).unref()
 
   async function handle(body, signal, emit) {
     if (!body || !['en', 'zh'].includes(body.language)) invalid()
@@ -181,12 +197,67 @@ export function createWorkspace(clients, resources) {
       }
       const id = randomUUID()
       sessions.set(id, { root: folder.root, projectKey, used: Date.now() })
-      return { id, projectKey, ...folder }
+      return { id, projectKey, ...folder, ...(dataDir && { canPark: true }) }
     }
     const session = sessions.get(body.id)
     if (!session) expired()
     session.used = Date.now()
     const { root } = session
+    if (action === 'park') {
+      if (!dataDir || !session.pending || session.pending.token !== token) stale()
+      return { ticket: await saveReview(dataDir, session.projectKey, session.pending) }
+    }
+    if (action === 'forget') {
+      if (!dataDir) invalid()
+      await loadReview(dataDir, session.projectKey, body.ticket, true)
+      return { ok: true }
+    }
+    if (action === 'recover' || action === 'restore') {
+      // An in-memory ticket is scoped to one tab. A saved review additionally
+      // needs a separate local key and an explicit restore into the same project.
+      if (action === 'recover' && (!session.pending || session.pending.token !== token)) stale()
+      if (action === 'restore' && (!dataDir || session.pending)) stale()
+      if ((await identity(root)) !== session.projectKey) expired()
+      const folder = await openFolder(root)
+      let proposal = session.pending
+      if (action === 'restore') {
+        try {
+          proposal = await loadReview(dataDir, session.projectKey, body.ticket)
+        } catch {
+          fail('暂存方案已过期或无法读取。', 'The saved review expired or is unavailable.')
+        }
+        proposal.token = randomUUID()
+        proposal.parked = true
+      }
+      validateChanges(proposal.changes)
+      let conflict = false
+      try {
+        await checkInputs(
+          root,
+          proposal.changes.map(({ path, before }) => ({ path, content: before })),
+        )
+        if (proposal.inputs.length) await checkInputs(root, proposal.inputs)
+      } catch {
+        conflict = true
+      }
+      signal.throwIfAborted()
+      session.pending = proposal
+      return {
+        folder: { id: body.id, projectKey: session.projectKey, ...folder, canPark: !!dataDir },
+        selected: proposal.paths,
+        conflict,
+        parked: !!proposal.parked,
+        result: {
+          status: 'pending',
+          summary: proposal.summary,
+          changes: proposal.changes,
+          token: proposal.token,
+          stats: proposal.stats,
+          reports: [],
+          durationMs: 0,
+        },
+      }
+    }
     if (action === 'warm') {
       if (typeof body.model !== 'string' || !validModel.test(body.model)) invalid()
       return { ready: !!(await clients.warmOllama?.(body.model, signal)) }
@@ -219,6 +290,7 @@ export function createWorkspace(clients, resources) {
     if (action === 'apply' || action === 'discard') {
       if (!session.pending || session.pending.token !== token) stale()
       if (action === 'apply') {
+        if ((await identity(root)) !== session.projectKey) expired()
         if (session.pending.inputs.length) await checkInputs(root, session.pending.inputs)
         signal.throwIfAborted()
         await applyChanges(root, session.pending.changes)
@@ -256,6 +328,7 @@ export function createWorkspace(clients, resources) {
     },
     close() {
       clearInterval(cleanup)
+      clearInterval(archiveCleanup)
       sessions.clear()
     },
   }

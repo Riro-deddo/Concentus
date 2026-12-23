@@ -28,5 +28,5 @@ export function retryUpdateCheck(target, check) {
 // New input after approval revokes automatic restart, including the start of
 // an IME composition. Do not read or persist field values or credentials.
 export function guardUpdateRestart(target, pause, install, delay) {
-  return listen(target, ['input', 'compositionstart'], pause, delay, install)
+  return listen(target, ['input', 'compositionstart', 'concentus:draft-change'], pause, delay, install)
 }

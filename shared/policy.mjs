@@ -1,4 +1,5 @@
 import cloud from './cloud.json' with { type: 'json' }
+import { translator } from './language.mjs'
 
 export const clientsByProvider = {
   openai: ['codex'],
@@ -6,6 +7,7 @@ export const clientsByProvider = {
   google: ['gemini', 'agy'],
   qwen: ['qwencli'],
 }
+const localClients = new Set(['ollama', ...Object.values(clientsByProvider).flat()])
 
 const domestic = new Set([
   'deepseek',
@@ -69,41 +71,111 @@ function totalPrice({ inputPrice, outputPrice }) {
   return inputPrice + outputPrice
 }
 
-// Resolve once before confirmation. The result contains only the exact, reviewable step.
-export function chooseModel(slot, items, clients, today = new Date().toISOString().slice(0, 10)) {
+// Catalog membership, confirmed access and explicit denial have different meanings.
+export function modelAccess(client, model) {
+  if (client?.retiredModels?.includes(model)) return 'retired'
+  if (client?.deniedModels?.includes(model)) return 'denied'
+  if (client?.verifiedModels?.includes(model)) return 'verified'
+  if (client?.accountModels && !client.discoveryError && !client.accountModels.includes(model))
+    return 'absent'
+  if (client?.verifiedModels && localClients.has(client.id)) {
+    if ((client.id === 'codex' || client.id === 'agy') && client.verifiedModels.length) return 'absent'
+    return 'manual'
+  }
+  return 'unknown'
+}
+
+export function chooseModel(slot, items, clients, today) {
+  return chooseModelWithReason(slot, items, clients, 'zh', today).step
+}
+
+// Keep the explanation separate. Only the exact, reviewable step reaches a model.
+export function chooseModelWithReason(
+  slot,
+  items,
+  clients,
+  language = 'zh',
+  today = new Date().toISOString().slice(0, 10),
+) {
+  const t = translator(language)
+  const accounts = new Map(clients.map((client) => [client.id, client]))
   const { policy = 'fixed', instruction, budget } = slot
-  if (policy === 'fixed') return step(slot, instruction)
+  if (policy === 'fixed') {
+    const client = accounts.get(slot.provider)
+    const reason =
+      modelAccess(client, slot.model) === 'denied'
+        ? t(
+            '上次调用被拒。确认后将用本次任务重新验证，可能产生费用。',
+            'Access was denied. Confirm to retry with this task. Charges may apply.',
+          )
+        : client?.limitedModels?.includes(slot.model)
+          ? t('此型号刚触发限流，仍按指定型号执行。', 'Recently rate limited. Using the pinned model.')
+          : ''
+    return { step: step(slot, instruction), reason }
+  }
   if (!['latest', 'smart', 'value', 'domestic'].includes(policy)) throw Error('请选择有效的选模策略。')
   const value = policy === 'value'
   if (value && (!Number.isFinite(budget) || budget < 0)) throw Error('请填写非负的 OpenRouter 单价上限。')
 
-  const accounts = new Map(clients.map((client) => [client.id, client]))
   const original = (candidate) => candidate.provider === slot.provider && candidate.model === slot.model
   const choices = [...routes(items)]
-  const eligible = choices.filter(({ item, provider, model }) => {
+  // A verified CLI-only model may have no public release date or provider route.
+  if (
+    policy === 'latest' &&
+    !choices.some(original) &&
+    modelAccess(accounts.get(slot.provider), slot.model) === 'verified'
+  ) {
+    const item = items.find(original)
+    if (item) choices.push({ item, provider: slot.provider, model: slot.model })
+  }
+  const eligible = choices.filter((candidate) => {
+    const { item, provider, model } = candidate
     const client = accounts.get(provider)
     if (client?.status !== 'ready' && !(client?.status === 'configured' && Object.hasOwn(cloud, provider)))
       return false
-    if (client.accountModels && !client.accountModels.includes(model)) return false
+    const access = modelAccess(client, model)
+    if (access !== 'verified' && access !== 'unknown') return false
+    candidate.verified = access === 'verified'
+    candidate.limited = !!client.limitedModels?.includes(model)
     if (provider === 'openrouter' && (item.retired || (item.expires && item.expires <= today))) return false
     return true
   })
+  function priority(a, b) {
+    return Number(a.limited) - Number(b.limited) || Number(b.verified) - Number(a.verified)
+  }
+  function explain(best, detail, considered) {
+    const notes = [
+      best.verified ? t('权限已确认', 'Access verified') : t('权限待验证', 'Access unverified'),
+      detail,
+    ]
+    if (best.limited) notes.push(t('近期触发限流', 'Recently rate limited'))
+    else if (considered.some((c) => c.limited)) notes.push(t('已避开限流型号', 'Avoided rate-limited models'))
+    return { step: step(best, instruction), reason: notes.join(' · ') }
+  }
   if (policy === 'latest') {
     const base = choices.find(original)?.item
     const current = series(slot.model)
-    let best = eligible.find(original)
-    if (current && base?.created > 0) {
-      for (const candidate of eligible) {
-        if (
-          candidate.provider !== slot.provider ||
-          !(candidate.item.created > (best?.item.created ?? base.created))
-        )
-          continue
-        if (follows(current, series(candidate.model))) best = candidate
-      }
-    }
+    const family = eligible.filter(
+      (c) =>
+        original(c) ||
+        (c.provider === slot.provider &&
+          base?.created > 0 &&
+          c.item.created > base.created &&
+          follows(current, series(c.model))),
+    )
+    family.sort((a, b) => priority(a, b) || b.item.created - a.item.created)
+    const best = family[0]
     if (!best) throw Error('未找到可用的同系列版本，请检查当前模型、账号权限或改用固定版本。')
-    return step(best, instruction)
+    return explain(
+      best,
+      original(best)
+        ? t(
+            '未发现更合适的同系列版本，保留当前型号',
+            'Kept current model. No better eligible release in its family.',
+          )
+        : t('同一渠道和系列的较新版本', 'Newer release in the same family and route'),
+      family,
+    )
   }
 
   const ranked = eligible.filter(({ provider, item }) => {
@@ -117,13 +189,22 @@ export function chooseModel(slot, items, clients, today = new Date().toISOString
   })
   ranked.sort(
     (a, b) =>
+      priority(a, b) ||
       b.item.score - a.item.score ||
       (value && totalPrice(a.item) - totalPrice(b.item)) ||
       Number(original(b)) - Number(original(a)) ||
       Number(a.provider === 'openrouter') - Number(b.provider === 'openrouter') ||
       Number(Object.hasOwn(cloud, b.provider)) - Number(Object.hasOwn(cloud, a.provider)),
   )
-  if (ranked.length) return step(ranked[0], instruction)
+  if (ranked.length) {
+    const item = ranked[0].item
+    const price = value
+      ? ' · $' +
+        Number(totalPrice(item).toPrecision(10)) +
+        t(' / 百万输入和输出合计', ' / 1M input + 1M output')
+      : ''
+    return explain(ranked[0], t('智能指数 ', 'Intelligence Index ') + item.score + price, ranked)
+  }
   if (value) throw Error('未找到限价内有评分且报价完整的模型，请检查 OpenRouter 连接或调整上限。')
   if (policy === 'domestic') throw Error('没有可用且有评分的国内直连模型，请先配置国内 API。')
   throw Error('没有可用且有评分的模型，请检查账号连接和榜单更新。')

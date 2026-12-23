@@ -6,6 +6,8 @@ import {
   comparisonRequest,
   unchangedSource,
   recordTask,
+  removeTask,
+  reopensCheckpoint,
 } from '../shared/task-checkpoint.mjs'
 
 const spec = {
@@ -84,4 +86,24 @@ test('repeated interruption selects only the latest checkpoint and rejects stale
   const final = recordTask(history, { ...spec, id: 'final', results: [done, done, done] }, second.id)
   assert.equal(final.filter((item) => item.interrupted && !item.resumedBy).length, 0)
   assert.equal(first.resumedBy, undefined)
+})
+
+test('deleting the newest continuation unlocks only its previous checkpoint, never a stale copy', () => {
+  const a = taskSnapshot({ ...spec, results: [done, { status: 'waiting' }, { status: 'waiting' }] })
+  const b = { ...a, id: 'b' }
+  const c = { ...a, id: 'c' }
+  const history = recordTask(recordTask([a], b, a.id), c, b.id)
+  assert.ok(reopensCheckpoint(history, c.id))
+  assert.ok(!reopensCheckpoint(history, b.id))
+  const restored = removeTask(history, c.id)
+  assert.equal(restored[0].id, b.id)
+  assert.equal(restored[0].resumedBy, undefined)
+  assert.ok(unchangedSource(restored, restored[0]))
+  assert.ok(!unchangedSource(restored, history[1]))
+  assert.equal(restored[1].resumedBy, b.id)
+  assert.equal(history[1].resumedBy, c.id)
+  const bridged = removeTask(history, b.id)
+  assert.equal(bridged[1].resumedBy, c.id)
+  assert.deepEqual(removeTask(bridged, c.id), [a])
+  assert.deepEqual(removeTask(history, a.id), history.slice(0, 2))
 })

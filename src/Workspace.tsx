@@ -11,6 +11,13 @@ import {
 } from 'lucide-react'
 import { diffLines } from 'diff'
 import { useQuoteTarget } from './BrowserQuote'
+import {
+  draftChanged,
+  dropLocalDraft,
+  readLocalDraft,
+  saveLocalDraft,
+  useDraftPreference,
+} from './draftStorage'
 import { workspacePolicy, type WorkspaceSpeed } from '../shared/workspace-speed.mjs'
 import { api, type Client } from './data'
 import { language, t } from './i18n'
@@ -33,8 +40,25 @@ type Props = {
   onBusy?: (busy: boolean) => void
   onPending?: (pending: boolean) => void
 }
-type Folder = { id: string; projectKey?: string; root: string; files: string[]; truncated: boolean }
+type Folder = {
+  id: string
+  projectKey?: string
+  canPark?: boolean
+  root: string
+  files: string[]
+  truncated: boolean
+}
 type Result = WorkspaceResult & { stats: TaskStats }
+type Recovery = { folder: Folder; result: Result; selected: string[]; conflict: boolean; parked?: boolean }
+const reviewKey = 'concentus:review'
+function activeReview(): { id: string; token: string } | undefined {
+  try {
+    const value = JSON.parse(sessionStorage.getItem(reviewKey) || 'null')
+    if (typeof value?.id === 'string' && typeof value?.token === 'string') return value
+  } catch {
+    /* Storage is optional. */
+  }
+}
 type Change = Result['changes'][number]
 type ConsoleResult = { command: string; output: string; exitCode: number | null }
 type Command = { path: string; paths: string[]; kind: string }
@@ -133,6 +157,21 @@ export default function Workspace({ clients, busy, connect, onBusy, onPending }:
   const [query, setQuery] = useState('')
   const [preview, setPreview] = useState<{ path: string; content: string }>()
   const [prompt, setPrompt] = useState('')
+  const drafts = useDraftPreference()
+  const [ticket, setTicket] = useState<string>()
+  const [conflict, setConflict] = useState(false)
+  const [restoring, setRestoring] = useState(activeReview)
+  const [unavailable, setUnavailable] = useState(false)
+  const restored = useRef(false)
+  function changePrompt(next: string) {
+    draftChanged()
+    setPrompt(next)
+    if (!folder?.projectKey || !drafts) return
+    const key = 'workspace:' + folder.projectKey
+    if (!next) dropLocalDraft(key)
+    else if (!saveLocalDraft(key, next))
+      setError(t('工作区草稿未能保存。', 'Could not save the workspace draft.'))
+  }
   const [mode, setMode] = useState('review')
   const [speed, setSpeed] = useState<WorkspaceSpeed>('balanced')
   const [testAfterApply, setTestAfterApply] = useState(false)
@@ -143,14 +182,25 @@ export default function Workspace({ clients, busy, connect, onBusy, onPending }:
   const editor = useRef<HTMLTextAreaElement>(null)
   useQuoteTarget(editor, {
     label: t('工作区任务', 'Workspace task'),
-    insert: setPrompt,
+    insert: changePrompt,
     limit: 12000 - (memory.shared ? memory.record.notes.length : 0),
   })
   const [progress, setProgress] = useState(workspaceProgress)
   const [result, showResult] = useState<Result>()
-  function setResult(next?: Result) {
+  function setResult(next?: Result, current = folder) {
     showResult(next)
     onPending?.(next?.status === 'pending')
+    if (next?.status !== 'pending') {
+      setConflict(false)
+      restored.current = false
+    }
+    try {
+      if (next?.status === 'pending' && current && next.token) {
+        sessionStorage.setItem(reviewKey, JSON.stringify({ id: current.id, token: next.token }))
+      } else sessionStorage.removeItem(reviewKey)
+    } catch {
+      /* Keep the in-memory review accessible. */
+    }
   }
   const [undo, setUndo] = useState<Result>()
   const [kind, setKind] = useState('check')
@@ -161,7 +211,7 @@ export default function Workspace({ clients, busy, connect, onBusy, onPending }:
   const [error, setError] = useState('')
   const controller = useRef<AbortController | null>(null)
   const pending = result?.status === 'pending'
-  const locked = !!operation || busy
+  const locked = !!operation || busy || !!restoring
   const test =
     folder && pending && mode === 'review' ? testCommand(folder.root, selected, result.changes) : undefined
   const policy = workspacePolicy({ speed, steps, paths: selected, prompt, mode })
@@ -205,26 +255,121 @@ export default function Workspace({ clients, busy, connect, onBusy, onPending }:
       if (active) onBusy?.(false)
     }
   }
+  function loadFolder(next: Folder) {
+    setFolder(next)
+    memory.load(next.projectKey)
+    setPath(next.root)
+    const text = next.projectKey ? readLocalDraft<string>('workspace:' + next.projectKey) : undefined
+    setPrompt(typeof text === 'string' ? text.slice(0, 12000) : '')
+    setTicket(next.canPark ? readLocalDraft<string>('proposal:' + next.projectKey) : undefined)
+    setConflict(false)
+    setTestAfterApply(false)
+  }
+  function showReview(saved: Recovery) {
+    restored.current = !!saved.parked
+    loadFolder(saved.folder)
+    setSelected(saved.selected)
+    setResult(saved.result, saved.folder)
+    setConflict(saved.conflict)
+    setMode('review')
+    setUndo(undefined)
+    draftChanged()
+  }
+  useEffect(() => {
+    if (!restoring || busy) return
+    let live = true
+    void request<Recovery>('recover', restoring)
+      .then((saved) => {
+        if (live) showReview(saved)
+      })
+      .catch((error) => {
+        if (!live) return
+        setUnavailable(true)
+        setError(error.message)
+      })
+      .finally(() => {
+        if (live) setRestoring(undefined)
+      })
+    return () => {
+      live = false
+    }
+  }, [restoring, busy])
+  useEffect(() => {
+    const clear = () => setTicket(undefined)
+    const focus = () => {
+      setEditing(false)
+      setConfirm(undefined)
+      setPreview(undefined)
+      requestAnimationFrame(() => document.querySelector('.ws-result')?.scrollIntoView({ block: 'center' }))
+    }
+    window.addEventListener('concentus:drafts-cleared', clear)
+    window.addEventListener('concentus:review-open', focus)
+    return () => {
+      window.removeEventListener('concentus:drafts-cleared', clear)
+      window.removeEventListener('concentus:review-open', focus)
+    }
+  }, [])
+  function park() {
+    if (!folder?.canPark || !pending || !drafts || ticket) return
+    setConfirm({
+      title: t('暂存修改到本机？', 'Keep this review on this device?'),
+      message: t(
+        '将在本机加密暂存方案、原文和选中依赖，最多 7 天。重新打开同一目录后可恢复审阅。不会写入项目。',
+        'Store an encrypted copy of this proposal, original files and selected dependencies for up to seven days. Reopen this folder to review it. Project files will remain unchanged.',
+      ),
+      label: t('确认暂存', 'Save review'),
+      details: [folder.root, ...result.changes.map((c) => c.path)],
+      accept: () =>
+        void perform('park', async () => {
+          const key = 'proposal:' + folder.projectKey
+          if (readLocalDraft(key))
+            throw Error(t('已有暂存方案，请先处理。', 'Resolve the existing saved review first.'))
+          const saved = await request<{ ticket: string }>('park', { token: result.token })
+          if (!saveLocalDraft(key, saved.ticket)) {
+            await request('forget', saved).catch(() => {})
+            throw Error(t('暂存失败，修改仍在当前窗口。', 'Could not save. Your review remains open.'))
+          }
+          setTicket(saved.ticket)
+          await request('discard', { token: result.token })
+          setResult(undefined)
+        }),
+    })
+  }
+  async function forget() {
+    if (!ticket || !folder) return
+    const key = 'proposal:' + folder.projectKey
+    await request('forget', { ticket }).catch(() => {})
+    if (readLocalDraft(key) === ticket) dropLocalDraft(key)
+    setTicket(undefined)
+  }
+  function returnToSaved() {
+    if (!pending || !ticket || !restored.current) return
+    void perform('discard', async () => {
+      if (readLocalDraft('proposal:' + folder?.projectKey) !== ticket) {
+        setTicket(undefined)
+        throw Error(t('暂存方案已失效，请重新暂存。', 'Saved review expired. Save it again.'))
+      }
+      await request('discard', { token: result.token })
+      setResult(undefined)
+    })
+  }
   function open(pick: boolean) {
+    if (pending) return
     void perform('open', async () => {
       const root = pick ? (await request<{ path: string | null }>('pick')).path : path.trim()
       if (!root) return
       const next = await request<Folder>('open', {
         path: root,
         replace: !!folder,
-        token: pending ? result.token : undefined,
       })
-      setFolder(next)
-      memory.load(next.projectKey)
+      loadFolder(next)
       // A new project may have a different audience. Choose recipients explicitly.
       models.change({ steps: [], lead: 0, reviewer: 0 })
       setEditing(false)
-      setPath(next.root)
       setSelected([])
       setQuery('')
       setMode('review')
       setSpeed('balanced')
-      setPrompt('')
       setResult(undefined)
       setUndo(undefined)
       setScript('')
@@ -303,6 +448,10 @@ export default function Workspace({ clients, busy, connect, onBusy, onPending }:
     const accept = () =>
       void perform(action, async () => {
         await request(action, { token: target.token })
+        if (action !== 'undo' && restored.current) {
+          await forget()
+          restored.current = false
+        }
         memory.progress(
           target.stats,
           action === 'apply' ? 'applied' : action === 'discard' ? 'discarded' : 'undone',
@@ -433,6 +582,19 @@ export default function Workspace({ clients, busy, connect, onBusy, onPending }:
             'Choose project files, work with one or more models and review changes before saving.',
           )}
         </p>
+        {restoring && <small>{t('正在恢复待审修改…', 'Restoring review…')}</small>}
+        {unavailable && (
+          <button
+            className="outline"
+            disabled={locked}
+            onClick={() => {
+              setUnavailable(false)
+              setRestoring(activeReview())
+            }}
+          >
+            {t('重试恢复待审修改', 'Retry review recovery')}
+          </button>
+        )}
         {openForm}
       </div>
     )
@@ -448,6 +610,16 @@ export default function Workspace({ clients, busy, connect, onBusy, onPending }:
           className="outline"
           disabled={locked}
           onClick={() => {
+            if (pending) {
+              setError(
+                t(
+                  '请先暂存、应用或放弃当前修改，再切换目录。',
+                  'Save, apply or discard the current review before switching folders.',
+                ),
+              )
+              document.querySelector('.ws-result')?.scrollIntoView({ block: 'center' })
+              return
+            }
             setEditing(true)
             setPath(folder.root)
             setError('')
@@ -556,7 +728,7 @@ export default function Workspace({ clients, busy, connect, onBusy, onPending }:
                 '描述要完成的工作，例如为所选模块添加测试。',
                 'Describe the task, e.g. add tests for the selected module.',
               )}
-              onChange={(e) => setPrompt(e.target.value)}
+              onChange={(e) => changePrompt(e.target.value)}
             />
             <WorkspaceModels models={models} disabled={locked || pending} connect={connect} />
             {overLimit && (
@@ -661,6 +833,38 @@ export default function Workspace({ clients, busy, connect, onBusy, onPending }:
             )
           )}
           {!editing && errorMessage}
+          {!pending && ticket && drafts && (
+            <div className="ws-row">
+              <small>{t('此项目有暂存的修改。', 'Saved review for this project.')}</small>
+              <button
+                className="outline"
+                disabled={locked}
+                onClick={() =>
+                  void perform('restore', async () => {
+                    const saved = await request<Recovery>('restore', { ticket })
+                    showReview(saved)
+                  })
+                }
+              >
+                {t('恢复审阅', 'Restore review')}
+              </button>
+              <button
+                className="text"
+                disabled={locked}
+                onClick={() =>
+                  setConfirm({
+                    title: t('删除暂存方案？', 'Delete saved review?'),
+                    message: t('项目文件保持不变。', 'Project files stay unchanged.'),
+                    label: t('删除', 'Delete'),
+                    details: [folder.root],
+                    accept: () => void perform('forget', forget),
+                  })
+                }
+              >
+                {t('删除暂存', 'Delete saved review')}
+              </button>
+            </div>
+          )}
           {result && (
             <div className="ws-result">
               <div className="line">
@@ -691,6 +895,22 @@ export default function Workspace({ clients, busy, connect, onBusy, onPending }:
                 </button>
               )}
               <Changes changes={result.changes} />
+              {pending && conflict && (
+                <p className="error">
+                  {t(
+                    '文件已变更，不能应用这份方案。请放弃后重新生成。',
+                    'Files changed. Discard this review and generate a new one.',
+                  )}
+                </p>
+              )}
+              {pending && folder.canPark && !drafts && (
+                <small>
+                  {t(
+                    '如需跨重启暂存，请先在设置中开启本地草稿。',
+                    'Enable local drafts in Settings to save reviews across restarts.',
+                  )}
+                </small>
+              )}
               {test && (
                 <label className="ws-test">
                   <input
@@ -706,10 +926,20 @@ export default function Workspace({ clients, busy, connect, onBusy, onPending }:
               )}
               {pending && (
                 <div className="actions">
+                  {folder.canPark && drafts && !ticket && (
+                    <button className="outline" disabled={locked} onClick={park}>
+                      {t('暂存到本机', 'Save review locally')}
+                    </button>
+                  )}
+                  {ticket && restored.current && (
+                    <button className="outline" disabled={locked} onClick={returnToSaved}>
+                      {t('保留暂存并收起', 'Keep saved and close')}
+                    </button>
+                  )}
                   <button className="outline" disabled={locked} onClick={() => resolve('discard')}>
                     {t('放弃修改', 'Discard changes')}
                   </button>
-                  <button className="primary" disabled={locked} onClick={() => resolve('apply')}>
+                  <button className="primary" disabled={locked || conflict} onClick={() => resolve('apply')}>
                     {t('应用修改', 'Apply changes')}
                   </button>
                 </div>
@@ -795,8 +1025,8 @@ export default function Workspace({ clients, busy, connect, onBusy, onPending }:
         >
           <p>
             {t(
-              '打开目录将清空当前任务、待确认的修改和撤销记录。',
-              'Opening a folder clears the current task, pending changes and undo history.',
+              '打开目录将清空当前任务和撤销记录。',
+              'Opening a folder clears the current task and undo history.',
             )}
           </p>
           {openForm}

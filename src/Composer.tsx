@@ -1,6 +1,7 @@
 import { t, systemText } from './i18n'
 import { useLayoutEffect, useRef, useState } from 'react'
-import { maxPrompt, maxQuestion, type ThreadTurn } from '../shared/conversation.mjs'
+import { maxPrompt, maxQuestion, threadPrompt, type ThreadTurn } from '../shared/conversation.mjs'
+import { FollowUpContext } from './FollowUpContext'
 import { comboMode } from '../shared/combo-selection.mjs'
 import { ArrowUp, BookmarkPlus, ChevronDown, Paperclip, Trash2 } from 'lucide-react'
 import {
@@ -42,6 +43,7 @@ export type Draft = {
   callBudget?: number
   tokenLimit?: number
   turns?: ThreadTurn[]
+  answerSelection?: number[]
 }
 type Props = {
   recovery?: React.ReactNode
@@ -265,6 +267,8 @@ export function Composer({
   const slotsById = new Map(slots.map((s) => [s.id, s]))
   const steps = selected.map((id) => slotsById.get(id)!)
   const invalidBudget = !!callBudgetError(draft)
+  const options = turns?.at(-1)?.answerOptions
+  const context = turns?.length && options ? threadPrompt(prompt, turns, t, draft.answerSelection) : undefined
   const [editing, edit] = useState<string | null>(null)
   const [choosing, choose] = useState(false)
   const file = useRef<HTMLInputElement>(null)
@@ -373,6 +377,14 @@ export function Composer({
           )}
         </p>
       )}
+      {options && context && (
+        <FollowUpContext
+          options={options}
+          selection={draft.answerSelection}
+          context={context}
+          change={(answerSelection) => patch({ answerSelection })}
+        />
+      )}
       <ModeSelect draft={draft} change={changeMode} />
       <div className="composer">
         <textarea
@@ -400,7 +412,7 @@ export function Composer({
               return
             if (window.matchMedia('(pointer: coarse)').matches) return
             e.preventDefault()
-            if (!invalidBudget) start()
+            if (!invalidBudget && !context?.error) start()
           }}
         />
         <div className="compose-tools">
@@ -472,7 +484,7 @@ export function Composer({
             title={
               action + t(' · Enter 发送，Shift+Enter 换行', ' · Enter to send, Shift+Enter for a new line')
             }
-            disabled={busy || !clients.length || invalidBudget}
+            disabled={busy || !clients.length || invalidBudget || !!context?.error}
             onClick={start}
           >
             <ArrowUp />

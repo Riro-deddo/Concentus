@@ -385,19 +385,29 @@ namespace Concentus
                 if (checking) return;
                 checking = true;
                 bool busy = true;
+                bool review = false;
                 try
                 {
-                    var status = view.CoreWebView2.ExecuteScriptAsync("!!document.querySelector('[data-task-active]')");
+                    var status = view.CoreWebView2.ExecuteScriptAsync("document.querySelector('[data-review-pending]') ? 2 : document.querySelector('[data-task-active]') ? 1 : 0");
                     if (await Task.WhenAny(status, Task.Delay(1000)) == status)
-                        busy = await status != "false";
+                    {
+                        string state = await status;
+                        review = state == "2";
+                        busy = state != "0";
+                    }
                 }
                 catch (Exception) { }
                 if (closing || IsDisposed) return;
                 checking = false;
-                if (busy && MessageBox.Show(this, Desktop.T("关闭窗口会停止正在执行的任务。仍要退出吗？",
+                if (busy && MessageBox.Show(this, review ? Desktop.T("有待审的修改。退出将丢弃未暂存的方案并停止任务。选择“否”返回工作区，可先暂存或处理修改。仍要退出吗？",
+                    "Quitting discards unsaved reviews and stops tasks. Choose No to return to the workspace and save or resolve the review. Quit anyway?") :
+                    Desktop.T("关闭窗口会停止正在执行的任务。仍要退出吗？",
                     "Closing the window will stop any running task. Quit anyway?"), Text,
                     MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                {
+                    if (review) try { await view.CoreWebView2.ExecuteScriptAsync("window.dispatchEvent(new Event('concentus:review-open'))"); } catch (Exception) { }
                     return;
+                }
                 closing = true;
                 BeginInvoke(new Action(Close));
                 return;

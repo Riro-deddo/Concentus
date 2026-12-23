@@ -1,5 +1,6 @@
 import { ConnectionError } from './errors.mjs'
 import { apiAnswer } from './protocols.mjs'
+import { modelDenied, rateLimited } from './answer-stream.mjs'
 
 const region = 'cn-southwest-2'
 const iam = 'https://iam.cn-southwest-2.myhuaweicloud.com/v3/auth/tokens'
@@ -60,6 +61,7 @@ export function createPangu({ fetchImpl = globalThis.fetch } = {}) {
           : '使用西南-贵阳一的专用 IAM 子用户和盘古部署 ID。',
       models: active ? [active.model] : [],
       verifiedModels: active?.verified ? [active.model] : [],
+      ...(active?.denied && { deniedModels: [active.model] }),
       expiresAt: active?.until,
     }
   }
@@ -93,7 +95,10 @@ export function createPangu({ fetchImpl = globalThis.fetch } = {}) {
           if (session === active) forget()
           throw new PanguError('华为云会话已失效，请重新登录。')
         }
-        if (status === 403 || status === 404) active.verified = false
+        if (status === 403 || status === 404) {
+          active.verified = false
+          active.denied = true
+        }
         throw Object.assign(new PanguError('盘古调用失败，请检查部署 ID、推理权限和任务长度。'), { status })
       }
       const data = await readJson(body)
@@ -185,11 +190,19 @@ export function createPangu({ fetchImpl = globalThis.fetch } = {}) {
       active,
     )
     if (data?.error || data?.error_code) {
-      active.verified = false
+      if (rateLimited(data))
+        throw Object.assign(new PanguError('华为云请求过于频繁，请稍后再试。'), { status: 429 })
+      if (modelDenied(data)) {
+        active.verified = false
+        active.denied = true
+      }
       throw new PanguError('盘古未返回有效文本，请检查模型和任务内容。')
     }
     const answer = apiAnswer('pangu', data, active.token, tokenLimit, onUsage)
-    if (current() === active && (!tokenLimit || answer.text.trim())) active.verified = true
+    if (current() === active && (!tokenLimit || answer.text.trim())) {
+      active.verified = true
+      active.denied = false
+    }
     return answer
   }
 

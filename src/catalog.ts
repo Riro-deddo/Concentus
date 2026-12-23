@@ -108,6 +108,7 @@ export function withAccounts(base: Item[], clients: Client[]) {
     const extra = [
       ...(c.accountModels ?? (fromList(c.id) || isCloud(c.id) ? c.models : [])),
       ...(c.verifiedModels ?? []),
+      ...(c.deniedModels ?? []),
     ]
     for (const model of extra) {
       const key = c.id + '|' + model

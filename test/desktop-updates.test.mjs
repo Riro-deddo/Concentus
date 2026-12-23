@@ -104,7 +104,7 @@ test('a failed check gets a single retry on reconnect or after five minutes, unl
   assert.equal(calls, 2)
 })
 
-test('new input or IME composition pauses an approved restart during download, countdown and busy retry', (t) => {
+test('typing, IME composition and inserted quotes pause restart during download, countdown and busy retry', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const target = new EventTarget()
   const log = []
@@ -116,7 +116,7 @@ test('new input or IME composition pauses an approved restart during download, c
       delay,
     )
   for (const delay of [undefined, 300, 5000]) {
-    for (const type of ['input', 'compositionstart']) {
+    for (const type of ['input', 'compositionstart', 'concentus:draft-change']) {
       start(delay)
       if (delay) t.mock.timers.tick(delay - 1)
       target.dispatchEvent(new Event(type))
@@ -567,5 +567,61 @@ test('permanent failures and unsafe redirects stop immediately without a retry',
     assert.equal((await waitFor(client, 'error')).error, expected)
     assert.equal(requests.length, 2)
     assert.throws(() => client.request(install))
+  }
+})
+
+test('install later rechecks the feed and reuses a verified package after restarting, never prior approval', async (t) => {
+  const { client, dataDir, document } = await fixture(t)
+  await prepare(client)
+  await client.close()
+  const sent = [],
+    requests = []
+  const next = createUpdates({
+    current: '0.22.0',
+    target: 'macos',
+    key: keys.publicKey,
+    dataDir,
+    send: (v) => sent.push(v),
+    fetchImpl: async (url) => {
+      requests.push(url)
+      return new Response(document)
+    },
+  })
+  t.after(() => next.close())
+  assert.throws(() => next.request(install))
+  next.request(check)
+  assert.equal((await waitFor(next, 'ready')).received, bytes.length)
+  assert.equal(next.request(check).phase, 'checking')
+  await waitFor(next, 'ready')
+  assert.deepEqual(requests, [feedURL, feedURL])
+  assert.deepEqual(sent, [])
+  assert.equal(next.request(install, true).error, 'busy')
+  next.request(discard)
+  await next.close()
+  assert.deepEqual(await readdir(join(dataDir, 'updates')), [])
+})
+
+test('cached downloads reject modified bytes, expire after seven days and yield to newer releases', async (t) => {
+  for (const kind of ['changed', 'expired', 'newer']) {
+    let latest
+    const { client, dataDir, requests } = await fixture(t, {
+      fetch: (url, opts, doc) => new Response(url === feedURL ? (latest ?? doc) : bytes),
+    })
+    await prepare(client)
+    const dir = join(dataDir, 'updates')
+    const file = join(dir, (await readdir(dir))[0])
+    if (kind === 'changed') await writeFile(file, Buffer.alloc(bytes.length))
+    else if (kind === 'expired') await utimes(file, new Date(0), new Date(0))
+    else latest = signManifest(dataDir, '0.24.0', 'updated', keys.privateKey)
+    client.request(check)
+    if (kind === 'changed') assert.equal((await waitFor(client, 'error')).error, 'verify')
+    else {
+      const state = await waitFor(client, 'available')
+      assert.equal(state.received, 0)
+      assert.equal(state.release.version, kind === 'newer' ? '0.24.0' : version)
+    }
+    assert.equal(requests.length, 3)
+    assert.throws(() => client.request(install))
+    if (kind !== 'newer') assert.deepEqual(await readdir(dir), [])
   }
 })

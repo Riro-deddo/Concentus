@@ -4,3 +4,5 @@ export function comparisonPlan(run: Run): { remaining: number[]; carried: (Resul
 export function comparisonRequest(spec: Spec, remaining: number[]): Spec
 export function unchangedSource(saved: Run[], source: Run): boolean
 export function recordTask(history: Run[], task: Run, sourceId?: string): Run[]
+export function removeTask(history: Run[], id: string): Run[]
+export function reopensCheckpoint(history: Run[], id: string): boolean

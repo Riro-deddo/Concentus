@@ -318,22 +318,24 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
         if !ready || stopping { return .terminateNow }
         if checking { return .terminateCancel }
         checking = true
-        view.evaluateJavaScript("!!document.querySelector('[data-task-active]')") { [weak self] result, _ in
-            self?.confirmQuit(busy: result as? Bool ?? true)
+        view.evaluateJavaScript("document.querySelector('[data-review-pending]') ? 2 : document.querySelector('[data-task-active]') ? 1 : 0") { [weak self] result, _ in
+            let state = result as? Int ?? 1
+            self?.confirmQuit(busy: state != 0, review: state == 2)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.confirmQuit(busy: true) }
         return .terminateLater
     }
 
-    private func confirmQuit(busy: Bool) {
+    private func confirmQuit(busy: Bool, review: Bool = false) {
         guard checking else { return }
         checking = false
         if busy {
             let alert = NSAlert()
-            alert.messageText = t("退出会停止正在执行的任务。", "Quitting will stop the running task.")
-            alert.addButton(withTitle: t("继续运行", "Keep Running"))
-            alert.addButton(withTitle: t("退出", "Quit"))
+            alert.messageText = review ? t("退出会丢弃未暂存的修改方案并停止任务。可先返回工作区暂存或处理修改。", "Quitting discards unsaved reviews and stops tasks. Return to the workspace to save or resolve the review.") : t("退出会停止正在执行的任务。", "Quitting will stop the running task.")
+            alert.addButton(withTitle: review ? t("返回工作区", "Review changes") : t("继续运行", "Keep Running"))
+            alert.addButton(withTitle: review ? t("放弃并退出", "Discard and quit") : t("退出", "Quit"))
             if alert.runModal() != .alertSecondButtonReturn {
+                if review { view.evaluateJavaScript("window.dispatchEvent(new Event('concentus:review-open'))", completionHandler: nil) }
                 NSApp.reply(toApplicationShouldTerminate: false)
                 return
             }

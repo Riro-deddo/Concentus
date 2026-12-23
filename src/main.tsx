@@ -6,6 +6,8 @@ import {
   comparisonPlan,
   comparisonRequest,
   recordTask,
+  removeTask,
+  reopensCheckpoint,
   taskSnapshot,
   unchangedSource,
 } from '../shared/task-checkpoint.mjs'
@@ -18,7 +20,16 @@ import { useFlowLibrary } from './Flows'
 import { continueThread, maxPrompt, maxQuestion, question, threadPrompt } from '../shared/conversation.mjs'
 import { FollowUp } from './FollowUp'
 import { BrowserQuotes } from './BrowserQuote'
-import { chooseModel } from '../shared/policy.mjs'
+import { chooseModelWithReason } from '../shared/policy.mjs'
+import { portableDraft } from '../shared/draft-cache.mjs'
+import {
+  draftChanged,
+  dropLocalDraft,
+  readLocalDraft,
+  reviewOpen,
+  saveLocalDraft,
+  useDraftPreference,
+} from './draftStorage'
 import { builtins, withAccounts, policyLabels, inactive, type Catalog } from './catalog'
 import {
   api,
@@ -94,10 +105,29 @@ const initial: Draft = {
 }
 const narrow = () => window.matchMedia('(max-width: 850px)').matches
 
+function restoreComposer() {
+  const value = readLocalDraft<{ draft?: unknown; source?: string }>('compose')
+  const draft = portableDraft(value?.draft, sources)
+  if (!draft) return
+  const turns = value?.source ? readHistory().find((r) => r.id === value.source)?.thread?.turns : undefined
+  return { draft: { ...draft, turns }, source: value?.source }
+}
+
+function saveComposer(draft: Draft, source?: string) {
+  if (!draft.prompt.trim()) return dropLocalDraft('compose')
+  const stored = portableDraft(draft, sources)
+  if (stored) saveLocalDraft('compose', { draft: stored, source })
+}
+
+function saveFollowUp(id: string, draft: Draft) {
+  const stored = portableDraft(draft, sources)
+  if (stored) saveLocalDraft('follow:' + id, stored)
+}
+
 function App() {
   const uiLanguage = useLanguage()
   const [view, show] = useState<View>('compose')
-  const [visitedWorkspace, setVisitedWorkspace] = useState(false)
+  const [visitedWorkspace, setVisitedWorkspace] = useState(reviewOpen)
   const [workspaceBusy, setWorkspaceBusy] = useState(false)
   const [workspacePending, setWorkspacePending] = useState(false)
   const [hasWorkspace, setHasWorkspace] = useState(false)
@@ -115,7 +145,13 @@ function App() {
   const [desktop, setDesktop] = useState(false)
   const [desktopUpdates, setDesktopUpdates] = useState(false)
   const [online, setOnline] = useState<boolean>()
-  const [draft, setDraft] = useState<Draft>(initial)
+  const rememberDrafts = useDraftPreference()
+  const [restored] = useState(restoreComposer)
+  const [draft, setDraft] = useState<Draft>(restored?.draft ?? initial)
+  const composeSource = useRef(restored?.source)
+  const revisionDraft = useRef(0)
+  const unsent = useRef(!!restored)
+  const savedRevision = useRef(0)
   const [history, setHistory] = useState(readHistory)
   const [removal, askRemoval] = useState<Removal>()
   useEffect(() => {
@@ -126,7 +162,18 @@ function App() {
     return () => window.removeEventListener('storage', syncHistory)
   }, [])
   const [current, setCurrent] = useState<Run | null>(null)
-  const followDraft = useRef<{ id: string; draft: Draft } | undefined>(undefined)
+  const followDrafts = useRef(new Map<string, Draft>())
+  function forgetFollowUp(id: string) {
+    followDrafts.current.delete(id)
+    dropLocalDraft('follow:' + id)
+  }
+  // Retire drafts when history is trimmed for space or deleted in another window.
+  const previousHistory = useRef(history)
+  useEffect(() => {
+    const kept = new Set(history.map((item) => item.id))
+    for (const item of previousHistory.current) if (!kept.has(item.id)) forgetFollowUp(item.id)
+    previousHistory.current = history
+  }, [history])
   const [active, setActive] = useState<Run | null>(null)
   const [draftReplies, setReplies] = useState<Record<number, string>>({})
   const pendingReplies = useRef(new Map<number, (value: string | null) => void>())
@@ -163,6 +210,45 @@ function App() {
     }, 5200)
   }, [])
   const library = useFlowLibrary(notify, clients, draft.slots)
+  useEffect(() => {
+    const openReview = () => {
+      setVisitedWorkspace(true)
+      show('workspace')
+      if (narrow()) setMenu(false)
+    }
+    const failed = () =>
+      notify(
+        t(
+          '草稿仅保留在当前窗口，本机存储不可用或已满。',
+          'Draft is in this window only. Local storage is full or unavailable.',
+        ),
+      )
+    window.addEventListener('concentus:review-open', openReview)
+    window.addEventListener('concentus:draft-error', failed)
+    return () => {
+      window.removeEventListener('concentus:review-open', openReview)
+      window.removeEventListener('concentus:draft-error', failed)
+    }
+  }, [notify])
+  useEffect(() => {
+    // Background model scans reconcile slots without extending a draft's lifetime.
+    if (!rememberDrafts) {
+      savedRevision.current = -1
+      return
+    }
+    if (unsent.current && savedRevision.current !== revisionDraft.current) {
+      savedRevision.current = revisionDraft.current
+      saveComposer(draft, composeSource.current)
+    }
+  }, [draft, rememberDrafts])
+  useEffect(() => {
+    if (rememberDrafts) for (const [id, pending] of followDrafts.current) saveFollowUp(id, pending)
+  }, [rememberDrafts])
+  function changingDraft() {
+    revisionDraft.current++
+    unsent.current = true
+    draftChanged()
+  }
   const selectedFlow = library.flows.find((f) => f.id === flowId)
   function nav(page: View) {
     if (page === 'workspace') setVisitedWorkspace(true)
@@ -172,6 +258,7 @@ function App() {
     window.scrollTo(0, 0)
   }
   function patch(change: Partial<Draft>) {
+    changingDraft()
     if (undo) {
       setUndo(undefined)
       setMessage('')
@@ -429,7 +516,8 @@ function App() {
     }
   }
   function followUpDraft(run: Run): Draft {
-    const saved = followDraft.current?.id === run.id ? followDraft.current.draft : undefined
+    const saved =
+      followDrafts.current.get(run.id) ?? portableDraft(readLocalDraft('follow:' + run.id), sources)
     const next = saved ?? draftFromRun(run)
     // Offer models added on New task too, without duplicating the ones just used.
     const known = new Set(next.slots.map((s) => s.provider + '|' + s.model))
@@ -444,6 +532,8 @@ function App() {
     }
   }
   function edit(run: Run) {
+    changingDraft()
+    composeSource.current = run.thread ? run.id : undefined
     setDraft(draftFromRun(run))
     setFlowId(undefined)
     if (run.mode === 'relay' && !run.tokenLimit)
@@ -458,6 +548,7 @@ function App() {
   function save(runs: Run[]) {
     try {
       setHistory(saveHistory(runs))
+      return true
     } catch {
       notify(
         t(
@@ -474,7 +565,7 @@ function App() {
       removal.kind === 'recent'
         ? hideRecent(all, sources, removal.flow)
         : removal.run
-          ? all.filter((r) => r.id !== removal.run!.id)
+          ? removeTask(all, removal.run.id)
           : []
     askRemoval(undefined)
     try {
@@ -484,8 +575,9 @@ function App() {
         t('无法更新浏览器历史，未保存更改。', 'Unable to update history. Your changes were not saved.'),
       )
     }
+    if (removal.kind === 'history' && removal.run && current?.resumedBy === removal.run.id)
+      setCurrent(next.find((run) => run.id === current.id) ?? current)
     if (removal.kind === 'history' && current && (!removal.run || current.id === removal.run.id)) {
-      followDraft.current = undefined
       setCurrent(null)
       if (!active && view === 'results') nav('history')
     }
@@ -525,7 +617,8 @@ function App() {
   }
   async function dispatchTask(spec: Spec, source?: Run) {
     if (controller.current) return
-    followDraft.current = undefined
+    const followId = !source && view === 'results' ? current?.id : undefined
+    const submitted = revisionDraft.current
     setUndo(undefined)
     setMessage('')
     const cancel = new AbortController()
@@ -659,9 +752,16 @@ function App() {
       pendingReplies.current.clear()
       setReplies({})
       task = taskSnapshot(task)
+      const recorded = save(recordTask(readHistory(), task, source?.id))
+      if (recorded && !source && !task.interrupted) {
+        if (followId) forgetFollowUp(followId)
+        else if (submitted === revisionDraft.current) {
+          unsent.current = false
+          dropLocalDraft('compose')
+        }
+      }
       setCurrent(task)
       setActive(null)
-      save(recordTask(readHistory(), task, source?.id))
       if (!spec.demo && spec.steps.some((s) => category(s.provider) !== '本机客户端')) void refresh()
     }
   }
@@ -689,9 +789,9 @@ function App() {
     const notes: string[] = []
     try {
       for (const s of steps) {
-        const resolved = draft.demo
-          ? { provider: s.provider, model: s.model, instruction: s.instruction }
-          : chooseModel(s, items, clients)
+        const { step: resolved, reason } = draft.demo
+          ? { step: { provider: s.provider, model: s.model, instruction: s.instruction }, reason: '' }
+          : chooseModelWithReason(s, items, clients, language())
         if (
           !draft.demo &&
           resolved.provider === 'openrouter' &&
@@ -708,8 +808,10 @@ function App() {
               t(' 步 · ', ' · ') +
               policyLabels[s.policy] +
               '　' +
-              display(resolved),
+              display(resolved) +
+              (reason ? ' · ' + reason : ''),
           )
+        else if (reason) notes.push(display(resolved) + ' · ' + reason)
         selected.push(resolved)
       }
     } catch (e) {
@@ -725,15 +827,20 @@ function App() {
         ),
       )
     }
-    const context = draft.turns?.length ? threadPrompt(draft.prompt, draft.turns, t) : undefined
+    const context = draft.turns?.length
+      ? threadPrompt(draft.prompt, draft.turns, t, draft.answerSelection)
+      : undefined
+    if (context?.error) return notify(context.error)
     if (context)
       notes.unshift(
-        context.shortened
-          ? t(
-              '会附上先前的问答。内容较长，较早的部分会节选或省略。',
-              'Earlier turns are included. Some content is shortened or omitted to fit.',
-            )
-          : t('会附上先前的完整问答。', 'Earlier turns are included in full.'),
+        (context.answers.length
+          ? t('本次引用回答 ', 'Selected answers ') +
+            context.answers.map((a) => '#' + a.id).join(', ') +
+            t('。', '. ')
+          : t('会附上先前的问答。', 'Earlier turns are included. ')) +
+          (context.shortened
+            ? t('内容较长，已节选或省略部分上下文。', 'Some context was shortened or omitted to fit.')
+            : ''),
       )
     setReviewNote(notes)
     reviewed.current = { draft, patch }
@@ -742,7 +849,7 @@ function App() {
       mode: draft.mode,
       demo: draft.demo,
       prompt: context?.prompt ?? draft.prompt.trim(),
-      ...(draft.turns?.length && { thread: { question: draft.prompt.trim(), turns: draft.turns } }),
+      ...(context && { thread: { question: draft.prompt.trim(), turns: context.history } }),
       steps: selected.map((s) => ({ ...s, instruction: '' })),
     }
     if (spec.mode === 'parallel' && !draft.compare) {
@@ -812,7 +919,7 @@ function App() {
   const missing =
     review?.steps.filter((s) => {
       const c = clients.find((c) => c.id === s.provider)
-      return !routeAvailable(s, c)
+      return !routeAvailable(s, c, true)
     }) || []
   const result = active || current
   const interrupted = history.find((task) => task.interrupted && !task.resumedBy)
@@ -838,6 +945,8 @@ function App() {
     nav('results')
   }
   function replaceDraft(next: Draft, id?: string) {
+    changingDraft()
+    composeSource.current = undefined
     setDraft({ ...next, slots: reconcileSlots(next.slots, next.selected, clients) })
     setFlowId(id)
     nav('compose')
@@ -869,7 +978,11 @@ function App() {
     setUndo({ draft, flowId })
   }
   function newTask() {
-    if (view === 'guide' || view === 'connect' || view === 'workspace') return nav('compose')
+    if (
+      view !== 'compose' &&
+      (unsent.current || view === 'guide' || view === 'connect' || view === 'workspace')
+    )
+      return nav('compose')
     replaceDraft({
       ...draft,
       prompt: '',
@@ -980,7 +1093,10 @@ function App() {
           }}
           desktop={desktop}
           drafts={draftReplies}
-          setDraft={(index, value) => setReplies((old) => ({ ...old, [index]: value }))}
+          setDraft={(index, value) => {
+            draftChanged()
+            setReplies((old) => ({ ...old, [index]: value }))
+          }}
           submit={(index, value) => pendingReplies.current.get(index)?.(value)}
           active={!!active}
           stop={() => controller.current?.abort()}
@@ -991,7 +1107,10 @@ function App() {
               <FollowUp
                 key={result.id}
                 remember={(draft) => {
-                  followDraft.current = { id: result.id, draft }
+                  draftChanged()
+                  const { turns: _history, ...pending } = draft
+                  followDrafts.current.set(result.id, pending)
+                  if (rememberDrafts) saveFollowUp(result.id, pending)
                 }}
                 initial={() => followUpDraft(result)}
                 clients={clients}
@@ -1297,6 +1416,14 @@ function App() {
                 <p className="summary">
                   {question(removal.run).slice(0, 100)}
                   {question(removal.run).length > 100 && '…'}
+                </p>
+              )}
+              {removal.run && reopensCheckpoint(history, removal.run.id) && (
+                <p>
+                  {t(
+                    '删除这条续跑记录后，可以从上一条未完成记录继续。不会自动调用模型。',
+                    'Deleting this continuation makes its previous checkpoint available again. No models will run automatically.',
+                  )}
                 </p>
               )}
               <p>

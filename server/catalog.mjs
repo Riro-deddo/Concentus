@@ -4,6 +4,7 @@ import { dirname } from 'node:path'
 import { parseAnalysis, parseRouter } from './feeds.mjs'
 import { assemble, nextDirectory } from './library.mjs'
 import { ConnectionError } from './errors.mjs'
+import routes from '../shared/routes.json' with { type: 'json' }
 
 const day = 86400000
 const hour = 3600000
@@ -362,6 +363,18 @@ export function createCatalog({
     discoverAccounts: () => state.accounts && !offline && !closed,
     action,
     refresh,
+    retiredRouterModels() {
+      const directory = state.directory
+      if (!directory) return []
+      const today = new Date(now()).toISOString().slice(0, 10)
+      const retired = new Set(directory.removed.map((m) => m.id))
+      for (const { router } of routes.models) if (router) retired.add(router)
+      for (const { id, expires } of directory.models) {
+        if (expires && expires <= today) retired.add(id)
+        else retired.delete(id)
+      }
+      return [...retired]
+    },
     routerModels: () =>
       state.directory?.models
         .filter((m) => !m.expires || m.expires > new Date(now()).toISOString().slice(0, 10))

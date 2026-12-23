@@ -5,6 +5,7 @@ async function checkRecovery(again, root) {
   const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
   const history = () => JSON.parse(localStorage.getItem('concentus:history:v1') || '[]')
   const note = 'Keep task state local to this project.'
+  const draft = 'Unsent project A task across a restart.'
   const prompt = 'Plan a weekend book club.'
   function assert(value, detail) {
     if (!value) throw Error(detail)
@@ -45,6 +46,17 @@ async function checkRecovery(again, root) {
   }
   try {
     await element('.service .on')
+    await click('aside .bottom > button')
+    const toggle = await element('dialog[open] .draft-setting button[role="switch"]')
+    if (!again) {
+      assert(toggle.getAttribute('aria-checked') === 'false', 'local drafts enabled by default')
+      toggle.click()
+      await wait(() => toggle.getAttribute('aria-checked') === 'true', 'local draft opt-in')
+    } else {
+      assert(toggle.getAttribute('aria-checked') === 'true', 'draft preference lost after relaunch')
+    }
+    await click('dialog[open] .dialog-inner > .line > button.icon')
+    await wait(() => !query('dialog[open]'), 'settings closing')
     await click('aside nav button:nth-child(2)')
     const field = await open('Project A')
     if (!again) {
@@ -52,6 +64,9 @@ async function checkRecovery(again, root) {
       type(field, note)
       await click('button.ws-memory-save')
       assert(!(await element('input.ws-memory-share')).checked, 'unexpected sharing by default')
+      // A submitted demo clears its composer. Leave a separate workspace task unsent.
+      type(await element('.ws-compose textarea'), draft)
+      await wait(() => query('.ws-compose textarea')?.value === draft, 'unsent workspace draft')
 
       const key = 'concentus:flows:v1'
       assert(!localStorage.getItem(key), 'expected empty presets')
@@ -92,9 +107,12 @@ async function checkRecovery(again, root) {
     assert(field.value === note, 'project notes missing after relaunch')
     await click('button.ws-memory-cancel')
     assert(!(await element('input.ws-memory-share')).checked, 'sharing enabled after relaunch')
+    assert((await element('.ws-compose textarea')).value === draft, 'draft missing after relaunch')
     assert(!(await open('Project B')).value, 'notes crossed project boundary')
+    assert(!(await element('.ws-compose textarea')).value, 'draft crossed project boundary')
     await click('button.ws-memory-cancel')
     assert((await open('Project A')).value === note, 'original project notes changed')
+    assert((await element('.ws-compose textarea')).value === draft, 'original project draft changed')
     await click('button.ws-memory-clear')
     await click('button.ws-memory-confirm')
     await wait(() => !query('#project-notes'), 'memory editor closing')

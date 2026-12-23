@@ -26,7 +26,7 @@ import webui from '@lobehub/icons-static-svg/icons/openwebui.svg'
 import huawei from '@lobehub/icons-static-svg/icons/huaweicloud-color.svg'
 import catalog from '../shared/cloud.json'
 import board from '../shared/routes.json'
-import { clientsByProvider } from '../shared/policy.mjs'
+import { clientsByProvider, modelAccess } from '../shared/policy.mjs'
 export { clientsByProvider }
 import sites from '../shared/web.json'
 
@@ -239,6 +239,10 @@ export type Provider = keyof typeof sources
 export type Client = {
   workspaceDefault?: boolean
   verifiedModels?: string[]
+  retiredModels?: string[]
+  deniedModels?: string[]
+  limitedModels?: string[]
+  nonChatModels?: string[]
   accountModels?: string[]
   discoveryError?: string
   discoveredAt?: string
@@ -456,8 +460,10 @@ export function initialSlots(clients: Client[]) {
     .filter((c) => !isWeb(c.id) && available(c))
     .sort((a, b) => Number(b.status === 'ready') - Number(a.status === 'ready'))
   const all = ready.flatMap((c) => {
-    const ids = c.verifiedModels?.length ? c.verifiedModels : [c.models[0] || '']
-    return ids.map((model) => ({ ...slot(c.id, model), detected: true }))
+    const ids = c.verifiedModels?.length ? c.verifiedModels : c.id === 'ollama' ? [] : [c.models[0] || '']
+    return ids
+      .filter((model) => routeAvailable({ provider: c.id, model, instruction: '' }, c))
+      .map((model) => ({ ...slot(c.id, model), detected: true }))
   })
   if (all.length) return all
   return clients.filter((c) => isWeb(c.id) && c.id !== 'museManual').map((c) => slot(c.id))
@@ -471,12 +477,13 @@ export function reconcileSlots(slots: Slot[], selected: string[], clients: Clien
   return [...kept, ...candidates.values()]
 }
 
-export function routeAvailable(s: Step, c?: Client) {
+export function routeAvailable(s: Step, c?: Client, manualRetry = false) {
   if (!c || !available(c)) return false
+  const access = modelAccess(c, s.model)
+  if (access === 'retired') return false
+  if (access === 'denied' && !manualRetry) return false
   if (fromList(s.provider)) return c.models.includes(s.model)
-  if (!s.model || isWeb(s.provider) || c.verifiedModels?.includes(s.model)) return true
-  if (c.accountModels && !c.discoveryError) return c.accountModels.includes(s.model)
-  return !((s.provider === 'codex' || s.provider === 'agy') && c.verifiedModels?.length)
+  return !s.model || isWeb(s.provider) || access !== 'absent'
 }
 export function rankedModel({ provider, model }: Step) {
   if (!model) return

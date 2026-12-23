@@ -54,6 +54,28 @@ export function unchangedSource(saved, source) {
   return !!found && !found.resumedBy && JSON.stringify(found) === JSON.stringify(source)
 }
 
+// A continuation owns its own results. Keep the rest of the chain connected
+// when deleting a middle record. Only a deleted tip can reopen a prior step.
+function successor(history, id) {
+  const next = history.find((run) => run.id === id)?.resumedBy
+  if (next && next !== id && history.some((run) => run.id === next)) return next
+}
+
+export function reopensCheckpoint(history, id) {
+  return !successor(history, id) && history.some((run) => run.interrupted && run.resumedBy === id)
+}
+
+export function removeTask(history, id) {
+  const next = successor(history, id)
+  return history
+    .filter((run) => run.id !== id)
+    .map((run) => {
+      if (run.resumedBy !== id) return run
+      const { resumedBy, ...previous } = run
+      return next && next !== run.id ? { ...previous, resumedBy: next } : previous
+    })
+}
+
 export function recordTask(history, task, sourceId) {
   const entries = history.filter((item) => item.id !== task.id)
   // Each continuation already contains the carried results. Follow the

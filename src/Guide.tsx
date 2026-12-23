@@ -130,8 +130,14 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
       <p>
         <b>{t('继续对话', 'Continue the conversation')}</b>{' '}
         {t(
-          '在结果下方追问时，可以更换模型。新模型也会收到先前的问答，长内容会节选或省略。每次追问单独保存。删除原记录后，后续记录和导出文件仍保留各自的问答副本。',
-          'Ask a follow-up below the results. If you switch models, the new models also receive earlier turns. Long conversations may be shortened. Each follow-up has its own history entry. Later entries and exports keep their copies even if you delete the original.',
+          '在结果下方展开「引用回答」，可单选或多选，并预览实际发送的节选。切换模型前请检查分享范围。追问单独保存，删除原记录后，后续记录和导出仍可能保留先前问答。',
+          'Open Include answers to select replies and preview the excerpts before switching models. Each follow-up has its own history entry. Later entries and exports can retain earlier turns after you delete the original.',
+        )}
+      </p>
+      <p>
+        {t(
+          '不同任务的追问草稿互不影响。「设置 → 本机保存草稿」默认关闭，开启后输入内容会在本机明文保留 7 天。桌面端可另行确认加密暂存待审修改，重开同一目录后仍需确认应用。',
+          'Each task has its own follow-up draft. Settings → Save drafts on this device is off by default. Enable it to keep inputs in plain text for seven days. On desktop you can then save a pending review separately in encrypted form. Reopen the same folder and confirm before applying it.',
         )}
       </p>
       <p>

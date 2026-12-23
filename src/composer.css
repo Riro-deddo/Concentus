@@ -17,6 +17,85 @@
   --stroke: var(--border);
   --soft-shadow: 0 6px 25px #0002;
 }
+.follow-context {
+  text-align: left;
+  font-size: 0.88rem;
+  margin: 0 0 1rem;
+}
+.follow-context > details {
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  padding: 0.15rem 0.8rem;
+}
+.follow-context summary,
+.follow-context .context-actions,
+.follow-context label {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 38px;
+}
+.follow-context summary,
+.follow-context label {
+  cursor: pointer;
+}
+.follow-context summary::-webkit-details-marker {
+  display: none;
+}
+.follow-context summary svg {
+  flex: none;
+  width: 1em;
+}
+.follow-context details[open] > summary svg {
+  transform: rotate(90deg);
+}
+.follow-context summary span,
+.follow-context button {
+  margin-left: auto;
+  flex: none;
+  color: var(--blue);
+}
+.follow-context button {
+  padding: 0.35em 0;
+  font-size: inherit;
+  background: transparent;
+}
+.follow-context button:hover {
+  text-decoration: underline;
+}
+.follow-context label {
+  color: var(--ink);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.follow-context input[type='checkbox'] {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--blue);
+}
+.follow-context .context-actions,
+.follow-context .context-item summary {
+  color: var(--muted);
+}
+.follow-context .context-item,
+.follow-context .context-history {
+  border-top: 1px solid var(--line);
+}
+.follow-context pre {
+  max-height: 16rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  background: var(--tint);
+  color: var(--ink);
+  border-radius: 8px;
+  padding: 0.75rem;
+  font: inherit;
+  line-height: 1.6;
+  margin: 0 0 0.5rem;
+}
 .recovery-notice {
   margin: 1.2rem auto 0;
   max-width: 38rem;

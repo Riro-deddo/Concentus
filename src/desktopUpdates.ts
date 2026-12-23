@@ -13,7 +13,7 @@ type Status = {
   retryAttempt?: number
   maxRetries?: number
   checkedAt?: number
-  error?: Action | 'verify' | 'busy' | 'offline'
+  error?: Action | 'verify' | 'busy' | 'review' | 'offline'
   offline?: boolean
   canInstall: boolean
 }
@@ -78,7 +78,12 @@ export function useDesktopUpdates(enabled: boolean, busy: boolean, pending: bool
       const data: Status = await (await api('updates', action && { action, version })).json()
       if (id !== sequence.current) return
       setStatus(data)
-      if (!data.canInstall || (data.phase !== 'downloading' && data.phase !== 'ready')) approve(undefined)
+      if (
+        data.error === 'review' ||
+        !data.canInstall ||
+        (data.phase !== 'downloading' && data.phase !== 'ready')
+      )
+        approve(undefined)
       if (data.phase === 'installing') setOpen(true)
       return data
     } catch {
@@ -104,7 +109,7 @@ export function useDesktopUpdates(enabled: boolean, busy: boolean, pending: bool
     if (!enabled) return
     setReminder(readReminder())
     void request().then((state) => {
-      if (state?.phase === 'idle' && !state.offline) void request('check')
+      if (state && ['idle', 'ready'].includes(state.phase) && !state.offline) void request('check')
     })
     return () => {
       sequence.current++
@@ -116,7 +121,7 @@ export function useDesktopUpdates(enabled: boolean, busy: boolean, pending: bool
   const phase = status?.phase
   const canRetryDownload = phase === 'error' && status?.error === 'download' && !!version && status.canInstall
   useEffect(() => {
-    if (!enabled || !status || status.offline || requesting || phase === 'ready') return
+    if (!enabled || !status || status.offline || requesting || (phase === 'ready' && queued)) return
     if (phase === 'error' && status.error === 'check')
       return retryUpdateCheck(window, () => void request('check'))
     const poll = phase === 'checking' || phase === 'downloading' || phase === 'installing'
@@ -125,14 +130,18 @@ export function useDesktopUpdates(enabled: boolean, busy: boolean, pending: bool
       phase === 'installing' ? 1000 : poll ? 500 : 6 * hour,
     )
     return () => clearTimeout(timeout)
-  }, [enabled, phase, status, requesting, request])
+  }, [enabled, phase, status, requesting, queued, request])
 
   useEffect(() => {
     if (!enabled || !queued || requesting === 'install') return
+    if (pending) {
+      approve(undefined)
+      return
+    }
     const ready = phase === 'ready' && !busy && !pending && !requesting && status?.canInstall
     const delay = status?.error === 'busy' ? 5000 : 300
     return guardUpdateRestart(
-      document,
+      window,
       () => approve(undefined),
       () => void request('install', version),
       ready ? delay : undefined,
@@ -168,7 +177,7 @@ export function useDesktopUpdates(enabled: boolean, busy: boolean, pending: bool
 
   function update() {
     if (!version || !status?.canInstall || requesting) return
-    approve(version)
+    approve(pending ? undefined : version)
     if (phase !== 'ready') void request('download', version)
   }
 
@@ -178,7 +187,7 @@ export function useDesktopUpdates(enabled: boolean, busy: boolean, pending: bool
       check &&
       !status?.offline &&
       !requesting &&
-      (phase === 'idle' || phase === 'available' || phase === 'error')
+      (phase === 'idle' || phase === 'available' || phase === 'error' || (phase === 'ready' && !queued))
     ) {
       void request('check')
     }

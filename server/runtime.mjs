@@ -18,9 +18,10 @@ export function createRuntime({ dataDir, desktopSecret, webKit, updates } = {}) 
   delete process.env.CONCENTUS_AA_KEY
   const clients = createConnections({
     routerModels: library.routerModels,
+    retiredRouterModels: library.retiredRouterModels,
     discoverAccounts: library.discoverAccounts,
   })
-  const app = createApp(clients, library, { desktopSecret, webKit, updates })
+  const app = createApp(clients, library, { desktopSecret, webKit, updates, dataDir })
   return {
     app,
     start: () => library.start(clients.refreshModels),

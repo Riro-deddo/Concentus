@@ -65,8 +65,8 @@ export default function UpdatePanel(props: UpdateControls) {
               : t('已是最新版本', 'Up to date')
   const restart = pending
     ? t(
-        '待你在工作区应用或放弃修改后，客户端会自动重启。',
-        'The app will restart after you apply or discard the pending workspace changes.',
+        '请先在工作区暂存、应用或放弃修改，再手动安装。下载可继续。',
+        'Save, apply or discard the pending review before installing manually. The download can continue.',
       )
     : busy || error === 'busy'
       ? t('当前任务结束后，客户端会自动重启。', 'The app will restart after the current task finishes.')
@@ -131,14 +131,21 @@ export default function UpdatePanel(props: UpdateControls) {
                   '请先将 Concentus 移至「应用程序」文件夹，再从那里打开并更新。',
                   'Move Concentus to Applications and open it there to install updates.',
                 )
-              : phase === 'ready' && !queued
+              : error === 'review'
                 ? t(
-                    '自动重启已暂停。请先保存正在编辑的内容，再安装并重启。',
-                    'Automatic restart is paused. Save your work before installing and restarting.',
+                    '有工作区修改待确认。请先在原窗口处理，再手动安装。',
+                    'A workspace review is pending. Resolve it in the original window, then install manually.',
                   )
-                : downloading && !queued
-                  ? t('下载完成后可手动安装。', 'Install manually when the download finishes.')
-                  : restart}
+                : pending
+                  ? restart
+                  : phase === 'ready' && !queued
+                    ? t(
+                        '安装包最多保留 7 天。自动重启已暂停，准备好后可手动安装。',
+                        'The download is kept for up to 7 days. Automatic restart is paused. Install when ready.',
+                      )
+                    : downloading && !queued
+                      ? t('下载完成后可手动安装。', 'Install manually when the download finishes.')
+                      : restart}
           </p>
         </>
       ) : (
@@ -201,7 +208,11 @@ export default function UpdatePanel(props: UpdateControls) {
                 <button className="outline" onClick={phase === 'available' ? later : close}>
                   {phase === 'available' ? t('稍后提醒', 'Remind me later') : t('稍后安装', 'Install later')}
                 </button>
-                <button className="primary" onClick={update} disabled={!!requesting}>
+                <button
+                  className="primary"
+                  onClick={update}
+                  disabled={!!requesting || (phase === 'ready' && pending)}
+                >
                   {phase === 'ready' ? (
                     t('安装并重启', 'Install and restart')
                   ) : (

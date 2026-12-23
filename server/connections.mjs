@@ -2,7 +2,7 @@ import catalog from '../shared/cloud.json' with { type: 'json' }
 import routes from '../shared/routes.json' with { type: 'json' }
 import { canDiscover, refreshAccount } from './discovery.mjs'
 import { requestParts, apiAnswer, relayResult } from './protocols.mjs'
-import { modelDenied, readCloudStream } from './answer-stream.mjs'
+import { modelDenied, rateLimited, readCloudStream } from './answer-stream.mjs'
 import * as providers from './providers.mjs'
 import { createWebUI } from './openwebui.mjs'
 import { createPangu } from './pangu.mjs'
@@ -46,6 +46,7 @@ async function readAnswer(response, key, provider, tokenLimit, onDelta, signal, 
     if (status === 400) {
       // Never infer token exhaustion from free-form error text, rate or billing limits.
       data = await readJson(response).catch(() => null)
+      if (rateLimited(data)) throw Object.assign(Error(apiErrors[429]), { status: 429 })
       if (tokenLimit && data?.error?.code === 'context_length_exceeded')
         return relayResult('', true, undefined, false)
     } else await response.body?.cancel().catch(() => {})
@@ -58,6 +59,7 @@ async function readAnswer(response, key, provider, tokenLimit, onDelta, signal, 
   if (onDelta && !response.headers.get('content-type')?.includes('application/json'))
     return readCloudStream(response.body, provider, key, onDelta, signal, onUsage)
   const data = await readJson(response)
+  if (rateLimited(data)) throw Object.assign(Error(apiErrors[429]), { status: 429 })
   if (modelDenied(data))
     throw Object.assign(Error('模型服务未能完成请求，请检查权限和额度。'), { modelDenied: true })
   return apiAnswer(provider, data, key, tokenLimit, onUsage)
@@ -70,6 +72,7 @@ export function createConnections({
   pangu = createPangu(),
   fetchImpl = globalThis.fetch,
   routerModels = () => [],
+  retiredRouterModels = () => [],
   discoverAccounts = () => true,
 } = {}) {
   const sessions = new Map()
@@ -177,9 +180,13 @@ export function createConnections({
     // Only the user-scoped OpenRouter endpoint filters by account guardrails.
     // An ordinary /models listing or a configured default is not an entitlement.
     const verified = new Set(session?.confirmed)
+    for (const [model, until] of session?.limited ?? [])
+      if (Date.now() >= until) session.limited.delete(model)
     if (id === 'openrouter' && session?.accountModels && !session.discoveryError && discoverAccounts()) {
       for (const model of session.accountModels) if (!session.denied.has(model)) verified.add(model)
     }
+    const retiredModels = id === 'openrouter' ? retiredRouterModels() : []
+    for (const model of retiredModels) verified.delete(model)
     const models = new Set(session ? [session.model, ...(session.accountModels ?? []), ...verified] : [])
     for (const model of presets) models.add(model)
     if (id === 'openrouter') {
@@ -191,6 +198,9 @@ export function createConnections({
       name,
       models: [...models],
       verifiedModels: [...verified],
+      ...(retiredModels.length && { retiredModels }),
+      ...(session?.denied.size && { deniedModels: [...session.denied] }),
+      ...(session?.limited.size && { limitedModels: [...session.limited.keys()] }),
       canDiscover: canDiscover(id),
       ...(session?.accountModels && {
         accountModels: [...session.accountModels],
@@ -248,6 +258,7 @@ export function createConnections({
       verified: false,
       confirmed: new Set(),
       denied: new Set(),
+      limited: new Map(),
     })
     return info(provider)
   }
@@ -298,8 +309,11 @@ export function createConnections({
     } catch (error) {
       signal?.throwIfAborted()
       // A cutoff, a filtered answer or a broken stream says nothing about model access.
-      if (error.modelDenied) {
+      const safeId = typeof model === 'string' && validModel.test(model) && !model.includes(session.key)
+      if (safeId && error.status === 429) session.limited.set(model, Date.now() + 60000)
+      else if (safeId && error.modelDenied) {
         session.confirmed.delete(model)
+        session.limited.delete(model)
         session.denied.add(model)
       }
       throw error
@@ -308,6 +322,7 @@ export function createConnections({
     session.verified = true
     if (typeof model === 'string' && validModel.test(model) && !model.includes(session.key)) {
       session.confirmed.add(model)
+      session.limited.delete(model)
       session.denied.delete(model)
     }
     return answer

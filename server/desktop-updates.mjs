@@ -9,6 +9,7 @@ import {
   IntegrityError,
   origin,
   savedBytes,
+  savedPackage,
 } from './update-download.mjs'
 
 const maxManifest = 64 * 1024
@@ -66,9 +67,13 @@ export function createUpdates({
     state.checkedAt = Date.now()
     if (newer(version, current)) {
       asset = candidate(dir, name, version, manifest.files[name])
-      if (state.canInstall) state.received = await savedBytes(asset)
+      if (state.canInstall) {
+        const path = await savedPackage(asset, signal)
+        if (path) staged = { path, version, sha256: asset.sha256 }
+        state.received = path ? asset.size : await savedBytes(asset)
+      }
       state.release = { version, size: asset.size, notes, notesEn }
-      state.phase = 'available'
+      state.phase = staged ? 'ready' : 'available'
     } else state.phase = 'idle'
   }
   async function download(version, controller, selected) {
@@ -127,12 +132,17 @@ export function createUpdates({
         (['available', 'ready', 'downloading'].includes(state.phase) || state.error === 'download')
       ) {
         const selected = asset
-        pending = pending.then(() => discardPartial(selected)).catch(() => {})
+        const previous = staged
+        pending = pending
+          .then(async () => {
+            if (previous) await unlink(previous.path).catch(() => {})
+            await discardPartial(selected)
+          })
+          .catch(() => {})
         transfer?.abort()
         transfer = undefined
         resetRetry()
         delete state.error
-        if (staged) void unlink(staged.path).catch(() => {})
         staged = undefined
         state.received = 0
         state.phase = 'available'
@@ -141,7 +151,7 @@ export function createUpdates({
     }
     if (['checking', 'downloading', 'installing'].includes(state.phase)) return snapshot()
     if (action === 'check') {
-      if (state.phase === 'ready') return snapshot()
+      staged = undefined
       delete state.release
       delete state.error
       asset = undefined
@@ -185,7 +195,7 @@ export function createUpdates({
     },
     close() {
       shutdown.abort()
-      if (staged && state.phase !== 'installing') return unlink(staged.path).catch(() => {})
+      // A later session rechecks the signed feed and the entire cached file.
       return pending
     },
   }

@@ -1,4 +1,5 @@
 import { t, systemText, locale } from './i18n'
+import { modelAccess } from '../shared/policy.mjs'
 import { translateSystem } from '../shared/language.mjs'
 import providerInfo from '../shared/cloud.json'
 import { useState } from 'react'
@@ -121,12 +122,12 @@ export function Leaderboard(p: Props) {
           choices[0] ??
           m.provider ??
           'openrouter')
-    const usable = choices.includes(provider)
     const step = { provider, model: exact(provider), instruction: '' }
     const client = find(provider)
-    const ready = usable && !!available(client)
-    const unlisted =
-      !verified.includes(provider) && client?.accountModels && !client.accountModels.includes(step.model)
+    const access = modelAccess(client, step.model)
+    const usable = choices.includes(provider) && access !== 'retired'
+    const unlisted = access === 'absent'
+    const ready = usable && !!available(client) && !unlisted && access !== 'denied'
     const due = retired || !!(m.expires && m.expires <= soon)
     return { ...m, choices, client, ready, manual, step, mine, usable, retired, due, unlisted }
   })
@@ -456,6 +457,24 @@ export function Leaderboard(p: Props) {
                     {t('订阅说明', 'Plans')}
                     <ArrowUpRight />
                   </a>
+                ) : client?.deniedModels?.includes(step.model) ? (
+                  <button
+                    className="text"
+                    type="button"
+                    title={t(
+                      '上次调用被拒。添加到任务，确认执行后再验证。',
+                      'Access was denied. Add to a task and confirm the run to retry.',
+                    )}
+                    onClick={() => useRanked([step], 'single')}
+                  >
+                    {t('重新验证', 'Retry access')}
+                  </button>
+                ) : client?.limitedModels?.includes(step.model) ? (
+                  <small>{t('暂时限流', 'Rate limited')}</small>
+                ) : modelAccess(client, step.model) === 'manual' ? (
+                  <small>
+                    {step.provider === 'ollama' ? t('能力待确认', 'Unverified') : t('手动验证', 'Manual')}
+                  </small>
                 ) : m.unlisted ? (
                   <small
                     title={t(

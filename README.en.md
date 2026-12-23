@@ -16,7 +16,7 @@ Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://gi
 
 Desktop apps include Node.js. Windows binaries are unsigned. The Mac app has an ad hoc signature and has not been notarized. Check the [SHA-256 file](https://github.com/Riro-deddo/Concentus/releases/latest/download/SHA256SUMS.txt) for your release. Version 0.23.0 and later support in-app updates from Settings.
 
-> **v0.26.0** adds automatic retries and resumable update downloads on Windows and macOS. You can resume after reopening the app. Your existing downloader still handles the upgrade to this version. See [in-app updates](docs/guide.en.md#in-app-updates).
+> **v0.27.0** keeps separate follow-up drafts when you switch tasks. Open **Include answers** to select one reply or several and preview exactly what the next model will receive. See the [release notes](docs/releases/v0.27.0.md).
 
 Choose **My models → Offline demo → Start demo** to explore with sample data. No account or model calls are needed. For a real task, choose a connected model, write a prompt and check the participants and estimated call count before sending.
 
@@ -33,7 +33,7 @@ Imagine building a signup page for a weekend book club.
 
 Teams support task assignment, rounds, live discussion and blind review. Live discussions adjust concurrency to available resources and provider feedback. Consensus or the call budget leads to a final review. Relay budgets measure output tokens per step. They cannot tell you how much account credit remains.
 
-- **Follow up** below a result. Keep the same models or switch providers. Comparisons include each successful answer. Teams and relays use the final response. Long conversations may be shortened.
+- **Follow up** below a result. Keep the same models or switch providers. Choose which comparison answers to include. Teams and relays use the final response by default. Long conversations may be shortened.
 - **Resume** from the home screen or History. Check saved results, remaining models and the call limit. An interrupted response needs a new request.
 - **Save a preset** to reuse the same lineup, roles and mode for another problem.
 
@@ -65,6 +65,7 @@ The model library refreshes daily by default. When scores are available, the lea
 ## Where data goes
 
 - History, presets and project notes are stored locally in plain text. History holds up to 20 entries, fewer if space is limited. A follow-up contains a copy of previous turns. Delete related entries separately if you want to remove those copies.
+- **Settings → Save drafts on this device** is off by default. When enabled, task, follow-up and workspace prompts stay in plain text for seven days, including inserted text and browser excerpts. Saving a pending review in the desktop app requires separate consent. Applying it still requires confirmation.
 - The local service keeps API keys in memory. Your browser manages website sessions. Quoting takes the selected text on request and leaves out the address bar path and query parameters.
 - Cloud models receive the task and relevant context. Teams, relays and follow-ups may share one model’s output with another. Review the files, excerpts and recipients before sending.
 

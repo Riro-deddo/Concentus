@@ -110,6 +110,24 @@ test('Pangu relay caps generation, keeps partial text and rejects token echoes',
   await pangu.disconnect()
 })
 
+test('Pangu keeps the deployment grant during rate limiting and clears a denial after manual retry', async () => {
+  const { pangu } = mock(
+    auth(),
+    answer('ok'),
+    Response.json({ error: { code: 429 } }),
+    Response.json({ error_code: 'forbidden' }),
+    answer('ok'),
+  )
+  await pangu.connect(account)
+  await pangu.invoke(task)
+  await assert.rejects(pangu.invoke(task))
+  assert.deepEqual(pangu.info().verifiedModels, [account.model])
+  await assert.rejects(pangu.invoke(task))
+  assert.deepEqual(pangu.info().deniedModels, [account.model])
+  await pangu.invoke(task)
+  assert.deepEqual(pangu.info().deniedModels, undefined)
+})
+
 test('Pangu grants require an exact deployment success and end on denial or session replacement', async () => {
   const { pangu } = mock(
     auth(),

@@ -477,6 +477,24 @@ header b {
 .settings-list img {
   width: 1.25em;
 }
+.draft-setting > button {
+  width: 100%;
+}
+.draft-setting p {
+  color: var(--muted);
+  margin: 0 12px 8px 44px;
+  font-size: 0.82em;
+  line-height: 1.55;
+}
+.draft-setting > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5em;
+}
+.draft-setting > div button {
+  padding: 0.5em 0.8em;
+}
 .settings-list :is(button, a):hover {
   background: var(--side);
   color: var(--ink);

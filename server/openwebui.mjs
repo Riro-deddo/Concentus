@@ -3,6 +3,7 @@ import { request } from 'node:http'
 import { Readable } from 'node:stream'
 import { ConnectionError } from './errors.mjs'
 import { apiAnswer } from './protocols.mjs'
+import { modelDenied, rateLimited } from './answer-stream.mjs'
 
 const modelId = /^[a-z0-9][a-z0-9_.:/-]{0,127}(?:\[1m\])?$/i
 const maxAge = 15 * 60_000
@@ -141,6 +142,7 @@ export function createWebUI({
       models: active ? [...active.models] : [],
       verifiedModels:
         active && !active.discoveryError ? active.models.filter((id) => !active.denied.has(id)) : [],
+      ...(active?.denied.size && { deniedModels: [...active.denied] }),
       ...(active?.discoveryError && { discoveryError: active.discoveryError }),
       origin,
       expiresAt: active?.until,
@@ -271,7 +273,7 @@ export function createWebUI({
       timeout: 300_000,
       limit: 1024 * 1024,
     })
-    if (data?.error) active.denied.add(model)
+    if (modelDenied(data) && !rateLimited(data)) active.denied.add(model)
     const answer = apiAnswer('openwebui', data, active.token, tokenLimit, onUsage)
     if (!tokenLimit || answer.text.trim()) active.denied.delete(model)
     return answer
