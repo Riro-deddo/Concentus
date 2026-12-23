@@ -100,6 +100,9 @@ export function createApp(
     lastLogin = 0
   async function snapshot(force = false) {
     const read = async () => clients.discover(force)
+    // A focus or background probe can already have sampled the previous
+    // account. Coalesce waiters into one fresh scan after that probe settles.
+    if (force && (forcing || probing)) await Promise.allSettled([forcing, probing])
     if (force)
       forcing ??= read().finally(() => {
         forcing = null

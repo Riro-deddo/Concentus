@@ -30,7 +30,8 @@ try {
   for (const dir of Object.values(dirs)) await mkdir(dir)
   const paths = [
     dirname(process.execPath),
-    ...(win ? [join(process.env.SystemRoot, 'System32')] : ['/usr/bin', '/bin']),
+    // Gemini uses /usr/sbin/sysctl on Intel Macs to detect translation.
+    ...(win ? [join(process.env.SystemRoot, 'System32')] : ['/usr/bin', '/bin', '/usr/sbin', '/sbin']),
   ]
   for (const key of Object.keys(process.env)) {
     if (

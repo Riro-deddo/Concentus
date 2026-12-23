@@ -242,3 +242,45 @@ test('watch returns only a revision, manual refresh bypasses cache, changes cann
   assert.deepEqual(off.clients.find((c) => c.id === 'codex').verifiedModels, [])
   assert.equal(refreshes, 1)
 })
+
+test('a manual scan after login cannot reuse an earlier in-flight focus scan', async (t) => {
+  const started = Promise.withResolvers()
+  const slow = Promise.withResolvers()
+  let signedIn = false
+  const clients = createConnections({
+    native: {
+      async probeClients() {
+        const status = signedIn ? 'ready' : 'login'
+        started.resolve()
+        await slow.promise
+        return [{ id: 'agy', status, models: [] }]
+      },
+      probeOllama: async () => ({ id: 'ollama', status: 'missing', models: [] }),
+    },
+  })
+  const app = createApp(clients)
+  app.listen(0, '127.0.0.1')
+  await once(app, 'listening')
+  t.after(() => {
+    slow.resolve()
+    app.emit('shutdown')
+    app.close()
+    app.closeAllConnections()
+  })
+  const origin = 'http://127.0.0.1:' + app.address().port
+  const scan = async (accounts) => {
+    const reply = await fetch(origin + '/api/clients/refresh', {
+      method: 'POST',
+      headers: { origin, 'content-type': 'application/json', 'x-local-client': '1' },
+      body: JSON.stringify({ accounts }),
+    })
+    return (await reply.json()).clients.find((c) => c.id === 'agy').status
+  }
+  const focus = scan(false)
+  await started.promise
+  signedIn = true
+  app.once('request', (req) => req.once('end', () => setImmediate(slow.resolve)))
+  const manual = scan(true)
+  assert.equal(await focus, 'login')
+  assert.equal(await manual, 'ready')
+})

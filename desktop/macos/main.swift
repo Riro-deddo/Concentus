@@ -110,7 +110,8 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
         env["CONCENTUS_RESTART_ID"] = nil
         env["CONCENTUS_UPDATE_TARGET"] = MacUpdate.canReplace ? "macos" : "macos-readonly"
         // Finder does not run login-shell initializers. Don't source arbitrary user scripts.
-        let search = ["/opt/homebrew/bin", "/usr/local/bin", folder + "/.local/bin", folder + "/.volta/bin",
+        let search = ["/usr/bin", "/bin", "/usr/sbin", "/sbin",
+                      "/opt/homebrew/bin", "/usr/local/bin", folder + "/.local/bin", folder + "/.volta/bin",
                       folder + "/.npm-global/bin", "/Applications/Codex.app/Contents/Resources", bin.path]
         var paths = (env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin").split(separator: ":").map(String.init)
         for path in search where !path.contains(":") && !paths.contains(path) { paths.append(path) }
