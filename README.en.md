@@ -16,7 +16,7 @@ Maintained by [Riro-deddo](https://github.com/Riro-deddo) · [简体中文](READ
 
 Desktop apps include Node.js. Windows binaries are unsigned. The Mac app has an ad hoc signature and has not been notarized. Check the [SHA-256 file](https://github.com/Riro-deddo/Concentus/releases/latest/download/SHA256SUMS.txt) for your release. Version 0.23.0 and later support in-app updates from Settings.
 
-> **Which version?** This page describes `main`. The [v0.24.0 release](https://github.com/Riro-deddo/Concentus/releases/tag/v0.24.0) includes checkpoints and project memory. Follow-ups, web reply checks and the desktop side browser were added after that release. [Build from source](#build-from-source) to try them now.
+> **v0.25.0** adds follow-ups, web reply checks and a desktop side browser for previews and quotes. It fixes Windows update staging and rollback in long paths. If an older app cannot prepare the update, install the new release manually once or extract the portable ZIP into a new folder with a short path.
 
 Choose **My models → Offline demo → Start demo** to explore with sample data. No account or model calls are needed. For a real task, choose a connected model, write a prompt and check the participants and estimated call count before sending.
 

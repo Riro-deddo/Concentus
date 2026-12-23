@@ -2,7 +2,7 @@
 # extracted portable client. Installed checks run only on disposable CI hosts.
 function Test-ConcentusUpdates {
     param([string]$Scratch, [string]$Portable, [string]$Package, [string]$Version,
-          [string]$Installation, [string]$Installer)
+          [string]$Installation, [string]$Installer, [switch]$LongPaths)
     $fixture = Join-Path $Scratch 'fixture'
     [void](New-Item -ItemType Directory -Path $fixture)
     $source = Join-Path $PSScriptRoot 'Update.cs'
@@ -35,6 +35,22 @@ function Test-ConcentusUpdates {
     foreach ($kind in $clientKinds) {
         $folder = $kind.path
         $client = Join-Path $folder 'Concentus.exe'
+        if ($LongPaths) {
+            # The original and new exe hashes alone cannot prove that data
+            # files survived a failed launch. Mark a real, deeply nested asset.
+            $assetName = Get-Content -LiteralPath "$folder\app\client-files.txt" |
+                Where-Object { $_ -like 'app\dist\assets\*.svg' } |
+                Sort-Object Length -Descending | Select-Object -First 1
+            if (!$assetName) { throw 'No asset for the long path test.' }
+            $asset = Join-Path $folder $assetName
+            $staging = "$local\Concentus\Updater\$('0' * 32)\$assetName"
+            $backup = "$folder\.concentus-rollback-$('0' * 32)\$assetName"
+            if ($staging.Length -lt 260 -or $backup.Length -lt 260) { throw 'Fixture paths too short.' }
+            Write-Host "Windows long paths: staging $($staging.Length), backup $($backup.Length) characters."
+            $newAsset = (Get-FileHash -LiteralPath $asset).Hash
+            [IO.File]::AppendAllText($asset, '<!-- prior version -->')
+            $oldAsset = (Get-FileHash -LiteralPath $asset).Hash
+        }
         $keep = Join-Path $folder 'user-file.txt'
         Set-Content -LiteralPath $keep 'untouched'
         Copy-Item -LiteralPath $hostExe -Destination $client -Force
@@ -65,7 +81,30 @@ function Test-ConcentusUpdates {
                 throw "Unexpected $($kind.kind) result for $testCase ($actual)."
             }
             if ((Get-Content -LiteralPath $keep) -ne 'untouched') { throw 'Update changed an unrelated file.' }
+            if ($LongPaths) {
+                $expectedAsset = if ($testCase -eq 'upgrade') { $newAsset } else { $oldAsset }
+                if ((Get-FileHash -LiteralPath $asset).Hash -ne $expectedAsset) {
+                    throw "Wrong asset after long path $testCase."
+                }
+                if ((Get-ChildItem -LiteralPath $folder -Force -Directory -Filter '.concentus-rollback-*') -or
+                    (Get-ChildItem -LiteralPath "$local\Concentus\Updater" -Force -Directory)) {
+                    throw "Staging or backup left after long path $testCase."
+                }
+            }
             Write-Host "Windows $($kind.kind) update test passed ($testCase)."
         }
     }
+}
+
+# Disposable portable profile only. Both private update trees cross MAX_PATH,
+# even when the CI runner has a short TEMP directory.
+function Test-ConcentusLongUpdate {
+    param([string]$Scratch, [string]$Package, [string]$Version)
+    # In pwsh, also exercise the CLR's pre-Main .config path limit and a
+    # download path over MAX_PATH. Windows PowerShell's own ZIP/file APIs
+    # need a shorter fixture, still deep enough for staging and rollback.
+    $length = if ($PSVersionTable.PSEdition -eq 'Core') { 204 } else { 166 }
+    $deep = (Join-Path $Scratch 'long profile').PadRight($length, 'x')
+    Expand-Archive -LiteralPath $Package -DestinationPath $deep
+    Test-ConcentusUpdates -Scratch $deep -Portable "$deep\Concentus" -Package $Package -Version $Version -LongPaths
 }

@@ -35,6 +35,9 @@ if ((Get-Item -LiteralPath "$portable\Concentus.exe").VersionInfo.FileVersion -n
 Assert-ConcentusSignature "$portable\Concentus.exe" $signer
 Write-Output "Concentus $Version installer and portable version and signature checks passed."
 . "$PSScriptRoot\update-check.ps1"
+if (!$PortableOnly -or $TestPortableUpdate) {
+    Test-ConcentusLongUpdate -Scratch $scratch -Package $zip -Version $Version
+}
 if (!$PortableOnly -or $TestRecovery) {
     . "$PSScriptRoot\recovery-check.ps1"
     Test-ConcentusRecovery -Scratch $scratch -Portable $portable

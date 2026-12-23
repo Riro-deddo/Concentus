@@ -13,6 +13,10 @@ using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using Microsoft.Win32;
 
+// Both the desktop host and its copied update helper are built directly with
+// csc. Opt into modern System.IO path handling in both executables.
+[assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
+
 namespace Concentus
 {
     // The desktop service authenticates the signed release. Only its private stdout
@@ -38,6 +42,18 @@ namespace Concentus
         }
 
         static void Require(bool ok) { if (!ok) throw new InvalidDataException(); }
+
+        // Private staging and backup paths can exceed MAX_PATH even when the
+        // installed executable fits. Use extended paths for filesystem I/O
+        // without depending on the machine-wide LongPathsEnabled setting.
+        // Prefix only trusted absolute paths, never names from the archive.
+        static string FilePath(string path)
+        {
+            string full = Path.GetFullPath(path);
+            if (full.StartsWith(@"\\?\", StringComparison.Ordinal)) return full;
+            return full.StartsWith(@"\\", StringComparison.Ordinal)
+                ? @"\\?\UNC\" + full.Substring(2) : @"\\?\" + full;
+        }
 
         static string Digest(Stream file)
         {
@@ -118,8 +134,9 @@ namespace Concentus
             File.Move(Path.Combine(source, name), path);
         }
 
-        static void Apply(string root, string folder, string installer, Version version, Func<string, bool> launch)
+        static void Apply(string location, string folder, string installer, Version version, Func<string, bool> launch)
         {
+            string root = FilePath(location);
             bool installed = installer != null;
             var old = Managed(root, installed);
             string backup = Path.Combine(root, ".concentus-rollback-" + Guid.NewGuid().ToString("N"));
@@ -127,7 +144,7 @@ namespace Concentus
             var fresh = new List<string>();
             using (var registration = installed ? Registry.CurrentUser.OpenSubKey(Arp, true) : null)
             {
-                if (installed) Require(registration != null && Names.Equals((string)registration.GetValue("InstallLocation"), root));
+                if (installed) Require(registration != null && Names.Equals((string)registration.GetValue("InstallLocation"), location));
                 object priorSize = installed ? registration.GetValue("EstimatedSize") : null;
                 object priorVersion = installed ? registration.GetValue("DisplayVersion") : null;
                 bool keepBackup = false;
@@ -163,7 +180,7 @@ namespace Concentus
                         }
                     }
                     Require(VersionMatches(Path.Combine(root, Client), version));
-                    Require(launch(root));
+                    Require(launch(location));
                 }
                 catch
                 {
@@ -197,7 +214,16 @@ namespace Concentus
             catch (UnauthorizedAccessException) { }
         }
 
-        static string Helper { get { return Path.Combine(Work, "Concentus.Update.exe"); } }
+        static string Helper
+        {
+            get
+            {
+                // The CLR probes <exe>.config before Main runs. Keep that
+                // path below MAX_PATH even on a deeply nested profile.
+                string path = Path.Combine(Work, "Concentus.Update.exe");
+                return path.Length + ".config".Length < 260 ? path : Path.Combine(Work, "Update.exe");
+            }
+        }
 
         // A freshly copied helper can outlive the UI without keeping its installation
         // directory open. A disconnected parent never grants permission to install.
@@ -235,13 +261,13 @@ namespace Concentus
             Require(Guid.TryParseExact(baseName, "D", out id) &&
                 Names.Equals(path, Path.Combine(Local, "Concentus", "Data", "updates",
                     id.ToString("D") + (installed ? ".exe" : ".zip"))));
-            NoLinks(path);
+            NoLinks(FilePath(path));
             return path;
         }
 
         internal static int Worker(Func<string, bool> launch, Action<string> rollback)
         {
-            string folder = Path.Combine(Work, Guid.NewGuid().ToString("N"));
+            string folder = Path.Combine(FilePath(Work), Guid.NewGuid().ToString("N"));
             string root = null;
             bool started = false;
             try
@@ -260,20 +286,21 @@ namespace Concentus
                     string digest;
                     string path = Parse(message, installed, out version, out digest);
                     // Keep write and delete sharing denied from hashing through use.
-                    using (var package = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                    string packageFile = FilePath(path);
+                    using (var package = File.Open(packageFile, FileMode.Open, FileAccess.Read, FileShare.Read))
                     {
                         Require(Digest(package) == digest);
                         package.Position = 0;
-                        if (installed) Require(VersionMatches(path, version));
+                        if (installed) Require(VersionMatches(packageFile, version));
                         else Extract(package, folder, version);
-                        Managed(root, installed);
+                        Managed(FilePath(root), installed);
                         Console.WriteLine("READY");
                         Require(Console.ReadLine() == "INSTALL");
                         Require(owner.WaitForExit(20000));
                         started = true;
                         Apply(root, folder, installed ? path : null, version, launch);
                     }
-                    try { File.Delete(path); } catch (Exception) { }
+                    try { File.Delete(packageFile); } catch (Exception) { }
                 }
                 return 0;
             }
