@@ -1,7 +1,8 @@
-import { t } from './i18n'
+import { systemText, t } from './i18n'
 import { useRef, useState } from 'react'
 import { ArrowUpRight, ArrowRight, ClipboardPaste, Copy, Check } from 'lucide-react'
 import { cloud, display, isWeb, web, type Web, type Run } from './data'
+import { contentKey } from '../shared/live-policy.mjs'
 
 const linkProps = { target: '_blank', rel: 'noopener noreferrer' }
 
@@ -157,6 +158,17 @@ export function WebReply({ drafts, setDraft, submit, provider, prompt, index, ru
   const [pasteError, setPasteError] = useState('')
   const [skip, confirmSkip] = useState(false)
   const limit = 1024 * 1024
+  // A repeated reply is dropped by the live discussion and still spends a call.
+  // Say so before it is sent, and explain why a fresh empty form replaced the last one.
+  const key = reply.trim() && run.team?.live ? contentKey(reply) : ''
+  const speakers = run.steps.length
+  const opinion = index > 0 && index <= speakers * ((run.team?.rounds ?? 0) + 1)
+  const repeated =
+    !!key &&
+    opinion &&
+    run.results.some((row, i) => i > 0 && i !== index && !!row.output && contentKey(row.output) === key)
+  const pastedTask = !!reply.trim() && reply.trim() === prompt.trim()
+  const last = run.team?.live && opinion && index > speakers ? run.results[index - speakers] : undefined
   const tooLarge = reply.length > limit / 4 && new TextEncoder().encode(reply).length > limit
   async function copy() {
     try {
@@ -175,6 +187,12 @@ export function WebReply({ drafts, setDraft, submit, provider, prompt, index, ru
     }
   }
   async function paste() {
+    setPasteError(
+      t(
+        '正在读取剪贴板。如果浏览器询问，请点「允许」，或直接在输入框按 Ctrl+V。',
+        'Reading the clipboard. Choose Allow if your browser asks, or press Ctrl+V in the text box.',
+      ),
+    )
     try {
       const value = await navigator.clipboard.readText()
       if (!value.trim()) throw Error()
@@ -187,6 +205,21 @@ export function WebReply({ drafts, setDraft, submit, provider, prompt, index, ru
   }
   return (
     <div className="handoff">
+      {last && ['done', 'skipped'].includes(last.status) && (
+        <small role="status" className="reply-notice">
+          {last.status === 'done'
+            ? t(
+                '上一条回复已提交成功。这是新的一步，请重新复制任务并取得新的回答。',
+                'Your last reply was submitted. This is a new step: copy its task and get a new answer.',
+              )
+            : t('上一条回复已收到，但没有发布：', 'Your last reply was received but not published: ') +
+              systemText(last.note ?? '') +
+              t(
+                ' 这是新的一步，请重新复制任务并取得新的回答。',
+                ' This is a new step: copy its task and get a new answer.',
+              )}
+        </small>
+      )}
       <div className="handoff-tools">
         {muse ? (
           <button className="primary" onClick={copy}>
@@ -249,11 +282,21 @@ export function WebReply({ drafts, setDraft, submit, provider, prompt, index, ru
               )
         }
       />
-      {(pasteError || tooLarge) && (
+      {(pasteError || tooLarge || repeated || pastedTask) && (
         <small role="alert" className="error">
           {tooLarge
             ? t('回复超过 1 MiB，请缩短内容。', 'Your reply is over 1 MiB. Shorten it and try again.')
-            : pasteError}
+            : pastedTask
+              ? t(
+                  '这是任务原文，不是模型的回答。请到官网发送后，复制它的回答。',
+                  'This is the task itself, not an answer. Send it on the website and copy the reply.',
+                )
+              : repeated
+                ? t(
+                    '这段内容和之前的发言相同，提交后会被略过并占用一次预算。请贴上新的回答，或点「跳过本步」。',
+                    'This matches an earlier message. It would be skipped and still use a call. Paste a new answer or skip this step.',
+                  )
+                : pasteError}
         </small>
       )}
       {forward.note && <small className="handoff-next">{forward.note}</small>}
@@ -279,7 +322,7 @@ export function WebReply({ drafts, setDraft, submit, provider, prompt, index, ru
           </button>
           <button
             className="primary"
-            disabled={!reply.trim() || tooLarge}
+            disabled={!reply.trim() || tooLarge || repeated || pastedTask}
             onClick={() => submit(index, reply.trim())}
           >
             {forward.stopsOnSkip && !run.tokenLimit

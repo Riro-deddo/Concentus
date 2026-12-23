@@ -185,3 +185,10 @@
     gap: 0.4em;
   }
 }
+.reply-notice {
+  display: block;
+  margin-bottom: 0.85em;
+  padding: 0.7em 0.9em;
+  border-left: 3px solid currentColor;
+  border-radius: 6px;
+}

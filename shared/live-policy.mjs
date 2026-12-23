@@ -43,7 +43,7 @@ export function publicStream(emit) {
 
 // This is a conservative backstop for literal echoes. Retain meaningful signs,
 // numbers, case and internal punctuation, especially in code or calculations.
-function contentKey(text) {
+export function contentKey(text) {
   return text
     .normalize('NFKC')
     .trim()
