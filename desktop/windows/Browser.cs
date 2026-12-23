@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
+using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
@@ -138,7 +140,9 @@ namespace Concentus
         {
             internal readonly WebView2 View = new WebView2 { Dock = DockStyle.Fill };
             internal FlatButton Tab, Close;
-            internal bool Closed, Loading;
+            internal bool Closed, Loading, Fresh;
+            internal string PreviewOrigin;
+            internal ulong Navigation;
         }
 
         readonly Surface tabs = new Surface { Dock = DockStyle.Top };
@@ -148,44 +152,54 @@ namespace Concentus
         readonly TextBox address = new TextBox { BorderStyle = BorderStyle.None };
         readonly ToolTip hints = new ToolTip();
         readonly Font icons = new Font(IconFont, 11), small = new Font(IconFont, 7);
-        readonly FlatButton back, forward, reload, add;
+        readonly FlatButton back, forward, reload, add, more, hide, quote;
         readonly List<Page> pages = new List<Page>();
         readonly CoreWebView2Environment environment;
+        readonly int workspacePort;
+        readonly Func<string, string, Task<bool>> sendQuote;
         Theme theme = Theme.Light;
         Page current;
 
-        internal event EventHandler Emptied;
+        internal event EventHandler HideRequested;
 
-        internal BrowserPane(CoreWebView2Environment shared)
+        internal BrowserPane(CoreWebView2Environment shared, int port, Func<string, string, Task<bool>> onQuote)
         {
             environment = shared;
+            workspacePort = port;
+            sendQuote = onQuote;
             Font = SystemFonts.MessageBoxFont;
             back = Icon("\uE72B", Desktop.T("后退", "Back"), delegate { Run(core => core.GoBack()); });
             forward = Icon("\uE72A", Desktop.T("前进", "Forward"), delegate { Run(core => core.GoForward()); });
-            reload = Icon("\uE72C", Desktop.T("刷新", "Reload"), delegate { Run(core => core.Reload()); });
-            add = Icon("\uE710", Desktop.T("新标签页", "New tab"), delegate { Open(null); });
+            reload = Icon("\uE72C", Desktop.T("刷新", "Reload"), delegate {
+                Run(core => { if (current.Loading) core.Stop(); else core.Reload(); });
+            });
+            add = Icon("\uE710", Desktop.T("新标签页", "New tab") + " (Ctrl+T)", delegate { Open(null); });
+            more = Icon("\uE70D", Desktop.T("所有标签页", "All tabs"), ShowTabs);
+            hide = Icon("\uE974", Desktop.T("收起浏览器，保留标签页", "Hide browser and keep tabs"), RequestHide);
+            quote = Icon(Desktop.T("引用", "Quote"), Desktop.T("引用选中文字", "Quote selection"), QuoteSelection);
+            quote.Font = Font;
             address.AccessibleName = Desktop.T("搜索或输入网址", "Search or enter address");
+            hints.SetToolTip(address, address.AccessibleName + " (Ctrl+L)");
             address.KeyDown += (sender, e) => {
-                if (e.KeyCode != Keys.Enter) return;
+                if (e.KeyCode != Keys.Enter && e.KeyCode != Keys.Escape) return;
                 e.SuppressKeyPress = true;
-                var target = Resolve(address.Text);
-                if (target == null) return;
-                Run(core => core.Navigate(target));
-                if (current != null) current.View.Focus();
+                if (e.KeyCode == Keys.Enter) Submit();
+                else if (current != null) current.View.Focus();
             };
             address.GotFocus += delegate { bar.Invalidate(); BeginInvoke(new Action(address.SelectAll)); };
             address.LostFocus += delegate { bar.Invalidate(); Refresh(current); };
             bar.Click += delegate { address.Focus(); };
             bar.Paint += PaintBar;
             blank.Paint += PaintBlank;
-            tabs.Controls.Add(add);
-            bar.Controls.AddRange(new Control[] { back, forward, reload, address });
+            tabs.Controls.AddRange(new Control[] { add, more, hide });
+            bar.Controls.AddRange(new Control[] { back, forward, reload, address, quote });
             content.Controls.Add(blank);
             // The last docked control is laid out first, so tabs sit above the address.
             Controls.Add(content);
             Controls.Add(bar);
             Controls.Add(tabs);
             SizeChanged += delegate { Arrange(); };
+            VisibleChanged += delegate { if (Visible) Arrange(); };
             SetTheme(false);
             Refresh(null);
         }
@@ -211,7 +225,7 @@ namespace Concentus
             tabs.BackColor = theme.Side;
             address.BackColor = theme.Field;
             address.ForeColor = theme.Ink;
-            foreach (var button in new[] { back, forward, reload, add }) button.Theme = theme;
+            foreach (var button in new[] { back, forward, reload, add, more, hide, quote }) button.Theme = theme;
             foreach (var page in pages) Dress(page);
             Invalidate(true);
         }
@@ -230,12 +244,19 @@ namespace Concentus
             tabs.Height = Scaled(42);
             bar.Height = Scaled(48);
             int gap = Scaled(4), pad = Scaled(8), side = Scaled(30), top = (tabs.Height - side) / 2;
-            int room = tabs.Width - pad * 2 - side - gap;
-            int width = pages.Count == 0 ? 0 :
-                Math.Max(Scaled(24), Math.Min(Scaled(190), room / pages.Count - gap));
+            int room = tabs.Width - pad * 2 - (side + gap) * 2;
+            bool overflow = room < pages.Count * (Scaled(80) + gap);
+            if (overflow) room -= side + gap;
+            int visible = overflow ? Math.Max(1, room / (Scaled(80) + gap)) : pages.Count;
+            int first = Math.Max(0, pages.IndexOf(current) - visible + 1);
+            int width = visible == 0 ? 0 :
+                Math.Max(Scaled(24), Math.Min(Scaled(190), room / visible - gap));
             int x = pad;
-            foreach (var page in pages)
+            for (int i = 0; i < pages.Count; i++)
             {
+                var page = pages[i];
+                page.Tab.Visible = i >= first && i < first + visible;
+                if (!page.Tab.Visible) continue;
                 page.Tab.SetBounds(x, top, width, side);
                 int close = Scaled(20);
                 page.Close.Visible = width >= Scaled(84) || (page == current && width >= Scaled(60));
@@ -243,17 +264,73 @@ namespace Concentus
                 x += width + gap;
             }
             add.SetBounds(x, top, side, side);
+            hide.SetBounds(tabs.Width - side - pad, top, side, side);
+            more.Visible = overflow;
+            more.SetBounds(hide.Left - side - gap, top, side, side);
             top = (bar.Height - side) / 2;
             x = pad;
+            back.Visible = forward.Visible = bar.Width >= Scaled(244);
             foreach (var button in new[] { back, forward, reload })
             {
+                if (!button.Visible) continue;
                 button.SetBounds(x, top, side, side);
                 x += side + Scaled(2);
             }
+            int label = Math.Max(Scaled(48), TextRenderer.MeasureText(quote.Glyph, Font).Width + gap);
+            quote.SetBounds(bar.Width - pad - label, top, label, side);
             x += Scaled(20);
             address.SetBounds(x, (bar.Height - address.PreferredHeight) / 2,
-                Math.Max(Scaled(40), bar.Width - x - Scaled(24)), address.PreferredHeight);
+                Math.Max(Scaled(32), quote.Left - x - Scaled(18)), address.PreferredHeight);
             bar.Invalidate();
+        }
+
+        void ShowTabs(object sender, EventArgs e)
+        {
+            var menu = new ContextMenuStrip { ShowImageMargin = false, ShowCheckMargin = true };
+            foreach (var page in pages)
+            {
+                var title = page.Tab.Text;
+                var item = new ToolStripMenuItem((title.Length > 52 ? title.Substring(0, 52) + "…" : title).Replace("&", "&&"));
+                item.Checked = current == page;
+                item.Click += delegate { if (!page.Closed) Select(page); };
+                menu.Items.Add(item);
+            }
+            menu.Closed += delegate { menu.Dispose(); };
+            menu.Show(more, new Point(0, more.Height));
+        }
+
+        void RequestHide(object sender, EventArgs e)
+        {
+            if (HideRequested != null) HideRequested(this, EventArgs.Empty);
+        }
+
+        // WebView2 blocks the browser process while handling accelerators.
+        // Defer work and keep shortcuts scoped to controls inside this pane.
+        bool Shortcut(Keys keys)
+        {
+            Action action;
+            switch (keys)
+            {
+                case Keys.Control | Keys.L: action = () => { address.Focus(); address.SelectAll(); }; break;
+                case Keys.Control | Keys.T: action = () => Open(null); break;
+                case Keys.Control | Keys.W: action = () => { if (current != null) Remove(current); }; break;
+                case Keys.Control | Keys.R: action = () => Run(core => core.Reload()); break;
+                case Keys.Control | Keys.Tab:
+                case Keys.Control | Keys.Shift | Keys.Tab:
+                    action = () => {
+                        int jump = (keys & Keys.Shift) != 0 ? -1 : 1;
+                        if (pages.Count != 0) Select(pages[(pages.IndexOf(current) + jump + pages.Count) % pages.Count]);
+                    };
+                    break;
+                default: return false;
+            }
+            BeginInvoke(new Action(() => { if (!IsDisposed && Visible) action(); }));
+            return true;
+        }
+
+        protected override bool ProcessCmdKey(ref Message message, Keys keys)
+        {
+            return Shortcut(keys) || base.ProcessCmdKey(ref message, keys);
         }
 
         void PaintBar(object sender, PaintEventArgs e)
@@ -287,26 +364,133 @@ namespace Concentus
             if (current != null && current.View.CoreWebView2 != null) action(current.View.CoreWebView2);
         }
 
-        // Match the workspace's external link policy. Local services stay out of reach.
-        internal static bool Allowed(string address)
+        // Only an explicit address-bar request may start a loopback preview.
+        // Links, redirects and pop-ups must never opt a tab in on their own.
+        static bool Local(Uri uri)
         {
-            if (address == "about:blank" || address.StartsWith("blob:https://", StringComparison.Ordinal)) return true;
-            Uri uri;
-            return Uri.TryCreate(address, UriKind.Absolute, out uri) && uri.UserInfo.Length == 0 && !uri.IsLoopback &&
-                (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp);
+            string host = uri.Host.TrimEnd('.').ToLowerInvariant();
+            return uri.IsLoopback || host == "localhost" || host.EndsWith(".localhost", StringComparison.Ordinal) ||
+                host == "[::]" || host.StartsWith("[::ffff:", StringComparison.Ordinal) ||
+                (uri.HostNameType == UriHostNameType.IPv4 && (host.StartsWith("127.") || host.StartsWith("0.")));
         }
 
-        internal static string Resolve(string text)
+        internal static bool Allowed(string address)
         {
+            if (address == "about:blank") return true;
+            if (address.StartsWith("blob:https://", StringComparison.Ordinal)) address = address.Substring(5);
+            Uri uri;
+            return Uri.TryCreate(address, UriKind.Absolute, out uri) &&
+                (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp) &&
+                uri.UserInfo.Length == 0 && !Local(uri);
+        }
+
+        static bool SamePreview(string address, string origin)
+        {
+            Uri uri;
+            return origin != null && Uri.TryCreate(address, UriKind.Absolute, out uri) &&
+                uri.UserInfo.Length == 0 && uri.GetLeftPart(UriPartial.Authority) == origin;
+        }
+
+        string Resolve(string text, out string preview)
+        {
+            preview = null;
             text = text.Trim();
             if (text.Length == 0) return null;
             Uri uri;
+            const RegexOptions flags = RegexOptions.CultureInvariant | RegexOptions.IgnoreCase;
+            var match = Regex.Match(text, @"^(?:https?://)?(localhost|127\.0\.0\.1):[0-9]{1,5}(?:[/?#]|$)", flags);
+            if (match.Success)
+            {
+                string target = text.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? text : "http://" + text;
+                if (!Uri.TryCreate(target, UriKind.Absolute, out uri) || uri.Port < 1 || uri.Port == workspacePort ||
+                    uri.UserInfo.Length != 0 || !uri.Host.Equals(match.Groups[1].Value, StringComparison.OrdinalIgnoreCase))
+                    return null;
+                preview = uri.GetLeftPart(UriPartial.Authority);
+                return uri.AbsoluteUri;
+            }
+            if (Regex.IsMatch(text, @"^(?:localhost\b|127\.|\[?::1|0\.0\.0\.0|javascript:|data:|file:)", flags))
+                return null;
             if (text.IndexOf("://", StringComparison.Ordinal) > 0)
                 return Allowed(text) && Uri.TryCreate(text, UriKind.Absolute, out uri) ? uri.AbsoluteUri : null;
             if (text.IndexOf(' ') < 0 && text.IndexOf('.') > 0 &&
                 Uri.TryCreate("https://" + text, UriKind.Absolute, out uri))
                 return Allowed(uri.AbsoluteUri) ? uri.AbsoluteUri : null;
             return "https://www.google.com/search?q=" + Uri.EscapeDataString(text);
+        }
+
+        void Notice(Control control, string message)
+        {
+            if (Visible && !IsDisposed) hints.Show(message, control, control.Width / 2, control.Height + Scaled(6), 3500);
+        }
+
+        async void Submit()
+        {
+            if (!Ready) return;
+            string preview;
+            var target = Resolve(address.Text, out preview);
+            if (target == null)
+            {
+                Notice(address, Desktop.T("无法打开此地址。预览请使用其他端口，如 localhost:5173。",
+                    "Cannot open this address. Use a different preview port, e.g. localhost:5173."));
+                return;
+            }
+            // Never grant a remote document or its blank popup access to a
+            // local origin, even during the transition into a preview.
+            var page = current;
+            if (preview != null && (!page.Fresh || page.Loading || !IsBlank(page)))
+                page = await Create();
+            if (page == null || page.Closed) return;
+            page.PreviewOrigin = preview;
+            page.Fresh = false;
+            page.View.CoreWebView2.Navigate(target);
+            if (page == current) page.View.Focus();
+        }
+
+        // Read only the user's active selection, never a page body or a field value.
+        // Nothing is installed into the page and web messages remain disabled.
+        const string SelectionScript = @"(() => {
+            const selection = window.getSelection();
+            if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return '';
+            const fields = 'input,textarea,select,[contenteditable],[role=textbox],iframe';
+            const range = selection.getRangeAt(0);
+            if (document.activeElement?.closest(fields) ||
+                Array.from(document.querySelectorAll(fields)).some(node => range.intersectsNode(node))) return '';
+            const text = selection.toString().trim();
+            return text.length > 4000 ? null : text;
+        })()";
+
+        async void QuoteSelection(object sender, EventArgs e)
+        {
+            var page = current;
+            if (!Ready || page.Loading) return;
+            var core = page.View.CoreWebView2;
+            var source = core.Source;
+            var navigation = page.Navigation;
+            Uri uri;
+            if (!Uri.TryCreate(source, UriKind.Absolute, out uri) ||
+                (uri.Scheme != "http" && uri.Scheme != "https")) return;
+            try
+            {
+                var result = await core.ExecuteScriptAsync(SelectionScript);
+                if (page.Closed || current != page || !Visible || page.Navigation != navigation || source != core.Source)
+                    return;
+                if (result != "null" && !result.StartsWith("\"", StringComparison.Ordinal))
+                    throw new FormatException();
+                var text = new JavaScriptSerializer().Deserialize<string>(result);
+                if (text == null || text.Length > 4000)
+                {
+                    Notice(quote, Desktop.T("请将选区缩短至 4000 字符以内。", "Select up to 4,000 characters."));
+                    return;
+                }
+                if (String.IsNullOrWhiteSpace(text))
+                {
+                    Notice(quote, Desktop.T("请先选中网页正文。", "Select text on the page first."));
+                    return;
+                }
+                if (await sendQuote(uri.Host, text)) return;
+            }
+            catch (Exception) { }
+            Notice(quote, Desktop.T("无法引用，请重试。", "Could not quote this selection. Try again."));
         }
 
         static bool IsBlank(Page page)
@@ -317,16 +501,18 @@ namespace Concentus
 
         internal async void Open(string target)
         {
+            if (target != null && !Allowed(target)) return;
             // Fill an unused tab first. Otherwise keep pages that may still be answering.
-            var page = target != null && Ready && IsBlank(current) && !current.Loading ? current : await Create();
+            var page = target != null && Ready && current.Fresh && IsBlank(current) && !current.Loading
+                ? current : await Create(target == null);
             if (page == null) return;
             if (target != null) page.View.CoreWebView2.Navigate(target);
             else if (page == current) address.Focus();
         }
 
-        async Task<Page> Create()
+        async Task<Page> Create(bool fresh = false)
         {
-            var page = new Page();
+            var page = new Page { Fresh = fresh };
             page.Tab = new FlatButton { Tab = true, Font = Font };
             page.Close = new FlatButton { Glyph = "\uE711", Font = small,
                 AccessibleName = Desktop.T("关闭标签页", "Close tab") };
@@ -363,12 +549,26 @@ namespace Concentus
             core.Settings.AreHostObjectsAllowed = false;
             core.Settings.IsWebMessageEnabled = false;
             Dress(page);
+            page.View.KeyDown += (sender, e) => { if (page == current && Shortcut(e.KeyData)) e.Handled = true; };
             core.NavigationStarting += (sender, e) => {
-                if (!Allowed(e.Uri)) { e.Cancel = true; return; }
+                if (!SamePreview(e.Uri, page.PreviewOrigin))
+                {
+                    if (!Allowed(e.Uri)) { e.Cancel = true; return; }
+                    page.PreviewOrigin = null;
+                }
+                page.Fresh = false;
+                page.Navigation = e.NavigationId;
                 page.Loading = true;
                 Refresh(page);
             };
-            core.NavigationCompleted += delegate { page.Loading = false; Refresh(page); };
+            core.FrameNavigationStarting += (sender, e) => {
+                Uri uri;
+                if (Uri.TryCreate(e.Uri, UriKind.Absolute, out uri) && Local(uri) && !SamePreview(e.Uri, page.PreviewOrigin))
+                    e.Cancel = true;
+            };
+            core.NavigationCompleted += (sender, e) => {
+                if (page.Navigation == e.NavigationId) { page.Loading = false; Refresh(page); }
+            };
             core.SourceChanged += delegate { Refresh(page); };
             core.HistoryChanged += delegate { Refresh(page); };
             core.DocumentTitleChanged += delegate { Refresh(page); };
@@ -446,7 +646,7 @@ namespace Concentus
             {
                 Arrange();
                 Refresh(null);
-                if (Emptied != null) Emptied(this, EventArgs.Empty);
+                RequestHide(this, EventArgs.Empty);
             }
         }
 
@@ -465,7 +665,14 @@ namespace Concentus
             if (page != current) return;
             back.Enabled = core != null && core.CanGoBack;
             forward.Enabled = core != null && core.CanGoForward;
-            reload.Enabled = !unused;
+            bool loading = page != null && page.Loading;
+            reload.Enabled = !unused || loading;
+            reload.Glyph = loading ? "\uE711" : "\uE72C";
+            reload.AccessibleName = loading ? Desktop.T("停止加载", "Stop loading") : Desktop.T("刷新", "Reload") + " (Ctrl+R)";
+            hints.SetToolTip(reload, reload.AccessibleName);
+            reload.Invalidate();
+            quote.Enabled = !unused && !loading && (core.Source.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                core.Source.StartsWith("https://", StringComparison.OrdinalIgnoreCase));
             if (!address.Focused || core == null) address.Text = unused ? "" : core.Source;
             blank.Visible = unused;
             if (unused) { blank.BringToFront(); blank.Invalidate(); }

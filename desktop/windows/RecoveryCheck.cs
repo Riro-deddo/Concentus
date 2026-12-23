@@ -5,13 +5,91 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Reflection;
+using System.Text;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
+using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
 static class RecoveryCheck
 {
+    static readonly BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+
+    static object Field(object item, string name) { return item.GetType().GetField(name, flags).GetValue(item); }
+
+    // Serve an offline preview from memory. The native address bar, navigation
+    // policy, selection, toolbar and workspace must all participate in this test.
+    static async Task CheckBrowser(Form form, CoreWebView2 workspace)
+    {
+        var toggle = form.GetType().GetMethod("ToggleBrowser", flags);
+        toggle.Invoke(form, null);
+        var pane = (Control)Field(form, "browser");
+        var ready = pane.GetType().GetProperty("Ready", flags);
+        var watch = Stopwatch.StartNew();
+        while (!(bool)ready.GetValue(pane, null))
+        {
+            if (watch.Elapsed.TotalSeconds > 15) throw new TimeoutException("Side browser did not load.");
+            await Task.Delay(50);
+        }
+        var browser = ((WebView2)Field(Field(pane, "current"), "View")).CoreWebView2;
+        if (browser.Settings.IsWebMessageEnabled || browser.Settings.AreHostObjectsAllowed ||
+            browser.Profile.ProfileName == workspace.Profile.ProfileName)
+            throw new InvalidDataException("Side browser is not isolated.");
+        int port = new Uri(workspace.Source).Port;
+        string host = port == 5173 ? "localhost:5174" : "localhost:5173";
+        var resolve = pane.GetType().GetMethod("Resolve", flags);
+        foreach (var denied in new[] { "127.0.0.1:" + port, "https://localhost:" + port, "localhost:bad", "127.0.0.1:65536" })
+            if (resolve.Invoke(pane, new object[] { denied, null }) != null)
+                throw new InvalidDataException("Invalid preview was accepted.");
+
+        const string text = "每周六，从书里挑一条路，沿着故事去散步。";
+        const string html = "<!doctype html><meta charset=utf-8><title>周末读书会</title>" +
+            "<style>body{background:#f6f8ff;color:#182436;margin:12%;font:18px/1.8 sans-serif}small{color:#245ad7}</style>" +
+            "<small>周末读书会 · 活动预告</small><h1>带一本书去散步</h1><p>" + text + "</p>";
+        browser.AddWebResourceRequestedFilter("http://" + host + "/*", CoreWebView2WebResourceContext.All,
+            CoreWebView2WebResourceRequestSourceKinds.All);
+        bool leaked = false;
+        browser.WebResourceRequested += (s, e) => {
+            leaked |= e.Request.Headers.Contains("X-Concentus-Desktop");
+            e.Response = browser.Environment.CreateWebResourceResponse(new MemoryStream(Encoding.UTF8.GetBytes(html)),
+                200, "OK", "Content-Type: text/html; charset=utf-8");
+        };
+        ((TextBox)Field(pane, "address")).Text = host + "/events?day=saturday";
+        pane.GetType().GetMethod("Submit", flags).Invoke(pane, null);
+        var quote = (Button)Field(pane, "quote");
+        while (!quote.Enabled || browser.DocumentTitle != "周末读书会")
+        {
+            if (watch.Elapsed.TotalSeconds > 23) throw new TimeoutException("Local preview did not open.");
+            await Task.Delay(50);
+        }
+        if (leaked) throw new InvalidDataException("Unexpected credential.");
+        var read = (string)pane.GetType().GetField("SelectionScript", BindingFlags.Static | BindingFlags.NonPublic)
+            .GetRawConstantValue();
+        if (await browser.ExecuteScriptAsync("const test = document.createElement('div'); document.body.append(test);" +
+            "test.contentEditable='true'; test.textContent='private'; getSelection().selectAllChildren(test); " + read) != "\"\"" ||
+            await browser.ExecuteScriptAsync("test.removeAttribute('contenteditable'); test.textContent='x'.repeat(4001);" +
+            "getSelection().selectAllChildren(test); " + read) != "null")
+            throw new InvalidDataException("Editable or oversized selection was accepted.");
+        await browser.ExecuteScriptAsync("test.remove(); getSelection().selectAllChildren(document.querySelector('p'))");
+        quote.PerformClick();
+        while (await workspace.ExecuteScriptAsync("!!document.querySelector('dialog[open] .browser-quote')") != "true")
+        {
+            if (watch.Elapsed.TotalSeconds > 28) throw new TimeoutException("Quote preview did not open.");
+            await Task.Delay(50);
+        }
+        if (await workspace.ExecuteScriptAsync("document.querySelector('.quote-host').textContent === 'localhost' && " +
+            "document.querySelector('.quote-text').value === '" + text + "' && !document.querySelector('.composer textarea').value && " +
+            "getComputedStyle(document.querySelector('dialog[open]')).getPropertyValue('--paper').trim() !== ''") != "true")
+            throw new InvalidDataException("Unexpected quote or automatic insertion.");
+        await workspace.ExecuteScriptAsync("document.querySelector('.quote-cancel').click()");
+        ((Button)Field(pane, "hide")).PerformClick();
+        if (pane.Visible) throw new InvalidDataException("Side browser did not hide.");
+        toggle.Invoke(form, null);
+        if (!pane.Visible || browser.DocumentTitle != "周末读书会") throw new InvalidDataException("Lost browser tab.");
+        toggle.Invoke(form, null);
+    }
+
     [STAThread]
     static int Main(string[] args)
     {
@@ -27,7 +105,6 @@ static class RecoveryCheck
         Application.SetCompatibleTextRenderingDefault(false);
         var client = Assembly.LoadFrom(Path.Combine(path, "Concentus.exe"));
         var type = client.GetType("Concentus.Workspace", true);
-        var flags = BindingFlags.Instance | BindingFlags.NonPublic;
         var data = Directory.CreateDirectory(Path.Combine(dir, "data"));
         var passed = false;
         using (var form = (Form)Activator.CreateInstance(type, flags, null, new object[] { data.FullName }, null))
@@ -52,20 +129,7 @@ static class RecoveryCheck
                         await Task.Delay(150);
                     }
                     var core = view.CoreWebView2;
-                    if (!again)
-                    {
-                        // Opening and hiding the side browser must not disturb the workspace.
-                        var toggle = type.GetMethod("ToggleBrowser", flags);
-                        toggle.Invoke(form, null);
-                        var pane = type.GetField("browser", flags).GetValue(form);
-                        var ready = pane.GetType().GetProperty("Ready", flags);
-                        while (!(bool)ready.GetValue(pane, null))
-                        {
-                            if (watch.Elapsed.TotalSeconds > 60) throw new TimeoutException("Side browser did not load.");
-                            await Task.Delay(50);
-                        }
-                        toggle.Invoke(form, null);
-                    }
+                    if (!again) await CheckBrowser(form, core);
                     var json = new JavaScriptSerializer();
                     var invoke = script + "\ncheckRecovery(" + json.Serialize(again) + "," +
                         json.Serialize(dir) + ").then(value => window.recoveryResult = value)";
@@ -84,7 +148,8 @@ static class RecoveryCheck
                         throw new InvalidDataException(result);
                     File.WriteAllText(report, again
                         ? "WebView2 resumed a saved task and verified project memory isolation and deletion."
-                        : "WebView2 saved notes and interrupted a running demo at a real checkpoint.");
+                        : "WebView2 verified isolated preview, quote selection and tab retention.\r\n" +
+                          "WebView2 saved notes and interrupted a running demo at a real checkpoint.");
                     passed = true;
                 }
                 catch (Exception ex) { File.WriteAllText(report, ex.ToString()); }

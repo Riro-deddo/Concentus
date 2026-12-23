@@ -311,13 +311,34 @@ namespace Concentus
             bool first = browser == null;
             if (first)
             {
-                browser = new BrowserPane(environment) { Dock = DockStyle.Fill };
-                browser.Emptied += delegate { split.Panel2Collapsed = true; view.Focus(); };
+                browser = new BrowserPane(environment, new Uri(origin).Port, SendQuote) { Dock = DockStyle.Fill };
+                browser.HideRequested += delegate { split.Panel2Collapsed = true; view.Focus(); };
                 split.Panel2.Controls.Add(browser);
             }
             split.Panel2Collapsed = false;
-            if (first) split.SplitterDistance = split.Width * 55 / 100;
+            if (first)
+            {
+                split.Panel2MinSize = Math.Min(MinimumSize.Width / 2, 200 * Math.Max(96, DeviceDpi) / 96);
+                split.SplitterDistance = Math.Min(split.Width * 55 / 100,
+                    split.Width - split.Panel2MinSize - split.SplitterWidth);
+            }
             SyncTheme();
+        }
+
+        async Task<bool> SendQuote(string host, string text)
+        {
+            var core = view.CoreWebView2;
+            if (closing || !loaded || service.HasExited || split.Panel2Collapsed ||
+                core == null || core.Source != origin + "/") return false;
+            // Serialize the selection as data, never as JavaScript. The local UI
+            // asks for confirmation before adding anything to the user's draft.
+            var json = new JavaScriptSerializer();
+            var detail = json.Serialize(new { host, text }).Replace("\u2028", "\\u2028").Replace("\u2029", "\\u2029");
+            string result = await core.ExecuteScriptAsync("location.href === " + json.Serialize(origin + "/") +
+                " && window.dispatchEvent(new CustomEvent('concentus:quote',{detail:" + detail + "}))");
+            if (closing || result != "true") return false;
+            view.Focus();
+            return true;
         }
 
         async void SyncTheme()
