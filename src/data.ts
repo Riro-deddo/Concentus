@@ -297,6 +297,7 @@ export type Thread = {
   turns: import('../shared/conversation.mjs').ThreadTurn[]
 }
 export type Spec = {
+  limits?: import('../shared/budget-controls.mjs').BudgetLimits
   thread?: Thread
   resume?: import('../shared/relay-checkpoint.mjs').CheckpointPart[]
   resumeTeam?: import('../shared/team-checkpoint.mjs').TeamCheckpoint
@@ -317,6 +318,7 @@ export type Spec = {
   tokenLimit?: number
 }
 export type Result = {
+  budget?: import('../shared/budget-controls.mjs').BudgetSummary
   trace?: import('../shared/review-trace.mjs').TraceEntry[]
   status: 'waiting' | 'running' | 'done' | 'error' | 'skipped' | 'stopped' | 'handoff'
   attempted?: boolean
@@ -342,6 +344,7 @@ export type Result = {
   final?: boolean
 }
 export type Run = Spec & {
+  budget?: import('../shared/budget-controls.mjs').BudgetSummary
   id: string
   time: number
   results: Result[]
@@ -566,21 +569,23 @@ export async function stream(
   handoff?: (index: number, prompt: string) => Promise<string | null>,
 ) {
   // An older server must reject the new route instead of silently running independent calls.
-  const path = spec.resumeTeam
-    ? 'resume-team'
-    : spec.resume
-      ? 'resume-relay'
-      : spec.team?.blind
-        ? 'blind-review'
-        : spec.team?.callBudget
-          ? 'live-budget'
-          : spec.team?.live
-            ? 'live'
-            : spec.team?.rounds
-              ? 'discussion'
-              : spec.team || spec.tokenLimit
-                ? 'workflow'
-                : 'run'
+  const path = spec.limits
+    ? 'budget-run'
+    : spec.resumeTeam
+      ? 'resume-team'
+      : spec.resume
+        ? 'resume-relay'
+        : spec.team?.blind
+          ? 'blind-review'
+          : spec.team?.callBudget
+            ? 'live-budget'
+            : spec.team?.live
+              ? 'live'
+              : spec.team?.rounds
+                ? 'discussion'
+                : spec.team || spec.tokenLimit
+                  ? 'workflow'
+                  : 'run'
   const response = await api(path, spec, signal)
   const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader()
   let replyError: unknown

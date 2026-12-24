@@ -44,6 +44,7 @@ export function comparisonRequest(spec, remaining) {
     steps: remaining.map((i) => spec.steps[i]),
     demo: spec.demo,
     language: spec.language,
+    ...(spec.limits && { limits: spec.limits }),
   }
 }
 

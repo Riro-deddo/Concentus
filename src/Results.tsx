@@ -30,6 +30,7 @@ import {
 import { question } from '../shared/conversation.mjs'
 import { ResumeTask } from './ResumeTask'
 import { UsageSummary, usageMarkdown } from './UsageSummary'
+import { BudgetReport } from './BudgetControls'
 import { ReviewTrace, traceMarkdown } from './ReviewTrace'
 import { AnswerBody } from './AnswerBody'
 import { completionLabel } from './completionLabel'
@@ -644,6 +645,7 @@ export function Results({
             {open ? t('收起差异', 'Hide changes') : t('查看差异', 'Show changes')}
           </button>
         )}
+        {run.budget && <BudgetReport summary={run.budget} />}
         {!active && <UsageSummary run={run} />}
       </div>
       {unsaved && (

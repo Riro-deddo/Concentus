@@ -39,7 +39,7 @@ async function readJson(response) {
   }
 }
 
-async function readAnswer(response, key, provider, tokenLimit, onDelta, signal, onUsage) {
+async function readAnswer(response, key, provider, tokenLimit, onDelta, signal, onUsage, onCost) {
   if (!response.ok) {
     const { status } = response
     let data
@@ -57,8 +57,9 @@ async function readAnswer(response, key, provider, tokenLimit, onDelta, signal, 
   }
   // Some compatible endpoints accept stream=true but return their ordinary JSON response.
   if (onDelta && !response.headers.get('content-type')?.includes('application/json'))
-    return readCloudStream(response.body, provider, key, onDelta, signal, onUsage)
+    return readCloudStream(response.body, provider, key, onDelta, signal, onUsage, onCost)
   const data = await readJson(response)
+  onCost?.(data?.usage?.cost)
   if (rateLimited(data)) throw Object.assign(Error(apiErrors[429]), { status: 429 })
   if (modelDenied(data))
     throw Object.assign(Error('模型服务未能完成请求，请检查权限和额度。'), { modelDenied: true })
@@ -73,6 +74,7 @@ export function createConnections({
   webui = createWebUI(),
   pangu = createPangu(),
   fetchImpl = globalThis.fetch,
+  quote,
   routerModels = () => [],
   retiredRouterModels = () => [],
   discoverAccounts = () => true,
@@ -309,7 +311,19 @@ export function createConnections({
     if (!session) throw Error('请先到「模型连接」配置 API Key。')
     let response
     try {
-      const { headers, body } = requestParts(provider, model, prompt, session.key, tokenLimit, !!onDelta)
+      const { headers, body } = requestParts(
+        provider,
+        model,
+        prompt,
+        session.key,
+        tokenLimit ?? step.outputLimit,
+        !!onDelta,
+      )
+      if (provider === 'openrouter' && step.outputLimit)
+        body.provider = {
+          require_parameters: true,
+          ...(step.maxPrice && { allow_fallbacks: false, max_price: step.maxPrice }),
+        }
       response = await fetchImpl(catalog[provider].endpoint, {
         method: 'POST',
         redirect: 'error',
@@ -324,7 +338,19 @@ export function createConnections({
     if (response.status === 401 && sessions.get(provider) === session) forget(provider)
     let answer
     try {
-      answer = await readAnswer(response, session.key, provider, tokenLimit, onDelta, signal, onUsage)
+      const report =
+        provider === 'openrouter' && step.onCost
+          ? (cost) => {
+              if (
+                typeof cost === 'number' &&
+                Number.isFinite(cost) &&
+                cost >= 0 &&
+                !String(cost).includes(session.key)
+              )
+                step.onCost(cost)
+            }
+          : undefined
+      answer = await readAnswer(response, session.key, provider, tokenLimit, onDelta, signal, onUsage, report)
     } catch (error) {
       signal?.throwIfAborted()
       // A cutoff, a filtered answer or a broken stream says nothing about model access.
@@ -402,6 +428,7 @@ export function createConnections({
     warmOllama,
     connect,
     disconnect,
+    quote,
     invoke,
   }
 }

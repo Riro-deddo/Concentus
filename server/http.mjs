@@ -2,6 +2,7 @@ import { createServer } from 'node:http'
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { execute, validate } from './engine.mjs'
+import { prepareTaskBudget } from './task-budget.mjs'
 import { maxTeamBytes } from '../shared/team-checkpoint.mjs'
 import { createConnections } from './connections.mjs'
 import { ConnectionError } from './errors.mjs'
@@ -16,7 +17,9 @@ const types = {
   png: 'image/png',
   webp: 'image/webp',
 }
+const budgetPaths = ['/api/budget-run', '/api/budget-preview']
 const taskPaths = [
+  ...budgetPaths,
   '/api/run',
   '/api/workflow',
   '/api/discussion',
@@ -40,7 +43,7 @@ async function readBody(req) {
       size >
       (req.url === '/api/reply'
         ? 6 * 1024 * 1024 + 1024
-        : req.url === '/api/resume-team'
+        : req.url === '/api/resume-team' || budgetPaths.includes(req.url)
           ? maxTeamBytes + maxBytes
           : ['/api/run', '/api/resume-relay'].includes(req.url)
             ? maxRelayBytes
@@ -56,6 +59,10 @@ async function readBody(req) {
     throw Error('请求内容无效。')
   }
   // The larger envelope is only for saved work, never for more recipients.
+  if (budgetPaths.includes(req.url) && size > maxBytes) {
+    const { resumeTeam, resume, ...task } = data ?? {}
+    if (Buffer.byteLength(JSON.stringify(task)) > maxBytes) throw Error('请求太大。')
+  }
   if (req.url === '/api/resume-team' && size > maxBytes) {
     const { resumeTeam, ...task } = data ?? {}
     if (Buffer.byteLength(JSON.stringify(task)) > maxBytes) throw Error('请求太大。')
@@ -65,6 +72,7 @@ async function readBody(req) {
     req.url !== '/api/reply' &&
     req.url !== '/api/resume-relay' &&
     req.url !== '/api/resume-team' &&
+    !budgetPaths.includes(req.url) &&
     data?.handoff !== true
   )
     throw Error('请求太大。')
@@ -124,6 +132,8 @@ export function createApp(
     workspace: true,
     workspaceTeam: true,
     workspaceSpeed: true,
+    budgetControls: true,
+    workspacePreview: true,
     discussions: true,
     liveDiscussion: true,
     adaptiveDiscussion: true,
@@ -217,23 +227,34 @@ export function createApp(
     if (headers.origin !== 'http://' + host || headers['content-type']?.split(';')[0] !== 'application/json')
       return json(403, { error: '来源或内容类型不正确。' })
 
-    let body, spec
+    let body, spec, budget
     try {
       body = await readBody(req)
       if (taskPaths.includes(url)) {
         spec = validate(body)
-        if ((url === '/api/resume-relay') !== !!spec.resume) throw Error('请指定待恢复的接力。')
-        if ((url === '/api/resume-team') !== !!spec.resumeTeam)
-          throw Error(spec.language === 'en' ? 'Select a saved team task.' : '请指定待恢复的协作任务。')
-        if (!spec.resumeTeam && (url === '/api/blind-review') !== !!spec.team?.blind)
-          throw Error('请选择匿名互评。')
-        if (url === '/api/live-budget' && !spec.team?.callBudget) throw Error('请指定实时讨论的调用预算。')
-        if (url === '/api/live' && !spec.team?.live) throw Error('请选择实时讨论。')
-        if (url === '/api/discussion' && !spec.team?.rounds) throw Error('请选择讨论轮数。')
-        if (url === '/api/workflow' && !spec.team && !spec.tokenLimit) throw Error('请选择协作方式。')
+        if (budgetPaths.includes(url) !== !!spec.limits)
+          throw Error(
+            spec.language === 'en'
+              ? 'Use the dedicated task budget endpoint.'
+              : '请通过任务预算专用接口运行。',
+          )
+        if (spec.limits) {
+          budget = prepareTaskBudget(spec, clients)
+          if (url === '/api/budget-preview') return json(200, { budget: budget.preview })
+        } else {
+          if ((url === '/api/resume-relay') !== !!spec.resume) throw Error('请指定待恢复的接力。')
+          if ((url === '/api/resume-team') !== !!spec.resumeTeam)
+            throw Error(spec.language === 'en' ? 'Select a saved team task.' : '请指定待恢复的协作任务。')
+          if (!spec.resumeTeam && (url === '/api/blind-review') !== !!spec.team?.blind)
+            throw Error('请选择匿名互评。')
+          if (url === '/api/live-budget' && !spec.team?.callBudget) throw Error('请指定实时讨论的调用预算。')
+          if (url === '/api/live' && !spec.team?.live) throw Error('请选择实时讨论。')
+          if (url === '/api/discussion' && !spec.team?.rounds) throw Error('请选择讨论轮数。')
+          if (url === '/api/workflow' && !spec.team && !spec.tokenLimit) throw Error('请选择协作方式。')
+        }
       }
     } catch (error) {
-      return json(400, { error: error.message })
+      return json(url === '/api/budget-preview' ? 200 : 400, { error: error.message })
     }
     if (updates && url === '/api/updates') {
       try {
@@ -314,13 +335,13 @@ export function createApp(
     if (busy) return json(409, { error: '本机正在处理其他请求，请稍后再试。' })
     if (url === '/api/workspace') {
       // Warming local weights does not take the task lock or delay Run.
-      const warm = body?.action === 'warm'
+      const warm = body?.action === 'warm' || body?.action === 'preview'
       if (!warm) busy = true
       const controller = new AbortController()
       const cancel = () => controller.abort()
       res.once('close', cancel)
       server.once('shutdown', cancel)
-      const stream = body?.action === 'develop' && body.stream === true
+      const stream = ['develop', 'develop-v2'].includes(body?.action) && body.stream === true
       function send(status, event) {
         if (res.destroyed) return
         if (!res.headersSent) return json(status, event)
@@ -338,7 +359,7 @@ export function createApp(
         const result = await workspace.handle(body, signal, stream ? progress : undefined)
         send(200, stream ? { result } : result)
       } catch (error) {
-        send(400, { error: workspace.message(error, body?.language) })
+        send(body?.action === 'preview' ? 200 : 400, { error: workspace.message(error, body?.language) })
       } finally {
         res.off('close', cancel)
         server.off('shutdown', cancel)
@@ -403,7 +424,14 @@ export function createApp(
     server.once('shutdown', cancel)
     res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8' })
     try {
-      await execute(spec, { invoke: clients.invoke, signal: controller.signal, emit, manual, resources })
+      await execute(spec, {
+        invoke: clients.invoke,
+        budget,
+        signal: controller.signal,
+        emit,
+        manual,
+        resources,
+      })
       res.end('{"finished":true}\n')
     } catch {
       if (!res.destroyed) res.destroy()

@@ -11,6 +11,8 @@ import { validateRounds, workflow } from '../shared/workflow.mjs'
 import { validateBlind } from '../shared/blind-review.mjs'
 import { createScheduler } from '../shared/concurrency.mjs'
 import { validateBudget } from '../shared/budget.mjs'
+import { BudgetError, validateLimits, validateRoutes } from '../shared/budget-controls.mjs'
+import { prepareTaskBudget } from './task-budget.mjs'
 import { sampleAnswer, sampleTask } from '../shared/sample-task.mjs'
 import { sampleDiscussion } from '../shared/sample-discussion.mjs'
 
@@ -71,9 +73,50 @@ export function validate(input) {
     return { provider, model, instruction: instruction.trim() }
   })
   if (team) validateBlind(team, clean, demo)
+  const limits = validateLimits(input.limits, language)
+  if (limits) {
+    if (demo || input.handoff === true)
+      throw new BudgetError(
+        translator(language)(
+          '任务预算仅适用于完整的实际任务。',
+          'Budgets require a complete, non-demo task.',
+        ),
+      )
+    validateRoutes(limits, clean.slice(resume?.length ?? 0), language)
+    options.limits = limits
+    if (tokenLimit && limits.outputTokens !== undefined) {
+      if (limits.outputTokens < 256)
+        throw new BudgetError(
+          translator(language)(
+            '接力每棒至少需要 256 个 Token。',
+            'Relay requires at least 256 output tokens per turn.',
+          ),
+        )
+      options.tokenLimit = Math.min(tokenLimit, limits.outputTokens)
+    }
+  }
   const spec = { prompt, mode, steps: clean, demo, ...options }
   const checkpoint = validateTeamCheckpoint(input.resumeTeam, spec)
   if (checkpoint) spec.resumeTeam = checkpoint
+  if (spec.team?.live && limits?.calls !== undefined) {
+    // The discussion policy counts saved turns. A new task budget counts
+    // only this run. Keep the opening, all proposals and one reviewer.
+    const used = (checkpoint?.rows.length ?? 0) + (checkpoint?.quiet?.length ?? 0)
+    const missing =
+      steps.length -
+      [...(checkpoint?.rows ?? []), ...(checkpoint?.quiet ?? [])].filter(
+        (row) => row.index > 0 && row.index <= steps.length,
+      ).length
+    const required = missing + (checkpoint ? 1 : 2)
+    if (limits.calls < required)
+      throw new BudgetError(
+        translator(language)(
+          '本次实时讨论至少需要 ' + required + ' 次调用，含最终检验。',
+          'This live discussion needs at least ' + required + ' calls including the final review.',
+        ),
+      )
+    spec.team.callBudget = Math.min(spec.team.callBudget ?? Infinity, used + limits.calls)
+  }
   return spec
 }
 
@@ -95,7 +138,16 @@ function hostResources() {
 
 export async function execute(
   spec,
-  { invoke, signal, emit: send, manual, timeoutMs = 300_000, resources = hostResources },
+  {
+    invoke,
+    quote,
+    budget = prepareTaskBudget(spec, { invoke, quote }),
+    signal,
+    emit: send,
+    manual,
+    timeoutMs = 300_000,
+    resources = hostResources,
+  },
 ) {
   const t = translator(spec.language)
   const language = spec.language === 'en' ? { language: 'en' } : {}
@@ -115,7 +167,25 @@ export async function execute(
       counters.set(index, row)
     }
   }
+  // Attach the reservation to the first running event, before a provider
+  // sees the prompt. A disconnected UI can retain its last known exposure.
+  const starts = new Map()
+  function dispatch(index, step) {
+    if (!budget) return invoke(step)
+    return budget.invoke(step, (summary) => {
+      send({ ...starts.get(index), budget: summary })
+      starts.delete(index)
+    })
+  }
   function emit(event) {
+    if (budget && event.delta === undefined) {
+      if (event.status === 'running') {
+        starts.set(event.index, event)
+        return
+      }
+      starts.delete(event.index)
+      event = { ...event, budget: budget.summary() }
+    }
     if (!counters.has(event.index) || !['done', 'error', 'skipped'].includes(event.status)) return send(event)
     const usage = counters.get(event.index)
     counters.delete(event.index)
@@ -155,7 +225,7 @@ export async function execute(
         if (spec.demo) return sample(spec, index, signal, replyTo)
         if (Object.hasOwn(web, provider)) return manual(index, prompt)
         return timed((combined) =>
-          invoke({
+          dispatch(index, {
             provider,
             model,
             prompt,
@@ -183,7 +253,14 @@ export async function execute(
         return timed((combined) =>
           spec.demo
             ? rehearse(spec, index, combined, previous)
-            : invoke({ provider, model, prompt, ...language, signal: combined, onUsage: onUsage(index) }),
+            : dispatch(index, {
+                provider,
+                model,
+                prompt,
+                ...language,
+                signal: combined,
+                onUsage: onUsage(index),
+              }),
         )
       })
       signal.throwIfAborted()

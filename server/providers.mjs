@@ -7,7 +7,7 @@ import { loginTarget, spawnLogin, waitForLoginStart } from './login-terminal.mjs
 import { inspectClient, locateClient } from './client-locations.mjs'
 import { parseCodexModels } from './codex-models.mjs'
 import { translator } from '../shared/language.mjs'
-import { validModel as modelName } from '../shared/model-id.mjs'
+import { validModel as modelName, localTag } from '../shared/model-id.mjs'
 import { parseAgyModels } from '../shared/agy-models.mjs'
 import { relayResult } from './protocols.mjs'
 import { readOllamaStream } from './answer-stream.mjs'
@@ -301,6 +301,7 @@ async function chatSupport(tag, signal) {
       const detail = await ollama('show', AbortSignal.any([signal, AbortSignal.timeout(1200)]), {
         model: tag.name,
       })
+      if (detail.remote_model || detail.remote_host) return false
       caps = detail.capabilities
     } catch {
       // Do not infer authorization or chat support from a failed metadata request.
@@ -322,7 +323,7 @@ async function localModels(signal, selected) {
       modelName.test(m.name) &&
       !m.remote_host &&
       !m.remote_model &&
-      !/[:-]cloud(?:$|:)/i.test(m.name),
+      localTag(m.name),
   )
   let index = 0
   const support = new Map()
@@ -545,6 +546,7 @@ export async function invoke({
   language,
   signal = AbortSignal.timeout(300_000),
   tokenLimit,
+  outputLimit,
   onDelta,
   onUsage,
 }) {
@@ -565,7 +567,7 @@ export async function invoke({
           model,
           messages: [{ role: 'user', content: prompt }],
           stream,
-          ...(tokenLimit && { options: { num_predict: tokenLimit } }),
+          ...((tokenLimit ?? outputLimit) && { options: { num_predict: tokenLimit ?? outputLimit } }),
         },
         stream && onDelta,
       )

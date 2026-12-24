@@ -9,8 +9,22 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
       <p>
         <b>{t('工作区', 'Workspace')}</b>{' '}
         {t(
-          '选择项目文件夹，点文件名预览。任务和勾选的文件会发给所选模型。默认先看差异再应用，可改为只读或自动写入。只能撤销最近一批文件修改，刷新或切换目录会清空撤销记录。',
-          'Open a project folder and click a file to preview it. Your chosen models receive the task and selected files. Review edits by default, or choose read only or auto-write. Undo covers only the latest batch and is lost on reload or folder change.',
+          '勾选项目文件并输入任务，核对每个模型的文件清单。检验模型会收到全部未排除文件，协作内容可能转述原文。仅本地文件要求全组使用本机 Ollama。默认先看差异再应用，可改为只读或自动写入。撤销仅覆盖本次会话最近的一批修改。',
+          'Select files and enter a task to review each model’s file list. The reviewer gets all included files. Contributions can quote them. Local-only files require an all-local Ollama team. Review edits by default, or choose read only or auto-write. Undo covers the latest batch in this session.',
+        )}
+      </p>
+      <p>
+        <b>{t('副本验证', 'Verify in copies')}</b>{' '}
+        {t(
+          '在待审方案中选择 Node 语法检查或测试。原版和修改版分别在临时目录运行，修改版通过后仍需确认才会写入。失败或中断后需重新验证。只运行可信代码，网络未隔离。',
+          'Choose Node syntax checks or tests on a pending review. The original and proposed versions run in separate temporary folders. Confirm application after checks pass. Retry failed or interrupted checks. Only run trusted code. Network access is possible.',
+        )}
+      </p>
+      <p>
+        <b>{t('任务预算', 'Task budget')}</b>{' '}
+        {t(
+          '执行前可设调用次数、单次输出 Token 或整次运行的美元上限。只有本地 Ollama 和可核价的 OpenRouter 文本模型支持金额限制。无法核价的费用会标为未知。续跑单独确认新预算。',
+          'Before running, cap calls, output tokens per call or USD for the run. USD limits require local Ollama or verified OpenRouter text rates. Unknown costs are marked separately. Approve a fresh budget for a resumed run.',
         )}
       </p>
       <p>

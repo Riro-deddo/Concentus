@@ -1,0 +1,256 @@
+import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, readFile, realpath, rm, readdir, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { checkVerification, verificationSummary, verifyWorkspace } from '../server/workspace-verify.mjs'
+import { WorkspaceFileError } from '../server/workspace-files.mjs'
+
+const identity = async () => 'project-key'
+const testFile = 'math test.mjs'
+const spec = {
+  confirm: true,
+  language: 'en',
+  token: 'review',
+  checks: [
+    { kind: 'test', path: testFile },
+    { kind: 'check', path: 'math.mjs' },
+  ],
+  paths: ['values.json'],
+}
+const verify = (session, extra, signal) => verifyWorkspace(session, { ...spec, ...extra }, signal, identity)
+const apply = (session) => checkVerification(session, { token: 'review' }, identity)
+
+async function temporary(t, parent = tmpdir()) {
+  const dir = await realpath(await mkdtemp(join(parent, '工作 副本-')))
+  const key = process.platform === 'win32' ? 'TEMP' : 'TMPDIR'
+  const previous = process.env[key]
+  t.after(async () => {
+    if (previous === undefined) delete process.env[key]
+    else process.env[key] = previous
+    await rm(dir, { recursive: true, force: true, maxRetries: 3 })
+  })
+  process.env[key] = dir
+  assert.equal(tmpdir(), dir)
+  return dir
+}
+
+async function workspace(t, script, after = 'export const value = 42') {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'concentus review-')))
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 3 }))
+  const files = {
+    'math.mjs': 'export const value = 1',
+    'notes.txt': 'selected context',
+    [testFile]: script,
+    'values.json': '{"expected":42}',
+    'credentials.json': '{"key":"not for testing"}',
+    'other.mjs': 'throw Error("not selected")',
+  }
+  for (const [path, content] of Object.entries(files)) await writeFile(join(root, path), content)
+  return {
+    root,
+    projectKey: 'project-key',
+    pending: {
+      token: 'review',
+      paths: ['notes.txt', 'math.mjs'],
+      inputs: [{ path: 'notes.txt', content: files['notes.txt'] }],
+      changes: [{ path: 'math.mjs', before: files['math.mjs'], after }],
+    },
+  }
+}
+
+test('verification compares the same checks in separate disposable copies and does not write the project', async (t) => {
+  const session = await workspace(
+    t,
+    `
+    import { readFileSync, writeFileSync } from 'node:fs'
+    import { value } from './math.mjs'
+    import assert from 'node:assert/strict'
+    console.log('copy=' + process.cwd())
+    assert.throws(() => writeFileSync('other.mjs', 'overwrite'), { code: 'ERR_ACCESS_DENIED' })
+    assert.throws(() => readFileSync('other.mjs'), { code: 'ERR_ACCESS_DENIED' })
+    assert.throws(() => readFileSync('credentials.json'), { code: 'ERR_ACCESS_DENIED' })
+    assert.equal(value, JSON.parse(readFileSync('values.json')).expected)
+  `,
+  )
+  assert.equal(verificationSummary(session.pending), undefined)
+  await apply(session) // A review without verification still requires the normal explicit Apply action.
+  const result = await verify(session)
+  assert.equal(result.status, 'passed')
+  assert.equal(result.results.length, 2)
+  const { baseline, candidate } = result.results[0]
+  assert.equal(baseline.command, candidate.command)
+  assert.match(baseline.output, /AssertionError/)
+  assert.notEqual(baseline.exitCode, 0)
+  assert.equal(candidate.exitCode, 0, candidate.output)
+  const copies = [baseline, candidate].map(({ output }) => output.match(/copy=([^\r\n]+)/)[1])
+  assert.notEqual(...copies)
+  for (const dir of copies) {
+    assert.notEqual(dir, session.root)
+    await assert.rejects(readdir(dir), { code: 'ENOENT' })
+  }
+  assert.deepEqual(verificationSummary(session.pending), { status: 'passed' })
+  assert.doesNotMatch(JSON.stringify(session.pending.verification), /copy=|expected|export const/)
+  await apply(session)
+  assert.equal(await readFile(join(session.root, 'math.mjs'), 'utf8'), 'export const value = 1')
+  await writeFile(join(session.root, 'values.json'), '{"expected":41}')
+  await assert.rejects(apply(session), WorkspaceFileError)
+  assert.equal(verificationSummary(session.pending).status, 'interrupted')
+})
+
+test('verification requires fixed operations, consent and safely selected files', async (t) => {
+  const session = await workspace(t, '')
+  for (const options of [
+    { token: 'old' },
+    { confirm: false },
+    { checks: [] },
+    { checks: [{ kind: 'run', path: testFile }] },
+    { checks: [{ kind: 'test', path: '../unrelated.js' }] },
+    { checks: Array(5).fill(spec.checks[0]) },
+    { paths: ['missing.json'] },
+    { paths: ['credentials.json'] },
+    { paths: ['*.mjs'] },
+    { paths: ['notes.txt'] },
+    { paths: ['../values.json'] },
+  ])
+    await assert.rejects(verify(session, options), WorkspaceFileError)
+  await assert.rejects(
+    verifyWorkspace(session, spec, undefined, async () => 'wrong'),
+    WorkspaceFileError,
+  )
+  await writeFile(join(session.root, 'notes.txt'), 'changed')
+  await assert.rejects(verify(session), WorkspaceFileError)
+})
+
+test('a failed candidate blocks Apply and never mutates source files', async (t) => {
+  const session = await workspace(t, 'console.error("stderr"); process.exit(1)')
+  const result = await verify(session)
+  assert.equal(result.status, 'failed')
+  assert.match(result.results[0].candidate.output, /stderr/)
+  await assert.rejects(apply(session), WorkspaceFileError)
+  assert.equal(await readFile(join(session.root, 'math.mjs'), 'utf8'), 'export const value = 1')
+  await writeFile(join(session.root, testFile), '')
+  assert.equal((await verify(session)).status, 'passed')
+  await apply(session)
+  session.pending.changes[0].after += '; throw Error()'
+  await assert.rejects(apply(session), WorkspaceFileError)
+})
+
+test('new scripts have no baseline, deleted files are absent in the candidate', async (t) => {
+  const session = await workspace(t, '')
+  session.pending.changes[0].after = null
+  session.pending.changes.push({
+    path: 'nested/main.mjs',
+    before: null,
+    after: "import { value } from '../math.mjs'; console.log(value)",
+  })
+  const result = await verify(session, { checks: [{ path: 'nested/main.mjs', kind: 'test' }] })
+  assert.equal(result.results[0].baseline.reason, 'missing')
+  assert.notEqual(result.results[0].candidate.exitCode, 0)
+  assert.match(result.results[0].candidate.output, /ERR_MODULE_NOT_FOUND|ERR_ACCESS_DENIED|restricted/)
+  assert.equal(result.status, 'failed')
+  await assert.rejects(readdir(join(session.root, 'nested')), { code: 'ENOENT' })
+})
+
+test('cancellation retires an earlier pass, cleans the copy and cannot authorize Apply', async (t) => {
+  const session = await workspace(t, '')
+  const temp = await temporary(t)
+  await verify(session)
+  await writeFile(join(session.root, testFile), 'setInterval(() => {}, 3000)')
+  const signal = AbortSignal.timeout(400)
+  await assert.rejects(verify(session, undefined, signal), { name: 'TimeoutError' })
+  assert.equal(verificationSummary(session.pending).status, 'interrupted')
+  await assert.rejects(apply(session), WorkspaceFileError)
+  assert.deepEqual(await readdir(temp), [])
+})
+
+test('temporary folders inside the real project are refused before writing', async (t) => {
+  const session = await workspace(t, '')
+  const temp = await temporary(t, session.root)
+  await assert.rejects(verify(session), (error) => error.en?.includes('outside this project'))
+  assert.deepEqual(await readdir(temp), [])
+  await assert.rejects(apply(session), WorkspaceFileError)
+})
+
+test('both copies handle spaces and Unicode paths without permission to run children or workers', async (t) => {
+  const session = await workspace(t, '')
+  const temp = await temporary(t)
+  const path = '模块/基础 测试.mjs'
+  await mkdir(join(session.root, '模块'))
+  await writeFile(
+    join(session.root, path),
+    [
+      "import assert from 'node:assert/strict'",
+      "import { readFileSync } from 'node:fs'",
+      "import { value } from '../math.mjs'",
+      "assert.equal(JSON.parse(readFileSync('values.json')).expected, 42)",
+      "for (const scope of ['fs.write', 'child', 'worker']) assert.equal(process.permission.has(scope), false)",
+      "console.log('值=' + value)",
+    ].join('\n'),
+  )
+  const result = await verify(session, { checks: [{ path, kind: 'test' }] })
+  const { baseline, candidate } = result.results[0]
+  assert.equal(baseline.exitCode, 0, baseline.output)
+  assert.equal(candidate.exitCode, 0, candidate.output)
+  assert.match(baseline.output, /值=1/)
+  assert.match(candidate.output, /值=42/)
+  assert.deepEqual(await readdir(temp), [])
+  await writeFile(
+    join(session.root, path),
+    "import { test } from 'node:test'; test('nested failure', () => { throw Error('fixture failure') })",
+  )
+  const failed = await verify(session, { checks: [{ path, kind: 'test' }] })
+  assert.equal(failed.status, 'failed')
+  assert.match(failed.results[0].candidate.output, /fixture failure/)
+})
+
+test('the per-command timeout stops each copy, keeps the failure visible and removes both copies', async (t) => {
+  const session = await workspace(t, 'setInterval(() => {}, 1000)')
+  const temp = await temporary(t)
+  // Real child processes, virtualized parent deadlines. Keep a real-time
+  // ceiling in case either the test runner or the child fails to stop.
+  const signal = AbortSignal.timeout(10000)
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const ticks = setInterval(() => t.mock.timers.tick(15000), 120)
+  try {
+    const result = await verify(session, { checks: [spec.checks[0]] }, signal)
+    assert.equal(result.status, 'failed')
+    for (const step of Object.values(result.results[0])) {
+      assert.equal(step.reason, 'timeout')
+      assert.match(step.output, /Timed out after 15s/)
+      assert.equal(step.exitCode, null)
+    }
+  } finally {
+    clearInterval(ticks)
+    t.mock.timers.reset()
+  }
+  await assert.rejects(apply(session), WorkspaceFileError)
+  assert.deepEqual(await readdir(temp), [])
+})
+
+test('stale input halfway through a run invalidates the result and cleans both copies', async (t) => {
+  const session = await workspace(t, 'await new Promise(resolve => setTimeout(resolve, 250))')
+  const temp = await temporary(t)
+  const signal = AbortSignal.timeout(8000)
+  const running = assert.rejects(verify(session, undefined, signal), WorkspaceFileError)
+  while (!(await readdir(temp)).length) await sleep(10, undefined, { signal })
+  await writeFile(join(session.root, 'values.json'), '{}')
+  await running
+  await assert.rejects(apply(session), WorkspaceFileError)
+  assert.deepEqual(await readdir(temp), [])
+})
+
+test('pending data, project identity and approval are checked again after running', async (t) => {
+  const session = await workspace(t, '')
+  let calls = 0
+  await assert.rejects(
+    verifyWorkspace(session, spec, undefined, async () => (++calls > 1 ? 'replaced' : 'project-key')),
+    WorkspaceFileError,
+  )
+  await assert.rejects(apply(session), WorkspaceFileError)
+  await verify(session)
+  session.pending.token = 'restored'
+  assert.equal(verificationSummary(session.pending).status, 'interrupted')
+  await assert.rejects(checkVerification(session, { token: 'restored' }, identity), WorkspaceFileError)
+})

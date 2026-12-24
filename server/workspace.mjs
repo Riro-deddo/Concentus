@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat } from 'node:fs/promises'
 import { validNotes } from '../shared/project-memory.mjs'
+import { contextKey } from '../shared/context-plan.mjs'
 import {
   WorkspaceFileError,
   applyChanges,
@@ -12,7 +13,9 @@ import {
 import { expandEdits } from './workspace-edits.mjs'
 import { createTimings } from './workspace-routing.mjs'
 import { validModel } from '../shared/model-id.mjs'
-import { runModels } from './workspace-team.mjs'
+import { prepareWorkspace, runModels } from './workspace-team.mjs'
+import { createTaskBudget, BudgetError } from './task-budget.mjs'
+import { checkVerification, verificationSummary, verifyWorkspace } from './workspace-verify.mjs'
 import { runTerminal } from './workspace-terminal.mjs'
 import { cleanReviews, loadReview, saveReview } from './workspace-reviews.mjs'
 
@@ -102,12 +105,15 @@ async function ask(clients, session, body, signal, emit, resources, timings) {
     invalid()
   if (mode !== 'read' && session.pending)
     fail('请先应用或放弃上次方案。', 'Apply or discard the pending proposal first.')
-  const files = await snapshotFiles(session.root, paths)
-  if (files.some((f) => f.content === null)) stale()
+  const preview = body.action === 'preview'
+  const planned = preview || body.action === 'develop-v2'
+  if (planned ? !body.context : 'context' in body || 'limits' in body || 'stamp' in body) invalid()
+  const snapshots = await snapshotFiles(session.root, paths)
+  if (snapshots.some((f) => f.content === null)) stale()
   if (body.memory !== undefined) {
     const { projectKey, notes } = body.memory ?? {}
     if (
-      body.action !== 'develop' ||
+      (!planned && body.action !== 'develop') ||
       projectKey !== session.projectKey ||
       !validNotes(notes) ||
       !notes.trim() ||
@@ -117,15 +123,75 @@ async function ask(clients, session, body, signal, emit, resources, timings) {
         '请检查项目笔记和任务，总长度不能超过 12000 个字符。',
         'Check the project notes and task. Their combined length cannot exceed 12,000 characters.',
       )
-    if ((await identity(session.root)) !== session.projectKey) expired()
   }
-  const { text, usage, reports } = await runModels(clients, body, files, signal, emit, resources, timings)
+  if ((await identity(session.root)) !== session.projectKey) expired()
+  const prepared = prepareWorkspace(body, snapshots, timings)
+  const files = snapshots.filter((f) => prepared.context.paths.includes(f.path))
+  const { language, limits, steps, speed, team, memory, context } = body
+  const budget = createTaskBudget({ limits, steps, language, invoke: clients.invoke, quote: clients.quote })
+  if (planned) {
+    // Bind the preview to this session and the exact data used for execution.
+    // Neither file contents nor memory belong in the preview response.
+    const estimate = budget.preflight(prepared.calls)
+    const stamp = createHash('sha256')
+      .update(
+        JSON.stringify([
+          session.projectKey,
+          body.id,
+          language,
+          prompt,
+          mode,
+          speed,
+          steps,
+          team,
+          memory,
+          context,
+          limits,
+          snapshots,
+          prepared.context,
+          prepared.calls,
+          estimate,
+        ]),
+      )
+      .digest('hex')
+    if (preview) return { context: prepared.context, budget: estimate, stamp }
+    if (body.stamp !== stamp)
+      fail(
+        '文件或执行设置已变化，请重新检查分配后再执行。',
+        'Files or settings changed. Review the updated plan and run again.',
+      )
+  }
   signal.throwIfAborted()
+  async function invoke(step) {
+    if (!planned) return clients.invoke(step)
+    const publish = (snapshot) => {
+      if (!signal.aborted) emit?.({ budget: snapshot })
+    }
+    try {
+      return await budget.invoke(step, publish)
+    } finally {
+      // Failed calls may still be billed. Keep the last known cost visible.
+      publish(budget.summary())
+    }
+  }
+  const { text, usage, reports } = await runModels(
+    { discover: () => clients.discover(), invoke },
+    body,
+    snapshots,
+    signal,
+    emit,
+    resources,
+    timings,
+    prepared,
+  )
+  signal.throwIfAborted()
+  if ((await identity(session.root)) !== session.projectKey) expired()
+  const accounting = planned ? { budget: budget.summary() } : {}
   const plan =
     mode === 'read' ? { summary: text.trim(), changes: [] } : await proposal(session.root, files, text)
   // Do not expose raw reviewer JSON as a second copy of every edited file.
   reports.at(-1).summary = plan.summary
-  if (!plan.changes.length) return { ...plan, status: 'answered', usage, reports }
+  if (!plan.changes.length) return { ...plan, status: 'answered', usage, reports, ...accounting }
   // Dependencies can change while the reviewer merges code, even if they
   // aren't part of the final diff. Check them before presenting or applying it.
   const inputs = files.filter((f) => !plan.changes.some((change) => change.path === f.path))
@@ -136,6 +202,7 @@ async function ask(clients, session, body, signal, emit, resources, timings) {
   // Destructive edits still require review when automatic writes are enabled.
   const auto = mode === 'auto' && plan.changes.every((change) => change.after !== null)
   if (auto) {
+    if ((await identity(session.root)) !== session.projectKey) expired()
     await applyChanges(session.root, edit.changes, signal)
     session.undo = edit
   } else
@@ -143,15 +210,17 @@ async function ask(clients, session, body, signal, emit, resources, timings) {
       ...edit,
       inputs,
       summary: plan.summary,
-      paths,
+      paths: prepared.context.paths,
+      ...(planned && { context: { ...context, memberKeys: steps.map(contextKey) }, limits }),
+      ...accounting,
       stats: {
         mode: 'review',
         speed: body.speed ?? 'balanced',
-        files: paths.length,
+        files: files.length,
         models: body.steps.length,
       },
     }
-  return { ...plan, token, usage, reports, status: auto ? 'applied' : 'pending' }
+  return { ...plan, token, usage, reports, ...accounting, status: auto ? 'applied' : 'pending' }
 }
 
 const lifetime = 2 * 60 * 60 * 1000
@@ -203,9 +272,14 @@ export function createWorkspace(clients, resources, dataDir) {
     if (!session) expired()
     session.used = Date.now()
     const { root } = session
+    if (action !== 'discard' && (await identity(root)) !== session.projectKey) expired()
+    if (action === 'verify') return verifyWorkspace(session, body, signal, identity)
     if (action === 'park') {
       if (!dataDir || !session.pending || session.pending.token !== token) stale()
-      return { ticket: await saveReview(dataDir, session.projectKey, session.pending) }
+      // A successful check only covers this particular in-memory review.
+      const saved = { ...session.pending }
+      if (saved.verification) saved.verification = { status: 'interrupted' }
+      return { ticket: await saveReview(dataDir, session.projectKey, saved) }
     }
     if (action === 'forget') {
       if (!dataDir) invalid()
@@ -217,7 +291,6 @@ export function createWorkspace(clients, resources, dataDir) {
       // needs a separate local key and an explicit restore into the same project.
       if (action === 'recover' && (!session.pending || session.pending.token !== token)) stale()
       if (action === 'restore' && (!dataDir || session.pending)) stale()
-      if ((await identity(root)) !== session.projectKey) expired()
       const folder = await openFolder(root)
       let proposal = session.pending
       if (action === 'restore') {
@@ -230,6 +303,10 @@ export function createWorkspace(clients, resources, dataDir) {
         proposal.parked = true
       }
       validateChanges(proposal.changes)
+      if (action === 'recover' && proposal.verification?.status === 'passed') {
+        // A changed extra test dependency invalidates the check, not the diff.
+        await checkVerification(session, body, identity).catch(() => {})
+      }
       let conflict = false
       try {
         await checkInputs(
@@ -245,6 +322,8 @@ export function createWorkspace(clients, resources, dataDir) {
       return {
         folder: { id: body.id, projectKey: session.projectKey, ...folder, canPark: !!dataDir },
         selected: proposal.paths,
+        context: proposal.context,
+        limits: proposal.limits,
         conflict,
         parked: !!proposal.parked,
         result: {
@@ -253,6 +332,8 @@ export function createWorkspace(clients, resources, dataDir) {
           changes: proposal.changes,
           token: proposal.token,
           stats: proposal.stats,
+          budget: proposal.budget,
+          verification: verificationSummary(proposal),
           reports: [],
           durationMs: 0,
         },
@@ -268,7 +349,7 @@ export function createWorkspace(clients, resources, dataDir) {
       if (file.content === null) stale()
       return file
     }
-    if (action === 'run' || action === 'develop') {
+    if (['run', 'develop', 'develop-v2', 'preview'].includes(action)) {
       // Preserve the pre-0.20 single-Codex protocol for clients already open.
       if (action === 'run') {
         if ('steps' in body || 'provider' in body || 'team' in body) invalid()
@@ -290,8 +371,9 @@ export function createWorkspace(clients, resources, dataDir) {
     if (action === 'apply' || action === 'discard') {
       if (!session.pending || session.pending.token !== token) stale()
       if (action === 'apply') {
-        if ((await identity(root)) !== session.projectKey) expired()
         if (session.pending.inputs.length) await checkInputs(root, session.pending.inputs)
+        await checkVerification(session, body, identity)
+        if ((await identity(root)) !== session.projectKey) expired()
         signal.throwIfAborted()
         await applyChanges(root, session.pending.changes)
         session.undo = { token, changes: session.pending.changes }
@@ -312,6 +394,7 @@ export function createWorkspace(clients, resources, dataDir) {
   }
 
   function message(error, language) {
+    if (error instanceof BudgetError) return error.message
     if (error instanceof WorkspaceFileError) return language === 'en' ? error.en : error.message
     if (error?.name === 'TimeoutError')
       return language === 'en' ? 'Workspace task timed out.' : '工作区任务已超时。'

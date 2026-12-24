@@ -30,6 +30,7 @@ export function createRuntime({ dataDir, desktopSecret, webKit, updates } = {}) 
         fileURLToPath(new URL('../.concentus/qwen-subscription', import.meta.url)),
     }),
     routerModels: library.routerModels,
+    quote: library.quote,
     retiredRouterModels: library.retiredRouterModels,
     discoverAccounts: library.discoverAccounts,
   })

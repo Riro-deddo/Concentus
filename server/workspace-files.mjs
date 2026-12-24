@@ -79,7 +79,7 @@ function allowedPath(path) {
   return parts.every(allowedPart) && textName.test(parts.at(-1))
 }
 
-function validatePaths(paths) {
+export function validatePaths(paths) {
   if (!Array.isArray(paths)) invalid()
   if (paths.length > 32) tooLarge()
   const names = new Set()

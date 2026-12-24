@@ -174,6 +174,9 @@ export function createCatalog({
   iconCache,
 } = {}) {
   let state = { directory: null, analysis: null, auto: true, accounts: true, icons: true }
+  // Only a live, complete official feed may authorize a spending limit.
+  // Local snapshots and mirrors remain useful for browsing and estimates.
+  const quotes = new WeakMap()
   let organizations = new Map()
   let keyType = validKey(key) ? 'env' : null
   if (!keyType) key = ''
@@ -237,6 +240,48 @@ export function createCatalog({
       const publicFeed = await jsonRequest(fetchImpl, routerURL, signal)
       const models = parseRouter(publicFeed)
       const next = nextDirectory(old, models, 'openrouter', at, time)
+      const rates = new Map()
+      const source = new Map()
+      for (const entry of publicFeed.data) {
+        if (entry?.id) source.set(entry.id, source.has(entry.id) ? null : entry)
+      }
+      for (const { id, context, inputPrice, outputPrice, outputLimit, expires } of models) {
+        const entry = source.get(id)
+        if (
+          !context ||
+          inputPrice === null ||
+          outputPrice === null ||
+          !Array.isArray(entry?.supported_parameters) ||
+          !entry.supported_parameters.includes('max_tokens')
+        )
+          continue
+        // Unsupported extra fees must not be treated as zero. Media and
+        // search rates do not apply to our single plain-text prompt.
+        if (
+          Object.entries(entry.pricing).some(([key, value]) => {
+            if (
+              [
+                'prompt',
+                'completion',
+                'image',
+                'audio',
+                'web_search',
+                'image_token',
+                'image_output',
+                'audio_output',
+              ].includes(key)
+            )
+              return false
+            if (typeof value !== 'string' && typeof value !== 'number') return true
+            if (!/^\d+(?:\.\d+)?(?:e[+-]?\d{1,2})?$/i.test(String(value))) return true
+            if (key === 'input_cache_read') return Number(value) * 1e6 > inputPrice
+            return Number(value) !== 0
+          })
+        )
+          continue
+        rates.set(id, { model: id, context, inputPrice, outputPrice, outputLimit, expires })
+      }
+      quotes.set(next, rates)
       // Only public model authors can initiate a lookup. Organization IDs
       // assist verification for this sync and never enter the shared directory.
       organizations = new Map()
@@ -367,6 +412,21 @@ export function createCatalog({
   return {
     snapshot,
     images: () => iconCache?.images() ?? [],
+    quote(model) {
+      const directory = state.directory
+      const rate = quotes.get(directory)?.get(model)
+      const time = now()
+      if (
+        !rate ||
+        closed ||
+        offline ||
+        time < Date.parse(directory.at) ||
+        time - Date.parse(directory.at) >= day
+      )
+        return
+      if (rate.expires && rate.expires <= new Date(time).toISOString().slice(0, 10)) return
+      return { ...rate }
+    },
     discoverAccounts: () => state.accounts && !offline && !closed,
     action,
     refresh,

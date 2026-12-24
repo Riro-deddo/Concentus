@@ -109,7 +109,15 @@ Models can return targeted replacements for selected files or full file contents
 
 ### Workspace sharing and usage
 
-Each selected model receives the task and the relative paths and contents of selected files. The reviewer sees member contributions. In Deep mode, each member also sees one peer’s contribution. Each call may use account credits. Concurrency adjusts to available resources. Split the task if contributions and peer reviews exceed 256 KiB in total.
+By default, Concentus distributes selected files using roles, file names and direct imports. Enter a task to preview each member’s files and estimated input tokens locally without calling a model. Adjust assignments, exclude files or share all included files. Generated assignments and later replies affect actual usage. Changed files or settings require a fresh preview.
+
+The reviewer gets every included file when merging. The task, explicitly shared notes and contributions may quote source material. Deep mode also shares peer feedback. Assignments control direct attachments only. For sensitive files, mark them local-only and use downloaded Ollama models for the entire team, or exclude the files and remove references from other input. Contributions and cross-reviews can total up to 256 KiB.
+
+**Task budgets** are available in the confirmation dialog and Workspace. Failed and interrupted requests count. Per-call output token caps support OpenRouter, OpenAI, Anthropic, Bedrock and local Ollama. USD caps require local Ollama or verified OpenRouter text rates synced during the current service session. Refresh the catalog first. Unsupported routes reject the corresponding limits. Use each website’s own controls for manual handoffs.
+
+The reservation uses the entire input window and capped output, so it may exceed typical usage. When only a USD cap is set, OpenRouter defaults to 4,096 output tokens per call or the relay step limit. Each budget covers one run. Interrupted requests may have been billed. Approve a new budget to resume. Provider reports, estimates and unknown costs are shown separately. Check the provider invoice for actual charges.
+
+**Verify before applying** in Review edits mode. Select **Verify in copies**, then review files, extra JS or JSON dependencies and one to four Node syntax checks or tests. The original and proposed versions run in separate temporary folders. New scripts may lack a baseline. After starting verification, the proposal needs passing checks and explicit approval. Repeat checks after failure, interruption, changed dependencies or restoring an encrypted review. Auto-write skips this step. Copies contain approved files only and do not install dependencies. Run trusted code only. Network access remains possible.
 
 The local scan inspects files and lists up to 500 eligible entries. It skips hidden paths, common credential files, links and build outputs. Name filters cannot identify all secrets. Select up to 32 UTF-8 files per task, 128 KiB each and 256 KiB in total.
 

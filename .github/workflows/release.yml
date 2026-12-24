@@ -132,6 +132,7 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/qa" --ignore-scripts --no-audit --no-fund playwright-core@1.62.1
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-workbench.cjs
+          NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-planning.cjs
       - name: Package tracked files and the built UI, then test the extracted ZIP
         shell: bash
         env:
@@ -146,7 +147,7 @@ jobs:
           cd "$RUNNER_TEMP/check/Concentus"
           test -s dist/index.html
           test -s start.cmd
-          node --test test/workspace*.test.mjs test/cli-verified.test.mjs test/review-trace.test.mjs test/history-retention.test.mjs test/client-diagnostics.test.mjs
+          node --test test/workspace*.test.mjs test/*budget*.test.mjs test/cli-verified.test.mjs test/review-trace.test.mjs test/history-retention.test.mjs test/client-diagnostics.test.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Concentus-Browser

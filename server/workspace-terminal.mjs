@@ -9,6 +9,37 @@ const isolation = flags.has('--test-isolation')
   ? '--test-isolation=none'
   : '--experimental-test-isolation=none'
 
+// Node's --test path expansion walks intermediate directories, which would
+// require granting access to unselected siblings. Use the same built-in
+// test runner with one literal entry for nested files. This script is fixed:
+// only argv contains the reviewed path, never evaluated source from a request.
+const nestedTest = `
+const { run } = require('node:test')
+const { spec } = require('node:test/reporters')
+const tests = run({ files: [process.argv[1]], isolation: 'none' })
+tests.on('test:fail', () => { process.exitCode = 1 })
+tests.compose(spec).pipe(process.stdout)
+`
+
+// Never pass a wildcard permission or let the test runner expand a file glob.
+export function terminalPath(path, dependency = false) {
+  return (
+    typeof path === 'string' &&
+    !/[*,?\[\]{}]/.test(path) &&
+    (dependency ? /\.(?:[cm]?js|json)$/i : /\.[cm]?js$/i).test(path)
+  )
+}
+
+export function terminalCommand(kind, path) {
+  const entry = './' + path
+  const action = kind === 'check' ? ['--check'] : kind === 'test' ? ['--test'] : []
+  return {
+    entry,
+    action,
+    command: ['node', ...action, /\s/.test(entry) ? JSON.stringify(entry) : entry].join(' '),
+  }
+}
+
 // Only run code explicitly chosen by the user. Node permissions limit accidental
 // local access but are not an OS sandbox and may still permit network traffic.
 export async function runTerminal(root, request, signal) {
@@ -16,16 +47,12 @@ export async function runTerminal(root, request, signal) {
   if (confirm !== true || !['check', 'run', 'test'].includes(kind)) {
     throw new WorkspaceFileError('请确认要执行的 Node 命令。', 'Confirm the Node command to run.')
   }
-  // Never pass a wildcard permission or let the test runner expand a file glob.
   if (
-    typeof path !== 'string' ||
-    !/\.[cm]?js$/i.test(path) ||
+    !terminalPath(path) ||
     /[*?,]/.test(root) ||
     !Array.isArray(paths) ||
     paths.length > 32 ||
-    [path, ...paths].some(
-      (p) => typeof p !== 'string' || /[*,?\[\]{}]/.test(p) || !/\.(?:[cm]?js|json)$/i.test(p),
-    )
+    paths.some((p) => !terminalPath(p, true))
   ) {
     throw new WorkspaceFileError(
       '请选择 JavaScript 文件，依赖仅支持 JavaScript 或 JSON 文件。',
@@ -37,9 +64,7 @@ export async function runTerminal(root, request, signal) {
   if (files.some((file) => file.content === null)) {
     throw new WorkspaceFileError('文件已不存在，请刷新目录。', 'File no longer exists. Refresh the folder.')
   }
-  const entry = './' + path
-  const action = kind === 'check' ? ['--check'] : kind === 'test' ? ['--test'] : []
-  const command = ['node', ...action, /\s/.test(entry) ? JSON.stringify(entry) : entry].join(' ')
+  const { entry, action, command } = terminalCommand(kind, path)
   const args = [
     permission,
     '--no-addons',
@@ -47,9 +72,12 @@ export async function runTerminal(root, request, signal) {
     '--max-old-space-size=128',
     ...(flags.has('--disable-sigusr1') ? ['--disable-sigusr1'] : []),
     ...files.map((file) => '--allow-fs-read=' + join(root, file.path)),
-    ...action,
     // The default test runner forks a child per file. Keep child process access disabled.
-    ...(kind === 'test' ? [isolation, '--test-reporter=spec'] : []),
+    ...(kind !== 'test'
+      ? action
+      : path.includes('/')
+        ? ['--eval', nestedTest]
+        : [...action, isolation, '--test-reporter=spec']),
     '--',
     entry,
   ]
@@ -106,7 +134,12 @@ export async function runTerminal(root, request, signal) {
         const bytes = Buffer.from(text).subarray(0, maxOutput - Buffer.byteLength(suffix))
         text = new TextDecoder().decode(bytes, { stream: true }) + suffix
       }
-      resolve({ command, output: text, exitCode: stopped ? null : code })
+      resolve({
+        command,
+        output: text,
+        exitCode: stopped ? null : code,
+        ...(stopped && { reason: stopped === timeout ? 'timeout' : 'output' }),
+      })
     })
   })
 }

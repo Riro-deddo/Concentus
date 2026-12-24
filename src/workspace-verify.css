@@ -1,0 +1,71 @@
+.ws-verify {
+  margin-block: 0.9em;
+}
+.ws-verify .ws-row small {
+  flex: 1 1 14em;
+}
+.ws-verification-log {
+  margin-top: 0.6em;
+  padding-block: 0.5em;
+}
+.ws-verification-log summary,
+.ws-verification-plan summary {
+  cursor: pointer;
+}
+.ws-verification-log summary small {
+  display: block;
+  margin: 0.3em 0 0 1.2em;
+}
+.ws-verification-log > div {
+  font-size: 0.9em;
+  margin-top: 0.7em;
+}
+.ws-verification-plan {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.85em;
+}
+.ws-verification-plan .text {
+  justify-self: start;
+}
+.ws-verification-plan :is(.ws-code, p) {
+  margin: 0;
+}
+.ws-verification-plan .ws-code {
+  max-height: 22dvh;
+  white-space: pre-wrap;
+}
+.ws-check,
+.ws-verification-files label {
+  display: flex;
+  gap: 0.5em;
+  align-items: center;
+}
+.ws-check select:nth-child(2) {
+  flex: 1;
+}
+.ws-verification-plan input[type='search'] {
+  margin-top: 0.6em;
+  width: 100%;
+}
+.ws-verification-files {
+  max-height: 22dvh;
+  overflow: auto;
+}
+.ws-verification-files label {
+  padding-block: 0.36em;
+  cursor: pointer;
+}
+.ws-verification-files input {
+  accent-color: var(--action);
+  flex: none;
+}
+@media (max-width: 420px) {
+  .ws-check {
+    flex-wrap: wrap;
+  }
+  .ws-check select:nth-child(2) {
+    order: 1;
+    flex-basis: 100%;
+  }
+}

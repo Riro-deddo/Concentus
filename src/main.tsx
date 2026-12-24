@@ -15,6 +15,9 @@ import {
 import { TokenEstimate } from './TokenEstimate'
 import { maxCalls, validateBudget } from '../shared/budget.mjs'
 import { exceedsLegacyCapacity, runMixed } from '../shared/web-tasks.mjs'
+import { validateLimits, validateRoutes } from '../shared/budget-controls.mjs'
+import { BudgetControls, BudgetReport } from './BudgetControls'
+import { useBudgetPlan } from './useWorkspacePlan'
 import { hideRecent } from '../shared/recent-combinations.mjs'
 import { restoreFlow, snapshotFlow, type SavedFlow } from '../shared/saved-flows.mjs'
 import { useFlowLibrary } from './Flows'
@@ -133,6 +136,9 @@ function App() {
   const [workspaceBusy, setWorkspaceBusy] = useState(false)
   const [workspacePending, setWorkspacePending] = useState(false)
   const [hasWorkspace, setHasWorkspace] = useState(false)
+  const [previewSupported, setPreviewSupported] = useState(false)
+  const [budgetSupported, setBudgetSupported] = useState(false)
+  const [retry, setRetry] = useState<{ spec: Spec; source: Run }>()
   const [target, setTarget] = useState<Provider>()
   const [mineVisit, setMineVisit] = useState(0)
   const [mobile, setMobile] = useState(narrow)
@@ -292,6 +298,8 @@ function App() {
         setWatching(!!data.revision)
         setSupportsWorkflows(data.workflows === true)
         setHasWorkspace(data.workspaceSpeed === true)
+        setPreviewSupported(data.workspacePreview === true)
+        setBudgetSupported(data.budgetControls === true)
         setSupportsDiscussions(data.discussions === true)
         setSupportsResume(data.resumeRelay === true)
         setSupportsTeamResume(data.resumeTeam === true)
@@ -643,6 +651,22 @@ function App() {
   async function run(spec: Spec, source?: Run) {
     if (workspaceBusy) return notify(t('请等待工作区任务结束。', 'Wait for the workspace task to finish.'))
     if (controller.current) return
+    if (spec.limits) {
+      if (!budgetSupported)
+        return notify(t('请更新本地服务后再使用任务预算。', 'Update the local service to use task budgets.'))
+      try {
+        const comparison = source && comparisonPlan(source)
+        const steps = comparison
+          ? comparisonRequest(spec, comparison.remaining).steps
+          : spec.steps.slice(spec.resume?.length ?? 0)
+        validateRoutes(validateLimits(spec.limits, spec.language), steps, spec.language)
+        if (spec.tokenLimit && spec.limits.outputTokens)
+          spec = { ...spec, tokenLimit: Math.min(spec.tokenLimit, spec.limits.outputTokens) }
+      } catch (error) {
+        return notify((error as Error).message)
+      }
+    }
+    setRetry(undefined)
     setReview(null)
     const start = () => {
       if (source && !unchangedSource(readHistory(), source)) {
@@ -730,6 +754,11 @@ function App() {
     checkpoint()
     function update(index: number, result: Result) {
       if (controller.current !== cancel || cancel.signal.aborted || !task.results[index]) return
+      if (result.budget) {
+        const { budget, ...row } = result
+        task = { ...task, budget }
+        result = row
+      }
       const old = task.results[index]
       if (result.delta !== undefined) {
         if (!spec.team?.live || old.status !== 'running' || typeof result.delta !== 'string') return
@@ -748,6 +777,7 @@ function App() {
         !result.carried &&
         (result.status === 'done' ||
           result.status === 'error' ||
+          (result.status === 'running' && task.budget) ||
           (result.status === 'skipped' && result.attempted))
       )
         checkpoint()
@@ -977,10 +1007,33 @@ function App() {
   const interrupted = history.find((task) => task.interrupted && !task.resumedBy)
   const only = review?.steps.filter((s) => !missing.includes(s)) || []
   const calls = review ? runRows(review) : []
+  const subset = retry && comparisonPlan(retry.source)
+  const checkedSpec =
+    retry && subset ? comparisonRequest(retry.spec, subset.remaining) : (retry?.spec ?? review)
+  const budgetPlan = useBudgetPlan(budgetSupported ? checkedSpec : null)
+  const budgetStatus = budgetPlan.error ? (
+    <p role="alert" className="error">
+      {budgetPlan.error}{' '}
+      <button className="text" onClick={budgetPlan.retry}>
+        {t('重新检查', 'Check again')}
+      </button>
+    </p>
+  ) : budgetPlan.checking ? (
+    <small role="status">{t('正在本机核对预算…', 'Checking budget locally…')}</small>
+  ) : budgetPlan.plan && checkedSpec?.limits?.usd !== undefined ? (
+    <p>
+      {t('本次最多预留', 'Maximum reservation')} {'$'}
+      {budgetPlan.plan.budget.reservedUsd}
+    </p>
+  ) : null
   // Reserve opening, proposals and review before counting optional replies in each channel.
   const legacyEnglish = review?.language === 'en' && !englishService
   const fixed = review?.team?.live ? [calls[0], ...review.steps, calls[calls.length - 1]] : calls
-  const budget = Math.min(review?.team?.callBudget ?? calls.length, calls.length)
+  const budget = Math.min(
+    review?.team?.callBudget ?? calls.length,
+    calls.length,
+    budgetPlan.plan?.budget.calls ?? Infinity,
+  )
   const manual = calls.filter((s) => isWeb(s.provider)).length
   const fixedManual = fixed.filter((s) => isWeb(s.provider)).length
   const manualCount = Math.min(manual, budget - fixed.length + fixedManual)
@@ -1072,6 +1125,8 @@ function App() {
           {hasWorkspace ? (
             <Workspace
               clients={clients}
+              items={catalog?.items}
+              previewSupported={previewSupported && budgetSupported}
               busy={!!active}
               onBusy={setWorkspaceBusy}
               onPending={setWorkspacePending}
@@ -1157,7 +1212,10 @@ function App() {
             clients,
             native: supportsResume,
             teamSupported: supportsTeamResume,
-            execute: (spec) => run(spec, result),
+            execute: (spec) => {
+              if (result.limits) setRetry({ spec: { ...spec, limits: result.limits }, source: result })
+              else void run(spec, result)
+            },
           }}
           desktop={desktop}
           drafts={draftReplies}
@@ -1192,6 +1250,39 @@ function App() {
             )
           }
         />
+      )}
+      {retry && (
+        <Modal title={t('确认续跑预算', 'Confirm a new budget')} close={() => setRetry(undefined)}>
+          <p>
+            {t(
+              '上次调用可能已计费。下方额度只计算这次续跑，清空后将不再限制。',
+              'Previous calls may already have been charged. These limits apply only to the new run. Clearing them removes the caps.',
+            )}
+          </p>
+          {retry.source.budget && <BudgetReport summary={retry.source.budget} />}
+          <BudgetControls
+            steps={checkedSpec?.steps.slice(checkedSpec.resume?.length ?? 0)}
+            items={catalog?.items}
+            value={retry.spec.limits}
+            onChange={(limits) => setRetry({ ...retry, spec: { ...retry.spec, limits } })}
+          />
+          {budgetStatus}
+          <div className="actions">
+            <button className="outline" onClick={() => setRetry(undefined)}>
+              {t('取消', 'Cancel')}
+            </button>
+            <button
+              className="primary"
+              disabled={!budgetSupported || budgetPlan.blocked}
+              onClick={() => void run(retry.spec, retry.source)}
+            >
+              {t('批准并继续', 'Approve and resume')}
+            </button>
+          </div>
+          {!budgetSupported && (
+            <p role="alert">{t('请更新本地服务后再继续。', 'Update the local service to resume.')}</p>
+          )}
+        </Modal>
       )}
       {review && (
         <Modal
@@ -1255,6 +1346,15 @@ function App() {
           ) : (
             <>
               <TokenEstimate text={review.prompt} />
+              {budgetSupported && (
+                <BudgetControls
+                  steps={review.steps}
+                  items={catalog?.items}
+                  value={review.limits}
+                  onChange={(limits) => setReview({ ...review, limits })}
+                />
+              )}
+              {budgetStatus}
               {review.team && (
                 <div className="run-plan">
                   <span>
@@ -1358,7 +1458,8 @@ function App() {
               )}
               {review.tokenLimit && (
                 <p>
-                  {t('每棒输出预算', 'Output budget per step ·')} {review.tokenLimit}{' '}
+                  {t('每棒输出预算', 'Output budget per step ·')}{' '}
+                  {Math.min(review.tokenLimit, review.limits?.outputTokens ?? Infinity)}{' '}
                   {t(
                     'Token。任务完成即停止。支持限额的接口会设置输出上限，其他客户端和网页依靠模型主动交接，可能超过预算。',
                     'tokens. The relay ends when the task is complete. Supported APIs enforce the limit. Other clients and web models follow instructions and may exceed it.',
@@ -1450,7 +1551,7 @@ function App() {
                 <button className="outline" onClick={() => setReview(null)}>
                   {t('取消', 'Cancel')}
                 </button>
-                <button className="primary" onClick={() => run(review)}>
+                <button className="primary" disabled={budgetPlan.blocked} onClick={() => run(review)}>
                   {t('确认执行', 'Confirm run')}
                 </button>
               </div>

@@ -1,0 +1,204 @@
+import { BudgetError, validateLimits, validateRoutes } from '../shared/budget-controls.mjs'
+import { translator } from '../shared/language.mjs'
+import { teamRemaining } from '../shared/team-checkpoint.mjs'
+
+export { BudgetError }
+
+// Account in whole nanodollars. Round each charge up independently, including
+// sub-cent prices, and compare as integers rather than summing floats.
+const dollars = (units) => Number(units) / 1e9
+function charge(tokens, price) {
+  const [decimal, exp = 0] = String(price).split('e')
+  const places = (decimal.split('.')[1]?.length ?? 0) - Number(exp) - 3
+  const units = BigInt(decimal.replace('.', '')) * BigInt(tokens)
+  if (places <= 0) return units * 10n ** BigInt(-places)
+  const scale = 10n ** BigInt(places)
+  return (units + scale - 1n) / scale
+}
+function validRate(rate, model) {
+  return (
+    !!rate &&
+    rate.model === model &&
+    Number.isSafeInteger(rate.context) &&
+    rate.context > 0 &&
+    [rate.inputPrice, rate.outputPrice].every((n) => Number.isFinite(n) && n >= 0 && n <= 1e12) &&
+    (rate.outputLimit == null || (Number.isSafeInteger(rate.outputLimit) && rate.outputLimit > 0))
+  )
+}
+
+export function createTaskBudget({ limits: raw, steps, language, invoke, quote, tokenLimit, resume }) {
+  const t = translator(language)
+  const limits = validateLimits(raw, language)
+  const remaining = steps.slice(resume?.length ?? 0)
+  validateRoutes(limits, remaining, language)
+  const cap = limits?.usd === undefined ? undefined : BigInt(Math.round(limits.usd * 1e6)) * 1000n
+  const perCall = Math.min(limits?.outputTokens ?? Infinity, tokenLimit ?? Infinity)
+  const allowed = new Set(remaining.map((step) => JSON.stringify([step.provider, step.model])))
+  let calls = 0,
+    reserved = 0n,
+    reported = 0,
+    estimated = 0n,
+    reportedCalls = 0,
+    estimatedCalls = 0,
+    local = 0
+
+  function price(step) {
+    if (!step || !allowed.has(JSON.stringify([step.provider, step.model])))
+      throw new BudgetError(
+        t('模型与预算计划不符，请重新确认。', 'The model changed. Confirm the budget again.'),
+      )
+    const rate = step.provider === 'openrouter' ? quote?.(step.model) : undefined
+    const known = validRate(rate, step.model)
+    const strict = cap !== undefined && step.provider === 'openrouter'
+    if (strict && !known)
+      throw new BudgetError(
+        t(
+          step.model + ' 没有可核实的完整文本报价。请刷新模型库，或改用支持预算的模型。',
+          'No verified text rate for ' + step.model + '. Refresh the catalog or choose a supported model.',
+        ),
+      )
+    let limit = perCall
+    if (strict)
+      limit = Math.min(Number.isFinite(limit) ? limit : 4096, rate.outputLimit ?? Infinity, rate.context)
+    // A character estimate cannot bound tokenizer overhead. Reserve the
+    // entire advertised input window and cap the actual response upstream.
+    const reserve = strict ? charge(rate.context, rate.inputPrice) + charge(limit, rate.outputPrice) : 0n
+    return {
+      local: step.provider === 'ollama',
+      rate: known ? rate : undefined,
+      strict,
+      reserve,
+      outputLimit: Number.isFinite(limit) ? limit : undefined,
+    }
+  }
+
+  function check(total, amount) {
+    if (total > (limits?.calls ?? Infinity))
+      throw new BudgetError(
+        t(
+          '需要最多 ' + total + ' 次调用，超过设定的 ' + limits.calls + ' 次。请减少步骤或提高上限。',
+          'The plan needs up to ' +
+            total +
+            ' calls, above your limit of ' +
+            limits.calls +
+            '. Reduce the plan or raise the limit.',
+        ),
+      )
+    if (cap !== undefined && amount > cap)
+      throw new BudgetError(
+        t(
+          '按完整上下文及输出上限需预留 $' + dollars(amount) + '，超过 $' + limits.usd + ' 的预算。',
+          'Reserving the full context and output cap requires $' +
+            dollars(amount) +
+            ', above the $' +
+            limits.usd +
+            ' limit.',
+        ),
+      )
+  }
+
+  function preflight(plan, optional = [], slots = 0) {
+    const row = (call) => price(steps[call.index])
+    const required = plan.map(row)
+    // Live speakers are chosen dynamically. Any remaining speaker could
+    // take a turn, so budget for the most expensive permitted subset.
+    if (slots > 0)
+      required.push(
+        ...optional
+          .map(row)
+          .sort((a, b) => (a.reserve > b.reserve ? -1 : a.reserve < b.reserve ? 1 : 0))
+          .slice(0, slots),
+      )
+    const amount = required.reduce((sum, entry) => sum + entry.reserve, reserved)
+    check(calls + required.length, amount)
+    return {
+      calls: calls + required.length,
+      reservedUsd: dollars(amount),
+      unpricedCalls: required.filter((entry) => !entry.local && !entry.strict).length,
+    }
+  }
+
+  function summary() {
+    return {
+      calls,
+      reservedUsd: dollars(reserved),
+      unpricedCalls: calls - local - reportedCalls - estimatedCalls,
+      ...(reportedCalls && { reportedCalls, reportedUsd: reported }),
+      ...(estimatedCalls && { estimatedCalls, estimatedUsd: dollars(estimated) }),
+    }
+  }
+
+  async function run(step, onReserved) {
+    step.signal?.throwIfAborted()
+    const { rate, strict, reserve, local: isLocal, outputLimit } = price(step)
+    check(calls + 1, reserved + reserve)
+    // Synchronous admission before the first await. Keep reservations even
+    // on timeout or cancellation: the provider may have accepted the request.
+    calls++
+    reserved += reserve
+    if (isLocal) local++
+    onReserved?.(summary())
+    let cost, input, output
+    try {
+      const { provider, model, prompt, language, signal, onDelta, onUsage } = step
+      return await invoke({
+        provider,
+        model,
+        prompt,
+        signal,
+        ...(language && { language }),
+        ...(typeof onDelta === 'function' && { onDelta }),
+        ...(typeof onUsage === 'function' && { onUsage }),
+        ...(outputLimit !== undefined && { outputLimit, ...(tokenLimit && { tokenLimit: outputLimit }) }),
+        ...(strict && { maxPrice: { prompt: rate.inputPrice, completion: rate.outputPrice, request: 0 } }),
+        ...(step.provider === 'openrouter' && {
+          onCost(value) {
+            if (Number.isFinite(value) && value >= 0 && value <= 1000000) cost = value
+          },
+          onUsage(usage) {
+            if (Number.isSafeInteger(usage?.inputTokens) && usage.inputTokens >= 0) input = usage.inputTokens
+            if (Number.isSafeInteger(usage?.outputTokens) && usage.outputTokens >= 0)
+              output = usage.outputTokens
+            step.onUsage?.(usage)
+          },
+        }),
+      })
+    } finally {
+      if (cost !== undefined) {
+        reported += cost
+        reportedCalls++
+      } else if (rate && input !== undefined && output !== undefined) {
+        estimated += charge(input, rate.inputPrice) + charge(output, rate.outputPrice)
+        estimatedCalls++
+      }
+    }
+  }
+
+  return { preflight, invoke: run, summary }
+}
+
+export function prepareTaskBudget(spec, clients) {
+  if (spec.limits === undefined) return
+  const { steps, team, resumeTeam, resume } = spec
+  const budget = createTaskBudget({ ...spec, invoke: clients.invoke, quote: clients.quote })
+  if (!team) {
+    const preview = budget.preflight(steps.map((_, index) => ({ index })).slice(resume?.length ?? 0))
+    return { ...budget, preview }
+  }
+  const restored = resumeTeam ?? { rows: [] }
+  const remaining = teamRemaining(spec, restored)
+  const required = resumeTeam ? [] : [{ index: team.lead }]
+  const optional = []
+  for (const row of remaining.slice(0, -1)) {
+    const list = row <= steps.length ? required : optional
+    list.push({ index: (row - 1) % steps.length })
+  }
+  required.push({ index: team.reviewer })
+  const occupied = restored.rows.length + (restored.quiet?.length ?? 0)
+  const preview = budget.preflight(
+    required,
+    optional,
+    (team.callBudget ?? Infinity) - occupied - required.length,
+  )
+  return { ...budget, preview }
+}

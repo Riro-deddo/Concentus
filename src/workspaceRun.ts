@@ -1,6 +1,9 @@
 import { api, type Provider } from './data'
 import { language, t } from './i18n'
 import type { WorkspaceSpeed } from '../shared/workspace-speed.mjs'
+import type { BudgetLimits, BudgetSummary } from '../shared/budget-controls.mjs'
+import type { ContextOptions } from '../shared/context-plan.mjs'
+import type { VerificationSummary } from './WorkspaceVerify'
 
 type Model = { provider: Provider; model: string }
 type Usage = { inputTokens?: number; outputTokens?: number }
@@ -15,6 +18,8 @@ type Update = Call & { status: 'running' | 'done'; delta?: string }
 export type WorkspaceProgress = Update & { started: number; text: string }
 export type WorkspaceReport = Call & Model & { summary: string; usage?: Usage }
 export type WorkspaceResult = {
+  verification?: VerificationSummary
+  budget?: BudgetSummary
   durationMs: number
   summary: string
   changes: { path: string; before: string | null; after: string | null }[]
@@ -25,6 +30,9 @@ export type WorkspaceResult = {
 }
 
 type Task = {
+  context?: ContextOptions
+  limits?: BudgetLimits
+  stamp?: string
   id: string
   memory?: { projectKey: string; notes: string }
   prompt: string
@@ -65,12 +73,18 @@ export async function runWorkspace(
   body: Task,
   signal: AbortSignal,
   onProgress: (event: Update) => void,
+  onBudget: (summary: BudgetSummary) => void,
 ): Promise<WorkspaceResult> {
   const start = performance.now()
   // An old single-Codex server must reject this action, never reinterpret the selection.
   const response = await api(
     'workspace',
-    { ...body, action: 'develop', language: language(), stream: true },
+    {
+      ...body,
+      action: body.context || body.limits ? 'develop-v2' : 'develop',
+      language: language(),
+      stream: true,
+    },
     signal,
   )
   const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader()
@@ -85,7 +99,8 @@ export async function runWorkspace(
         const event = JSON.parse(line)
         if (event.error) throw Error(event.error)
         if (event.result) return { ...event.result, durationMs: performance.now() - start }
-        if (event.progress) onProgress(event.progress)
+        if (event.progress?.budget) onBudget(event.progress.budget)
+        else if (event.progress) onProgress(event.progress)
       }
     }
   } finally {

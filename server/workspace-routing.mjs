@@ -31,7 +31,7 @@ function assignedByUser(prompt, count) {
   return assignments
 }
 
-export function routeWork({ prompt, team, language, mode }, steps, timings) {
+export function routeWork({ prompt, team, language, mode, context }, steps, timings) {
   const t = translator(language)
   const assigned = assignedByUser(prompt, steps.length)
   const members = steps.map((step, i) => {
@@ -42,8 +42,12 @@ export function routeWork({ prompt, team, language, mode }, steps, timings) {
   // Give slower routes a head start when concurrency is constrained. Use known
   // speed and coding specialization to distribute only still-unassigned work.
   const order = [...members].sort((a, b) => (b.latency ?? 0) - (a.latency ?? 0)).map((m) => m.i)
+  // A previewed assignment must not change if another task finishes between
+  // preview and execution. Latency still affects the order in the queue.
   const score = (m) =>
-    (m.i === team.lead ? 1 : 0) + (m.coding ? 1 : 0) - Math.log2(1 + (m.latency ?? 10_000) / 10_000)
+    (m.i === team.lead ? 1 : 0) +
+    (m.coding ? 1 : 0) -
+    (context ? 0 : Math.log2(1 + (m.latency ?? 10_000) / 10_000))
   const free = members.filter((m) => !assigned.has(m.i)).sort((a, b) => score(b) - score(a))
   const roles =
     mode === 'read'

@@ -1,0 +1,102 @@
+details.ws-context {
+  margin-block: 0.8em;
+  padding: 0.7em 0.86em;
+  line-height: 1.55;
+  font-size: 0.91em;
+  min-width: 0;
+}
+.ws-context summary strong {
+  font-weight: 550;
+  color: var(--ink);
+}
+.ws-context summary span {
+  display: inline-block;
+  margin-inline-start: 0.9em;
+  font-size: 0.93em;
+  color: var(--muted);
+}
+.ws-context summary span.error,
+.ws-context-alert small {
+  color: var(--red);
+}
+.ws-context-actions,
+.ws-context-alert,
+.ws-context-checks,
+.ws-context label {
+  display: flex;
+  align-items: center;
+  gap: 0.38em 0.9em;
+}
+.ws-context-actions,
+.ws-context-alert,
+.ws-context-checks {
+  flex-wrap: wrap;
+  margin-block: 0.6em 0.35em;
+}
+.ws-context-actions {
+  gap: 0.35em;
+}
+.ws-context-actions button {
+  padding: 0.36em 0.85em;
+  border-radius: 0.6em;
+  color: var(--sub);
+  font-size: 0.96em;
+}
+.ws-context-actions [aria-pressed='true'] {
+  background: var(--select);
+  color: var(--blue);
+}
+.ws-context-members {
+  margin-block: 0.65em 0.45em;
+  border-block: 1px solid var(--line);
+  max-height: min(15em, 38dvh);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.ws-context-members details {
+  background: none;
+  padding: 0.4em 0;
+  font-size: inherit;
+}
+.ws-context-members details > div {
+  font-size: 0.94em;
+  padding: 0.32em 1em;
+  color: var(--sub);
+  user-select: text;
+}
+.ws-context-file {
+  margin-top: 0.75em;
+}
+.ws-context label {
+  min-width: 0;
+  margin: 0;
+  gap: 0.5em;
+  font-size: 0.97em;
+  font-weight: 400;
+  cursor: pointer;
+}
+.ws-context input[type='checkbox'] {
+  flex: none;
+  accent-color: var(--action);
+  width: 1.08em;
+  height: 1.08em;
+  margin: 0;
+}
+.workspace .ws-context select {
+  flex: 1;
+  background: var(--paper);
+  border-color: var(--line);
+  font-size: 1em;
+}
+.ws-context .text {
+  font-size: 0.96em;
+}
+@container (max-width: 27em) {
+  .ws-context-file > label {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ws-context-checks label {
+    min-height: 2.4em;
+  }
+}

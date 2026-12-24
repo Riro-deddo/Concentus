@@ -141,7 +141,7 @@ export async function readOllamaStream(body, onDelta, signal) {
   throw Error(interrupted)
 }
 
-export async function readCloudStream(body, provider, key, onDelta, signal, onUsage) {
+export async function readCloudStream(body, provider, key, onDelta, signal, onUsage, onCost) {
   const answer = output(onDelta, signal, key)
   const items = new Map()
   let usage,
@@ -235,7 +235,10 @@ export async function readCloudStream(body, provider, key, onDelta, signal, onUs
       // Treat only assistant content as visible. Never forward reasoning_content,
       // tool arguments, heartbeat events, metadata or alternate choices.
       // Compatible providers may send a final usage-only chunk with choices: [].
-      if (data.usage) usage = data.usage
+      if (data.usage) {
+        usage = data.usage
+        onCost?.(usage.cost)
+      }
       const choice = data.choices?.[0]
       if (!choice || (choice.index != null && choice.index !== 0)) continue
       if (choice.error && modelDenied(data)) throw Object.assign(Error(interrupted), { modelDenied: true })

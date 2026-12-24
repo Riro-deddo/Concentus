@@ -16,7 +16,7 @@ Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://gi
 
 Desktop apps include Node.js. Windows binaries are unsigned. The Mac app has an ad hoc signature and has not been notarized. Check the [SHA-256 file](https://github.com/Riro-deddo/Concentus/releases/latest/download/SHA256SUMS.txt) for your release. Version 0.23.0 and later support in-app updates from Settings.
 
-> **v0.29.0** Expand **Review evidence** under a team answer to inspect the reviewer's choices, disagreements and open questions alongside the original contributions. Diagnose client sign-in and keep unfinished checkpoints separately. See the [release notes](docs/releases/v0.29.0.md).
+> **v0.30.0** Preview which files each model will receive, set per-run budgets and compare checks on two disposable project copies before applying changes. See the [release notes and supported routes](docs/releases/v0.30.0.md).
 
 Choose **My models → Offline demo → Start demo** to explore with sample data. No account or model calls are needed. For a real task, choose a connected model, write a prompt and check the participants and estimated call count before sending.
 

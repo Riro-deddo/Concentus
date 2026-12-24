@@ -42,7 +42,7 @@ version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.pli
 resources="$app/Contents/Resources/app"
 mkdir "$stage/test" "$stage/scripts"
 cp scripts/update-feed.mjs "$stage/scripts/"
-cp test/workspace*.test.mjs test/cli-verified.test.mjs test/update-resume.test.mjs \
+cp test/workspace*.test.mjs test/*budget*.test.mjs test/cli-verified.test.mjs test/update-resume.test.mjs \
   test/draft-cache.test.mjs test/desktop-updates.test.mjs test/review-trace.test.mjs \
   test/history-retention.test.mjs test/client-diagnostics.test.mjs \
   test/team-checkpoint.test.mjs test/relay-checkpoint.test.mjs "$stage/test/"

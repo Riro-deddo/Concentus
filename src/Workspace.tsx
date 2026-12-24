@@ -31,9 +31,18 @@ import {
   WorkspaceModels,
 } from './WorkspaceModels'
 import { runWorkspace, workspaceProgress, type WorkspaceResult } from './workspaceRun'
+import type { Item } from './catalog'
+import { BudgetControls, BudgetReport } from './BudgetControls'
+import { WorkspaceContext } from './WorkspaceContext'
+import { useWorkspacePlan } from './useWorkspacePlan'
+import WorkspaceVerify, { type Verification } from './WorkspaceVerify'
+import type { BudgetLimits, BudgetSummary } from '../shared/budget-controls.mjs'
+import { normalizeContext, type ContextOptions } from '../shared/context-plan.mjs'
 import './workspace.css'
 
 type Props = {
+  items?: Item[]
+  previewSupported: boolean
   clients: Client[]
   busy: boolean
   connect: () => void
@@ -49,7 +58,15 @@ type Folder = {
   truncated: boolean
 }
 type Result = WorkspaceResult & { stats: TaskStats }
-type Recovery = { folder: Folder; result: Result; selected: string[]; conflict: boolean; parked?: boolean }
+type Recovery = {
+  folder: Folder
+  result: Result
+  selected: string[]
+  context?: ContextOptions
+  limits?: BudgetLimits
+  conflict: boolean
+  parked?: boolean
+}
 const reviewKey = 'concentus:review'
 function activeReview(): { id: string; token: string } | undefined {
   try {
@@ -149,11 +166,22 @@ function Changes({ changes }: { changes: Change[] }) {
   ))
 }
 
-export default function Workspace({ clients, busy, connect, onBusy, onPending }: Props) {
+export default function Workspace({
+  clients,
+  busy,
+  connect,
+  onBusy,
+  onPending,
+  items,
+  previewSupported,
+}: Props) {
   const [folder, setFolder] = useState<Folder>()
   const [path, setPath] = useState('')
   const [editing, setEditing] = useState(false)
   const [selected, setSelected] = useState<string[]>([])
+  const [context, setContext] = useState<ContextOptions>({ mode: 'smart' })
+  const [limits, setLimits] = useState<BudgetLimits>()
+  const [exposure, setExposure] = useState<BudgetSummary>()
   const [query, setQuery] = useState('')
   const [preview, setPreview] = useState<{ path: string; content: string }>()
   const [prompt, setPrompt] = useState('')
@@ -212,9 +240,25 @@ export default function Workspace({ clients, busy, connect, onBusy, onPending }:
   const controller = useRef<AbortController | null>(null)
   const pending = result?.status === 'pending'
   const locked = !!operation || busy || !!restoring
+  const allocation = normalizeContext(context, selected, steps)
+  const sharedPaths = selected.filter((path) => !allocation.excluded?.includes(path))
+  const task = { prompt, paths: selected, mode, speed, steps, team, context: allocation, limits }
+  const preflight = useWorkspacePlan(
+    previewSupported && folder && ready && !locked && !pending && !overLimit && !!prompt.trim()
+      ? {
+          ...task,
+          id: folder.id,
+          memory: memory.shared ? { projectKey: folder.projectKey, notes: memory.record.notes } : undefined,
+        }
+      : undefined,
+  )
+  const approved = preflight.plan
+  const blocked = !previewSupported || !approved
   const test =
-    folder && pending && mode === 'review' ? testCommand(folder.root, selected, result.changes) : undefined
-  const policy = workspacePolicy({ speed, steps, paths: selected, prompt, mode })
+    folder && pending && !result.verification && mode === 'review'
+      ? testCommand(folder.root, sharedPaths, result.changes)
+      : undefined
+  const policy = workspacePolicy({ speed, steps, paths: sharedPaths, prompt, mode })
   const local = steps.find((m) => m.provider === 'ollama')
   useWarmModel(folder?.id, local && !models.missing.includes(local) ? local.model : undefined)
   const scripts = folder?.files.filter((p) => /\.[cm]?js$/i.test(p)) ?? []
@@ -234,7 +278,7 @@ export default function Workspace({ clients, busy, connect, onBusy, onPending }:
     if (controller.current || busy) return
     const current = new AbortController()
     controller.current = current
-    const active = ['run', 'terminal', 'apply', 'undo'].includes(action)
+    const active = ['run', 'terminal', 'apply', 'undo', 'verify'].includes(action)
     if (active) onBusy?.(true)
     setOperation(action)
     setError('')
@@ -256,6 +300,9 @@ export default function Workspace({ clients, busy, connect, onBusy, onPending }:
     }
   }
   function loadFolder(next: Folder) {
+    setExposure(undefined)
+    setContext({ mode: 'smart' })
+    setLimits(undefined)
     setFolder(next)
     memory.load(next.projectKey)
     setPath(next.root)
@@ -268,6 +315,9 @@ export default function Workspace({ clients, busy, connect, onBusy, onPending }:
   function showReview(saved: Recovery) {
     restored.current = !!saved.parked
     loadFolder(saved.folder)
+    setContext(saved.context ?? { mode: 'smart' })
+    setLimits(saved.limits)
+    models.change({ steps: [], lead: 0, reviewer: 0 })
     setSelected(saved.selected)
     setResult(saved.result, saved.folder)
     setConflict(saved.conflict)
@@ -379,6 +429,7 @@ export default function Workspace({ clients, busy, connect, onBusy, onPending }:
   function refresh(changes: Change[] = []) {
     return request<Pick<Folder, 'files' | 'truncated'>>('list').then((data) => {
       setFolder((current) => current && { ...current, ...data })
+      if (pending && !changes.length) return
       const written = changes.filter((c) => c.after !== null).map((c) => c.path)
       setSelected((current) =>
         Array.from(new Set([...current, ...written]))
@@ -389,12 +440,12 @@ export default function Workspace({ clients, busy, connect, onBusy, onPending }:
     })
   }
   function run() {
-    if (!folder || pending || !ready || overLimit) return
+    if (!folder || pending || !ready || overLimit || blocked) return
     const start = () =>
       void perform('run', async (signal) => {
         const shared = memory.consume()
         const stats: TaskStats = {
-          files: selected.length,
+          files: approved.context.paths.length,
           models: steps.length,
           speed,
           mode: mode === 'read' ? 'read' : 'review',
@@ -402,17 +453,21 @@ export default function Workspace({ clients, busy, connect, onBusy, onPending }:
         memory.progress(stats, 'started')
         const stream = workspaceProgress()
         setProgress(stream)
+        setExposure(undefined)
         setTestAfterApply(false)
         setResult(undefined)
         const answer = await runWorkspace(
-          { id: folder.id, prompt, paths: selected, mode, speed, steps, team, memory: shared },
+          { ...task, id: folder.id, stamp: approved.stamp, memory: shared },
           signal,
           stream.update,
+          setExposure,
         ).catch((error) => {
           memory.progress(stats, 'stopped')
+          preflight.retry()
           throw error
         })
         const response = { ...answer, stats }
+        setExposure(undefined)
         memory.progress(stats, response.status)
         setResult(response)
         if (response.status === 'applied') {
@@ -432,6 +487,7 @@ export default function Workspace({ clients, busy, connect, onBusy, onPending }:
       details: [
         folder.root,
         ...steps.map(memberName),
+        ...approved.context.paths,
         ...(memory.shared
           ? [t('本次共享项目记忆', 'Share project memory for this task'), memory.record.notes]
           : []),
@@ -447,7 +503,13 @@ export default function Workspace({ clients, busy, connect, onBusy, onPending }:
     const runTest = action === 'apply' && testAfterApply ? test : undefined
     const accept = () =>
       void perform(action, async () => {
-        await request(action, { token: target.token })
+        try {
+          await request(action, { token: target.token })
+        } catch (error) {
+          if (action === 'apply' && target.verification)
+            showResult({ ...target, verification: { status: 'interrupted' } })
+          throw error
+        }
         if (action !== 'undo' && restored.current) {
           await forget()
           restored.current = false
@@ -658,7 +720,7 @@ export default function Workspace({ clients, busy, connect, onBusy, onPending }:
                   type="checkbox"
                   checked={selected.includes(p)}
                   aria-label={t('选择 ', 'Select ') + p}
-                  disabled={locked || (!selected.includes(p) && selected.length >= 32)}
+                  disabled={locked || pending || (!selected.includes(p) && selected.length >= 32)}
                   onChange={(e) =>
                     setSelected(e.target.checked ? [...selected, p] : selected.filter((v) => v !== p))
                   }
@@ -690,7 +752,7 @@ export default function Workspace({ clients, busy, connect, onBusy, onPending }:
               {selected.length} / 32
             </small>
             {selected.length > 0 && (
-              <button className="text" disabled={locked} onClick={() => setSelected([])}>
+              <button className="text" disabled={locked || pending} onClick={() => setSelected([])}>
                 {t('清空选择', 'Clear')}
               </button>
             )}
@@ -731,6 +793,52 @@ export default function Workspace({ clients, busy, connect, onBusy, onPending }:
               onChange={(e) => changePrompt(e.target.value)}
             />
             <WorkspaceModels models={models} disabled={locked || pending} connect={connect} />
+            {!previewSupported && (
+              <small className="error" role="alert">
+                {t(
+                  '本地服务尚不支持文件分配预览，请重启新版后执行。',
+                  'Restart the updated service to preview file access and run.',
+                )}
+              </small>
+            )}
+            {previewSupported && !pending && (
+              <>
+                <WorkspaceContext
+                  paths={selected}
+                  steps={steps}
+                  value={context}
+                  onChange={setContext}
+                  plan={approved?.context}
+                  disabled={locked}
+                />
+                <BudgetControls
+                  value={limits}
+                  onChange={setLimits}
+                  steps={steps}
+                  items={items}
+                  disabled={locked}
+                />
+                {preflight.error && (
+                  <div className="ws-row" role="alert">
+                    <small className="error">{preflight.error}</small>
+                    <button className="text" onClick={preflight.retry}>
+                      {t('重新检查', 'Check again')}
+                    </button>
+                  </div>
+                )}
+                {preflight.checking && (
+                  <small role="status">
+                    {t('正在本机检查文件分配与预算…', 'Checking files and budget locally…')}
+                  </small>
+                )}
+                {approved && limits?.usd !== undefined && (
+                  <small>
+                    {t('本次最多预留', 'Maximum reservation')} {'$'}
+                    {approved.budget.reservedUsd}
+                  </small>
+                )}
+              </>
+            )}
             {overLimit && (
               <small className="error" role="alert">
                 {t(
@@ -770,7 +878,7 @@ export default function Workspace({ clients, busy, connect, onBusy, onPending }:
               )}
               <button
                 className="primary"
-                disabled={locked || pending || !ready || !prompt.trim() || overLimit}
+                disabled={locked || pending || !ready || !prompt.trim() || overLimit || blocked}
                 onClick={run}
               >
                 <ArrowUp />
@@ -802,14 +910,14 @@ export default function Workspace({ clients, busy, connect, onBusy, onPending }:
                             'The lead assigns work. Models work in parallel, then the reviewer integrates.',
                           )}{' '}
                   {t(
-                    '任务、所选文件和协作内容将在所选模型间共享。',
-                    'Selected models share the task, selected files and contributions.',
+                    '按预览分发文件，任务与协作内容会在成员间共享。',
+                    'Files follow the preview. Participants share the task and contributions.',
                   )}
                 </>
               ) : (
                 t(
-                  '运行时会将任务和所选文件发送给所选模型。',
-                  'The selected model receives the task and selected files.',
+                  '运行时会将任务和预览内的文件发给模型。',
+                  'The model receives the task and files in the preview.',
                 )
               )}{' '}
               {mode === 'read'
@@ -833,6 +941,7 @@ export default function Workspace({ clients, busy, connect, onBusy, onPending }:
             )
           )}
           {!editing && errorMessage}
+          {exposure && <BudgetReport summary={exposure} />}
           {!pending && ticket && drafts && (
             <div className="ws-row">
               <small>{t('此项目有暂存的修改。', 'Saved review for this project.')}</small>
@@ -884,6 +993,7 @@ export default function Workspace({ clients, busy, connect, onBusy, onPending }:
                 </small>
               </div>
               <ModelReports reports={result.reports} />
+              {result.budget && <BudgetReport summary={result.budget} />}
               <pre>{result.summary}</pre>
               {folder.projectKey && (
                 <button
@@ -895,6 +1005,27 @@ export default function Workspace({ clients, busy, connect, onBusy, onPending }:
                 </button>
               )}
               <Changes changes={result.changes} />
+              {pending && previewSupported && (
+                <WorkspaceVerify
+                  key={result.token}
+                  initial={result.verification}
+                  files={folder.files}
+                  selected={sharedPaths}
+                  changes={result.changes}
+                  locked={locked || conflict}
+                  running={operation === 'verify'}
+                  onCancel={() => controller.current?.abort()}
+                  onVerify={(data, done) =>
+                    void perform('verify', async () => {
+                      setTestAfterApply(false)
+                      showResult({ ...result, verification: { status: 'interrupted' } })
+                      const value = await request<Verification>('verify', { token: result.token, ...data })
+                      showResult({ ...result, verification: { status: value.status } })
+                      done(value)
+                    })
+                  }
+                />
+              )}
               {pending && conflict && (
                 <p className="error">
                   {t(
@@ -939,7 +1070,13 @@ export default function Workspace({ clients, busy, connect, onBusy, onPending }:
                   <button className="outline" disabled={locked} onClick={() => resolve('discard')}>
                     {t('放弃修改', 'Discard changes')}
                   </button>
-                  <button className="primary" disabled={locked || conflict} onClick={() => resolve('apply')}>
+                  <button
+                    className="primary"
+                    disabled={
+                      locked || conflict || (!!result.verification && result.verification.status !== 'passed')
+                    }
+                    onClick={() => resolve('apply')}
+                  >
                     {t('应用修改', 'Apply changes')}
                   </button>
                 </div>

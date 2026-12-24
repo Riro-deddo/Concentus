@@ -4,23 +4,29 @@ import { checkContribution } from './workspace-edits.mjs'
 import { availableParallelism, freemem } from 'node:os'
 import { createScheduler } from '../shared/concurrency.mjs'
 import { readPlan } from '../shared/workflow.mjs'
-import { workspaceChoices } from '../shared/workspace-models.mjs'
-import { WorkspaceFileError } from './workspace-files.mjs'
+import { validWorkspaceStep, workspaceChoices } from '../shared/workspace-models.mjs'
+import { allocateContext, contextKey, localMember } from '../shared/context-plan.mjs'
+import { BudgetError } from '../shared/budget-controls.mjs'
+import { validatePaths, WorkspaceFileError } from './workspace-files.mjs'
 import { reportUsage } from './usage.mjs'
 
 function fail(zh, en) {
   throw new WorkspaceFileError(zh, en)
 }
 
-function participants({ steps, team }, clients) {
+function validateMembers({ steps, team }) {
   const valid = (index) => Number.isInteger(index) && index >= 0 && index < steps.length
   if (
     !Array.isArray(steps) ||
     !steps.length ||
+    !steps.every(validWorkspaceStep) ||
+    new Set(steps.map(contextKey)).size !== steps.length ||
     (steps.length === 1 ? team !== undefined : !valid(team?.lead) || !valid(team?.reviewer))
   )
     fail('请选择参与模型及分工。', 'Choose the participating models and their roles.')
+}
 
+function participants({ steps }, clients) {
   // Check the entire team against a single fresh snapshot before the first paid call.
   const allowed = new Map(workspaceChoices(clients).map((step) => [step.provider + '|' + step.model, step]))
   return steps.map((requested) => {
@@ -48,6 +54,10 @@ function instructions({ prompt, mode, language, speed, memory }, files, phase, c
     language === 'en' ? 'Write the explanation in English.' : '请用中文说明结果。',
   ]
   if (phase === 'plan') {
+    if (context.memberScopes)
+      lines.push(
+        'Respect memberScopes. Each member only sees the listed source files. Match each assignment to its role and scope. Do not quote source contents in assignments.',
+      )
     lines.push(
       read
         ? 'Divide the analysis into complementary investigations. Do not request edits.'
@@ -117,6 +127,138 @@ function instructions({ prompt, mode, language, speed, memory }, files, phase, c
   return lines.join('\n')
 }
 
+function invalidContext() {
+  fail('文件分配已变化或无效，请重新检查。', 'File assignments changed or are invalid. Review the selection.')
+}
+
+function localRequired() {
+  fail(
+    '仅本地文件及其引用只能交给本机 Ollama。请更换全部成员，或排除这些文件并移除相关引用。',
+    'Local-only files and their references require an all-local Ollama team. Change models or exclude these files and remove references.',
+  )
+}
+
+function validateContext(body, files) {
+  const { steps, context } = body
+  const paths = body.paths === undefined && !context ? [] : body.paths
+  validatePaths(paths)
+  if (
+    !Array.isArray(files) ||
+    paths.length !== files.length ||
+    paths.some((path, i) => files[i]?.path !== path || typeof files[i].content !== 'string')
+  )
+    invalidContext()
+  if (context === undefined) return
+  if (
+    !context ||
+    !['smart', 'all'].includes(context.mode) ||
+    Object.keys(context).some((k) => !['mode', 'localOnly', 'excluded', 'assignments'].includes(k))
+  )
+    invalidContext()
+  const { localOnly = [], excluded = [], assignments = {} } = context
+  for (const list of [localOnly, excluded]) {
+    if (
+      !Array.isArray(list) ||
+      list.length > paths.length ||
+      new Set(list).size !== list.length ||
+      !list.every((path) => paths.includes(path))
+    )
+      invalidContext()
+  }
+  if (!assignments || typeof assignments !== 'object' || Array.isArray(assignments)) invalidContext()
+  for (const [path, ids] of Object.entries(assignments)) {
+    if (
+      context.mode !== 'smart' ||
+      !paths.includes(path) ||
+      excluded.includes(path) ||
+      !Array.isArray(ids) ||
+      ids.length > steps.length ||
+      new Set(ids).size !== ids.length ||
+      ids.some((i) => !Number.isInteger(i) || i < 0 || i >= steps.length)
+    )
+      invalidContext()
+  }
+  if (!localOnly.length || steps.every(localMember)) return
+  if (localOnly.some((path) => !excluded.includes(path))) localRequired()
+  // Reject direct references to an excluded local file in shared input. A
+  // second check below covers generated assignments, notes and peer reports.
+  const canonical = (s) => s.normalize('NFC').replaceAll('\\', '/').toLowerCase()
+  const privateNames = localOnly.map((path) => canonical(path.split('/').at(-1)))
+  const check = (text) => {
+    const normalized = canonical(text)
+    if (privateNames.some((name) => normalized.includes(name))) localRequired()
+  }
+  check(body.prompt)
+  if (body.memory) check(body.memory.notes)
+  for (const file of files) if (!excluded.includes(file.path)) check(file.path + '\n' + file.content)
+  return check
+}
+
+// This synchronous preview uses just the workspace snapshot. Neither client
+// discovery nor a paid model call is needed. Only context and calls are public.
+export function prepareWorkspace(body, files, timings = createTimings()) {
+  validateMembers(body)
+  const check = validateContext(body, files)
+  const { steps, speed, team, context: options } = body
+  const included = files.filter((f) => !options?.excluded?.includes(f.path))
+  const paths = included.map((f) => f.path)
+  const mode = options?.mode ?? 'all'
+  const policy = speed ? workspacePolicy({ ...body, paths }) : { localPlan: false, peerReview: false }
+  const route = team ? routeWork(body, steps, timings) : { order: [0], tasks: [] }
+  const work = allocateContext(body, included, route.tasks)
+  const members = steps.map(({ provider, model }, index) => ({
+    provider,
+    model,
+    index,
+    workPaths: work[index],
+    paths: team?.reviewer === index ? paths : work[index],
+    reviewer: team?.reviewer === index,
+    calls: 0,
+    inputTokens: 0,
+  }))
+  const plan = { members: members.map((m) => m.index + 1) }
+  if (team && mode === 'smart' && !policy.localPlan)
+    plan.memberScopes = members.map((m) => ({
+      id: m.index + 1,
+      paths: m.workPaths,
+      role: route.tasks[m.index],
+    }))
+  const calls = []
+  const add = (phase, index, data) => {
+    const m = members[index]
+    const selected = phase === 'review' ? paths : m.workPaths
+    // Count static instructions, task, memory, files and known roles. Future
+    // generated plans and peer responses are unknown at preview time.
+    const prompt = instructions(body, scope(included, selected), phase, data)
+    check?.(prompt)
+    const inputTokens = Math.ceil(Buffer.byteLength(prompt) / 2)
+    calls.push({ phase, index, provider: m.provider, model: m.model, paths: selected, inputTokens })
+    m.calls++
+    m.inputTokens += inputTokens
+  }
+  if (!team) add('single', 0)
+  else {
+    const fast = speed === 'fast'
+    if (!policy.localPlan) add('plan', team.lead, plan)
+    for (const { index } of members)
+      if (!fast || index !== team.reviewer)
+        add('develop', index, { member: index + 1, assignment: route.tasks[index] })
+    if (policy.peerReview)
+      for (const { index } of members)
+        add('peer', index, { member: index + 1, target: { id: ((index + 1) % steps.length) + 1 } })
+    add('review', team.reviewer, {
+      contributions: [],
+      ...(fast && { ownAssignment: route.tasks[team.reviewer] }),
+    })
+  }
+  const inputTokens = members.reduce((sum, m) => sum + m.inputTokens, 0)
+  return { context: { mode, paths, members, inputTokens }, calls, route, policy, plan, check }
+}
+
+function scope(files, paths) {
+  return files.filter((f) => paths.includes(f.path)).map(({ path, content }) => ({ path, content }))
+}
+
 function totals(reports) {
   const result = {}
   for (const field of ['inputTokens', 'outputTokens']) {
@@ -162,11 +304,11 @@ export async function runModels(
   emit = () => {},
   resources,
   timings = createTimings(),
+  prepared = prepareWorkspace(body, files, timings),
 ) {
   const steps = participants(body, await clients.discover())
   const { team, language, speed } = body
-  // Old clients have no cost selector. Keep their original model-led plan and progress contract.
-  const policy = speed ? workspacePolicy(body) : { localPlan: false, peerReview: false }
+  const { policy, route, calls, check } = prepared
   const stop = new AbortController()
   const combined = AbortSignal.any([signal, stop.signal])
   const schedule = createScheduler({
@@ -179,6 +321,11 @@ export async function runModels(
 
   async function call(phase, index, context) {
     const step = steps[index]
+    const entry = calls.find((c) => c.phase === phase && c.index === index)
+    if (!entry || entry.provider !== step.provider || entry.model !== step.model) invalidContext()
+    const selected = scope(files, entry.paths)
+    const prompt = instructions(body, selected, phase, context)
+    check?.(prompt)
     const deadline = AbortSignal.any([combined, AbortSignal.timeout(300_000)])
     deadline.throwIfAborted()
     emit({ phase, index, status: 'running' })
@@ -190,13 +337,14 @@ export async function runModels(
         ...step,
         language,
         signal: deadline,
-        prompt: instructions(body, files, phase, context),
+        prompt,
         ...(live ? { onDelta: live.append } : {}),
         onUsage: (counts) =>
           reportUsage((value) => (usage = value), counts?.inputTokens, counts?.outputTokens),
       })
-    } catch {
+    } catch (error) {
       deadline.throwIfAborted()
+      if (error instanceof BudgetError) throw error
       const name = step.provider + (step.model ? ' / ' + step.model : '')
       fail(
         name + ' 执行失败。请检查连接、账号权限、文本长度和额度，文件未写入。',
@@ -219,7 +367,7 @@ export async function runModels(
     const elapsedMs = Math.round(performance.now() - start)
     const stats = speed ? { elapsedMs } : {}
     const notes =
-      speed && phase === 'develop' && body.mode !== 'read' ? checkContribution(text, files) : undefined
+      speed && phase === 'develop' && body.mode !== 'read' ? checkContribution(text, selected) : undefined
     if (notes) stats.checks = notes.length
     if (phase === 'develop') timings.record(step, elapsedMs)
     emit({ phase, index, status: 'done', ...stats })
@@ -228,16 +376,14 @@ export async function runModels(
 
   if (!team) reports.push(await call('single', 0))
   else {
-    const members = steps.map((_, i) => i + 1)
-    const route = routeWork(body, steps, timings)
     const order = speed ? route.order : steps.map((_, i) => i)
     let tasks, plan
     if (policy.localPlan) {
       tasks = route.tasks
       plan = { phase: 'plan', index: team.lead, ...steps[team.lead], local: true, elapsedMs: 0 }
     } else {
-      plan = await call('plan', team.lead, { members })
-      tasks = readPlan(plan.summary, members.length)
+      plan = await call('plan', team.lead, prepared.plan)
+      tasks = readPlan(plan.summary, steps.length)
       if (!tasks)
         fail(
           '主模型没有给出完整分工。已停止，未写入文件。请重试或更换主模型。',

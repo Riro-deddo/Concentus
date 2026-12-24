@@ -17,6 +17,9 @@ export async function runMixed(
   supportsLanguage = true,
 ) {
   signal.throwIfAborted()
+  // All reservations belong to one server ledger, including retries of a subset.
+  // The budget endpoint rejects unsupported routes before it makes a paid call.
+  if (spec.limits) return stream(spec, signal, update, handoff)
   // Decide before dispatch. Never replay a potentially paid request on an error or a dropped connection.
   const localEnglish = spec.language === 'en' && !supportsLanguage
   if (localEnglish && spec.demo && !spec.team && !spec.tokenLimit) {
