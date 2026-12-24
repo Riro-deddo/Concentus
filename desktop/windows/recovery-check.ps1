@@ -1,4 +1,4 @@
-# Only called on an archive expanded into a fresh temporary directory.
+# Use a fresh disposable profile per package. Installation checks run only on Windows CI.
 function Test-ConcentusRecovery {
     param([string]$Scratch, [string]$Portable)
     $profileRoot = (New-Item -ItemType Directory -Path "$Scratch\recovery").FullName

@@ -91,7 +91,7 @@ jobs:
         with:
           name: Concentus-macOS
           path: desktop-dist
-      - name: Install DMG, verify CLI discovery and launch the native app twice
+      - name: Install DMG, verify CLI discovery and recover across three native launches
         id: desktop
         run: bash desktop/macos/check.sh
         env:

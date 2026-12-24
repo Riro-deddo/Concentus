@@ -63,6 +63,7 @@ if (!$PortableOnly -or $TestPortableUpdate) {
 }
 if (!$PortableOnly -or $TestRecovery) {
     . "$PSScriptRoot\recovery-check.ps1"
+    Write-Output 'Checking task recovery in the portable Windows client.'
     Test-ConcentusRecovery -Scratch $scratch -Portable $portable
 }
 if ($PortableOnly) {
@@ -96,6 +97,9 @@ function Assert-ConcentusInstallation {
 }
 Invoke-ConcentusSetup $setup
 Assert-ConcentusInstallation
+Write-Output 'Checking task recovery in the installed Windows client.'
+$freshProfile = (New-Item -ItemType Directory -Path (Join-Path $scratch 'installed')).FullName
+Test-ConcentusRecovery -Scratch $freshProfile -Portable $dir
 New-Item -ItemType Directory -Path $data -Force | Out-Null
 Set-Content -LiteralPath "$data\keep.txt" 'profile'
 Set-Content -LiteralPath "$dir\keep.txt" 'user file'

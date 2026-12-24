@@ -22,7 +22,8 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run build
       - run: npm test
-      - name: Check draft recovery and follow-ups in Chrome with local fixtures
+      - name: Check task recovery, drafts and follow-ups in Chrome with local fixtures
         run: |
           npm install --prefix "$RUNNER_TEMP/qa" --ignore-scripts --no-audit --no-fund playwright-core@1.62.1
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-workbench.cjs
+          NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-recovery.cjs

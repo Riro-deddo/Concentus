@@ -20,7 +20,7 @@ The default `CONCENTUS_MACOS_SIGNING=adhoc` builds a universal DMG without crede
 
 Run `npm run build` without credentials. On a disposable macOS runner expose the six secrets only to `bash desktop/macos/build.sh`. The script imports the identity into a temporary keychain, validates the certificate and team, and signs the Node runtime, app and disk image in order. Only the Node executable receives the [JIT entitlement](https://developer.apple.com/documentation/BundleResources/Entitlements/com.apple.security.cs.allow-jit). The script waits for [Apple notarization](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow/), requires an accepted result, staples the ticket to the DMG and checks Gatekeeper before publishing the local file. Its exit trap removes the temporary keychain and private files.
 
-Pass only the signing mode to `bash desktop/macos/check.sh` on each disposable GitHub Actions Mac. These jobs verify the stapled image, assess the installed app and launch it twice. Never expose signing keys to pull requests or untrusted code.
+Pass only the signing mode to `bash desktop/macos/check.sh` on each disposable GitHub Actions Mac. These jobs verify the stapled image, assess the installed app and confirm recovery across three launches. Never expose signing keys to pull requests or untrusted code.
 
 ## Monitoring
 
