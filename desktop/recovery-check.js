@@ -62,7 +62,16 @@ async function checkRecovery(again, root, inspectClient = false, prior = '', fin
     field.dispatchEvent(new Event('input', { bubbles: true }))
   }
   async function open(name) {
-    if (query('.ws-title')) await click('.ws-title > button')
+    if (query('.ws-title')) {
+      const switchFolder = await wait(
+        () =>
+          Array.from(document.querySelectorAll('.ws-title > button')).find(
+            (button) => !button.disabled && /^(切换目录|Switch folder)$/.test(button.textContent.trim()),
+          ),
+        'Switch folder action',
+      )
+      switchFolder.click()
+    }
     type(await element('.ws-open input'), root + '/' + name)
     await pause(100)
     await click('.ws-open .ws-row button')
@@ -161,6 +170,17 @@ async function checkRecovery(again, root, inspectClient = false, prior = '', fin
     await click('button.ws-memory-cancel')
     assert(!(await element('input.ws-memory-share')).checked, 'sharing enabled after relaunch')
     assert((await element('.ws-compose textarea')).value === draft, 'draft missing after relaunch')
+    await click('button.ws-snapshot-open')
+    await wait(() => {
+      const panel = query('dialog[open] .ws-snapshots')
+      return (
+        panel &&
+        !panel.querySelector('[role="status"]') &&
+        /此项目还没有快照|No snapshots for this project yet/.test(panel.textContent)
+      )
+    }, 'empty snapshots for a project without file writes')
+    await click('dialog[open] .dialog-inner > .line > button.icon')
+    await wait(() => !query('dialog[open]'), 'snapshots closing')
     assert(!(await open('Project B')).value, 'notes crossed project boundary')
     assert(!(await element('.ws-compose textarea')).value, 'draft crossed project boundary')
     await click('button.ws-memory-cancel')
