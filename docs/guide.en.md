@@ -101,7 +101,7 @@ A single model takes one call. For teams, `n` counts all selected models, includ
 | Balanced (default) | Concentus assigns simple tasks locally. The lead plans complex tasks. All members work in parallel, then the reviewer integrates the results in a separate call. | Simple `n + 1`, complex `n + 2` |
 | Deep | The lead assigns work. All members work in parallel, then each reviews a peer’s contribution before the reviewer integrates the results. | `2n + 2` |
 
-Balanced uses local planning for up to 3 selected files and 1,600 prompt characters unless it detects keywords such as “cross-module”, “migration” or “security audit”. To assign work explicitly, put `Member #1 Fix the cart total.` and `Member #2 Add tests.` on separate lines. Local planning honors these assignments first, then uses coding specialization and response times from the current service session to distribute remaining work.
+Balanced uses local planning for up to 3 included files and 1,600 prompt characters unless it detects keywords such as “cross-module”, “migration” or “security audit”. To assign work explicitly, put `Member #1 Fix the cart total.` and `Member #2 Add tests.` on separate lines. Local planning honors these assignments first, then uses coding specialization to distribute remaining work. Response times can affect queue order. File access stays as previewed.
 
 Workspace tries to preload the first selected local Ollama model and asks Ollama to keep it in memory for 5 minutes. The warmup sends an empty message list, downloads no models and shares no task or project data. During a task, supported connections show replies as they arrive. Other connections show elapsed time until the reply is ready.
 

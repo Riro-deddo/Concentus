@@ -136,7 +136,8 @@ async function folder(input) {
 
 async function entry(path) {
   try {
-    const stat = await lstat(path)
+    // NTFS file IDs can exceed Number.MAX_SAFE_INTEGER.
+    const stat = await lstat(path, { bigint: true })
     if (stat.isSymbolicLink() || (await realpath(path)).normalize('NFC') !== path.normalize('NFC')) invalid()
     return stat
   } catch (e) {
@@ -162,21 +163,54 @@ async function parents(root, path, created) {
   return true
 }
 
+const readFlags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
+async function checkHandle(file, stat, current) {
+  if (!current.isFile() || current.nlink !== 1n || current.ino !== stat.ino) invalid()
+  if (current.dev === stat.dev) return
+  // Node 22 can omit the device number for Windows virtualized temp paths.
+  // Recheck the canonical entry and compare two independent file handles
+  // while the first remains open. Never accept conflicting device IDs.
+  if (!windows || stat.dev !== 0n || !current.dev || !current.ino) invalid()
+  const again = await entry(file)
+  if (
+    !again?.isFile() ||
+    again.nlink !== 1n ||
+    again.ino !== stat.ino ||
+    (again.dev && again.dev !== current.dev) ||
+    again.birthtimeNs !== current.birthtimeNs ||
+    stat.birthtimeNs !== current.birthtimeNs
+  )
+    invalid()
+  const confirm = await open(file, readFlags)
+  try {
+    const other = await confirm.stat({ bigint: true })
+    if (
+      !other.isFile() ||
+      other.nlink !== 1n ||
+      other.dev !== current.dev ||
+      other.ino !== current.ino ||
+      other.birthtimeNs !== current.birthtimeNs
+    )
+      invalid()
+  } finally {
+    await confirm.close()
+  }
+}
+
 async function read(root, path) {
   if (!(await parents(root, path))) return null
   const file = join(root, path)
   const stat = await entry(file)
   if (!stat) return null
-  if (!stat.isFile() || stat.nlink !== 1) invalid()
+  if (!stat.isFile() || stat.nlink !== 1n) invalid()
   if (stat.size > fileBytes) tooLarge()
-  const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  const handle = await open(file, readFlags)
   try {
-    const current = await handle.stat()
-    if (!current.isFile() || current.nlink !== 1 || current.ino !== stat.ino || current.dev !== stat.dev)
-      invalid()
-    const data = Buffer.alloc(stat.size + 1)
+    await checkHandle(file, stat, await handle.stat({ bigint: true }))
+    const size = Number(stat.size)
+    const data = Buffer.alloc(size + 1)
     const { bytesRead } = await handle.read(data)
-    if (bytesRead !== stat.size) conflict()
+    if (bytesRead !== size) conflict()
     const bytes = data.subarray(0, bytesRead)
     const text = bytes.toString('utf8')
     if (!Buffer.from(text).equals(bytes)) invalid()

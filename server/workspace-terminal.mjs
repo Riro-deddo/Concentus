@@ -5,15 +5,12 @@ import { snapshotFiles, WorkspaceFileError } from './workspace-files.mjs'
 const maxOutput = 64 * 1024
 const flags = process.allowedNodeEnvironmentFlags
 const permission = flags.has('--permission') ? '--permission' : '--experimental-permission'
-const isolation = flags.has('--test-isolation')
-  ? '--test-isolation=none'
-  : '--experimental-test-isolation=none'
 
-// Node's --test path expansion walks intermediate directories, which would
-// require granting access to unselected siblings. Use the same built-in
-// test runner with one literal entry for nested files. This script is fixed:
+// Even root-level --test entries can trigger directory scans on Node 22.
+// Give the built-in runner one literal entry without granting access to
+// unselected siblings. This script is fixed:
 // only argv contains the reviewed path, never evaluated source from a request.
-const nestedTest = `
+const singleTest = `
 const { run } = require('node:test')
 const { spec } = require('node:test/reporters')
 const tests = run({ files: [process.argv[1]], isolation: 'none' })
@@ -73,11 +70,7 @@ export async function runTerminal(root, request, signal) {
     ...(flags.has('--disable-sigusr1') ? ['--disable-sigusr1'] : []),
     ...files.map((file) => '--allow-fs-read=' + join(root, file.path)),
     // The default test runner forks a child per file. Keep child process access disabled.
-    ...(kind !== 'test'
-      ? action
-      : path.includes('/')
-        ? ['--eval', nestedTest]
-        : [...action, isolation, '--test-reporter=spec']),
+    ...(kind === 'test' ? ['--eval', singleTest] : action),
     '--',
     entry,
   ]
