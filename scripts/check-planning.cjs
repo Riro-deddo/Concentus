@@ -15,6 +15,7 @@ async function check() {
   const proposed = 'export const total = 2'
   await writeFile(file, original)
   await writeFile(join(root, 'private.md'), 'SECRET_FIXTURE')
+  await writeFile(join(root, 'values.json'), '{"expected":2}')
   const calls = []
   const app = createApp({
     discover: async () => [{ id: 'codex', status: 'ready', models: [], verifiedModels: [], detail: '' }],
@@ -82,6 +83,16 @@ async function check() {
       await click('开始执行')
       await click('在副本中验证')
       assert.doesNotMatch(await l('dialog').innerText(), /private.md/)
+      await l('.ws-verification-plan details summary').click()
+      await label('values.json').check()
+      assert.match(await l('dialog .ws-code').innerText(), /values\.json/)
+      for (const width of [1366, 390, 320]) {
+        await page.setViewportSize({ width, height: 844 })
+        assert.ok(await label('检查文件 1').evaluate((el) => el.clientWidth >= 145), 'File name hidden')
+        assert.ok(await label('values.json').evaluate((el) => el.clientWidth <= 32), 'Checkbox too wide')
+        assert.ok(await l('dialog').evaluate((el) => el.scrollWidth <= el.clientWidth))
+      }
+      await page.setViewportSize({ width: 1366, height: 920 })
       await click('确认验证')
       await l('.ws-verify details').waitFor()
       assert.match(await l('.ws-verify details').innerText(), /原版\s*通过.*修改版\s*通过/)

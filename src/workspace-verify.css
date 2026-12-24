@@ -41,8 +41,20 @@
   gap: 0.5em;
   align-items: center;
 }
+.ws-check {
+  flex-wrap: wrap;
+}
+.ws-check select {
+  width: auto;
+  margin-top: 0;
+  min-width: 0;
+}
+.ws-check select:first-child {
+  flex: 0 0 auto;
+}
 .ws-check select:nth-child(2) {
-  flex: 1;
+  flex: 1 1 11em;
+  text-overflow: ellipsis;
 }
 .ws-verification-plan input[type='search'] {
   margin-top: 0.6em;
@@ -55,15 +67,16 @@
 .ws-verification-files label {
   padding-block: 0.36em;
   cursor: pointer;
+  overflow-wrap: anywhere;
 }
 .ws-verification-files input {
   accent-color: var(--action);
   flex: none;
+  width: 1.1em;
+  height: 1.1em;
+  margin: 0;
 }
 @media (max-width: 420px) {
-  .ws-check {
-    flex-wrap: wrap;
-  }
   .ws-check select:nth-child(2) {
     order: 1;
     flex-basis: 100%;
