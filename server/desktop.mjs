@@ -67,6 +67,7 @@ async function launch() {
     })
     createInterface({ input: process.stdin, terminal: false }).on('line', (line) => {
       if (line === 'UPDATE_FAILED') updates.installFailed()
+      if (line === 'UPDATE_PAUSED') updates.installPaused()
     })
   }
   runtime = createRuntime({ dataDir, desktopSecret: secret, webKit, updates })

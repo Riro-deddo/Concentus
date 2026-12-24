@@ -91,9 +91,9 @@ export function apiAnswer(provider, data, secret, tokenLimit, onUsage) {
     throw Error('服务商拒绝了请求，请检查权限、额度和任务内容。')
   const cutoff = hitLimit(provider, data)
   const limited = !!tokenLimit && cutoff
-  // A confirmed output cutoff can be billed even though the partial answer
-  // cannot be used as a completed result. Never infer usage from the limit.
-  if (cutoff && !limited) apiUsage(provider, data.usage, secret, onUsage)
+  // A provider can bill a refused, incomplete or empty turn. Validate the
+  // counters independently. The answer must still pass every content check.
+  const tokens = apiUsage(provider, data?.usage, secret, onUsage)
   const text = answerText(provider, data, limited) ?? ''
   if (typeof text !== 'string' || (!limited && !text.trim()) || text.includes(secret))
     throw Error(
@@ -101,6 +101,5 @@ export function apiAnswer(provider, data, secret, tokenLimit, onUsage) {
         ? 'Open WebUI 未返回有效文本。'
         : '服务商未返回可用的文本，请检查模型 ID 和调用权限。',
     )
-  const tokens = apiUsage(provider, data.usage, secret, onUsage)
   return tokenLimit ? relayResult(text, limited, tokens) : text.trim()
 }

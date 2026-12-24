@@ -73,10 +73,10 @@ export async function loadReview(dataDir, projectKey, ticket, remove = false) {
 // A new verification invalidates every previous authorization, even in a
 // different window. Publish that requirement before starting any child.
 // Re-encrypt with a fresh IV and the original expiry, never store test output.
-export async function requireReviewCheck(dataDir, projectKey, ticket, attempt) {
+export async function requireReviewCheck(dataDir, projectKey, ticket, attempt, plan) {
   const { key, path, time, pending } = await openReview(dataDir, projectKey, ticket)
   if (Date.now() - time >= ttl) throw Error('Expired')
-  pending.verification = { status: 'interrupted', attempt }
+  pending.verification = { status: 'interrupted', attempt, plan }
   const envelope = seal(key, projectKey, { time, pending })
   const temp = path + '.' + randomBytes(8).toString('hex') + '.tmp'
   await writeFile(temp, envelope, { flag: 'wx', mode: 0o600, flush: true })

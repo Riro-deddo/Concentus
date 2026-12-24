@@ -368,6 +368,7 @@ async function liveDiscussion(
   const summary = policy?.summary(
     speakers.every((s) => s.turns > team.rounds),
     messages.length > 0,
+    !!resumeTeam,
   )
   for (const speaker of speakers) {
     const reason = speaker.failed ? t(...notices.noContribution) : summary || t(...notices.nothingNew)

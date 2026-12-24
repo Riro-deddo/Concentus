@@ -77,7 +77,12 @@ test('a verification started after parking also blocks earlier windows and reope
   const call = (action, body) => restarted.handle({ id, action, language: 'en', ...body }, signal)
   const reopened = (await call('restore', saved)).result
   assert.equal(reopened.verification.status, 'interrupted')
+  assert.deepEqual(reopened.verificationPlan.checks, [{ kind: 'test', path: 'sum.test.mjs' }])
   const { token } = reopened
+  await assert.rejects(
+    call('verify', { token, confirm: true, checks: [{ kind: 'check', path: 'sum.mjs' }] }),
+    /保留之前/,
+  )
   await assert.rejects(call('apply', { token }))
   assert.equal(await readFile(file, 'utf8'), original)
   await writeFile(

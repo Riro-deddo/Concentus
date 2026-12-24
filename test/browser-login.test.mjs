@@ -86,8 +86,22 @@ async function fixture(t, mode = 'success', options = {}) {
     }
     assert.fail('expected ' + phase + ' but saw ' + row?.browserLogin)
   }
-  return { send, until, scans: () => scans, clients }
+  return { send, until, scans: () => scans, clients, external: (provider) => writeFile(marker, provider) }
 }
+
+test('a confirmed external sign-in retires its stale waiting callback after a new probe', async (t) => {
+  const f = await fixture(t, 'hang')
+  await f.send({ provider: 'codex', action: 'start' })
+  await f.until('codex', 'waiting')
+  const prior = f.scans()
+  await f.external('codex')
+  const waiting = (await f.clients.discover(true, true)).find((c) => c.id === 'codex')
+  assert.equal(waiting.status, 'ready')
+  assert.equal(waiting.browserLogin, 'waiting')
+  assert.equal((await f.until('codex', 'available')).status, 'ready')
+  assert.ok(f.scans() >= prior + 2)
+  assert.equal(f.clients.loginPending(), false)
+})
 
 for (const provider of ids) {
   test(provider + ' recognizes a split login signal and releases the restart guard on cancel', async (t) => {

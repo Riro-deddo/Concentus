@@ -5,7 +5,11 @@ export function taskSnapshot(run) {
   const { resume, resumeTeam, interrupted: previous, ...base } = run
   const results = run.results.map((row) => {
     if (!['done', 'error', 'skipped', 'stopped'].includes(row.status))
-      return { status: 'stopped', attempted: row.status !== 'waiting' }
+      return {
+        status: 'stopped',
+        attempted: row.attempted ?? row.status !== 'waiting',
+        ...(row.elapsedMs !== undefined && { elapsedMs: row.elapsedMs }),
+      }
     const { webPrompt, ticket, delta, ...saved } = row
     return saved
   })
@@ -108,6 +112,7 @@ export function mergeArchive(current, incoming) {
   for (const row of map.values()) {
     const visited = new Set()
     for (let node = row; node?.resumedBy; node = map.get(node.resumedBy)) {
+      if (!map.has(node.resumedBy)) throw Error('Missing continuation')
       if (visited.has(node.id)) throw Error('Continuation cycle')
       visited.add(node.id)
     }
@@ -123,7 +128,8 @@ export function recordTask(history, task, sourceId) {
   // newest checkpoint even when the continuation itself is interrupted.
   if (sourceId) {
     const index = entries.findIndex((item) => item.id === sourceId)
-    if (index >= 0) entries[index] = { ...entries[index], resumedBy: task.id }
+    if (index >= 0 && entries[index].resumedBy !== task.id)
+      entries[index] = { ...entries[index], resumedBy: task.id }
   }
   return [task, ...entries]
 }

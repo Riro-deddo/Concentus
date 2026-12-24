@@ -1,11 +1,12 @@
-import { createHash } from 'node:crypto'
-import { chmod, lstat, mkdir, mkdtemp, rename, rm, rmdir } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import { chmod, lstat, mkdir, mkdtemp, rename, rm, rmdir, writeFile } from 'node:fs/promises'
 import { execFile, spawn } from 'node:child_process'
 import { join, dirname } from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import catalog from './client-packages.json' with { type: 'json' }
 import { managedRoot, locateClient, npmEntries } from './client-locations.mjs'
+import { clientDirectory, readChoice, receipt, selectClient } from './client-selection.mjs'
 import { IntegrityError, discardPartial, transfer } from './update-download.mjs'
 
 const system = process.platform + '-' + process.arch
@@ -37,7 +38,24 @@ export function packagePlan(id, platform = system) {
     files = [npm(catalog.common[id], pkg)]
     if (id === 'codex') files.push(npm(native.codex, pkg + '-' + platform))
   }
-  return { files, entry, bytes: files.reduce((sum, f) => sum + f.bytes, 0) }
+  const version = files[0].url.match(/(?:^|[/-])v?(\d+\.\d+\.\d+)(?=[/-]|\.tgz)/)?.[1]
+  return { files, entry, version, bytes: files.reduce((sum, f) => sum + f.bytes, 0) }
+}
+
+async function readVersion(command, signal) {
+  if (!command) throw failure('unavailable')
+  const [executable, ...args] = command
+  const { stdout, stderr } = await extract(executable, [...args, '--version'], {
+    cwd: dirname(args[0] ?? executable),
+    timeout: 15000,
+    signal,
+    windowsHide: true,
+    shell: false,
+    maxBuffer: 65536,
+  })
+  const version = (stdout + ' ' + stderr).match(/\b\d+\.\d+\.\d+\b/)?.[0]
+  if (!version) throw failure('unavailable')
+  return version
 }
 
 function componentPart(asset, dir, ready) {
@@ -125,11 +143,13 @@ export async function installClient(
     resumed,
     installing,
     onPartial,
+    repair = false,
   } = {},
 ) {
   const plan = packagePlan(id, platform)
   if (!plan) throw failure('unsupported')
-  const dest = join(root, id)
+  const copy = repair ? randomUUID() : undefined
+  const dest = join(root, clientDirectory(id, copy))
   await directory(dirname(root))
   await directory(root)
   // A missing CLI does not mean we own the directory. Never move or clean it.
@@ -179,9 +199,27 @@ export async function installClient(
     const info = await lstat(exe)
     if (!info.isFile() || info.isSymbolicLink() || !info.size) throw failure('verify')
     if (!plan.entry.endsWith('.js')) await chmod(exe, 0o755)
+    if (repair) {
+      // Verify the replacement in isolation before publishing its location.
+      try {
+        const detected = await readVersion(
+          plan.entry.endsWith('.js') ? [process.execPath, exe] : [exe],
+          signal,
+        )
+        if (id !== 'ollama' && detected !== plan.version) throw failure('verify')
+      } catch {
+        throw failure('verify')
+      }
+    }
+    await writeFile(join(stage, receipt), JSON.stringify({ id, version: plan.version }), {
+      flag: 'wx',
+      mode: 0o600,
+    })
     await requireVacantDestination()
     signal?.throwIfAborted()
     await rename(stage, dest)
+    if (repair || (await readChoice(root, id)).source)
+      await selectClient(root, id, { source: 'managed', copy })
   } finally {
     await rm(job, { force: true, recursive: true, maxRetries: 3 }).catch(() => {})
     if (createdCache) await rmdir(cache).catch(() => {})
@@ -227,20 +265,40 @@ export function createClientSetup({
   offline = false,
   install = installClient,
   start = startOllama,
+  root = managedRoot(),
+  changed = async () => {},
+  signingIn = () => false,
+  locate = locateClient,
 } = {}) {
   const jobs = new Map()
   const partials = new Map()
+  const versions = new Map()
   const shutdown = new AbortController()
   let pending, owned, cancellation
   function actionFor(row) {
     if (!row || row.status !== 'missing' || !programs.has(row.id)) return
     if (row.cliInstalled) return row.id === 'ollama' ? 'start' : undefined
+    if (row.cliAlternative) return
     if (!offline && packagePlan(row.id, platform)) return 'install'
   }
   function decorate(row) {
+    const pinned = !offline && packagePlan(row.id, platform)
+    const known = versions.get(row.id)
+    if (known && (known.source !== row.cliSource || !row.cliInstalled)) versions.delete(row.id)
+    if (row.cliInstalled || row.cliRepairable) {
+      row = {
+        ...row,
+        ...(pinned && { cliPinnedVersion: pinned.version, setupBytes: pinned.bytes }),
+        ...(!pinned && { cliRepairable: false }),
+        ...(versions.has(row.id) && { cliVersion: known.version }),
+      }
+    }
     const job = jobs.get(row.id)
     const action = actionFor(row)
-    if ((job?.setupStatus === 'complete' && action) || (job?.setupStatus === 'failed' && !action))
+    if (
+      (job?.setupStatus === 'complete' && action) ||
+      (job?.setupStatus === 'failed' && !action && !job.setupRepair)
+    )
       jobs.delete(row.id)
     if (!jobs.has(row.id) && !action) return row
     return {
@@ -255,9 +313,12 @@ export function createClientSetup({
     // Transfers enforce an idle deadline, not a wall-clock limit on slow links.
     const signal = AbortSignal.any([shutdown.signal, cancel.signal])
     try {
-      if (action === 'install') {
+      if (action === 'install' || action === 'repair') {
+        if (action === 'repair') job.setupRepair = true
         job.setupCancellable = true
         await install(id, {
+          root,
+          repair: action === 'repair',
           signal,
           platform,
           onPartial: (discard) => partials.set(id, discard),
@@ -281,8 +342,10 @@ export function createClientSetup({
         signal.throwIfAborted()
         delete job.setupCancellable
         partials.delete(id)
+        versions.delete(id)
+        await changed(id)
       }
-      if (id === 'ollama') {
+      if (id === 'ollama' && action !== 'repair') {
         job.setupStatus = 'starting'
         delete job.setupPercent
         owned = await start(AbortSignal.any([signal, AbortSignal.timeout(60_000)]))
@@ -294,7 +357,8 @@ export function createClientSetup({
         signal.throwIfAborted()
         fresh = await refresh()
       }
-      if (!fresh || fresh.status === 'missing') throw failure(id === 'ollama' ? 'start' : 'unavailable')
+      if (!fresh || (fresh.status === 'missing' && !(action === 'repair' && fresh.cliInstalled)))
+        throw failure(id === 'ollama' ? 'start' : 'unavailable')
       delete job.setupPercent
       job.setupStatus = 'complete'
     } catch (err) {
@@ -335,7 +399,7 @@ export function createClientSetup({
         !body ||
         Object.keys(body).length !== 2 ||
         !programs.has(body.provider) ||
-        !['install', 'start', 'cancel'].includes(body.action) ||
+        !['install', 'start', 'cancel', 'repair', 'managed', 'system', 'version'].includes(body.action) ||
         (body.action === 'start' && body.provider !== 'ollama')
       )
         return 400
@@ -367,8 +431,31 @@ export function createClientSetup({
       checking = true
       try {
         const row = (await discover(true)).find((c) => c.id === body.provider)
-        if (shutdown.signal.aborted || actionFor(row) !== body.action) return 409
-        const job = { setupStatus: body.action === 'install' ? 'installing' : 'starting' }
+        if (shutdown.signal.aborted || !row) return 409
+        const id = body.provider
+        if (['managed', 'system', 'repair', 'version'].includes(body.action) && signingIn()) return 409
+        if (body.action === 'version') {
+          if (!row.cliInstalled || !row.cliSource) return 409
+          const version = await readVersion(await locate(id), shutdown.signal)
+          versions.set(id, { source: row.cliSource, version })
+          return 200
+        }
+        if (['managed', 'system'].includes(body.action)) {
+          if (row.cliAlternative !== body.action) return 409
+          await directory(dirname(root))
+          await directory(root)
+          const choice = await readChoice(root, id)
+          await selectClient(root, id, { source: body.action, copy: choice.copy })
+          versions.delete(id)
+          jobs.delete(id)
+          await changed(id)
+          await discover(true)
+          return 200
+        }
+        if (body.action === 'repair') {
+          if (!row.cliRepairable || offline || !packagePlan(id, platform)) return 409
+        } else if (actionFor(row) !== body.action) return 409
+        const job = { setupStatus: body.action === 'start' ? 'starting' : 'installing' }
         jobs.set(body.provider, job)
         cancellation = new AbortController()
         pending = run(body.provider, body.action, job, discover, cancellation).finally(() => {

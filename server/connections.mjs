@@ -126,7 +126,7 @@ export function createConnections({
     ['qwencli', new Set()],
   ])
   function localInfo(local) {
-    if (qwenLogin && !local.some((row) => row.id === 'qwencli')) void qwenLogin.cancel()
+    if (qwenLogin && !local.some((row) => row.id === 'qwencli')) void qwenLogin.unavailable()
     // Replace the set so a late answer cannot restore a previous session.
     for (const [id, confirmed] of cliConfirmed) {
       if (!local.some((c) => c.id === id && c.status === 'installed')) cliConfirmed.set(id, undefined)
@@ -374,6 +374,12 @@ export function createConnections({
   }
   return {
     loginPending: () => !!(browserLogin?.busy?.() || qwenLogin?.busy?.()),
+    async clientChanged(id) {
+      if (cliConfirmed.has(id)) cliConfirmed.set(id, new Set())
+      if (id === 'qwencli') await qwenLogin?.unavailable()
+      await browserLogin?.cancel(id)
+      if (watch) await watch.verifyClients()
+    },
     retryLogin: () => !closed && discoverAccounts() && qwenLogin?.retryIfDue?.(),
     ...(browserLogin && {
       browserLogin: (body) =>

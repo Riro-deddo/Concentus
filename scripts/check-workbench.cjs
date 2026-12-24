@@ -28,8 +28,8 @@ async function check() {
       errors.push('Unexpected external request')
       return route.abort()
     })
-    await page.goto(url)
-    await page.evaluate((ids) => {
+    await page.addInitScript((ids) => {
+      if (localStorage.getItem('concentus:flows:v1')) return
       const history = ['first', 'second'].map((id, i) => ({
         id,
         prompt: id,
@@ -71,6 +71,8 @@ async function check() {
       await l('.bottom button').click()
       await l('.draft-setting button[role=switch]').click()
     }
+    await page.goto(url)
+    await l('.service .on').waitFor({ state: 'attached' })
     await reload()
     const composer = l('.task-home textarea')
     await composer.fill('unfinished task')
@@ -172,7 +174,17 @@ async function check() {
             '</concentus-review>',
         ][index],
     })
-    await page.evaluate((task) => localStorage.setItem('concentus:history:v1', JSON.stringify([task])), task)
+    // Once migrated, localStorage is only a mirror. Add the real review via
+    // the public import flow without disturbing the two original records.
+    await l('.bottom button').click()
+    await l('.storage-setting').click()
+    await l('.local-store input[type=file]').setInputFiles({
+      name: 'trace.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify({ format: 'concentus-history-v1', runs: [task] })),
+    })
+    await page.getByRole('button', { name: '确认导入', exact: true }).click()
+    await l('.local-store [role=status]').filter({ hasText: '新增 1' }).waitFor()
     await reload()
     await select(0)
     assert.equal(

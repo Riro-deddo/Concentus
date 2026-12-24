@@ -276,6 +276,14 @@ export function createQwenLogin({
       await job.done
     }
   }
+  // Losing sight of a formerly verified CLI is not an explicit cancellation.
+  // Drop all permissions now, but allow a read-only check when it reappears.
+  function unavailable() {
+    const recheck = !!(model || resume || active?.check)
+    const stopped = cancel()
+    resume = recheck
+    return stopped
+  }
   function begin(check) {
     const job = { abort: new AbortController(), check, retry: !check && reason === 'subscription' }
     subscriptionSelected = true
@@ -288,6 +296,7 @@ export function createQwenLogin({
   }
   return {
     cancel,
+    unavailable,
     offline,
     busy: () => !!active,
     retryIfDue() {
@@ -303,7 +312,7 @@ export function createQwenLogin({
     model: () => model,
     decorate(row) {
       if (row.status === 'missing') {
-        void cancel()
+        void unavailable()
         return row
       }
       if (subscriptionSelected && !model) row = { ...row, qwenBlocked: true, verifiedModels: [] }

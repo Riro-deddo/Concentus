@@ -130,11 +130,25 @@ test('a failed candidate blocks Apply and never mutates source files', async (t)
   assert.match(result.results[0].candidate.output, /stderr/)
   await assert.rejects(apply(session), WorkspaceFileError)
   assert.equal(await readFile(join(session.root, 'math.mjs'), 'utf8'), 'export const value = 1')
-  await writeFile(join(session.root, testFile), '')
+  await writeFile(join(session.root, testFile), "import assert from 'node:assert/strict'; assert.equal(1,1)")
   assert.equal((await verify(session)).status, 'passed')
   await apply(session)
   session.pending.changes[0].after += '; throw Error()'
   await assert.rejects(apply(session), WorkspaceFileError)
+})
+
+test('a synthetic file-level pass cannot replace a real test with an empty script, comments or a print', async (t) => {
+  const before = "import { test } from 'node:test'; test('valid',()=>{})"
+  const session = await workspace(t, before)
+  const change = { path: testFile, before, after: '' }
+  session.pending.changes.push(change)
+  for (const after of ['', '  /* todo */\n// later\n;\n', 'console.log(42)']) {
+    change.after = after
+    const report = await verify(session, { checks: [spec.checks[0]] })
+    assert.equal(report.status, 'failed')
+    assert.equal(report.results[0].candidate.reason, after.startsWith('console') ? 'reduced' : 'empty')
+    await assert.rejects(apply(session), WorkspaceFileError)
+  }
 })
 
 test('new scripts have no baseline, deleted files are absent in the candidate', async (t) => {

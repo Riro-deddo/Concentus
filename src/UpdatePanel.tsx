@@ -68,22 +68,27 @@ export default function UpdatePanel(props: UpdateControls) {
         '最新结果尚未保存。请先保存或导出，再手动安装。',
         'Your latest result is unsaved. Save or export it before installing manually.',
       )
-    : props.loginPending
+    : props.browserOpen
       ? t(
-          '登录期间可以下载更新。请完成或取消登录，再手动安装。',
-          'The download can continue. Finish or cancel sign-in before installing manually.',
+          '内置浏览器已展开。请先保存网页内容，收起浏览器后再手动安装。重启会关闭标签页。',
+          'Save any work in the side browser, hide it, then install manually. Restarting closes its tabs.',
         )
-      : pending
+      : props.loginPending
         ? t(
-            '请先在工作区暂存、应用或放弃修改，再手动安装。下载可继续。',
-            'Save, apply or discard the pending review before installing manually. The download can continue.',
+            '登录期间可以下载更新。请完成或取消登录，再手动安装。',
+            'The download can continue. Finish or cancel sign-in before installing manually.',
           )
-        : busy || error === 'busy'
-          ? t('当前任务结束后，客户端会自动重启。', 'The app will restart after the current task finishes.')
-          : t(
-              '更新完成后将自动重启，请先保存草稿。',
-              'The app will restart automatically. Save any drafts first.',
+        : pending
+          ? t(
+              '请先在工作区暂存、应用或放弃修改，再手动安装。下载可继续。',
+              'Save, apply or discard the pending review before installing manually. The download can continue.',
             )
+          : busy || error === 'busy'
+            ? t('当前任务结束后，客户端会自动重启。', 'The app will restart after the current task finishes.')
+            : t(
+                '更新完成后将自动重启，请先保存草稿。',
+                'The app will restart automatically. Save any drafts first.',
+              )
 
   return (
     <div className="update-panel">

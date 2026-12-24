@@ -15,6 +15,7 @@ import {
   draftChanged,
   dropLocalDraft,
   readLocalDraft,
+  releaseDraft,
   saveLocalDraft,
   useDraftPreference,
 } from './draftStorage'
@@ -36,6 +37,7 @@ import { BudgetControls, BudgetReport } from './BudgetControls'
 import { WorkspaceContext } from './WorkspaceContext'
 import { useWorkspacePlan } from './useWorkspacePlan'
 import WorkspaceVerify, { type Verification } from './WorkspaceVerify'
+import WorkspaceSnapshots from './WorkspaceSnapshots'
 import type { BudgetLimits, BudgetSummary } from '../shared/budget-controls.mjs'
 import { normalizeContext, type ContextOptions } from '../shared/context-plan.mjs'
 import './workspace.css'
@@ -51,6 +53,8 @@ type Props = {
 }
 type Folder = {
   id: string
+  receipts?: boolean
+  canSnapshot?: boolean
   projectKey?: string
   canPark?: boolean
   root: string
@@ -68,7 +72,7 @@ type Recovery = {
   parked?: boolean
 }
 const reviewKey = 'concentus:review'
-function activeReview(): { id: string; token: string } | undefined {
+function activeReview(): { id: string; token: string; receiptId?: string } | undefined {
   try {
     const value = JSON.parse(sessionStorage.getItem(reviewKey) || 'null')
     if (typeof value?.id === 'string' && typeof value?.token === 'string') return value
@@ -196,7 +200,7 @@ export default function Workspace({
     setPrompt(next)
     if (!folder?.projectKey || !drafts) return
     const key = 'workspace:' + folder.projectKey
-    if (!next) dropLocalDraft(key)
+    if (!next) releaseDraft(key)
     else if (!saveLocalDraft(key, next))
       setError(t('工作区草稿未能保存。', 'Could not save the workspace draft.'))
   }
@@ -217,6 +221,7 @@ export default function Workspace({
   const [result, showResult] = useState<Result>()
   const [expiry, setExpiry] = useState<'soon' | 'expired'>()
   const [previousDiff, setPreviousDiff] = useState<Change[]>()
+  const [restoredFiles, setRestoredFiles] = useState<number>()
   function setResult(next?: Result, current = folder) {
     setExpiry(undefined)
     showResult(next)
@@ -239,6 +244,8 @@ export default function Workspace({
   const [output, setOutput] = useState<ConsoleResult>()
   const [confirm, setConfirm] = useState<Confirmation>()
   const [operation, setOperation] = useState('')
+  const [reconciling, setReconciling] = useState(false)
+  const lookup = useRef<AbortController | null>(null)
   const [error, setError] = useState('')
   const controller = useRef<AbortController | null>(null)
   const pending = result?.status === 'pending'
@@ -321,14 +328,104 @@ export default function Workspace({
     ? script
     : (scripts.find((p) => selected.includes(p)) ?? scripts[0] ?? '')
   const visible = folder?.files.filter((p) => p.toLowerCase().includes(query.trim().toLowerCase())) ?? []
-  const request = async <T,>(action: string, data: object = {}): Promise<T> => {
-    const response = await api(
-      'workspace',
-      { action, language: language(), id: folder?.id, ...data },
-      controller.current?.signal,
+  // A missing last frame is ambiguous: the local service may already have
+  // written to disk. Reconnect only to the receipt endpoint, never the model.
+  const tracked = async <T,>(action: string, send: (requestId?: string) => Promise<T>): Promise<T> => {
+    if (
+      !folder?.receipts ||
+      ![
+        'develop-v2',
+        'apply',
+        'undo',
+        'discard',
+        'park',
+        'restore',
+        'snapshot-delete',
+        'snapshot-restore',
+      ].includes(action)
     )
-    return response.json()
+      return send()
+    const id = folder.id,
+      requestId = crypto.randomUUID()
+    let previous: string | null = null
+    const remember = ['develop-v2', 'apply', 'restore'].includes(action)
+    if (remember)
+      try {
+        previous = sessionStorage.getItem(reviewKey)
+        sessionStorage.setItem(
+          reviewKey,
+          JSON.stringify({ id, token: result?.token ?? '', receiptId: requestId }),
+        )
+      } catch {
+        /* In-window recovery still works without storage. */
+      }
+    try {
+      return await send(requestId)
+    } catch (error) {
+      if (
+        !(
+          error instanceof TypeError ||
+          error instanceof SyntaxError ||
+          (error instanceof DOMException && error.name === 'AbortError')
+        )
+      )
+        throw error
+      const monitor = new AbortController()
+      lookup.current = monitor
+      setReconciling(true)
+      while (!monitor.signal.aborted) {
+        let state: { status: string; result: T; error?: string } | undefined
+        const attempt = new AbortController()
+        const stop = () => attempt.abort()
+        monitor.signal.addEventListener('abort', stop, { once: true })
+        const timer = window.setTimeout(stop, 4000)
+        try {
+          const r = await api(
+            'workspace',
+            { action: 'receipt', id, requestId, language: language() },
+            attempt.signal,
+          )
+          state = await r.json()
+        } catch (e) {
+          if ((e as { status?: number }).status === 400) break
+        } finally {
+          window.clearTimeout(timer)
+          monitor.signal.removeEventListener('abort', stop)
+        }
+        if (state?.status === 'confirmed') return state.result
+        if (state?.status === 'failed') throw Error(state.error)
+        if (state?.status === 'unknown') break
+        if (!monitor.signal.aborted) await new Promise((resolve) => setTimeout(resolve, 1000))
+      }
+      throw Error(
+        t(
+          '无法确认结果。请先核对项目文件和本地快照，再决定是否重新执行。',
+          'Result unconfirmed. Check project files and local snapshots before running again.',
+        ),
+      )
+    } finally {
+      lookup.current = null
+      setReconciling(false)
+      if (remember)
+        try {
+          if (activeReview()?.receiptId === requestId) {
+            if (previous) sessionStorage.setItem(reviewKey, previous)
+            else sessionStorage.removeItem(reviewKey)
+          }
+        } catch {
+          /* Storage may be disabled. */
+        }
+    }
   }
+  const request = async <T,>(action: string, data: object = {}): Promise<T> =>
+    tracked<T>(action, async (requestId) => {
+      const response = await api(
+        'workspace',
+        { action, language: language(), id: folder?.id, requestId, ...data },
+        controller.current?.signal,
+      )
+      return response.json()
+    })
   async function perform(action: string, work: (signal: AbortSignal) => Promise<void>) {
     if (controller.current || busy) return
     const current = new AbortController()
@@ -355,6 +452,7 @@ export default function Workspace({
     }
   }
   function loadFolder(next: Folder) {
+    setRestoredFiles(undefined)
     setExposure(undefined)
     setContext({ mode: 'smart' })
     setLimits(undefined)
@@ -377,7 +475,8 @@ export default function Workspace({
     setResult(saved.result, saved.folder)
     setConflict(saved.conflict)
     setMode('review')
-    setUndo(undefined)
+    if (saved.result.status === 'applied') setUndo(saved.result)
+    else if (folder?.id !== saved.folder.id) setUndo(undefined)
     draftChanged()
   }
   useEffect(() => {
@@ -509,6 +608,7 @@ export default function Workspace({
     if (!folder || pending || !ready || overLimit || blocked) return
     const start = () =>
       void perform('run', async (signal) => {
+        setRestoredFiles(undefined)
         const shared = memory.consume()
         const stats: TaskStats = {
           files: approved.context.paths.length,
@@ -522,17 +622,20 @@ export default function Workspace({
         setExposure(undefined)
         setTestAfterApply(false)
         setResult(undefined)
-        const answer = await runWorkspace(
-          { ...task, id: folder.id, stamp: approved.stamp, memory: shared },
-          signal,
-          stream.update,
-          setExposure,
+        const sentAt = performance.now()
+        const answer = await tracked('develop-v2', (requestId) =>
+          runWorkspace(
+            { ...task, requestId, id: folder.id, stamp: approved.stamp, memory: shared },
+            signal,
+            stream.update,
+            setExposure,
+          ),
         ).catch((error) => {
           memory.progress(stats, 'stopped')
           preflight.retry()
           throw error
         })
-        const response = { ...answer, stats }
+        const response = { ...answer, durationMs: answer.durationMs ?? performance.now() - sentAt, stats }
         setExposure(undefined)
         memory.progress(stats, response.status)
         setResult(response)
@@ -734,6 +837,27 @@ export default function Workspace({
           <h1>{folder.root.split(/[\\/]/).pop()}</h1>
           <small>{folder.root}</small>
         </div>
+        {folder.canSnapshot && (
+          <WorkspaceSnapshots
+            key={folder.id}
+            root={folder.root}
+            disabled={locked}
+            pending={pending}
+            Diff={Changes}
+            request={request}
+            onBusy={onBusy}
+            reconciling={reconciling}
+            cancelLookup={() => lookup.current?.abort()}
+            onRestored={(changes) => {
+              setRestoredFiles(changes.length)
+              setUndo(undefined)
+              setOutput(undefined)
+              setResult(undefined)
+              setPreviousDiff(undefined)
+              void perform('list', () => refresh(changes))
+            }}
+          />
+        )}
         <button
           className="outline"
           disabled={locked}
@@ -756,6 +880,18 @@ export default function Workspace({
           {t('切换目录', 'Switch folder')}
         </button>
       </div>
+      {restoredFiles && (
+        <div className="ws-expiry" role="status">
+          {t('已恢复 ', 'Restored ')}
+          {restoredFiles}
+          {t(
+            ' 个文件，恢复前的版本已另存为快照。',
+            restoredFiles === 1
+              ? ' file. The previous version was saved as a new snapshot.'
+              : ' files. The previous version was saved as a new snapshot.',
+          )}
+        </div>
+      )}
       {pending && expiry && (
         <div className="ws-row ws-expiry" role="status">
           {expired ? (
@@ -1054,6 +1190,17 @@ export default function Workspace({
             )
           )}
           {!editing && errorMessage}
+          {reconciling && (
+            <div role="status" className="ws-row">
+              {t(
+                '正在核对上次操作，不会重复调用模型或写入…',
+                'Checking the previous operation without repeating a model call or write…',
+              )}
+              <button className="outline" onClick={() => lookup.current?.abort()}>
+                {t('停止查询', 'Stop checking')}
+              </button>
+            </div>
+          )}
           {exposure && <BudgetReport summary={exposure} />}
           {!pending && ticket && drafts && (
             <div className="ws-row">
@@ -1124,6 +1271,7 @@ export default function Workspace({
                 <WorkspaceVerify
                   key={result.token}
                   initial={result.verification}
+                  priorPlan={result.verificationPlan}
                   files={folder.files}
                   selected={sharedPaths}
                   changes={result.changes}
@@ -1133,9 +1281,10 @@ export default function Workspace({
                   onVerify={(data, done) =>
                     void perform('verify', async () => {
                       setTestAfterApply(false)
-                      showResult({ ...result, verification: { status: 'interrupted' } })
+                      const verificationPlan = { checks: data.checks, paths: data.paths }
+                      showResult({ ...result, verificationPlan, verification: { status: 'interrupted' } })
                       const value = await request<Verification>('verify', { token: result.token, ...data })
-                      showResult({ ...result, verification: { status: value.status } })
+                      showResult({ ...result, verificationPlan, verification: { status: value.status } })
                       done(value)
                     })
                   }

@@ -240,8 +240,8 @@ async function clientModels(id, command, chatgpt) {
 
 async function probe(id, discoverModels) {
   const { name, status } = clients[id]
-  const { command, desktopInstalled, cliInstalled } = await inspectClient(id)
-  const info = { id, name, models: [], desktopInstalled, cliInstalled }
+  const { command, ...details } = await inspectClient(id)
+  const info = { id, name, models: [], ...details }
   if (!command) return { ...info, status: 'missing', detail: '未检测到 ' + name + ' 客户端' }
   if (status) {
     try {
@@ -362,8 +362,8 @@ export async function warmOllama(model, signal = AbortSignal.timeout(30_000)) {
 }
 
 export async function probeOllama() {
-  const { desktopInstalled, cliInstalled } = await inspectClient('ollama')
-  const info = { id: 'ollama', name: 'Ollama', desktopInstalled, cliInstalled }
+  const { command, ...details } = await inspectClient('ollama')
+  const info = { id: 'ollama', name: 'Ollama', ...details }
   try {
     const { models, verifiedModels, nonChatModels } = await localModels(AbortSignal.timeout(2500))
     return {
@@ -571,17 +571,16 @@ export async function invoke({
         },
         stream && onDelta,
       )
+      reportUsage(onUsage, data.prompt_eval_count, data.eval_count)
       if (data.error || data.done === false || data.done_reason === 'content_filter')
         throw new ProviderError('Ollama 未完成任务，请检查模型与本地服务。')
       const text = data.message?.content ?? ''
       const limited = data.done_reason === 'length'
       if (limited && !tokenLimit) {
-        reportUsage(onUsage, data.prompt_eval_count, data.eval_count)
         throw new ProviderError('Ollama 回复被截断，请缩短任务后重试。')
       }
       if (typeof text !== 'string' || (!limited && !text.trim()))
         throw new ProviderError('模型没有返回文本。')
-      reportUsage(onUsage, data.prompt_eval_count, data.eval_count)
       return tokenLimit ? relayResult(text, limited, data.eval_count) : text.trim()
     }
     if (typeof provider === 'string' && Object.hasOwn(clients, provider))

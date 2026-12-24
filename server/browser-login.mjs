@@ -140,6 +140,7 @@ export function createBrowserLogin({ locate = locateClient, startupMs = 30_000, 
     const job = jobs.get(provider)
     if (!job) return
     jobs.delete(provider)
+    clearTimeout(job.recheck)
     job.abort.abort()
     await job.done
   }
@@ -158,6 +159,27 @@ export function createBrowserLogin({ locate = locateClient, startupMs = 30_000, 
       }
       const job = jobs.get(row.id)
       if (row.status === 'ready' && job?.phase === 'failed') jobs.delete(row.id)
+      // An external sign-in may finish while this flow is still polling.
+      // Let a normal callback exit first, then corroborate with a fresh probe.
+      if (row.status === 'ready' && job?.phase === 'waiting' && !job.recheck) {
+        job.recheck = setTimeout(async () => {
+          if (jobs.get(row.id) !== job || job.phase !== 'waiting') return
+          try {
+            const rows = await job.verify()
+            if (
+              jobs.get(row.id) === job &&
+              job.phase === 'waiting' &&
+              rows.some((r) => r.id === row.id && r.status === 'ready')
+            )
+              await cancel(row.id)
+          } catch {
+            // A failed probe cannot establish an external sign-in.
+          } finally {
+            job.recheck = undefined
+          }
+        }, 1200)
+        job.recheck.unref()
+      }
       const current = jobs.get(row.id)
       return {
         ...row,
@@ -189,6 +211,7 @@ export function createBrowserLogin({ locate = locateClient, startupMs = 30_000, 
       const abort = new AbortController()
       const job = {
         provider,
+        verify,
         abort,
         signal: abort.signal,
         phase: 'starting',

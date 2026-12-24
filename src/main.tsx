@@ -30,6 +30,7 @@ import { portableDraft } from '../shared/draft-cache.mjs'
 import {
   draftChanged,
   dropLocalDraft,
+  releaseDraft,
   readLocalDraft,
   reviewOpen,
   saveLocalDraft,
@@ -38,6 +39,7 @@ import {
 import { builtins, withAccounts, policyLabels, inactive, type Catalog } from './catalog'
 import {
   api,
+  continuationTotals,
   defaultRounds,
   display,
   exportRun,
@@ -66,6 +68,9 @@ import {
 } from './data'
 import {
   HistoryConflict,
+  sameHistory,
+  sameRun,
+  isSummary,
   readHistory,
   changeHistory,
   flushHistory,
@@ -126,7 +131,7 @@ function restoreComposer() {
 }
 
 function saveComposer(draft: Draft, source?: string) {
-  if (!draft.prompt.trim()) return dropLocalDraft('compose')
+  if (!draft.prompt.trim()) return releaseDraft('compose')
   const stored = portableDraft(draft, sources)
   if (stored) saveLocalDraft('compose', { draft: stored, source })
 }
@@ -183,7 +188,10 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   const unsent = useRef(!!restored)
   const savedRevision = useRef(0)
   const [history, setHistory] = useState(readHistory)
-  const [removal, askRemoval] = useState<Removal>()
+  const [removal, selectRemoval] = useState<Removal & { preview: Run[] }>()
+  function askRemoval(value?: Removal) {
+    selectRemoval(value && { ...value, preview: history })
+  }
   useEffect(() => watchHistory(setHistory), [])
   const [current, setCurrent] = useState<Run | null>(null)
   const followDrafts = useRef(new Map<string, Draft>())
@@ -195,9 +203,10 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     window.addEventListener('concentus:drafts-cleared', cleared)
     return () => window.removeEventListener('concentus:drafts-cleared', cleared)
   }, [])
-  function forgetFollowUp(id: string) {
+  function forgetFollowUp(id: string, submitted = false) {
     followDrafts.current.delete(id)
-    dropLocalDraft('follow:' + id)
+    if (submitted) releaseDraft('follow:' + id)
+    else dropLocalDraft('follow:' + id)
   }
   // Retire drafts when history is trimmed for space or deleted in another window.
   const previousHistory = useRef(history)
@@ -214,6 +223,10 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     setMessage('')
   }, [uiLanguage])
   const [review, setReview] = useState<Spec | null>(null)
+  const confirmation = useRef<Spec | null>(null)
+  confirmation.current = retry?.spec ?? review
+  const finalizeSaved = useRef<(() => void) | undefined>(undefined)
+  const viewing = useRef(0)
   // The confirmation can belong to New task or to a follow-up below a result.
   const reviewed = useRef<{ draft: Draft; patch: (change: Partial<Draft>) => void } | undefined>(undefined)
   const timer = useRef(0)
@@ -275,7 +288,14 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     if (!current || active || unsaved?.id === current.id) return
     const next = history.find((item) => item.id === current.id)
     if (next) {
-      if (next !== current) setCurrent(next)
+      if (!sameRun(next, current)) {
+        if (isSummary(next)) {
+          setCurrent(null)
+          show('history')
+          setReview(null)
+          setRetry(undefined)
+        } else setCurrent(next)
+      }
       return
     }
     setCurrent(null)
@@ -341,6 +361,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   }
   const selectedFlow = library.flows.find((f) => f.id === flowId)
   function nav(page: View) {
+    viewing.current++
     if (page === 'workspace') setVisitedWorkspace(true)
     if (page === 'results' && active) setCurrent(null)
     show(page)
@@ -681,6 +702,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     try {
       next = await changeHistory(
         (all) => {
+          if (!sameHistory(removal.preview, all)) throw new HistoryConflict()
           const updated =
             removal.kind === 'recent'
               ? hideRecent(all, sources, removal.flow)
@@ -691,6 +713,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           return updated
         },
         removal.kind === 'history' && !removal.run,
+        'all',
       )
       setHistory(next)
     } catch (error) {
@@ -701,6 +724,12 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
             'Deleting this continuation would reopen a checkpoint beyond the 20-task limit. Remove another unfinished task first.',
           ),
         )
+      if (error instanceof HistoryConflict) {
+        void changeHistory().then(setHistory, () => {})
+        return notify(
+          t('历史已更新，请核对后重新删除。', 'History changed. Review it again before deleting.'),
+        )
+      }
       return notify(
         t('无法更新浏览器历史，未保存更改。', 'Unable to update history. Your changes were not saved.'),
       )
@@ -725,9 +754,11 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     if (unwritten.current) return notify(t('请先处理未保存的回答。', 'Resolve the unsaved answer first.'))
     if (workspaceBusy) return notify(t('请等待工作区任务结束。', 'Wait for the workspace task to finish.'))
     if (controller.current) return
+    const approvedStamp = spec.limits ? budgetPlan.plan?.stamp : undefined
     if (spec.limits) {
       if (!budgetSupported)
         return notify(t('请更新本地服务后再使用任务预算。', 'Update the local service to use task budgets.'))
+      if (!approvedStamp || !(await budgetPlan.verify()) || confirmation.current !== spec) return
       try {
         const comparison = source && comparisonPlan(source)
         const steps = comparison ? comparisonRequest(spec, comparison.remaining).steps : budgetSteps(spec)
@@ -742,7 +773,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     setReview(null)
     const start = () => {
       if (controller.current || unwritten.current) return
-      const job = dispatchTask(spec, source)
+      const job = dispatchTask(spec, source, approvedStamp)
       running.current = job
       return job.finally(() => {
         if (running.current === job) running.current = undefined
@@ -756,7 +787,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       notify(t('另一窗口正在执行任务，请稍后再试。', 'A task is running in another window. Try again later.'))
     })
   }
-  async function dispatchTask(spec: Spec, source?: Run) {
+  async function dispatchTask(spec: Spec, source?: Run, approvedStamp?: string) {
     if (controller.current) return
     const followId = !source && view === 'results' ? current?.id : undefined
     const submitted = revisionDraft.current
@@ -780,6 +811,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     }
     let task: Run = {
       ...base,
+      ...(source && { prior: continuationTotals(source) }),
       ...(thread && { thread }),
       time: Date.now(),
       id: crypto.randomUUID(),
@@ -806,14 +838,18 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     // Never dispatch a continuation until its source and the new run ID
     // have been committed together. Also protects clients without Web Locks.
     function persist(snapshot: Run, first = false) {
-      return changeHistory((all) => {
-        if (first) {
-          if (source && !unchangedSource(all, source)) throw new StaleCheckpoint()
-        } else if (!all.some((item) => item.id === snapshot.id && !item.resumedBy)) {
-          throw new StaleCheckpoint()
-        }
-        return retainedHistory(recordTask(all, snapshot, source?.id))
-      })
+      return changeHistory(
+        (all) => {
+          if (first) {
+            if (source && !unchangedSource(all, source)) throw new StaleCheckpoint()
+          } else if (!all.some((item) => item.id === snapshot.id && !item.resumedBy)) {
+            throw new StaleCheckpoint()
+          }
+          return retainedHistory(recordTask(all, snapshot, first ? source?.id : undefined))
+        },
+        false,
+        first && source ? [source.id] : [],
+      )
     }
     try {
       await persist(taskSnapshot(task), true)
@@ -903,7 +939,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         comparison ? comparisonRequest(spec, comparison.remaining) : request,
         cancel.signal,
         (index, row) => update(originalIndex(index), row),
-        stream,
+        (s, signal, update, reply) => stream(s, signal, update, reply, approvedStamp),
         (index, prompt) => handoff(originalIndex(index), prompt),
         spec.team?.blind
           ? supportsBlind
@@ -919,7 +955,8 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
             ? {
                 status: cancel.signal.aborted ? 'stopped' : 'error',
                 error,
-                attempted: r.status !== 'waiting',
+                attempted: r.attempted ?? r.status !== 'waiting',
+                ...(r.elapsedMs !== undefined && { elapsedMs: r.elapsedMs }),
               }
             : r,
         ),
@@ -935,13 +972,16 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       if (recorded) setHistory(recorded)
       unwritten.current = recorded ? undefined : task
       setUnsaved(unwritten.current)
-      if (recorded && !source && !task.interrupted) {
-        if (followId) forgetFollowUp(followId)
+      const finishDraft = () => {
+        if (source || task.interrupted) return
+        if (followId) forgetFollowUp(followId, true)
         else if (submitted === revisionDraft.current) {
           unsent.current = false
-          dropLocalDraft('compose')
+          releaseDraft('compose')
         }
       }
+      if (recorded) finishDraft()
+      finalizeSaved.current = recorded ? undefined : finishDraft
       setCurrent(task)
       setActive(null)
       if (!spec.demo && spec.steps.some((s) => category(s.provider) !== '本机客户端')) void refresh()
@@ -1133,6 +1173,18 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     source.draft = { ...source.draft, ...change }
     setReviewNote([
       ...(review.thread ? reviewNote.slice(0, 1) : []),
+      ...only.flatMap((s, i) => {
+        const { reason } = chooseModelWithReason(
+          { ...s, id: selected[i], policy: 'fixed' },
+          [],
+          clients,
+          language(),
+        )
+        return reason ? [display(s) + ' · ' + reason] : []
+      }),
+      ...(new Set(only.map((s) => s.provider + '|' + s.model)).size < only.length
+        ? [t('同一模型将被多次调用，分别计费。', 'Duplicate models will be called and charged separately.')]
+        : []),
       t('已移除不可用模型，请核对分工和预算。', 'Unavailable models removed. Review the roles and budget.'),
     ])
     setReview({
@@ -1147,7 +1199,11 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   const subset = retry && comparisonPlan(retry.source)
   const checkedSpec =
     retry && subset ? comparisonRequest(retry.spec, subset.remaining) : (retry?.spec ?? review)
-  const budgetPlan = useBudgetPlan(budgetSupported ? checkedSpec : null)
+  const cappedSpec =
+    checkedSpec?.tokenLimit && checkedSpec.limits?.outputTokens
+      ? { ...checkedSpec, tokenLimit: Math.min(checkedSpec.tokenLimit, checkedSpec.limits.outputTokens) }
+      : checkedSpec
+  const budgetPlan = useBudgetPlan(budgetSupported ? cappedSpec : null)
   const offlineRoutes =
     retry && checkedSpec && !checkedSpec.demo
       ? budgetSteps(checkedSpec).filter(
@@ -1185,7 +1241,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   const fixedManual = fixed.filter((s) => isWeb(s.provider)).length
   const manualCount = Math.min(manual, budget - fixed.length + fixedManual)
   const autoCount = Math.min(calls.length - manual, budget - fixedManual)
-  function openRun(run: Run) {
+  async function openRun(run: Run) {
     if (run.id === unsaved?.id) run = unsaved
     if (active)
       return notify(
@@ -1194,6 +1250,24 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           'A task is running. You can view previous tasks when it finishes.',
         ),
       )
+    if (isSummary(run)) {
+      const ticket = ++viewing.current
+      try {
+        const loaded = await changeHistory(undefined, false, [run.id])
+        if (viewing.current !== ticket || controller.current) return
+        setHistory(loaded)
+        const item = loaded.find((r) => r.id === run.id)
+        if (!item || !sameRun(item, run)) throw new HistoryConflict()
+        run = item
+      } catch {
+        return notify(
+          t(
+            '这条历史已变更或读取失败，请刷新后重试。',
+            'Record changed or could not be read. Refresh and retry.',
+          ),
+        )
+      }
+    }
     setCurrent(run)
     nav('results')
   }
@@ -1276,6 +1350,8 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       })
       setHistory(saved)
       unwritten.current = undefined
+      finalizeSaved.current?.()
+      finalizeSaved.current = undefined
       setUnsaved(undefined)
       notify(t('回答已保存，未重新调用模型。', 'Answer saved without another model call.'))
     } catch (error) {
@@ -1333,6 +1409,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
               onClick={() => {
                 askDiscardAnswer(false)
                 unwritten.current = undefined
+                finalizeSaved.current = undefined
                 setUnsaved(undefined)
                 if (current?.id === unsaved.id) {
                   setCurrent(null)
@@ -1980,7 +2057,8 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
 // Resolve the committed version before any composer, history entry or
 // continuation dialog can read an older snapshot left by an abrupt exit.
 const root = createRoot(document.getElementById('root')!)
-void changeHistory().then(
+const sourceDraft = readLocalDraft<{ source?: string }>('compose')?.source
+void changeHistory(undefined, false, sourceDraft ? [sourceDraft] : []).then(
   () => root.render(<App historyUnavailable={false} />),
   () => root.render(<App historyUnavailable={true} />),
 )

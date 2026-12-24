@@ -16,7 +16,7 @@ Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://gi
 
 Desktop apps include Node.js. Windows binaries are unsigned. The Mac app has an ad hoc signature and has not been notarized. Check the [SHA-256 file](https://github.com/Riro-deddo/Concentus/releases/latest/download/SHA256SUMS.txt) for your release. Version 0.23.0 and later support in-app updates from Settings.
 
-> **v0.30.2** Keeps budget limits when a model disconnects, checks the remaining roles on resume and preserves verification requirements across saved reviews. Back up or restore history in **Settings → Local storage**. See the [release notes](docs/releases/v0.30.2.md).
+> **v0.30.3** Open the execution log to review calls, timing and costs. Restore individual files from automatic workspace snapshots. History saves each task separately and checks that backups can be read before download. See the [release notes](docs/releases/v0.30.3.md).
 
 Choose **My models → Offline demo → Start demo** to explore with sample data. No account or model calls are needed. For a real task, choose a connected model, write a prompt and check the participants and estimated call count before sending.
 
@@ -65,6 +65,8 @@ The desktop browser has its own sign-in profile. Connections and task handoffs u
 The model library refreshes daily by default. When scores are available, the leaderboard shows the top 30 by Artificial Analysis Intelligence Index. Access depends on your connection. See [Connect models](docs/guide.en.md#connect-models).
 
 ## Where data goes
+
+Workspace snapshots contain only the affected files. Snapshots and the key are in local app data, accessible to the same OS account. Each project retains up to 20 batches for 30 days. You can delete them manually. Keep a separate full project backup.
 
 - History, presets and project notes are stored locally in plain text. History holds up to 20 recent entries plus 20 open checkpoints, subject to available storage. A follow-up contains a copy of previous turns. Delete related entries separately if you want to remove those copies.
 - **Settings → Save drafts on this device** is off by default. When enabled, task, follow-up and workspace prompts stay in plain text for seven days, including inserted text and browser excerpts. Saving a pending review in the desktop app requires separate consent. Applying it still requires confirmation.

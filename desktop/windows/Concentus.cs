@@ -280,6 +280,11 @@ namespace Concentus
                 catch (Exception) { return; }
                 if (closing || line == null) return;
                 if (!line.StartsWith("UPDATE ", StringComparison.Ordinal)) continue;
+                if (!split.Panel2Collapsed)
+                {
+                    try { service.StandardInput.WriteLine("UPDATE_PAUSED"); } catch (Exception) { return; }
+                    continue;
+                }
                 updating = true;
                 try
                 {
@@ -299,19 +304,22 @@ namespace Concentus
             }
         }
 
-        bool clientsReady;
+        bool healthReady;
 
         async void CheckStartup(CoreWebView2 core)
         {
             if (!ClientUpdate.IsProbe) return;
             try
             {
-                // The shell renders even when the desktop API is unreachable.
-                // Observe the normal authenticated request instead of triggering another scan.
+                // Verify the authenticated service and React shell independently
+                // of optional CLI discovery, which can take longer than startup.
+                await core.ExecuteScriptAsync(
+                    "window.__concentusHealth=false;void fetch('/api/health',{cache:'no-store',headers:{'X-Local-Client':'1'}})" +
+                    ".then(r=>r.ok?r.json():null).then(v=>window.__concentusHealth=v?.desktop===true&&v.status==='ok').catch(()=>{})");
                 for (int i = 0; i < 60 && !closing; i++)
                 {
-                    if (clientsReady &&
-                        await core.ExecuteScriptAsync("!!document.querySelector('[data-desktop-ready=true]')") == "true" &&
+                    if (healthReady &&
+                        await core.ExecuteScriptAsync("window.__concentusHealth===true && !!document.querySelector('[data-workbench-mounted=true]')") == "true" &&
                         !closing && !service.HasExited && core.Source == origin + "/")
                     {
                         ClientUpdate.Confirm();
@@ -342,8 +350,8 @@ namespace Concentus
             if (ClientUpdate.IsProbe)
             {
                 core.WebResourceResponseReceived += (sender, e) => {
-                    if (!closing && e.Request.Uri == origin + "/api/clients" && e.Request.Method == "GET")
-                        clientsReady = e.Response.StatusCode == 200 &&
+                    if (!closing && e.Request.Uri == origin + "/api/health" && e.Request.Method == "GET")
+                        healthReady = e.Response.StatusCode == 200 &&
                             e.Request.Headers.Contains("X-Concentus-Desktop") &&
                             e.Request.Headers.GetHeader("X-Concentus-Desktop") == key;
                 };
@@ -385,6 +393,7 @@ namespace Concentus
 
         void OpenLink(string address)
         {
+            if (updating || closing) return;
             const string open = BrowserToggle + "?open=";
             if (address == BrowserToggle) ToggleBrowser();
             else if (address.StartsWith(open, StringComparison.Ordinal))
@@ -399,9 +408,26 @@ namespace Concentus
             else OpenExternal(address);
         }
 
+        async void BrowserVisibility(bool visible)
+        {
+            // Only share the visibility bit with the local workspace.
+            try {
+                await view.CoreWebView2.ExecuteScriptAsync(
+                    "document.documentElement.dataset.concentusBrowser='" + (visible ? "open" : "closed") +
+                    "';window.dispatchEvent(new Event('concentus:browser'))");
+            } catch (Exception) { }
+        }
+
+        void HideBrowser()
+        {
+            split.Panel2Collapsed = true;
+            BrowserVisibility(false);
+            view.Focus();
+        }
+
         void ToggleBrowser()
         {
-            if (!split.Panel2Collapsed) { split.Panel2Collapsed = true; view.Focus(); return; }
+            if (!split.Panel2Collapsed) { HideBrowser(); return; }
             ShowBrowser();
             if (browser.Empty) browser.Open(null);
         }
@@ -413,10 +439,11 @@ namespace Concentus
             if (first)
             {
                 browser = new BrowserPane(environment, new Uri(origin).Port, SendQuote) { Dock = DockStyle.Fill };
-                browser.HideRequested += delegate { split.Panel2Collapsed = true; view.Focus(); };
+                browser.HideRequested += delegate { HideBrowser(); };
                 split.Panel2.Controls.Add(browser);
             }
             split.Panel2Collapsed = false;
+            BrowserVisibility(true);
             FitPanels(first);
             SyncTheme();
         }

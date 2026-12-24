@@ -66,7 +66,57 @@
 }
 .ws-title {
   gap: 1em;
+  flex-wrap: wrap;
   margin-bottom: var(--space);
+}
+.ws-snapshots {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.9em;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.ws-snapshots p {
+  margin: 0;
+}
+.ws-snap-row,
+.ws-snap-file label {
+  display: flex;
+  align-items: center;
+  gap: 0.65em;
+}
+.ws-snap-row {
+  justify-content: space-between;
+  border-top: 1px solid var(--line);
+  padding-top: 0.55em;
+}
+.ws-snap-row .text {
+  display: grid;
+  gap: 0.2em;
+  text-align: left;
+  justify-items: start;
+  min-width: 0;
+}
+.ws-snapshots .ws-diff pre {
+  max-height: 24vh;
+}
+.ws-snapshots .actions {
+  flex-wrap: wrap;
+}
+.ws-snapshots input[type='checkbox'] {
+  flex: none;
+  width: 1.1em;
+  height: 1.1em;
+  min-height: 0;
+}
+@container project (max-width: 540px) {
+  .ws-title > div {
+    flex-basis: calc(100% - 4em);
+  }
+  .ws-title > button {
+    flex: 1;
+    justify-content: center;
+  }
 }
 .ws-title > svg {
   color: var(--blue);

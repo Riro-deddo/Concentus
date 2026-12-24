@@ -1,5 +1,6 @@
 import { locale, systemText, t } from './i18n'
-import { useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { changeHistory, isSummary, sameHistory } from './historyStore'
 import { Clock, Search, Trash2, X } from 'lucide-react'
 import { question } from '../shared/conversation.mjs'
 import { groupHistory, searchHistory } from '../shared/history-search.mjs'
@@ -24,15 +25,62 @@ export function History({
   const [onlyPending, setOnlyPending] = useState(false)
   const pending = runs.filter((r) => r.interrupted && !r.resumedBy)
   const field = useRef<HTMLInputElement>(null)
-  const { matches, excerpts } = searchHistory(
-    onlyPending && pending.length ? pending : runs,
-    query,
-    (run) => [
-      runTitle(run),
-      run.demo ? t('离线演练', 'Offline demo') : '',
-      ...run.steps.map(modelName),
-      ...run.steps.map(display),
-    ],
+  const [loaded, setLoaded] = useState<Run[]>()
+  const [failed, setFailed] = useState(false)
+  const [filter, updateFilter] = useState('')
+  const large = runs.some(isSummary)
+  useEffect(() => {
+    if (!query.trim() || !large) {
+      updateFilter(query)
+      return
+    }
+    const timer = setTimeout(() => updateFilter(query), 180)
+    return () => clearTimeout(timer)
+  }, [query, large])
+  const needle = large && query.trim() ? filter : query
+  const needsBody = !!needle.trim() && large
+  const full = loaded && sameHistory(runs, loaded) ? loaded : undefined
+  useEffect(() => {
+    if (!needsBody) {
+      setLoaded(undefined)
+      setFailed(false)
+      return
+    }
+    if (full) return
+    let disposed = false
+    const timer = setTimeout(() => {
+      void changeHistory(undefined, false, 'all').then(
+        (rows) => {
+          if (!disposed) {
+            setFailed(!sameHistory(runs, rows))
+            setLoaded(rows)
+          }
+        },
+        () => {
+          if (!disposed) setFailed(true)
+        },
+      )
+    }, 0)
+    return () => {
+      disposed = true
+      clearTimeout(timer)
+    }
+  }, [needsBody, runs, full])
+  const searchable = full ?? runs
+  const lang = locale()
+  const { matches, excerpts } = useMemo(
+    () =>
+      searchHistory(
+        onlyPending && pending.length ? searchable.filter((r) => r.interrupted && !r.resumedBy) : searchable,
+        needle,
+        (run) => [
+          runTitle(run),
+          run.demo ? t('离线演练', 'Offline demo') : '',
+          ...run.steps.map(modelName),
+          ...run.steps.map(display),
+        ],
+      ),
+    [searchable, needle, onlyPending, pending.length, lang],
   )
   function clearQuery() {
     setQuery('')
@@ -90,14 +138,18 @@ export function History({
             </div>
           )}
           <small role="status">
-            {query.trim()
-              ? t('找到 ', 'Found ') +
-                matches.length +
-                t(' 条记录', matches.length === 1 ? ' task' : ' tasks')
-              : t(
-                  '仅存本机。最近记录与未完成断点各保留最多 20 条，受存储空间限制。',
-                  'On this device only. Up to 20 recent tasks plus 20 open checkpoints, subject to available storage.',
-                )}
+            {needle !== query || (needsBody && !full)
+              ? failed
+                ? t('正文读取失败，请刷新后再试。', 'Could not load answers. Refresh and retry.')
+                : t('正在搜索回答…', 'Searching answers…')
+              : query.trim()
+                ? t('找到 ', 'Found ') +
+                  matches.length +
+                  t(' 条记录', matches.length === 1 ? ' task' : ' tasks')
+                : t(
+                    '仅存本机。最近记录与未完成断点各保留最多 20 条，受存储空间限制。',
+                    'On this device only. Up to 20 recent tasks plus 20 open checkpoints, subject to available storage.',
+                  )}
           </small>
           {groupHistory(matches).map(({ label, runs: entries }) => (
             <section key={label}>
@@ -134,7 +186,7 @@ export function History({
               })}
             </section>
           ))}
-          {!matches.length && (
+          {!matches.length && (!needsBody || full || failed) && (
             <div className="empty">
               <Search />
               <h3>{t('没有找到相关任务', 'No matching tasks')}</h3>

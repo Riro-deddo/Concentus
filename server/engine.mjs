@@ -18,7 +18,7 @@ import {
   validateLimits,
   validateRoutes,
 } from '../shared/budget-controls.mjs'
-import { prepareTaskBudget } from './task-budget.mjs'
+import { createTaskBudget, prepareTaskBudget } from './task-budget.mjs'
 import { sampleAnswer, sampleTask } from '../shared/sample-task.mjs'
 import { sampleDiscussion } from '../shared/sample-discussion.mjs'
 
@@ -148,6 +148,7 @@ export async function execute(
     invoke,
     quote,
     budget = prepareTaskBudget(spec, { invoke, quote }),
+    executionDetails = false,
     signal,
     emit: send,
     manual,
@@ -176,14 +177,39 @@ export async function execute(
   // Attach the reservation to the first running event, before a provider
   // sees the prompt. A disconnected UI can retain its last known exposure.
   const starts = new Map()
+  // Measure admitted calls only. A queue wait or restored checkpoint must
+  // never look like another invocation. Uncapped tasks can still report cost.
+  const details = new Map()
+  const meter =
+    budget ?? (executionDetails && !spec.demo ? createTaskBudget({ ...spec, invoke, quote }) : undefined)
   function dispatch(index, step) {
-    if (!budget) return invoke(step)
-    return budget.invoke(step, (summary) => {
-      send({ ...starts.get(index), budget: summary })
-      starts.delete(index)
-    })
+    if (!meter) return invoke(step)
+    return meter.invoke(
+      step,
+      (summary) => {
+        if (executionDetails) details.set(index, { start: performance.now() })
+        if (budget) send({ ...starts.get(index), budget: summary })
+        starts.delete(index)
+      },
+      (charge) => {
+        if (executionDetails) Object.assign(details.get(index), charge)
+      },
+    )
   }
   function emit(event) {
+    if (executionDetails && event.status !== 'running' && !event.carried && !spec.demo) {
+      const timing = details.get(event.index)
+      if (timing) {
+        const { start, ...cost } = timing
+        event = {
+          ...event,
+          ...cost,
+          attempted: true,
+          elapsedMs: Math.max(0, Math.round(performance.now() - start)),
+        }
+        details.delete(event.index)
+      } else if (budget && event.status === 'error') event = { ...event, attempted: false }
+    }
     if (budget && event.delta === undefined) {
       if (event.status === 'running') {
         starts.set(event.index, event)

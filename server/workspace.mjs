@@ -4,12 +4,12 @@ import { validNotes } from '../shared/project-memory.mjs'
 import { contextKey } from '../shared/context-plan.mjs'
 import {
   WorkspaceFileError,
-  applyChanges,
   openFolder,
   pickFolder,
   snapshotFiles,
   validateChanges,
 } from './workspace-files.mjs'
+import { pruneSnapshots, snapshotAction, writeWithSnapshot } from './workspace-snapshots.mjs'
 import { expandEdits } from './workspace-edits.mjs'
 import { createTimings } from './workspace-routing.mjs'
 import { validModel } from '../shared/model-id.mjs'
@@ -99,7 +99,7 @@ async function checkInputs(root, files) {
   if (current.some((f, i) => f.content !== files[i].content)) stale()
 }
 
-async function ask(clients, session, body, signal, emit, resources, timings) {
+async function ask(clients, session, body, signal, emit, resources, timings, commit) {
   const { mode, paths, prompt } = body
   if (
     !['read', 'review', 'auto'].includes(mode) ||
@@ -159,6 +159,7 @@ async function ask(clients, session, body, signal, emit, resources, timings) {
           prepared.context,
           prepared.calls,
           estimate,
+          budget.fingerprint(),
         ]),
       )
       .digest('hex')
@@ -209,12 +210,20 @@ async function ask(clients, session, body, signal, emit, resources, timings) {
   signal.throwIfAborted()
   const token = randomUUID()
   const edit = { token, changes: plan.changes }
+  const stats = {
+    mode: 'review',
+    speed: body.speed ?? 'balanced',
+    files: files.length,
+    models: body.steps.length,
+  }
   // Destructive edits still require review when automatic writes are enabled.
-  const auto = mode === 'auto' && plan.changes.every((change) => change.after !== null)
+  const auto =
+    mode === 'auto' &&
+    plan.changes.every(({ before, after }) => after !== null && (!before?.trim() || !!after.trim()))
   if (auto) {
     if ((await identity(session.root)) !== session.projectKey) expired()
-    await applyChanges(session.root, edit.changes, signal)
-    session.undo = edit
+    await commit(edit.changes, 'auto', signal, () => checkInputs(session.root, inputs))
+    session.undo = { ...edit, stats, summary: plan.summary }
   } else
     session.pending = {
       ...edit,
@@ -223,18 +232,13 @@ async function ask(clients, session, body, signal, emit, resources, timings) {
       paths: prepared.context.paths,
       ...(planned && { context: { ...context, memberKeys: steps.map(contextKey) }, limits }),
       ...accounting,
-      stats: {
-        mode: 'review',
-        speed: body.speed ?? 'balanced',
-        files: files.length,
-        models: body.steps.length,
-      },
+      stats,
     }
   return { ...plan, token, usage, reports, ...accounting, status: auto ? 'applied' : 'pending' }
 }
 
 const lifetime = 2 * 60 * 60 * 1000
-export function createWorkspace(clients, resources, dataDir) {
+export function createWorkspace(clients, resources, dataDir, { canPark = !!dataDir } = {}) {
   // File contents stay out of browser storage, task history and logs.
   const sessions = new Map()
   const timings = createTimings()
@@ -243,19 +247,27 @@ export function createWorkspace(clients, resources, dataDir) {
     for (const [id, item] of sessions) if (now - item.used >= lifetime) sessions.delete(id)
   }
   const cleanup = setInterval(prune, 60_000).unref()
-  void cleanReviews(dataDir).catch(() => {})
-  const archiveCleanup =
-    dataDir && setInterval(() => void cleanReviews(dataDir).catch(() => {}), 3600000).unref()
+  function pruneArchives() {
+    if (canPark) void cleanReviews(dataDir).catch(() => {})
+    void pruneSnapshots(dataDir).catch(() => {})
+  }
+  pruneArchives()
+  const archiveCleanup = dataDir && setInterval(pruneArchives, 3600000).unref()
+  const features = {
+    ...(dataDir && { canSnapshot: true }),
+    ...(canPark && { canPark: true }),
+    receipts: true,
+  }
 
   async function syncReviewCheck({ projectKey, pending }) {
     const { archiveTicket, verification } = pending
     if (!archiveTicket) return
     const saved = await loadReview(dataDir, projectKey, archiveTicket)
     if (saved.verification && (!verification || verification.attempt !== saved.verification.attempt))
-      pending.verification = { status: 'interrupted' }
+      pending.verification = { ...saved.verification, status: 'interrupted' }
   }
 
-  async function handle(body, signal, emit) {
+  async function execute(body, signal, emit) {
     if (!body || !['en', 'zh'].includes(body.language)) invalid()
     const { action, token } = body
     signal.throwIfAborted()
@@ -284,7 +296,7 @@ export function createWorkspace(clients, resources, dataDir) {
       }
       const id = randomUUID()
       sessions.set(id, { root: folder.root, projectKey, used: Date.now() })
-      return { id, projectKey, ...folder, ...(dataDir && { canPark: true }) }
+      return { id, projectKey, ...folder, ...features }
     }
     const session = sessions.get(body.id)
     // The warning timer must not itself renew the two-hour inactivity lease.
@@ -299,27 +311,38 @@ export function createWorkspace(clients, resources, dataDir) {
     session.used = Date.now()
     const { root } = session
     if (action !== 'discard' && (await identity(root)) !== session.projectKey) expired()
+    const commit = (changes, kind, writeSignal = signal, validate) =>
+      writeWithSnapshot(dataDir, session, changes, kind, writeSignal, async () => {
+        if ((await identity(root)) !== session.projectKey) expired()
+        await validate?.()
+      })
+    if (['snapshots', 'snapshot-diff', 'snapshot-restore', 'snapshot-delete'].includes(action)) {
+      if (!dataDir) invalid()
+      return snapshotAction(dataDir, session, body, commit)
+    }
     if (action === 'verify') {
+      if (!session.pending || session.pending.token !== token) stale()
+      await syncReviewCheck(session)
       const ticket = session.pending?.archiveTicket
       return verifyWorkspace(session, body, signal, identity, async (record) => {
         if (!ticket) return
         record.attempt = randomUUID()
-        await requireReviewCheck(dataDir, session.projectKey, ticket, record.attempt)
+        await requireReviewCheck(dataDir, session.projectKey, ticket, record.attempt, record.plan)
       })
     }
     if (action === 'park') {
-      if (!dataDir || !session.pending || session.pending.token !== token) stale()
+      if (!canPark || !dataDir || !session.pending || session.pending.token !== token) stale()
       // Retrying the same save must not create another independently restorable copy.
       if (session.pending.archiveTicket) return { ticket: session.pending.archiveTicket }
       // A successful check only covers this particular in-memory review.
       const saved = { ...session.pending }
-      if (saved.verification) saved.verification = { status: 'interrupted' }
+      if (saved.verification) saved.verification = { status: 'interrupted', plan: saved.verification.plan }
       const ticket = await saveReview(dataDir, session.projectKey, saved)
       session.pending.archiveTicket = ticket
       return { ticket }
     }
     if (action === 'forget') {
-      if (!dataDir) invalid()
+      if (!dataDir || !canPark) invalid()
       await loadReview(dataDir, session.projectKey, body.ticket, true)
       // The browser may be undoing a failed attempt to save the retrieval
       // key. Keep the original in-memory proposal usable in that case.
@@ -328,10 +351,27 @@ export function createWorkspace(clients, resources, dataDir) {
       return { ok: true }
     }
     if (action === 'recover' || action === 'restore') {
+      if (action === 'recover' && body.receiptId) {
+        const receipt = session.receipts?.get(body.receiptId)
+        if (receipt?.status === 'confirmed') {
+          if (receipt.token === session.pending?.token && session.pending)
+            return execute({ action, id: body.id, token: receipt.token, language: body.language }, signal)
+          if (receipt.token === session.undo?.token && session.undo) {
+            const folder = await openFolder(root)
+            const edit = session.undo
+            return {
+              folder: { id: body.id, projectKey: session.projectKey, ...folder, ...features },
+              selected: edit.changes.filter((c) => c.after !== null).map((c) => c.path),
+              conflict: false,
+              result: { status: 'applied', ...edit, durationMs: 0, reports: [] },
+            }
+          }
+        }
+      }
       // An in-memory ticket is scoped to one tab. A saved review additionally
       // needs a separate local key and an explicit restore into the same project.
       if (action === 'recover' && (!session.pending || session.pending.token !== token)) stale()
-      if (action === 'restore' && (!dataDir || session.pending)) stale()
+      if (action === 'restore' && (!canPark || !dataDir || session.pending)) stale()
       const folder = await openFolder(root)
       let proposal = session.pending
       if (action === 'restore') {
@@ -363,7 +403,7 @@ export function createWorkspace(clients, resources, dataDir) {
       signal.throwIfAborted()
       session.pending = proposal
       return {
-        folder: { id: body.id, projectKey: session.projectKey, ...folder, canPark: !!dataDir },
+        folder: { id: body.id, projectKey: session.projectKey, ...folder, ...features },
         selected: proposal.paths,
         context: proposal.context,
         limits: proposal.limits,
@@ -377,6 +417,7 @@ export function createWorkspace(clients, resources, dataDir) {
           stats: proposal.stats,
           budget: proposal.budget,
           verification: verificationSummary(proposal),
+          verificationPlan: proposal.verification?.plan,
           reports: [],
           durationMs: 0,
         },
@@ -408,6 +449,7 @@ export function createWorkspace(clients, resources, dataDir) {
         emit,
         resources,
         timings,
+        commit,
       )
     }
     if (action === 'terminal') return runTerminal(root, body, signal)
@@ -419,17 +461,21 @@ export function createWorkspace(clients, resources, dataDir) {
         await checkVerification(session, body, identity)
         if ((await identity(root)) !== session.projectKey) expired()
         signal.throwIfAborted()
-        await applyChanges(root, session.pending.changes)
-        session.undo = { token, changes: session.pending.changes }
+        await commit(session.pending.changes, 'apply', signal, async () => {
+          if (session.pending.inputs.length) await checkInputs(root, session.pending.inputs)
+          await checkVerification(session, body, identity)
+        })
+        const { changes, stats, summary } = session.pending
+        session.undo = { token, changes, stats, summary }
       }
       session.pending = undefined
       return { ok: true }
     }
     if (action === 'undo') {
       if (!session.undo || session.undo.token !== token) stale()
-      await applyChanges(
-        root,
+      await commit(
         session.undo.changes.map(({ path, before, after }) => ({ path, before: after, after: before })),
+        'undo',
       )
       session.undo = undefined
       return { ok: true }
@@ -437,6 +483,56 @@ export function createWorkspace(clients, resources, dataDir) {
     invalid()
   }
 
+  // Remember completed requests by a client-generated, session-scoped ID.
+  // Losing the final frame must never cause a second paid call or disk write.
+  // Receipts are short-lived and in memory only. Even after the result has
+  // been evicted, a repeated ID cannot execute again within this session.
+  async function handle(body, signal, emit) {
+    const { requestId, action, id } = body ?? {}
+    if (requestId === undefined && action !== 'receipt') return execute(body, signal, emit)
+    signal.throwIfAborted()
+    if (
+      typeof requestId !== 'string' ||
+      !/^[0-9a-f-]{36}$/.test(requestId) ||
+      !['zh', 'en'].includes(body.language)
+    )
+      invalid()
+    prune()
+    const session = sessions.get(id)
+    if (!session || (action !== 'discard' && (await identity(session.root)) !== session.projectKey)) expired()
+    const receipts = (session.receipts ??= new Map())
+    if (action === 'receipt') return receipts.get(requestId) ?? { status: 'unknown' }
+    if (
+      ![
+        'develop-v2',
+        'apply',
+        'undo',
+        'discard',
+        'snapshot-restore',
+        'snapshot-delete',
+        'park',
+        'restore',
+      ].includes(action)
+    )
+      invalid()
+    const seen = (session.seen ??= new Set())
+    if (seen.has(requestId)) stale()
+    seen.add(requestId)
+    if (receipts.size >= 4) receipts.delete(receipts.keys().next().value)
+    receipts.set(requestId, { status: 'running' })
+    try {
+      const result = await execute(body, signal, emit)
+      receipts.set(requestId, {
+        status: 'confirmed',
+        result,
+        token: result.token ?? result.result?.token ?? body.token,
+      })
+      return result
+    } catch (error) {
+      receipts.set(requestId, { status: 'failed', error: message(error, body.language) })
+      throw error
+    }
+  }
   function message(error, language) {
     if (error instanceof BudgetError) return error.message
     if (error instanceof WorkspaceFileError) return language === 'en' ? error.en : error.message

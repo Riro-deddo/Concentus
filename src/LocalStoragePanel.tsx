@@ -1,7 +1,15 @@
 import { useRef, useState } from 'react'
 import { Download, Upload, Trash2 } from 'lucide-react'
 import { decodeHistory, type Run } from './data'
-import { changeHistory, HistoryConflict, unreadableHistory } from './historyStore'
+import {
+  backupIsCurrent,
+  changeHistory,
+  HistoryConflict,
+  unreadableHistory,
+  historySize,
+  sameHistory,
+} from './historyStore'
+import { packHistory, unpackHistory } from '../shared/history-archive.mjs'
 import { mergeArchive } from '../shared/task-checkpoint.mjs'
 import { t } from './i18n'
 import './local-storage.css'
@@ -11,17 +19,11 @@ type Action =
   | { type: 'import'; rows: Run[] }
   | { type: 'clean'; ids: string[] }
   | { type: 'isolated'; items: unknown[] }
-const format = 'concentus-history-v1'
-
-function download(items: unknown[], isolated = false) {
+function download(file: Blob, isolated = false) {
   const link = document.createElement('a')
   link.download =
     'Concentus-' + (isolated ? 'isolated' : 'history') + '-' + new Date().toISOString().slice(0, 10) + '.json'
-  link.href = URL.createObjectURL(
-    new Blob([JSON.stringify(isolated ? { isolated: items } : { format, runs: items })], {
-      type: 'application/json',
-    }),
-  )
+  link.href = URL.createObjectURL(file)
   link.click()
   window.setTimeout(() => URL.revokeObjectURL(link.href), 30000)
 }
@@ -49,31 +51,66 @@ function completed(runs: Run[], protectedId?: string) {
 
 export default function LocalStoragePanel({ runs, changed, busy, protectedId }: Props) {
   const field = useRef<HTMLInputElement>(null)
-  const [action, confirm] = useState<Action>()
+  const [action, setAction] = useState<Action & { preview: Run[] }>()
+  function confirm(plan?: Action) {
+    setAction(plan && { ...plan, preview: runs })
+  }
   const [working, wait] = useState(false)
   const [info, message] = useState('')
   const pending = runs.filter((r) => r.interrupted && !r.resumedBy).length
-  const size = new Blob([JSON.stringify(runs)]).size
+  const size = historySize(runs)
   const isolated = unreadableHistory()
   const cleanable = completed(runs, protectedId)
   const disabled = busy || working
+  async function backup() {
+    if (working) return
+    wait(true)
+    message(t('正在准备并校验备份…', 'Preparing and verifying the backup…'))
+    try {
+      const rows = await changeHistory(undefined, false, 'all')
+      if (!sameHistory(rows, runs) || !rows.length) throw new HistoryConflict()
+      mergeArchive([], rows)
+      const { blob, volumes } = await packHistory(rows)
+      if (!(await backupIsCurrent(rows))) throw new HistoryConflict()
+      download(blob)
+      message(
+        t(
+          '已校验 ' +
+            rows.length +
+            ' 条记录，' +
+            volumes +
+            ' 个数据分卷合并在一个 JSON 文件中。清理前请确认文件已保存。',
+          'Verified ' +
+            rows.length +
+            ' records across ' +
+            volumes +
+            ' parts in one JSON file. Confirm it was saved before cleanup.',
+        ),
+      )
+    } catch (e) {
+      message(
+        e instanceof HistoryConflict
+          ? t('历史已更新，请重新导出。', 'History changed. Export again.')
+          : t('备份未通过校验，请保留本机历史。', 'Backup could not be verified. Keep your local history.'),
+      )
+    } finally {
+      wait(false)
+    }
+  }
   async function read(file?: File) {
     if (!file) return
     wait(true)
     message('')
     try {
-      if (file.size > 64 * 1024 * 1024) throw Error()
-      const data = JSON.parse(await file.text())
-      if (data?.format !== format || !Array.isArray(data.runs) || !data.runs.length || data.runs.length > 40)
-        throw Error()
-      const { valid, rejected } = decodeHistory(data.runs)
+      const { valid, rejected } = decodeHistory(await unpackHistory(file))
       if (rejected.length) throw Error()
+      mergeArchive([], valid)
       confirm({ type: 'import', rows: valid })
     } catch {
       message(
         t(
-          '请选择不超过 64 MiB 的有效 Concentus 历史备份，未导入任何内容。',
-          'Select a valid Concentus history backup up to 64 MiB. Nothing was imported.',
+          '备份不完整、格式不支持或校验失败，未导入任何内容。',
+          'Incomplete, unsupported or corrupt backup. Nothing was imported.',
         ),
       )
     } finally {
@@ -85,24 +122,28 @@ export default function LocalStoragePanel({ runs, changed, busy, protectedId }: 
     wait(true)
     try {
       const edit = () =>
-        changeHistory((all) => {
-          // Recheck the preview under the IDB write lock before any mutation.
-          if (JSON.stringify(runs) !== JSON.stringify(all)) throw new HistoryConflict()
-          if (action.type === 'import') {
-            try {
-              return mergeArchive(all, action.rows)
-            } catch {
-              throw new HistoryConflict('merge')
+        changeHistory(
+          (all) => {
+            // Recheck the preview under the IDB write lock before any mutation.
+            if (!sameHistory(action.preview, all)) throw new HistoryConflict()
+            if (action.type === 'import') {
+              try {
+                return mergeArchive(all, action.rows)
+              } catch {
+                throw new HistoryConflict('merge')
+              }
             }
-          }
-          if (action.type === 'isolated') {
-            if (JSON.stringify(action.items) !== JSON.stringify(unreadableHistory()))
-              throw new HistoryConflict()
-            return all
-          }
-          const safe = completed(all, protectedId)
-          return all.filter((r) => !safe.has(r.id) || !action.ids.includes(r.id))
-        }, action.type === 'isolated')
+            if (action.type === 'isolated') {
+              if (JSON.stringify(action.items) !== JSON.stringify(unreadableHistory()))
+                throw new HistoryConflict()
+              return all
+            }
+            const safe = completed(all, protectedId)
+            return all.filter((r) => !safe.has(r.id) || !action.ids.includes(r.id))
+          },
+          action.type === 'isolated',
+          action.type === 'import' ? 'all' : [],
+        )
       const next = navigator.locks
         ? await navigator.locks.request('concentus:run', { ifAvailable: true }, (lock) => {
             if (!lock) throw new HistoryConflict()
@@ -118,6 +159,8 @@ export default function LocalStoragePanel({ runs, changed, busy, protectedId }: 
           : t('清理完成。', 'Cleanup complete.'),
       )
     } catch (error) {
+      if (error instanceof HistoryConflict && error.message !== 'merge')
+        void changeHistory().then(changed, () => {})
       message(
         error instanceof HistoryConflict
           ? error.message === 'merge'
@@ -217,7 +260,7 @@ export default function LocalStoragePanel({ runs, changed, busy, protectedId }: 
       ) : (
         <>
           <div className="storage-buttons">
-            <button className="outline" disabled={!runs.length} onClick={() => download(runs)}>
+            <button className="outline" disabled={!runs.length || working} onClick={() => void backup()}>
               <Download />
               {t('导出全部历史', 'Export history')}
             </button>
@@ -246,7 +289,12 @@ export default function LocalStoragePanel({ runs, changed, busy, protectedId }: 
           </div>
           {isolated.length > 0 && (
             <div className="storage-buttons">
-              <button className="text" onClick={() => download(isolated, true)}>
+              <button
+                className="text"
+                onClick={() =>
+                  download(new Blob([JSON.stringify({ isolated })], { type: 'application/json' }), true)
+                }
+              >
                 {t('导出隔离记录', 'Export isolated records')}
               </button>
               <button

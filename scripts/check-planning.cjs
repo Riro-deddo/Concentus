@@ -39,25 +39,58 @@ async function check() {
     app.listen(0, '127.0.0.1')
     await once(app, 'listening')
     const url = 'http://127.0.0.1:' + app.address().port + '/'
-    const page = await browser.newPage({
+    const context = await browser.newContext({
       locale: 'zh-CN',
       viewport: { width: 1366, height: 920 },
       reducedMotion: 'reduce',
       serviceWorkers: 'block',
     })
-    page.setDefaultTimeout(10000)
+    context.setDefaultTimeout(10000)
+    const page = await context.newPage()
     const errors = []
+    let dropFrame = true,
+      dropApply = true
     page.on('pageerror', (e) => errors.push(e.message))
     page.on('console', (m) => {
       if (['error', 'warning'].includes(m.type())) errors.push(m.text())
     })
-    await page.route('**/*', (route) => {
+    await context.route('**/*', (route) => {
       if (route.request().url().startsWith(url))
         return route.continue({
           headers: { ...route.request().headers(), 'x-concentus-desktop': desktopSecret },
         })
       errors.push('Unexpected external request')
       return route.abort()
+    })
+    // Simulate a connection closing after the service committed the result.
+    // Keep every progress frame and remove only the receipt. No request
+    // may invoke a model twice or repeat the write after a lost response.
+    await page.route('**/api/workspace', async (route) => {
+      const request = route.request()
+      const { action } = request.postDataJSON()
+      if (!((action === 'develop-v2' && dropFrame) || (action === 'apply' && dropApply)))
+        return route.fallback()
+      const response = await route.fetch({
+        headers: { ...request.headers(), 'x-concentus-desktop': desktopSecret },
+      })
+      if (action === 'apply') {
+        assert.equal((await response.json()).ok, true)
+        dropApply = false
+        return route.fulfill({ response, body: '{' })
+      }
+      const events = (await response.text())
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => JSON.parse(line))
+      assert.ok(events.some((e) => e.result))
+      dropFrame = false
+      return route.fulfill({
+        response,
+        body: events
+          .filter((e) => !e.result)
+          .map((e) => JSON.stringify(e) + '\n')
+          .join(''),
+      })
     })
     const l = (s) => page.locator(s)
     const button = (name) => page.getByRole('button', { name, exact: true })
@@ -76,6 +109,30 @@ async function check() {
       await click('工作区')
       await label('工作目录').fill(root)
       await click('打开')
+      await click('项目记忆')
+      await label('项目笔记').fill('First note')
+      await click('保存记忆')
+      const other = await context.newPage()
+      await other.goto(url)
+      const hit = (name) => other.getByRole('button', { name, exact: true }).click()
+      await hit('工作区')
+      await other.getByLabel('工作目录', { exact: true }).fill(root)
+      await hit('打开')
+      await hit('项目记忆')
+      const field = other.getByLabel('项目笔记', { exact: true })
+      assert.equal(await field.inputValue(), 'First note')
+      await click('项目记忆')
+      await click('清除记忆')
+      await field.fill('Changed in another window')
+      await hit('保存记忆')
+      await l('dialog[open] .error').waitFor()
+      assert.ok(await button('确认清除').isDisabled())
+      await click('关闭')
+      await click('项目记忆')
+      assert.equal(await label('项目笔记').inputValue(), 'Changed in another window')
+      await click('清除记忆')
+      await click('确认清除')
+      await other.close()
       await label('选择 private.md').check()
       await label('选择 sum.mjs').check()
       await click('选择模型')
@@ -118,18 +175,56 @@ async function check() {
       await click('确认应用')
       await button('撤销修改').waitFor()
       assert.equal(await readFile(file, 'utf8'), proposed)
+      assert.equal(dropFrame, false)
+      assert.equal(dropApply, false)
       await click('撤销修改')
       await click('确认撤销')
       await button('撤销修改').waitFor({ state: 'detached' })
       assert.equal(await readFile(file, 'utf8'), original)
 
-      // Reopening an already parked review must not lift a failed check.
-      await label('选择 sum.test.mjs').check()
+      await click('开始执行')
+      await click('暂存到本机')
+      await click('确认暂存')
+      await button('恢复审阅').waitFor()
+      dropFrame = true
+      await label('执行权限').selectOption('auto')
+      await click('开始执行')
+      await click('允许并执行')
+      await button('撤销修改').waitFor()
+      assert.equal(await readFile(file, 'utf8'), proposed)
+      assert.equal(calls.length, 3)
+      assert.equal(dropFrame, false)
+      await click('恢复审阅')
+      await click('保留暂存并收起')
+      await button('撤销修改').waitFor()
+      await click('删除暂存')
+      await click('删除')
+      await button('恢复审阅').waitFor({ state: 'detached' })
+      await page.setViewportSize({ width: 390, height: 844 })
+      await click('项目快照')
+      await l('.ws-snap-row .text').first().click()
+      await label('恢复 sum.mjs').check()
+      assert.match(await l('.ws-snap-file .ws-diff').innerText(), /total = 1/)
+      assert.ok(await l('dialog[open]').evaluate((el) => el.scrollWidth <= el.clientWidth))
+      await click('恢复所选 (1)')
+      await click('确认恢复')
+      await l('.ws-expiry').filter({ hasText: '已恢复' }).waitFor()
+      assert.equal(await readFile(file, 'utf8'), original)
+      assert.equal(await button('撤销修改').count(), 0)
+      await page.setViewportSize({ width: 1366, height: 920 })
+      await label('执行权限').selectOption('review')
+      await click('选择模型')
+      await l('.ws-options input').first().check()
+      await click('完成')
+
+      // This test entry was chosen in the verification dialog, outside the
+      // files sent to the model. It must survive storage and window reload.
       await click('开始执行')
       await click('暂存到本机')
       await click('确认暂存')
       await click('恢复审阅')
       await click('在副本中验证')
+      await label('检查文件 1').selectOption('sum.test.mjs')
       await click('确认验证')
       await l('.ws-verify details').waitFor()
       assert.match(await l('.ws-verify details').innerText(), /原版\s*通过.*修改版\s*退出码 1/)
@@ -138,6 +233,11 @@ async function check() {
       await click('恢复审阅')
       await button('重新验证').waitFor()
       assert.ok(await button('应用修改').isDisabled())
+      await click('重新验证')
+      assert.equal(await label('检查文件 1').inputValue(), 'sum.test.mjs')
+      assert.equal(await label('检查方式 1').inputValue(), 'test')
+      assert.ok(await label('检查方式 1').isDisabled())
+      await click('取消')
       // Advance the service clock only. Foreground notifications do not renew
       // the review. The user can explicitly extend it or reopen the project.
       const now = Date.now
@@ -192,7 +292,7 @@ async function check() {
       await l('dialog').getByLabel('任务总额 (USD)').fill('0')
       await l('dialog .budget-warning').waitFor()
       assert.equal(await button('确认执行').isDisabled(), true)
-      assert.equal(calls.length, 2)
+      assert.equal(calls.length, 4)
       await l('dialog').getByLabel('任务总额 (USD)').fill('')
       await l('dialog').getByLabel('最多调用次数').fill('1')
       await click('确认执行')
@@ -202,7 +302,7 @@ async function check() {
           (r) => r.budget?.calls === 1 && r.results[0].status === 'done',
         ),
       )
-      assert.equal(calls.length, 3)
+      assert.equal(calls.length, 5)
       assert.match(await l('.budget-report:visible').first().innerText(), /费用未知/)
       await l('.language-switch').click()
       await page.setViewportSize({ width: 390, height: 844 })
@@ -210,7 +310,7 @@ async function check() {
       assert.match(await l('.budget-report:visible').first().innerText(), /unknown cost/)
       assert.deepEqual(errors, [])
       console.log(
-        'PASS workspace preview, file exclusion, budget, copy checks, apply, undo, saved reviews, expiry and bilingual layouts',
+        'PASS workspace preview, file exclusion, budget, copy checks, apply, undo, saved reviews, expiry, receipt recovery, snapshots, cross-window notes and bilingual layouts',
       )
     } catch (error) {
       console.error(errors, (await l('body').innerText()).slice(-900))

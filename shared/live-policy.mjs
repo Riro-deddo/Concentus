@@ -114,7 +114,7 @@ export function livePolicy(team, count, prompt, language) {
       answer.finish({ status: 'skipped', note })
       return 'silent'
     },
-    summary(exhausted, review) {
+    summary(exhausted, review, resumed = false) {
       const reason = this.unanimous
         ? t(...notices.agreement)
         : !review
@@ -125,6 +125,14 @@ export function livePolicy(team, count, prompt, language) {
               ? t(...notices.replyLimit)
               : t(...notices.quiet)
       const calls = review ? used : used - 1
+      if (resumed)
+        return (
+          reason +
+          t(
+            `已占用 ${calls} / ${budget} 个讨论步骤（含沿用）。`,
+            `Occupied ${calls} of ${budget} discussion slots including reused steps.`,
+          )
+        )
       return reason + t(`共调用 ${calls} / ${budget} 次。`, ` Used ${calls} of ${budget} calls.`)
     },
   }

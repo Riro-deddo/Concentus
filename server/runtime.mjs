@@ -1,4 +1,5 @@
 import { join } from 'node:path'
+import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { createCatalog } from './catalog.mjs'
 import { createConnections } from './connections.mjs'
@@ -34,8 +35,18 @@ export function createRuntime({ dataDir, desktopSecret, webKit, updates } = {}) 
     retiredRouterModels: library.retiredRouterModels,
     discoverAccounts: library.discoverAccounts,
   })
-  const setup = createClientSetup({ offline: process.env.CONCENTUS_OFFLINE === '1' })
-  const app = createApp(clients, library, { desktopSecret, webKit, updates, dataDir, setup })
+  const setup = createClientSetup({
+    offline: process.env.CONCENTUS_OFFLINE === '1',
+    changed: clients.clientChanged,
+    signingIn: clients.loginPending,
+  })
+  const app = createApp(clients, library, {
+    desktopSecret,
+    webKit,
+    updates,
+    dataDir: dataDir ?? join(homedir(), '.concentus'),
+    setup,
+  })
   return {
     app,
     start: () => library.start(clients.refreshModels),

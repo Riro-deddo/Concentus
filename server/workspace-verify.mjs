@@ -101,13 +101,28 @@ export function verificationSummary(pending) {
   return { status: record.token === pending.token ? record.status : 'interrupted' }
 }
 
+// Node gives an empty script one synthetic file-level pass. Keep genuine
+// top-level assertion scripts, but refuse scripts containing only trivia.
+function noStatements(text) {
+  const trivia = /(?:[\s;]+|(?:\/\/|#!)[^\r\n\u2028\u2029]*|\/\*[\s\S]*?\*\/)/y
+  let at = 0
+  while (trivia.test(text)) at = trivia.lastIndex
+  return at === text.length
+}
+
 export async function verifyWorkspace(session, body, signal, identity, begin) {
   const pending = session.pending
   if (!pending || pending.token !== body.token) stale()
   const plan = selection(body)
+  const previous = pending.verification?.plan
+  if (previous?.checks.some(({ kind, path }) => !plan.checks.some((c) => c.path === path && c.kind === kind)))
+    throw new WorkspaceFileError(
+      '请保留之前的检查项目。可以补充检查或调整依赖。',
+      'Keep the previous checks. You can add checks or adjust dependencies.',
+    )
   // Replacing a successful run immediately revokes its permission to apply,
   // even if the new request is subsequently cancelled or fails to launch.
-  const record = { token: pending.token, status: 'interrupted' }
+  const record = { token: pending.token, status: 'interrupted', plan }
   pending.verification = record
   if (begin) await begin(record)
   signal?.throwIfAborted()
@@ -142,7 +157,7 @@ export async function verifyWorkspace(session, body, signal, identity, begin) {
       body.language,
       signal,
     )
-    results = plan.checks.map(({ kind }, i) => {
+    results = plan.checks.map(({ kind, path }, i) => {
       const before = baseline[i]
       const after = candidate[i]
       if (kind === 'test' && after.exitCode === 0) {
@@ -151,8 +166,17 @@ export async function verifyWorkspace(session, body, signal, identity, begin) {
         const stats = before.counts
         const executed = stats ? stats.passed + stats.failed + stats.cancelled : 0
         if (!after.counts) after.reason = 'unconfirmed'
-        else if (!after.counts.passed) after.reason = 'empty'
-        else if (after.counts.passed < executed) after.reason = 'reduced'
+        else if (!after.counts.passed || noStatements(files.find((f) => f.path === path).after))
+          after.reason = 'empty'
+        else if (
+          after.counts.passed < executed ||
+          (stats &&
+            !stats.fileOnly &&
+            executed &&
+            after.counts.fileOnly &&
+            pending.changes.some((c) => c.path === path))
+        )
+          after.reason = 'reduced'
       }
       return { baseline: before, candidate: after }
     })

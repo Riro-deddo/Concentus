@@ -9,12 +9,35 @@ function cache() {
   }
 }
 export const draftsEnabled = () => cache()?.enabled() ?? false
-export const readLocalDraft = <T>(id: string) => cache()?.read(id) as T | undefined
+// An accepted task can finish after a different tab has saved a newer draft.
+// Remember the exact local version used here and retire only that version.
+const revisions = new Map<string, string | null>()
+function raw(id: string) {
+  try {
+    return localStorage.getItem('concentus:draft:v1:' + id)
+  } catch {
+    return null
+  }
+}
+const tracked = (id: string) => id === 'compose' || id.startsWith('follow:') || id.startsWith('workspace:')
+export function readLocalDraft<T>(id: string) {
+  const before = raw(id)
+  const value = cache()?.read(id) as T | undefined
+  if (tracked(id)) revisions.set(id, before)
+  return value
+}
+export function releaseDraft(id: string) {
+  if (revisions.has(id) && raw(id) === revisions.get(id)) cache()?.drop(id)
+  revisions.delete(id)
+}
 export const dropLocalDraft = (id: string) => cache()?.drop(id)
 export function saveLocalDraft(id: string, value: unknown) {
   const local = cache()
   if (!local?.enabled()) return false
-  if (local.save(id, value)) return true
+  if (local.save(id, value)) {
+    if (tracked(id)) revisions.set(id, raw(id))
+    return true
+  }
   window.dispatchEvent(new Event('concentus:draft-error'))
   return false
 }

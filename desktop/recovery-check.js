@@ -211,6 +211,18 @@ async function checkRecovery(again, root, inspectClient = false, prior = '', fin
     const metrics = document.querySelectorAll('dialog[open] .local-store dd')
     assert(history().length === 3 && metrics[0].textContent === '3', 'missing history after two resumes')
     assert(metrics[1].textContent === '0 / 20', 'completed chain is still pending')
+    const book = await new Promise((resolve, reject) => {
+      const req = indexedDB.open('concentus-history', 1)
+      req.onerror = () => reject(req.error)
+      req.onsuccess = () => {
+        const db = req.result
+        const read = db.transaction('history').objectStore('history').get('index:v2')
+        read.onsuccess = () => resolve(read.result)
+        read.onerror = () => reject(read.error)
+        db.close()
+      }
+    })
+    assert(book?.rows.length === 3 && book.rows[0].head.id === result.id, 'missing task index after recovery')
     await click('dialog[open] .dialog-inner > .line > button.icon')
     await wait(() => !query('dialog[open]'), 'storage closing')
     return 'resumed'

@@ -145,15 +145,58 @@ export async function readOllamaStream(body, onDelta, signal) {
 export async function readCloudStream(body, provider, key, onDelta, signal, onUsage, onCost) {
   const answer = output(onDelta, signal, key)
   const items = new Map()
+  let terminalError,
+    trailers = 0,
+    trailerBytes = 0
+  // A vendor can keep the connection open after the failure. Do not hold
+  // a discussion slot for the full request timeout waiting for its bill.
+  async function* chunks() {
+    if (!body?.getReader) {
+      yield* body
+      return
+    }
+    const reader = body.getReader()
+    let timeout,
+      ended = false
+    try {
+      while (true) {
+        if (terminalError && !timeout)
+          timeout = setTimeout(() => {
+            void reader.cancel().catch(() => {})
+          }, 2000)
+        const { done, value } = await reader.read()
+        if (done) {
+          ended = true
+          return
+        }
+        yield value
+      }
+    } finally {
+      clearTimeout(timeout)
+      if (!ended) void reader.cancel().catch(() => {})
+      reader.releaseLock()
+    }
+  }
   let usage,
     reason,
     assistant = true
-  for await (const payload of events(body, signal)) {
+  for await (const payload of events(chunks(), signal)) {
+    if (terminalError && (++trailers > 16 || (trailerBytes += Buffer.byteLength(payload)) > 65536)) break
     if (!payload) continue
     if (payload === '[DONE]') {
       if (provider === 'anthropic' || provider === 'openai') throw Error(interrupted)
       reason ??= 'stop'
       break
+    }
+    if (terminalError) {
+      let trailer
+      try {
+        trailer = parse(payload)
+      } catch {
+        break
+      }
+      readTrailer(trailer.usage)
+      continue
     }
     const data = parse(payload)
     if (rateLimited(data) || rateLimited(data.response))
@@ -187,13 +230,10 @@ export async function readCloudStream(body, provider, key, onDelta, signal, onUs
         answer.finish()
         return final
       }
-      if (
-        data.type === 'response.incomplete' &&
-        data.response?.incomplete_details?.reason === 'max_output_tokens'
-      )
-        apiUsage(provider, data.response.usage, key, onUsage)
-      if (data.type === 'response.failed' || data.type === 'response.incomplete')
+      if (data.type === 'response.failed' || data.type === 'response.incomplete') {
+        apiUsage(provider, data.response?.usage, key, onUsage)
         throw Object.assign(Error(interrupted), { modelDenied: modelDenied(data.response) })
+      }
     } else if (provider === 'anthropic') {
       if (data.type === 'message_start') {
         const start = data.message?.usage
@@ -241,35 +281,43 @@ export async function readCloudStream(body, provider, key, onDelta, signal, onUs
       // Treat only assistant content as visible. Never forward reasoning_content,
       // tool arguments, heartbeat events, metadata or alternate choices.
       // Compatible providers may send a final usage-only chunk with choices: [].
-      if (data.usage) {
-        // Some routes report billing separately from the token totals.
-        usage ??= {}
-        for (const field of ['prompt_tokens', 'completion_tokens'])
-          if (data.usage[field] != null) usage[field] = data.usage[field]
-        onCost?.(data.usage.cost)
-      }
+      readTrailer(data.usage)
       const choice = data.choices?.[0]
       if (!choice || (choice.index != null && choice.index !== 0)) continue
-      // Keep draining the bounded stream for its final usage/cost trailer.
-      // A later choice cannot overwrite a length stop or publish new text.
-      if (reason === 'length') continue
       if (choice.error && modelDenied(data)) throw Object.assign(Error(interrupted), { modelDenied: true })
-      if (!choice.error && choice.finish_reason === 'length') {
-        reason = 'length'
-        continue
-      }
       const message = choice.delta ?? choice.message
       if (message?.role) assistant = message.role === 'assistant'
-      const part = answerText(provider, { choices: [{ ...choice, message }] })
+      let part
+      try {
+        part = answerText(provider, { choices: [{ ...choice, message }] })
+      } catch (error) {
+        // Only the bounded billing trailer can follow a failed terminal
+        // choice. Never publish its text or let a later stop mark success.
+        terminalError = error
+        continue
+      }
       if (assistant && message?.phase !== 'commentary') answer.append(part)
       if (choice.finish_reason) reason = choice.finish_reason
     }
+  }
+  function readTrailer(reported) {
+    if (!reported) return
+    usage ??= {}
+    for (const field of ['prompt_tokens', 'completion_tokens']) {
+      const value = reported[field]
+      if (Number.isSafeInteger(value) && value >= 0) usage[field] = value
+    }
+    onCost?.(reported.cost)
+  }
+  if (terminalError) {
+    apiUsage(provider, usage, key, onUsage)
+    throw terminalError
   }
   if (provider === 'openai' || provider === 'anthropic' || !reason) throw Error(interrupted)
   return apiAnswer(
     provider,
     {
-      choices: [{ message: { content: reason === 'length' ? '' : answer.finish() }, finish_reason: reason }],
+      choices: [{ message: { content: answer.finish() }, finish_reason: reason }],
       usage,
     },
     key,

@@ -5,9 +5,18 @@ import { mkdtemp, readFile, writeFile, readdir, mkdir, rm } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
+import catalog from '../server/client-packages.json' with { type: 'json' }
 import { setTimeout as pause } from 'node:timers/promises'
 import { createApp } from '../server/http.mjs'
 import { createClientSetup, installClient, downloadFile, packagePlan } from '../server/client-setup.mjs'
+import {
+  readChoice,
+  selectClient,
+  clientDirectory,
+  installedVersion,
+  receipt,
+} from '../server/client-selection.mjs'
 
 async function sandbox(t) {
   const dir = await mkdtemp(join(tmpdir(), 'Concentus Setup '))
@@ -59,6 +68,106 @@ async function api(t, list, options = {}) {
   }
 }
 const install = { provider: 'agy', action: 'install' }
+test('a repair verifies a replacement CLI before activating it and preserves older installations', async (t) => {
+  const root = await sandbox(t)
+  const fixture = join(root, 'package')
+  await mkdir(fixture)
+  await writeFile(join(fixture, 'cli-entry.js'), "console.log('demo 1.2.3')")
+  await mkdir(join(root, 'qwencli'))
+  await writeFile(join(root, 'qwencli', 'keep.txt'), 'original')
+  await selectClient(root, 'qwencli', { source: 'system' })
+  const tar =
+    process.platform === 'win32' ? join(process.env.SystemRoot, 'System32', 'tar.exe') : '/usr/bin/tar'
+  execFileSync(tar, ['-czf', 'fixture.tgz', 'package'], { cwd: root, windowsHide: true })
+  const bytes = await readFile(join(root, 'fixture.tgz'))
+  const existing = catalog.common.qwencli
+  t.after(() => {
+    catalog.common.qwencli = existing
+  })
+  const attempt = (version) => {
+    catalog.common.qwencli = {
+      url: 'https://fixture.invalid/component-' + version + '.tgz',
+      bytes: bytes.length,
+      sha512: createHash('sha512').update(bytes).digest('hex'),
+    }
+    return installClient('qwencli', {
+      root,
+      platform: 'win32-x64',
+      repair: true,
+      fetchImpl: async () => new Response(bytes),
+    })
+  }
+  await assert.rejects(attempt('1.2.4'), { reason: 'verify' })
+  assert.deepEqual(await readChoice(root, 'qwencli'), { source: 'system' })
+  await attempt('1.2.3')
+  const choice = await readChoice(root, 'qwencli')
+  assert.equal(choice.source, 'managed')
+  assert.ok(choice.copy)
+  assert.equal(
+    await installedVersion('qwencli', undefined, join(root, clientDirectory('qwencli', choice.copy))),
+    '1.2.3',
+  )
+  assert.equal(await readFile(join(root, 'qwencli', 'keep.txt'), 'utf8'), 'original')
+})
+test('only discovered sources can switch and failed repairs preserve the selected CLI and all original files', async (t) => {
+  const root = await sandbox(t)
+  await mkdir(join(root, 'agy'))
+  const keep = join(root, 'agy', 'keep.txt')
+  await writeFile(keep, 'mine')
+  const changes = []
+  let signing = true
+  const { post, state, poll } = await api(
+    t,
+    async () => {
+      const source = (await readChoice(root, 'agy')).source ?? 'managed'
+      return [
+        {
+          ...missing(),
+          cliInstalled: true,
+          status: 'ready',
+          cliRepairable: true,
+          cliSource: source,
+          cliAlternative: source === 'managed' ? 'system' : 'managed',
+        },
+      ]
+    },
+    {
+      root,
+      signingIn: () => signing,
+      changed: async (id) => changes.push(id),
+      install: async (id, options) => {
+        assert.equal(options.repair, true)
+        throw Object.assign(Error('test'), { reason: 'verify' })
+      },
+    },
+  )
+  const select = { ...install, action: 'system' }
+  assert.equal((await post(select)).status, 409)
+  signing = false
+  assert.equal((await post({ ...select, path: 'somewhere' })).status, 400)
+  assert.equal((await post(select)).status, 200)
+  assert.equal((await readChoice(root, 'agy')).source, 'system')
+  assert.equal((await state()).cliSource, 'system')
+  assert.equal((await post(select)).status, 409)
+  assert.equal((await post({ ...install, action: 'repair' })).status, 200)
+  const failed = await poll('failed')
+  assert.equal(failed.setupError, 'verify')
+  assert.equal(failed.cliSource, 'system')
+  assert.equal(await readFile(keep, 'utf8'), 'mine')
+  assert.equal((await post({ ...install, action: 'managed' })).status, 200)
+  assert.deepEqual(changes, ['agy', 'agy'])
+})
+test('replacement selection only accepts a generated directory name and a bounded version receipt', async (t) => {
+  const root = await sandbox(t)
+  const copy = '11223344-1111-2222-3333-112233445566'
+  const path = join(root, clientDirectory('agy', copy))
+  await mkdir(path)
+  await writeFile(join(path, receipt), JSON.stringify({ id: 'agy', version: '1.2.3' }))
+  assert.equal(await installedVersion('agy', undefined, path), '1.2.3')
+  await selectClient(root, 'agy', { source: 'managed', copy })
+  await assert.rejects(selectClient(root, 'agy', { source: 'managed', copy: '../other' }))
+  assert.deepEqual(await readChoice(root, 'agy'), { source: 'managed', copy })
+})
 test('desktop only → install → fresh CLI login without a service restart; one request at a time', async (t) => {
   let row = missing(),
     done = false
@@ -168,6 +277,7 @@ test('six fixed clients on each desktop use HTTPS and pinned packages, arbitrary
     for (const id of ['agy', 'codex', 'gemini', 'qwencli', 'claude', 'ollama']) {
       const plan = packagePlan(id, target)
       assert.ok(plan.bytes > 0)
+      assert.match(plan.version, /^\d+\.\d+\.\d+$/)
       for (const part of plan.files) {
         assert.equal(new URL(part.url).protocol, 'https:')
         assert.match(part.sha512 || part.sha256, /^(?:[a-f0-9]{64}|[a-f0-9]{128})$/)

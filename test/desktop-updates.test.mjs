@@ -80,6 +80,24 @@ async function prepare(client) {
   return waitFor(client, 'ready')
 }
 
+test('active transfers have no hard deadline and pausing for a side browser keeps the verified package', async (t) => {
+  const { client, sent } = await fixture(t)
+  const timeout = AbortSignal.timeout.bind(AbortSignal)
+  const deadlines = []
+  t.mock.method(AbortSignal, 'timeout', (ms) => {
+    deadlines.push(ms)
+    return timeout(ms)
+  })
+  await prepare(client)
+  assert.equal(deadlines.includes(600000), false)
+  assert.equal(client.request(install).phase, 'installing')
+  client.installPaused()
+  assert.equal(client.snapshot().phase, 'ready')
+  assert.equal(client.snapshot().error, 'browser')
+  assert.equal(client.request(install).error, undefined)
+  assert.deepEqual(sent[1], sent[0])
+})
+
 test('a failed check gets a single retry on reconnect or after five minutes, unless cancelled', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const target = new EventTarget()
@@ -326,6 +344,11 @@ test('only the desktop session can install and the task lock stays held across n
   const post = (route, data) =>
     fetch(origin + '/api/' + route, { method: 'POST', headers, body: JSON.stringify(data) })
   assert.equal((await fetch(origin + '/api/updates', { headers: { 'X-Local-Client': '1' } })).status, 403)
+  assert.equal((await fetch(origin + '/api/health', { headers: { 'X-Local-Client': '1' } })).status, 403)
+  assert.deepEqual(await (await fetch(origin + '/api/health', { headers })).json(), {
+    desktop: true,
+    status: 'ok',
+  })
   assert.equal((await fetch(origin + '/api/updates', { headers })).status, 200)
   assert.equal((await post('updates', { action: 'install', path: '/tmp/x' })).status, 400)
   await prepare(client)

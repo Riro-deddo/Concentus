@@ -1,5 +1,5 @@
 // CI host, never packaged. Run the upgraded assembly's actual Workspace with
-// a disposable profile. Break only the clients request, not the HTML or JS.
+// a disposable profile. Break the health request independently of the UI.
 using System;
 using System.IO;
 using System.Reflection;
@@ -32,7 +32,15 @@ static class UpdateProbe
                 if (!e.IsSuccess) return;
                 var core = view.CoreWebView2;
                 core.WebResourceRequested += (s, request) => {
-                    if (new Uri(request.Request.Uri).AbsolutePath != "/api/clients") return;
+                    string path = new Uri(request.Request.Uri).AbsolutePath;
+                    // Simulate unavailable CLI discovery. This must not prevent an
+                    // otherwise healthy installation from confirming startup.
+                    if (path == "/api/clients") {
+                        request.Response = core.Environment.CreateWebResourceResponse(
+                            new MemoryStream(Encoding.UTF8.GetBytes("{}")), 503, "Optional scan unavailable", "Content-Type: application/json");
+                        return;
+                    }
+                    if (path != "/api/health") return;
                     requested = true;
                     if (failApi) request.Response = core.Environment.CreateWebResourceResponse(
                         new MemoryStream(Encoding.UTF8.GetBytes("{}")), 503, "Offline", "Content-Type: application/json");
@@ -46,7 +54,7 @@ static class UpdateProbe
                         if (view.CoreWebView2 != null)
                         {
                             string result = await view.CoreWebView2.ExecuteScriptAsync(
-                                "document.querySelector('.shell .service .on') ? 2 : document.querySelector('.shell') ? 1 : 0");
+                                "window.__concentusHealth===true && document.querySelector('[data-workbench-mounted=true]') ? 2 : document.querySelector('.shell') ? 1 : 0");
                             rendered |= result == "1" || result == "2";
                             online |= result == "2";
                             // A failed startup must be closed by production code itself.

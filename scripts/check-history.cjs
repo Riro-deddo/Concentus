@@ -97,6 +97,42 @@ const assert = require('node:assert/strict')
       await page.locator('.local-store').waitFor()
     }
     {
+      const { context, page } = await open('stale-clear', [seeded])
+      await load(page)
+      const other = await context.newPage()
+      await load(other)
+      await page.locator('aside nav button').nth(2).click()
+      await button(page, '清空历史').click()
+      await submit(other)
+      await other.locator('.follow-up').waitFor()
+      assert.equal((await page.evaluate(stored)).length, 2)
+      await page.locator('dialog[open] .danger').click()
+      await page.getByText(/历史已更新/).waitFor()
+      assert.equal((await page.evaluate(stored)).length, 2)
+      await context.close()
+      console.log('PASS stale window cannot clear a newly saved task')
+    }
+    {
+      const { context, page } = await open('draft-race')
+      await page.addInitScript(() => localStorage.setItem('concentus:keep-drafts:v1', 'yes'))
+      await load(page)
+      await page.locator('.composer textarea').fill('first draft')
+      const other = await context.newPage()
+      await load(other)
+      await other.locator('.composer textarea').fill('other draft')
+      await other.waitForFunction(() =>
+        localStorage.getItem('concentus:draft:v1:compose')?.includes('other draft'),
+      )
+      await page.locator('button.send-task').click()
+      await page.locator('dialog[open] .primary').click()
+      await page.locator('.follow-up').waitFor()
+      await load(other)
+      assert.equal(await other.locator('.composer textarea').inputValue(), 'other draft')
+      await context.close()
+      console.log('PASS submitting in one window keeps another draft')
+    }
+    calls = 0
+    {
       const { context, page } = await open('mid-write')
       await load(page)
       await page.evaluate(() => {
@@ -229,14 +265,13 @@ const assert = require('node:assert/strict')
       const { context, page } = await open('large', pending)
       await load(page)
       await submit(page)
-      await page.waitForFunction(
-        () =>
-          JSON.parse(localStorage.getItem('concentus:history:v1'))[0]?.results[0].output?.startsWith(
-            'sample',
-          ) && !document.querySelector('[data-task-active]'),
-      )
+      await page.locator('.follow-up').waitFor()
       await load(page)
-      const all = await page.evaluate(stored)
+      assert.equal(await page.evaluate(() => localStorage.getItem('concentus:history:v1')), null)
+      await settings(page)
+      const dl = page.waitForEvent('download')
+      await button(page, '导出全部历史').click()
+      const all = JSON.parse(await require('node:fs/promises').readFile(await (await dl).path(), 'utf8')).runs
       assert.equal(all[0].results[0].output, answer)
       assert.deepEqual(all.slice(1), pending)
       await context.close()
@@ -272,6 +307,148 @@ const assert = require('node:assert/strict')
       )
       await context.close()
       console.log('PASS narrow confirmation footer')
+    }
+    {
+      const fs = require('node:fs/promises')
+      const { join } = require('node:path')
+      const dir = await fs.mkdtemp(join(require('node:os').tmpdir(), 'concentus-history-check-'))
+      const { context, page } = await open('split-archive')
+      context.setDefaultTimeout(90000)
+      const before = calls
+      try {
+        await load(page)
+        await settings(page)
+        const field = page.locator('.local-store input[type=file]')
+        // Exercise real file import, not fabricated database keys. Each legacy
+        // file is under 64 MiB, while the combined backup is over 100 MiB.
+        for (let part = 0; part < 4; part++) {
+          const steps = Array.from({ length: 6 }, (_, n) => ({ provider: 'codex', model: 'fixture' + n }))
+          const runs = Array.from({ length: 5 }, (_, index) => ({
+            ...seeded,
+            id: 'long-' + part + '-' + index,
+            mode: 'parallel',
+            steps,
+            time: Date.now() - part * 10000 - index,
+            prompt: '长任务 ' + part + '-' + index,
+            results: steps.map((_, n) => ({
+              status: 'done',
+              output: 'A'.repeat(890000) + '市场调研' + part + '-' + index + '-' + n,
+            })),
+          }))
+          const path = join(dir, 'history-' + part + '.json')
+          await fs.writeFile(path, JSON.stringify({ format: 'concentus-history-v1', runs }))
+          await field.setInputFiles(path)
+          await button(page, '确认导入').click()
+          await page.waitForFunction(
+            (n) => document.querySelector('.local-store dd')?.textContent === String(n),
+            (part + 1) * 5,
+          )
+        }
+        const exportFile = async () => {
+          const pending = page.waitForEvent('download')
+          await button(page, '导出全部历史').click()
+          const file = await pending
+          await page.locator('.local-store [role=status]').filter({ hasText: '已校验 20' }).waitFor()
+          return file.path()
+        }
+        const first = await exportFile()
+        assert.ok((await fs.stat(first)).size > 100 * 1024 * 1024)
+        await button(page, '清理已完成任务').click()
+        await button(page, '确认清理').click()
+        await page.locator('.local-store [role=status]').filter({ hasText: '清理完成' }).waitFor()
+        await field.setInputFiles(first)
+        await button(page, '确认导入').click()
+        await page.locator('.local-store [role=status]').filter({ hasText: '新增 20' }).waitFor()
+        await load(page)
+        await settings(page)
+        const second = await exportFile()
+        const sum = async (path) => {
+          const hash = require('node:crypto').createHash('sha256')
+          for await (const bytes of require('node:fs').createReadStream(path)) hash.update(bytes)
+          return hash.digest('hex')
+        }
+        assert.equal(await sum(second), await sum(first))
+        assert.equal(calls, before)
+        await load(page)
+        await page.locator('aside nav button').nth(2).click()
+        await page.locator('.history-search input').fill('市场调研2-1-4')
+        await page.locator('.history-excerpt mark').waitFor()
+        assert.equal(await page.locator('.history-item').count(), 1)
+        await load(page)
+        await page.evaluate(() => {
+          window.bodyWrites = []
+          const put = IDBObjectStore.prototype.put
+          IDBObjectStore.prototype.put = function (v, k, ...args) {
+            if (typeof v === 'string') window.bodyWrites.push(v.length)
+            return put.call(this, v, k, ...args)
+          }
+        })
+        answer = '新的回答'
+        await submit(page)
+        await page.locator('.follow-up').waitFor()
+        assert.equal(calls, before + 1)
+        const writes = await page.evaluate(() => window.bodyWrites)
+        assert.ok(writes.length > 0 && Math.max(...writes) < 10000)
+        await load(page)
+        await page.locator('.history-entry > button:first-child').first().click()
+        await page.getByText(answer, { exact: true }).first().waitFor()
+        console.log(
+          'PASS 100+ MiB legacy import, verified volumes, byte-identical restore, lazy search and incremental saves',
+        )
+      } finally {
+        await context.close()
+        await fs.rm(dir, { recursive: true, force: true })
+      }
+    }
+    {
+      const { context, page } = await open('migration-failure')
+      await load(page)
+      const inspect = async (row) => {
+        const db = await new Promise((resolve, reject) => {
+          const req = indexedDB.open('concentus-history', 1)
+          req.onsuccess = () => resolve(req.result)
+          req.onerror = () => reject(req.error)
+        })
+        const tx = db.transaction('history', row ? 'readwrite' : 'readonly')
+        const table = tx.objectStore('history')
+        if (row) table.put(JSON.stringify([row]), 'current')
+        const legacy = table.get('current')
+        const keys = table.getAllKeys()
+        await new Promise((resolve, reject) => {
+          tx.oncomplete = resolve
+          tx.onabort = () => reject(tx.error)
+        })
+        db.close()
+        return [JSON.parse(legacy.result ?? 'null'), keys.result]
+      }
+      await page.evaluate(inspect, seeded)
+      await page.addInitScript(() => {
+        if (sessionStorage.getItem('retry')) return
+        const put = IDBObjectStore.prototype.put
+        IDBObjectStore.prototype.put = function (v, k) {
+          if (k === 'index:v2') throw new DOMException('quota', 'QuotaExceededError')
+          return put.call(this, v, k)
+        }
+      })
+      await load(page)
+      assert.deepEqual(await page.evaluate(inspect), [[seeded], ['current']])
+      await settings(page)
+      const [file] = await Promise.all([
+        page.waitForEvent('download'),
+        button(page, '导出全部历史').click({ timeout: 4000 }),
+      ])
+      const bytes = await require('node:fs/promises').readFile(await file.path())
+      assert.deepEqual(JSON.parse(bytes).runs, [seeded])
+      assert.deepEqual(await page.evaluate(inspect), [[seeded], ['current']])
+      await page.evaluate(() => sessionStorage.setItem('retry', '1'))
+      await load(page)
+      const [old, keys] = await page.evaluate(inspect)
+      assert.equal(old, null)
+      assert.equal(keys.length, 2)
+      assert.ok(keys.includes('index:v2') && keys.some((k) => k.startsWith('task:')))
+      assert.deepEqual(await page.evaluate(stored), [seeded])
+      await context.close()
+      console.log('PASS migration quota rollback, read-only export and clean retry')
     }
     assert.deepEqual(errors, [])
   } finally {

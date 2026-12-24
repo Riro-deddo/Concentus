@@ -77,7 +77,9 @@ export function createUpdates({
     } else state.phase = 'idle'
   }
   async function download(version, controller, selected) {
-    const signal = AbortSignal.any([shutdown.signal, controller.signal, AbortSignal.timeout(10 * 60 * 1000)])
+    // transfer() refreshes its 30-second idle deadline after every write.
+    // A large DMG on a slow but healthy link has no total-time cutoff.
+    const signal = AbortSignal.any([shutdown.signal, controller.signal])
     signal.throwIfAborted()
     const path = await downloadPackage(
       selected,
@@ -176,6 +178,7 @@ export function createUpdates({
       } else {
         if (!staged || state.phase !== 'ready' || staged.version !== version) throw Error('Not verified')
         if (busy) return { ...snapshot(), error: 'busy' }
+        delete state.error
         state.phase = 'installing'
         try {
           send({ ...staged })
@@ -190,6 +193,12 @@ export function createUpdates({
     snapshot,
     request,
     installing: () => state.phase === 'installing',
+    installPaused() {
+      if (state.phase === 'installing') {
+        state.phase = 'ready'
+        state.error = 'browser'
+      }
+    },
     installFailed() {
       if (state.phase === 'installing') failed('install')
     },

@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
-import { access, constants, realpath, stat } from 'node:fs/promises'
+import { access, constants, realpath, stat, lstat } from 'node:fs/promises'
+import { clientDirectory, installedVersion, readChoice } from './client-selection.mjs'
 import { homedir } from 'node:os'
 import { join, posix, win32 } from 'node:path'
 import { promisify } from 'node:util'
@@ -130,7 +131,7 @@ export function createClientInspector({
   const unique = (values) => [...new Set(values.filter(absolute).map((v) => path.normalize(v)))]
   const managed = under(home, '.concentus', 'clients')
 
-  return async function inspect(id, { commandOnly = false } = {}) {
+  return async function inspect(id, { commandOnly = false, details = false, choice = {} } = {}) {
     const empty = { desktopInstalled: false, cliInstalled: false, command: undefined }
     if (typeof id !== 'string' || !Object.hasOwn(programs, id)) return empty
     const exe = programs[id] + (windows ? '.exe' : '')
@@ -223,11 +224,13 @@ export function createClientInspector({
       }
     }
 
-    const direct = under(managed, id, exe)
-    let command =
+    const managedPath = under(managed, clientDirectory(id, choice.copy))
+    const direct = under(managedPath, exe)
+    const bundled =
       direct && ['agy', 'ollama', 'claude'].includes(id) && (await cliFile(direct))
         ? [direct]
-        : await npm(under(managed, id, 'node_modules'))
+        : await npm(under(managedPath, 'node_modules'))
+    let command = details || choice.source === 'system' ? undefined : bundled
     command ??= await find(directories(env.PATH ?? env.Path))
     if (windows && (!command || (id === 'codex' && !commandOnly))) {
       const { user, system, codex } = await windowsInfo()
@@ -257,16 +260,40 @@ export function createClientInspector({
       if (mac) for (const app of apps) fallback.push(under(app, 'Resources', 'bin'), under(app, 'Resources'))
     }
     command ??= await find(fallback)
+    const system = command
+    const source = choice.source ?? (bundled ? 'managed' : 'system')
+    command = source === 'managed' ? bundled : source === 'system' ? system : undefined
     const desktopInstalled =
       !commandOnly &&
       (linkedDesktop || (await Promise.all(unique(desktops).map((p) => file(p)))).some(Boolean))
-    return { desktopInstalled, cliInstalled: !!command, command }
+    const result = { desktopInstalled, cliInstalled: !!command, command }
+    if (details) {
+      if (command) {
+        result.cliSource = source
+        const version = await installedVersion(id, command, source === 'managed' ? managedPath : undefined)
+        if (version) result.cliVersion = version
+      }
+      if (source !== 'managed' && bundled) result.cliAlternative = 'managed'
+      else if (source !== 'system' && system) result.cliAlternative = 'system'
+      if (
+        managedPath &&
+        (choice.copy ||
+          bundled ||
+          (await lstat(managedPath)
+            .then((s) => s.isDirectory() && !s.isSymbolicLink())
+            .catch(() => false)))
+      )
+        result.cliRepairable = true
+    }
+    return result
   }
 }
 
-export function inspectClient(id) {
-  return createClientInspector()(id)
+export async function inspectClient(id) {
+  return createClientInspector()(id, { details: true, choice: await readChoice(managedRoot(), id) })
 }
 export async function locateClient(id) {
-  return (await createClientInspector()(id, { commandOnly: true })).command
+  return (
+    await createClientInspector()(id, { commandOnly: true, choice: await readChoice(managedRoot(), id) })
+  ).command
 }

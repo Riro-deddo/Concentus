@@ -1,5 +1,6 @@
 import { t, systemText } from './i18n'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
+import './cli-management.css'
 import { ArrowUpRight, Download, LogIn, Play, Plus, RefreshCw } from 'lucide-react'
 import { api, setupBusy, sources, statuses, type Client, type Provider } from './data'
 import { Logo, Modal } from './ui'
@@ -130,6 +131,7 @@ function desktopOnly(client: Client) {
 function stateLabel(client: Client, retry: boolean) {
   const { id, status, setupAction, setupStatus } = client
   if (client.setupError === 'cancelled') return t('已取消', 'Cancelled')
+  if (needsRepair(client)) return t('组件不可用', 'CLI unavailable')
   if (retry) return setupAction === 'start' ? t('启动失败', 'Start failed') : t('安装失败', 'Install failed')
   if (setupAction === 'start' || ollamaStopped(client)) return t('未启动', 'Stopped')
   if (id === 'ollama' && status === 'installed') return t('暂无模型', 'No models')
@@ -150,7 +152,137 @@ function ollamaStopped(client: Client) {
 }
 
 type BrowserAction = 'authorize' | 'open' | 'cancel'
-type ClientAction = NonNullable<Client['setupAction']> | 'login' | 'cancelInstall' | BrowserAction
+type ManageAction = 'version' | 'system' | 'managed' | 'repair'
+type ClientAction =
+  | NonNullable<Client['setupAction']>
+  | 'login'
+  | 'cancelInstall'
+  | BrowserAction
+  | ManageAction
+
+function needsRepair(client: Client) {
+  return client.setupAction === 'install' && !!client.cliRepairable
+}
+
+function CliManagement({
+  client,
+  disabled,
+  act,
+  checking,
+}: {
+  client: Client
+  disabled: boolean
+  act: (action: ManageAction | 'cancelInstall') => void
+  checking: boolean
+}) {
+  const [confirm, setConfirm] = useState<ManageAction>()
+  const { cliSource, cliVersion, cliAlternative, cliRepairable, cliPinnedVersion } = client
+  if (!cliSource && !cliAlternative && !cliRepairable) return null
+  const source = (choice: ManageAction) =>
+    choice === 'managed' ? t('和声托管', 'Managed') : t('系统安装', 'System')
+  const repair = confirm === 'repair'
+  const failed = client.setupRepair && client.setupStatus === 'failed'
+  return (
+    <>
+      {failed && !needsRepair(client) && (
+        <div role="status" className="error">
+          {setupFailure(client)}
+        </div>
+      )}
+      {needsRepair(client) ? (
+        <button className="outline" disabled={disabled} onClick={() => setConfirm('repair')}>
+          <RefreshCw />
+          {client.setupCancellable ? t('继续修复', 'Resume repair') : t('修复组件', 'Repair CLI')}
+        </button>
+      ) : (
+        <details className="cli-management">
+          <summary>
+            CLI · {cliSource ? source(cliSource) : t('当前组件不可用', 'Component unavailable')}
+            {cliVersion ? ' · v' + cliVersion : ''}
+          </summary>
+          {cliPinnedVersion && (
+            <div>
+              {t('和声提供的版本', 'Bundled installer version')} · v{cliPinnedVersion}
+              {downloadSize(client.setupBytes)}
+            </div>
+          )}
+          {client.id === 'ollama' && (
+            <div>
+              {t(
+                '切换仅影响下次启动的 CLI，已运行的 Ollama 服务不会重启。',
+                'Switching only affects future launches. It does not restart the running Ollama service.',
+              )}
+            </div>
+          )}
+          <div className="client-links">
+            {client.cliInstalled && (
+              <button className="text" disabled={disabled} onClick={() => act('version')}>
+                {checking ? t('检查中…', 'Checking…') : t('核对版本', 'Check version')}
+              </button>
+            )}
+            {cliAlternative && (
+              <button className="text" disabled={disabled} onClick={() => setConfirm(cliAlternative)}>
+                {t('切换至', 'Switch to ')}
+                {source(cliAlternative)}
+              </button>
+            )}
+            {cliRepairable && (
+              <button className="text" disabled={disabled} onClick={() => setConfirm('repair')}>
+                {t('修复托管组件', 'Repair managed CLI')}
+              </button>
+            )}
+            {failed && client.setupCancellable && !client.setupAction && (
+              <button className="text" disabled={disabled} onClick={() => act('cancelInstall')}>
+                {t('清除下载', 'Discard download')}
+              </button>
+            )}
+          </div>
+        </details>
+      )}
+      {confirm && (
+        <Modal
+          title={
+            sources[client.id].name +
+            ' · ' +
+            (repair ? t('修复托管组件', 'Repair managed CLI') : t('切换至', 'Switch to ') + source(confirm))
+          }
+          close={() => setConfirm(undefined)}
+        >
+          {repair && (
+            <p>
+              {t(
+                '将下载并校验新副本，再切换到该版本。原目录保留，需要额外磁盘空间。',
+                'Download and verify a new copy before switching. The original folder stays in place and additional disk space is required.',
+              )}
+              {downloadSize(client.setupBytes)}
+            </p>
+          )}
+          <p>
+            {t(
+              '不同组件可能使用不同的账号或计费配置。切换后请核对账号和可用模型。',
+              'Different installations may use different accounts or billing settings. Check your account and available models after switching.',
+            )}
+          </p>
+          <div className="actions">
+            <button className="outline" onClick={() => setConfirm(undefined)}>
+              {t('取消', 'Cancel')}
+            </button>
+            <button
+              className="primary"
+              disabled={disabled || (repair ? !cliRepairable : confirm !== cliAlternative)}
+              onClick={() => {
+                setConfirm(undefined)
+                act(confirm)
+              }}
+            >
+              {repair ? t('下载并修复', 'Download and repair') : t('确认切换', 'Confirm switch')}
+            </button>
+          </div>
+        </Modal>
+      )}
+    </>
+  )
+}
 
 function busyMessage() {
   return t(
@@ -209,6 +341,7 @@ function browserFailure(error: Client['browserError']) {
 
 function BrowserLogin({
   client,
+  management,
   canLogin,
   refresh,
   act,
@@ -216,6 +349,7 @@ function BrowserLogin({
   failed,
   notice,
 }: Pick<Props, 'canLogin' | 'refresh'> & {
+  management: ReactNode
   client: Client
   act: (action: BrowserAction | 'login') => void
   pending?: ClientAction | 'blocked'
@@ -251,7 +385,12 @@ function BrowserLogin({
         ) : error || (waiting && (failed === 'open' || browserError === 'open')) ? (
           <div className="error">{browserFailure(waiting ? 'open' : browserError)}</div>
         ) : null}
-        {notice ? (
+        {waiting && client.status === 'ready' ? (
+          t(
+            '已检测到登录，正在核实并结束旧授权流程。',
+            'Sign-in detected. Checking before closing the old sign-in flow.',
+          )
+        ) : notice ? (
           <TerminalNotice id={id} state={notice} />
         ) : waiting ? (
           canLogin ? (
@@ -294,6 +433,7 @@ function BrowserLogin({
             </button>
           )}
         </ClientDiagnostics>
+        {management}
       </div>
       <div className="connect-actions">
         {active || (pending === 'login' && !notice) ? (
@@ -343,6 +483,7 @@ type QwenAction = 'start' | 'open' | 'cancel' | SwitchAction
 
 function QwenLogin({
   client,
+  management,
   refresh,
   use: select,
   terminal,
@@ -350,6 +491,7 @@ function QwenLogin({
   clearNotice,
   blocked,
 }: Pick<Props, 'refresh' | 'use'> & {
+  management: ReactNode
   client: Client
   terminal?: () => Promise<void>
   notice?: LoginState
@@ -499,6 +641,7 @@ function QwenLogin({
             </span>
           )}
         </ClientDiagnostics>
+        {management}
       </div>
       <div className="connect-actions">
         {offline && client.qwenBlocked ? (
@@ -574,7 +717,9 @@ export function ClientList({ clients, canLogin, use: select, notify, refresh }: 
   }, [clients, notices, failed])
 
   async function request(id: Provider, action: ClientAction) {
-    const setup = action === 'install' || action === 'start' || action === 'cancelInstall'
+    const setup = ['install', 'start', 'cancelInstall', 'version', 'system', 'managed', 'repair'].includes(
+      action,
+    )
     if (pending || (setup && busy && action !== 'cancelInstall')) return
     setPending({ id, action })
     setNotices((old) => ({ ...old, [id]: undefined }))
@@ -588,7 +733,9 @@ export function ClientList({ clients, canLogin, use: select, notify, refresh }: 
       } else if (setup) {
         await api('clients/setup', { provider: id, action: action === 'cancelInstall' ? 'cancel' : action })
         // The service owns this job. The regular client watcher tracks it across views.
-        await refresh()
+        await refresh(action === 'system' || action === 'managed' ? 'return' : undefined)
+        if (action === 'system' || action === 'managed')
+          notify(t('已切换 CLI，请核对账号和型号。', 'CLI switched. Check your account and models.'))
       } else {
         // The service manages the browser URL and callback. No code enters this page.
         await api('browser-login', { provider: id, action: action === 'authorize' ? 'start' : action })
@@ -631,13 +778,26 @@ export function ClientList({ clients, canLogin, use: select, notify, refresh }: 
         const installing =
           setupBusy(client) ||
           (pending?.id === id && (pending.action === 'install' || pending.action === 'start'))
-        const starting = setupStatus === 'starting' || setupAction === 'start'
+        const starting =
+          setupStatus === 'starting' || (setupStatus !== 'installing' && setupAction === 'start')
         const cancelled = client.setupError === 'cancelled'
         const retry = !!setupAction && !cancelled && (setupStatus === 'failed' || failed[id] === setupAction)
         const notice = notices[id]
-        if (client.browserLogin && !ready && !missing && !installing && !setupAction)
+        const authorizing = ['starting', 'waiting', 'verifying'].includes(
+          client.browserLogin ?? client.qwenLogin ?? '',
+        )
+        const management = !installing && (
+          <CliManagement
+            client={client}
+            disabled={!!pending || busy || authorizing}
+            checking={pending?.id === id && pending.action === 'version'}
+            act={(action) => request(id, action)}
+          />
+        )
+        if (client.browserLogin && (!ready || authorizing) && !missing && !installing && !setupAction)
           return (
             <BrowserLogin
+              management={management}
               key={id}
               client={client}
               refresh={refresh}
@@ -651,6 +811,7 @@ export function ClientList({ clients, canLogin, use: select, notify, refresh }: 
         if (id === 'qwencli' && client.qwenLogin && !missing && !installing && !setupAction)
           return (
             <QwenLogin
+              management={management}
               key={id}
               client={client}
               refresh={refresh}
@@ -675,8 +836,12 @@ export function ClientList({ clients, canLogin, use: select, notify, refresh }: 
                 <SetupProgress starting={starting} client={client} />
               ) : (
                 <>
-                  {retry && <div className="error">{setupFailure(client)}</div>}
-                  {cancelled && <div>{setupFailure(client)}</div>}
+                  {retry && (!client.setupRepair || needsRepair(client)) && (
+                    <div className="error">{setupFailure(client)}</div>
+                  )}
+                  {cancelled && (!client.setupRepair || needsRepair(client)) && (
+                    <div>{setupFailure(client)}</div>
+                  )}
                   {desktopOnly(client) && t('需补装命令行组件。', 'The command-line component is required. ')}
                   {setupAction ? (
                     <>
@@ -723,11 +888,12 @@ export function ClientList({ clients, canLogin, use: select, notify, refresh }: 
                         )}
                       </ClientDiagnostics>
                     )}
+                  {!needsRepair(client) && management}
                 </>
               )}
             </div>
             <div className="connect-actions">
-              {client.setupCancellable && (
+              {client.setupCancellable && (installing || !client.setupRepair || setupAction) && (
                 <button
                   className="outline"
                   disabled={!!pending || (busy && !installing)}
@@ -748,6 +914,8 @@ export function ClientList({ clients, canLogin, use: select, notify, refresh }: 
                   <Plus />
                   {t('选用', 'Use')}
                 </button>
+              ) : needsRepair(client) ? (
+                management
               ) : setupAction ? (
                 <button
                   className="outline"

@@ -56,13 +56,17 @@ async function run(browser, locale) {
   const zh = locale === 'zh-CN'
   const source = await interrupted(zh ? 'zh' : 'en')
   const requests = []
-  let connected = [client(local), client(router)]
+  const constrained = { ...client(router), limitedModels: [router.model] }
+  let connected = [client(local), constrained]
+  let outputCeiling = 512
   const hold = Promise.withResolvers()
   const app = createApp({
     discover: async () => connected,
-    quote: (model) => ({ model, context: 10000, inputPrice: 1, outputPrice: 2, outputLimit: 512 }),
-    async invoke({ provider, tokenLimit, outputLimit, maxPrice, prompt }) {
+    quote: (model) => ({ model, context: 10000, inputPrice: 1, outputPrice: 2, outputLimit: outputCeiling }),
+    async invoke({ provider, tokenLimit, outputLimit, maxPrice, prompt, onUsage, onCost }) {
       requests.push({ provider, tokenLimit, outputLimit, maxPrice, prompt })
+      onUsage?.({ inputTokens: 123, outputTokens: 8 })
+      onCost?.(0.0012)
       if (!tokenLimit) return 'Final review'
       if (provider === 'openrouter') {
         await hold.promise
@@ -89,8 +93,25 @@ async function run(browser, locale) {
     })
     await page.addInitScript(
       ({ source, steps }) => {
-        if (!localStorage.getItem('concentus:history:v1'))
-          localStorage.setItem('concentus:history:v1', JSON.stringify([source]))
+        if (!localStorage.getItem('concentus:history:v1')) {
+          const independent = {
+            id: 'compare-paused',
+            time: Date.now() - 30_000,
+            language: source.language,
+            steps: steps.slice().reverse(),
+            prompt: 'Resume subset',
+            mode: 'parallel',
+            demo: false,
+            limits: { calls: 1 },
+            interrupted: true,
+            hiddenFromRecent: true,
+            results: [
+              { status: 'done', output: 'saved answer' },
+              { status: 'stopped', attempted: true },
+            ],
+          }
+          localStorage.setItem('concentus:history:v1', JSON.stringify([source, independent]))
+        }
         const preset = {
           id: 'relay',
           name: 'Check limits',
@@ -144,6 +165,11 @@ async function run(browser, locale) {
     assert.equal(requests.length, 0)
     await approve.click()
     await complete()
+    await l('.execution-log > summary').click()
+    const totals = await l('.execution-totals').innerText()
+    assert.match(totals, zh ? /本次自动调用 · 1 次尝试/ : /This run · 1 attempt/)
+    assert.match(totals, zh ? /历次累计 · 4 次尝试/ : /Across runs · 4 attempts/)
+    assert.match(totals, zh ? /沿用 3 步/ : /Reused 3 steps/)
     assert.deepEqual(
       requests.map((r) => r.provider),
       ['ollama'],
@@ -153,11 +179,28 @@ async function run(browser, locale) {
     await l('button.send-task').click()
     await l('dialog .budget-control summary').click()
     await calls.fill('2')
+    const output = label('每次输出 Token', 'Output tokens per call')
+    await output.fill('1024')
     await usd.fill('0.05')
     await approve.waitFor()
     const preview = await l('.relay-limit-preview').innerText()
     assert.match(preview, /512.*435/)
-    assert.match(preview, /4096.*3481/)
+    assert.match(preview, /1024.*870/)
+    // A directory refresh after the preview cannot silently approve a
+    // larger output limit. The same user decision must be requested again.
+    outputCeiling = 2048
+    await approve.click()
+    const retry = l('dialog[open] button.text').filter({ hasText: zh ? '重新检查' : 'Check again' })
+    await retry.waitFor()
+    assert.equal(requests.length, 1)
+    assert.equal(await l('dialog[open] .primary').isDisabled(), true)
+    assert.equal(
+      await page.evaluate(() => JSON.parse(localStorage.getItem('concentus:history:v1')).length),
+      3,
+    )
+    outputCeiling = 512
+    await retry.click()
+    await approve.waitFor()
     await approve.click()
     await l('.budget-report')
       .filter({ hasText: zh ? '剩余调用 1' : 'Calls left · 1' })
@@ -169,7 +212,7 @@ async function run(browser, locale) {
     await complete()
     assert.deepEqual(
       requests.slice(1).map((r) => r.tokenLimit),
-      [512, 4096],
+      [512, 1024],
     )
     assert.match(requests[1].prompt, /512.*435/)
     await page.reload()
@@ -180,23 +223,41 @@ async function run(browser, locale) {
     const labels = await l('.turn-role small').allInnerTexts()
     assert.equal(labels.length, 2)
     assert.match(labels[0], /512/)
-    assert.match(labels[1], /4,?096/)
+    assert.match(labels[1], /1,?024/)
     assert.equal(requests.length, 3)
+    await l('.execution-log > summary').click()
+    const metrics = await l('.execution-log li').first().innerText()
+    assert.match(metrics, /123 \/ 8/)
+    assert.match(metrics, /\$0\.0012/)
+    assert.match(metrics, /\d (?:ms|s)/)
+    const download = page.waitForEvent('download')
+    await l('.conversation-bar')
+      .getByRole('button', { name: zh ? '导出' : 'Export', exact: true })
+      .click()
+    const md = await require('node:fs/promises').readFile(await (await download).path(), 'utf8')
+    assert.match(md, zh ? /执行记录/ : /Execution log/)
+    assert.match(md, /\$0\.0012/)
+    assert.match(md, /\$0\.05/)
+    await page.setViewportSize({ width: 360, height: 720 })
+    assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth))
+    await page.setViewportSize({ width: 1280, height: 800 })
 
     await page.getByTitle('Check fallback', { exact: true }).click()
     await l('button.send-task').click()
     await l('dialog .budget-control summary').click()
-    const output = label('每次输出 Token', 'Output tokens per call')
     await calls.fill('2')
     await output.fill('100')
     await usd.fill('0.02')
     await approve.waitFor()
-    connected = [client(router)]
+    const warning = zh ? /限流/ : /rate[ -]limit/i
+    assert.match(await l('dialog[open]').innerText(), warning)
+    connected = [constrained]
     await page.evaluate(() => window.dispatchEvent(new Event('focus')))
     await l('dialog[open] .text')
       .filter({ hasText: zh ? '仅用' : 'Run with' })
       .click()
     if (!(await calls.isVisible())) await l('dialog .budget-control summary').click()
+    assert.match(await l('dialog[open]').innerText(), warning)
     assert.deepEqual(await Promise.all([calls.inputValue(), output.inputValue(), usd.inputValue()]), [
       '2',
       '100',
@@ -206,6 +267,7 @@ async function run(browser, locale) {
     await approve.click()
     const submission = (await payload).postDataJSON()
     assert.equal(submission.mode, 'single')
+    assert.match(submission.budgetStamp, /^[a-f0-9]{64}$/)
     assert.deepEqual(submission.steps, [{ ...router, instruction: '' }])
     assert.deepEqual(submission.limits, { calls: 2, outputTokens: 100, usd: 0.02 })
     await page.waitForFunction(() => {
@@ -215,11 +277,46 @@ async function run(browser, locale) {
     assert.equal(requests.length, 4)
     assert.equal(requests[3].outputLimit, 100)
     assert.deepEqual(requests[3].maxPrice, { prompt: 1, completion: 2, request: 0 })
+    const sendBudgeted = async () => {
+      await approve.waitFor()
+      const payload = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/api/budget-run'))
+      await approve.click()
+      const body = (await payload).postDataJSON()
+      assert.equal(body.thread, undefined)
+      assert.equal(body.prior, undefined)
+      assert.equal(body.language, source.language)
+      assert.equal(body.mode, 'single')
+      assert.deepEqual(body.steps, [{ ...router, instruction: '' }])
+      assert.match(body.budgetStamp, /^[a-f0-9]{64}$/)
+      return body
+    }
+    await l('.follow-up textarea').fill('Continue the story')
+    await l('.follow-up .send-task').click()
+    await l('dialog .budget-control summary').click()
+    await calls.fill('1')
+    const follow = await sendBudgeted()
+    assert.match(follow.prompt, /Continue the story/)
+    assert.match(follow.prompt, /Final review/)
+    await page.waitForFunction(() => {
+      const latest = JSON.parse(localStorage.getItem('concentus:history:v1') || '[]')[0]
+      return latest?.thread?.question === 'Continue the story' && latest.results[0].status === 'done'
+    })
+    assert.equal(requests.length, 5)
+    await l('.history-entry > button:first-child').filter({ hasText: 'Resume subset' }).first().click()
+    await l('.resume-task button').click()
+    await l('.resume-confirm').click()
+    const continuation = await sendBudgeted()
+    assert.equal(continuation.prompt, 'Resume subset')
+    await page.waitForFunction(() => {
+      const latest = JSON.parse(localStorage.getItem('concentus:history:v1') || '[]')[0]
+      return latest?.results[0].carried && latest.results[1]?.status === 'done'
+    })
+    assert.equal(requests.length, 6)
     assert.deepEqual(problems, [])
     console.log(
       'PASS',
       locale,
-      'review-only budget, timed relay, stored output limits and single-provider fallback',
+      'review-only budget, approval changes, capped relay, execution records, export, fallback, follow-up and comparison resume',
     )
   } finally {
     hold.resolve()

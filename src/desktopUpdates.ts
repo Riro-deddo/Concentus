@@ -13,7 +13,7 @@ type Status = {
   retryAttempt?: number
   maxRetries?: number
   checkedAt?: number
-  error?: Action | 'verify' | 'busy' | 'review' | 'login' | 'offline'
+  error?: Action | 'verify' | 'busy' | 'review' | 'login' | 'offline' | 'browser'
   offline?: boolean
   canInstall: boolean
 }
@@ -69,7 +69,8 @@ export function useDesktopUpdates(
   loginPending = false,
   unsaved = false,
 ) {
-  const blocked = pending || loginPending || unsaved
+  const [browserOpen, setBrowserOpen] = useState(false)
+  const blocked = pending || loginPending || unsaved || browserOpen
   const [status, setStatus] = useState<Status>()
   const [reminder, setReminder] = useState<Reminder>()
   const [open, setOpen] = useState(false)
@@ -77,6 +78,17 @@ export function useDesktopUpdates(
   // Installation consent is for this version and this session only.
   const [approved, approve] = useState<string>()
   const sequence = useRef(0)
+  useEffect(() => {
+    if (!enabled) return
+    const sync = () => {
+      const open = document.documentElement.dataset.concentusBrowser === 'open'
+      setBrowserOpen(open)
+      if (open) approve(undefined)
+    }
+    sync()
+    window.addEventListener('concentus:browser', sync)
+    return () => window.removeEventListener('concentus:browser', sync)
+  }, [enabled])
 
   const request = useCallback(async (action?: Action, version?: string) => {
     const id = ++sequence.current
@@ -88,6 +100,7 @@ export function useDesktopUpdates(
       if (
         data.error === 'review' ||
         data.error === 'login' ||
+        data.error === 'browser' ||
         !data.canInstall ||
         (data.phase !== 'downloading' && data.phase !== 'ready')
       )
@@ -210,6 +223,7 @@ export function useDesktopUpdates(
     pending,
     blocked,
     loginPending,
+    browserOpen,
     unsaved,
     queued,
     requesting,

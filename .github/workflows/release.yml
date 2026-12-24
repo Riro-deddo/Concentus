@@ -150,7 +150,7 @@ jobs:
           cd "$RUNNER_TEMP/check/Concentus"
           test -s dist/index.html
           test -s start.cmd
-          node --test test/workspace*.test.mjs test/*budget*.test.mjs test/cli-verified.test.mjs test/review-trace.test.mjs test/history-retention.test.mjs test/client-diagnostics.test.mjs
+          node --test test/workspace*.test.mjs test/*budget*.test.mjs test/cli-verified.test.mjs test/review-trace.test.mjs test/history-retention.test.mjs test/history-archive.test.mjs test/release-health.test.mjs test/client-diagnostics.test.mjs
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22.12.0'

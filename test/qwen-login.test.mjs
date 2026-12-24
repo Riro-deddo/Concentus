@@ -48,9 +48,18 @@ async function fixture(t, opts = {}) {
   const clients = createConnections({
     qwenLogin: auth,
     native: {
-      discover: async () => [
-        { id: 'qwencli', name: 'Qwen Code', status: 'installed', cliInstalled: true, models: [] },
-      ],
+      discover: async () =>
+        opts.omit
+          ? []
+          : [
+              {
+                id: 'qwencli',
+                name: 'Qwen Code',
+                status: opts.missing ? 'missing' : 'installed',
+                cliInstalled: !opts.missing,
+                models: [],
+              },
+            ],
       invoke: async (task) => {
         tasks.push(task)
         if (opts.invoke) return opts.invoke(task)
@@ -195,6 +204,29 @@ test('existing Qwen subscriptions verify without opening a second page', async (
 })
 
 const ask = { provider: 'qwencli', prompt: 'hello' }
+test('a temporary missing CLI or failed scan preserves read-only revalidation without undoing user cancellation', async (t) => {
+  const opts = { signedIn: true }
+  const f = await fixture(t, opts)
+  await f.post('start')
+  await f.until('connected')
+  for (const key of ['missing', 'omit']) {
+    opts[key] = true
+    await f.clients.discover(true)
+    await assert.rejects(f.clients.invoke(ask))
+    opts[key] = false
+    assert.equal((await f.row()).qwenBlocked, true)
+    await f.clients.discover(true, true)
+    assert.equal((await f.row()).qwenLogin, 'connected')
+  }
+  await f.post('cancel')
+  opts.missing = true
+  await f.clients.discover(true)
+  opts.missing = false
+  await f.clients.discover(true, true)
+  assert.equal((await f.row()).qwenBlocked, true)
+  assert.deepEqual(f.opened, [])
+  assert.deepEqual(f.tasks, [])
+})
 test('no ordinary CLI charges during, after cancellation or after failed Qwen authorization without opt-in', async (t) => {
   const f = await fixture(t)
   await f.post('start')

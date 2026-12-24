@@ -40,4 +40,10 @@ test('backup imports are idempotent and reject conflicts or eviction of existing
   assert.throws(() => storage.mergeArchive([old], [source, tip]), /conflict/)
   assert.throws(() => storage.mergeArchive(completed.slice(0, 20), completed.slice(20)), /capacity/)
   assert.throws(() => storage.mergeArchive([], [{ ...source, resumedBy: 'pending' }]), /cycle/)
+  assert.throws(() => storage.mergeArchive([], [source]), /missing/i)
+})
+test('later checkpoints reuse the unchanged parent rather than rewriting its answers', () => {
+  const parent = { ...old, resumedBy: 'new' }
+  const updated = storage.recordTask([{ id: 'new' }, parent], { id: 'new', prompt: 'next' }, parent.id)
+  assert.equal(updated[1], parent)
 })

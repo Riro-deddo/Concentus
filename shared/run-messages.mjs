@@ -101,6 +101,20 @@ export function runMessage(value, language) {
       remaining = remaining.slice(found[from].length).trimStart()
       continue
     }
+    const slots = remaining.match(
+      from === 0
+        ? /^已占用 (\d+) \/ (\d+) 个讨论步骤（含沿用）。/
+        : /^Occupied (\d+) of (\d+) discussion slots including reused steps\./,
+    )
+    if (slots) {
+      fragments.push(
+        to === 1
+          ? `Occupied ${slots[1]} of ${slots[2]} discussion slots including reused steps.`
+          : `已占用 ${slots[1]} / ${slots[2]} 个讨论步骤（含沿用）。`,
+      )
+      remaining = remaining.slice(slots[0].length).trimStart()
+      continue
+    }
     const usage = remaining.match(from === 0 ? /^共调用 (\d+) \/ (\d+) 次。/ : /^Used (\d+) of (\d+) calls\./)
     if (usage) {
       fragments.push(

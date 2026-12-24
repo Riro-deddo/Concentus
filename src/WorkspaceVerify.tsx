@@ -15,11 +15,13 @@ type Step = {
 export type VerificationSummary = { status: 'passed' | 'failed' | 'interrupted' }
 export type Verification = VerificationSummary & { results: { baseline: Step; candidate: Step }[] }
 type Request = { checks: Check[]; paths: string[]; confirm: true }
+export type VerificationPlan = Pick<Request, 'checks' | 'paths'>
 type Props = {
   files: string[]
   selected: string[]
   changes: { path: string; after: string | null }[]
   initial?: VerificationSummary
+  priorPlan?: VerificationPlan
   locked: boolean
   running: boolean
   onCancel: () => void
@@ -51,6 +53,7 @@ export default function WorkspaceVerify({
   selected,
   changes,
   initial,
+  priorPlan,
   locked,
   running,
   onCancel,
@@ -64,11 +67,12 @@ export default function WorkspaceVerify({
   const scripts = readable.filter((p) => /\.[cm]?js$/i.test(p))
   const [open, setOpen] = useState(false)
   const [checks, setChecks] = useState<Check[]>(() => {
+    if (priorPlan?.checks.length) return priorPlan.checks
     const paths = scripts.filter((p) => included.has(p))
     const test = paths.find((p) => suggest(p).kind === 'test')
     return [suggest(test ?? paths[0] ?? '')]
   })
-  const [extra, setExtra] = useState<string[]>([])
+  const [extra, setExtra] = useState<string[]>(() => priorPlan?.paths ?? [])
   const [query, setQuery] = useState('')
   const [report, setReport] = useState<Verification>()
   const status = initial?.status ?? report?.status
@@ -78,6 +82,7 @@ export default function WorkspaceVerify({
   const all = new Set([...included, ...entries, ...paths])
   const options = readable.filter((p) => !included.has(p) && !entries.has(p))
   const duplicate = new Set(checks.map(command)).size !== checks.length
+  const required = (i: number) => i < (priorPlan?.checks.length ?? 0)
   const update = (index: number, value: Check) =>
     setChecks(checks.map((check, i) => (i === index ? value : check)))
   function start() {
@@ -157,10 +162,18 @@ export default function WorkspaceVerify({
                 'Run these checks on both versions. New scripts run only on the proposed version. Each command has 15 seconds. Copies are deleted afterwards.',
               )}
             </p>
+            {priorPlan && (
+              <small>
+                {t(
+                  '已保留上次检查。可补充检查、调整依赖。',
+                  'Previous checks were kept. Add checks or adjust dependencies as needed.',
+                )}
+              </small>
+            )}
             {checks.map(({ kind, path }, i) => (
               <div className="ws-check" key={i}>
                 <select
-                  disabled={locked}
+                  disabled={locked || required(i)}
                   aria-label={t('检查方式 ', 'Check type ') + (i + 1)}
                   value={kind}
                   onChange={(e) => update(i, { kind: e.target.value === 'test' ? 'test' : 'check', path })}
@@ -169,7 +182,7 @@ export default function WorkspaceVerify({
                   <option value="test">{t('运行测试', 'Test')}</option>
                 </select>
                 <select
-                  disabled={locked}
+                  disabled={locked || required(i)}
                   aria-label={t('检查文件 ', 'Check file ') + (i + 1)}
                   value={path}
                   onChange={(e) => update(i, suggest(e.target.value))}
@@ -181,7 +194,7 @@ export default function WorkspaceVerify({
                     <option key={p}>{p}</option>
                   ))}
                 </select>
-                {checks.length > 1 && (
+                {checks.length > 1 && !required(i) && (
                   <button
                     className="icon"
                     disabled={locked}

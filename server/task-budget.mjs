@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import {
   BudgetError,
   budgetSteps,
@@ -49,7 +50,15 @@ export function createTaskBudget(spec) {
     estimatedCalls = 0,
     local = 0
 
-  function price(step) {
+  // The aggregate reservation alone cannot distinguish an input-price increase
+  // offset by an output-price decrease, or two models exchanging rates.
+  const offers = new Map()
+  function fingerprint() {
+    return createHash('sha256')
+      .update(JSON.stringify([...offers]))
+      .digest('hex')
+  }
+  function price(step, planning = false) {
     if (!step || !allowed.has(JSON.stringify([step.provider, step.model])))
       throw new BudgetError(
         t('模型与预算计划不符，请重新确认。', 'The model changed. Confirm the budget again.'),
@@ -67,6 +76,25 @@ export function createTaskBudget(spec) {
     let limit = perCall
     if (strict || (tokenLimit && rate?.model === step.model))
       limit = relayOutputLimit(Number.isFinite(limit) ? limit : 4096, rate)
+    if (step.provider === 'openrouter') {
+      const offer = JSON.stringify([
+        rate?.model,
+        rate?.context,
+        rate?.inputPrice,
+        rate?.outputPrice,
+        rate?.outputLimit,
+        rate?.expires,
+        limit,
+      ])
+      if (offers.has(step.model) && offers.get(step.model) !== offer)
+        throw new BudgetError(
+          t(
+            '模型报价或输出上限已改变，请重新确认预算。',
+            'Model prices or output limits changed. Review the budget again.',
+          ),
+        )
+      if (planning) offers.set(step.model, offer)
+    }
     // A character estimate cannot bound tokenizer overhead. Reserve the
     // entire advertised input window and cap the actual response upstream.
     const reserve = strict ? charge(rate.context, rate.inputPrice) + charge(limit, rate.outputPrice) : 0n
@@ -105,7 +133,7 @@ export function createTaskBudget(spec) {
   }
 
   function preflight(plan, optional = [], slots = 0) {
-    const row = (call) => price(steps[call.index])
+    const row = (call) => price(steps[call.index], true)
     const required = plan.map(row)
     // Live speakers are chosen dynamically. Any remaining speaker could
     // take a turn, so budget for the most expensive permitted subset.
@@ -136,7 +164,7 @@ export function createTaskBudget(spec) {
     }
   }
 
-  async function run(step, onReserved) {
+  async function run(step, onReserved, onBilled) {
     step.signal?.throwIfAborted()
     const { rate, strict, reserve, local: isLocal, outputLimit } = price(step)
     if (tokenLimit && step.tokenLimit !== undefined && step.tokenLimit !== outputLimit)
@@ -182,23 +210,32 @@ export function createTaskBudget(spec) {
       if (cost !== undefined) {
         reported += cost
         reportedCalls++
+        onBilled?.({ reportedUsd: cost })
       } else if (rate && input !== undefined && output !== undefined) {
-        estimated += charge(input, rate.inputPrice) + charge(output, rate.outputPrice)
+        const amount = charge(input, rate.inputPrice) + charge(output, rate.outputPrice)
+        estimated += amount
         estimatedCalls++
+        onBilled?.({ estimatedUsd: dollars(amount) })
       }
     }
   }
 
-  return { preflight, invoke: run, summary }
+  return { preflight, invoke: run, summary, fingerprint }
 }
 
 export function prepareTaskBudget(spec, clients) {
   if (spec.limits === undefined) return
   const { steps, team, resumeTeam, resume } = spec
   const budget = createTaskBudget({ ...spec, invoke: clients.invoke, quote: clients.quote })
+  function approval(preview) {
+    const stamp = createHash('sha256')
+      .update(JSON.stringify([spec, preview, budget.fingerprint()]))
+      .digest('hex')
+    return { ...budget, preview, stamp }
+  }
   if (!team) {
     const preview = budget.preflight(steps.map((_, index) => ({ index })).slice(resume?.length ?? 0))
-    return { ...budget, preview }
+    return approval(preview)
   }
   const restored = resumeTeam ?? { rows: [] }
   const remaining = teamRemaining(spec, restored)
@@ -215,5 +252,5 @@ export function prepareTaskBudget(spec, clients) {
     optional,
     (team.callBudget ?? Infinity) - occupied - required.length,
   )
-  return { ...budget, preview }
+  return approval(preview)
 }

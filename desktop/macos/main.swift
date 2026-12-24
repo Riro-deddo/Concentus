@@ -267,6 +267,7 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
             browserWidth?.priority = .defaultHigh
         }
         pane.isHidden = false
+        browserVisibility(true)
         fitPanels()
         browserWidth?.isActive = true
         split.adjustSubviews()
@@ -283,9 +284,16 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
         }
     }
 
+    private func browserVisibility(_ visible: Bool) {
+        // Do not inspect web content, page titles, forms or URLs.
+        let value = visible ? "open" : "closed"
+        view.evaluateJavaScript("document.documentElement.dataset.concentusBrowser='\(value)';window.dispatchEvent(new Event('concentus:browser'))", completionHandler: nil)
+    }
+
     private func hideBrowser() {
         browserWidth?.isActive = false
         browser?.isHidden = true
+        browserVisibility(false)
         split.adjustSubviews()
         window.makeFirstResponder(view)
     }
@@ -454,8 +462,18 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
 
     private func verifyRestart() {
         let script = """
+        // Probe the real session and a mounted shell. A slow optional CLI
+        // should not cause rollback of a working installation.
+        const controller = new AbortController()
+        const timeout = setTimeout(() => controller.abort(), 10000)
+        try {
+            const response = await fetch('/api/health', {cache: 'no-store', signal: controller.signal, headers: {'X-Local-Client': '1'}})
+            if (!response.ok) return false
+            const health = await response.json()
+            if (health.desktop !== true || health.status !== 'ok') return false
+        } finally { clearTimeout(timeout) }
         for (let i = 0; i < 150; i++) {
-            if (document.querySelector('[data-desktop-ready=true]')) return true
+            if (document.querySelector('[data-workbench-mounted=true]')) return true
             await new Promise(done => setTimeout(done, 100))
         }
         return false
@@ -492,6 +510,10 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
 
     private func install(_ request: MacUpdate?) {
         guard !installing && !stopping else { return }
+        if browser?.isHidden == false {
+            try? input.fileHandleForWriting.write(contentsOf: Data("UPDATE_PAUSED\n".utf8))
+            return
+        }
         guard ready, !checking, restartID == nil, let request = request,
               let data = dataDirectory,
               let previous = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String else {

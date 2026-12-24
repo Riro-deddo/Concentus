@@ -101,7 +101,7 @@ export function createApp(
   const session = webKit ? Buffer.from(randomBytes(32).toString('hex')) : null
   const attempts = new Map()
   const pending = new Map()
-  const workspace = createWorkspace(clients, resources, desktopKey ? dataDir : undefined)
+  const workspace = createWorkspace(clients, resources, dataDir, { canPark: !!desktopKey })
   let busy = false,
     probing,
     forcing,
@@ -135,6 +135,7 @@ export function createApp(
     workspaceSpeed: true,
     budgetControls: true,
     workspacePreview: true,
+    workspaceHistory: true,
     discussions: true,
     liveDiscussion: true,
     adaptiveDiscussion: true,
@@ -196,6 +197,8 @@ export function createApp(
         : headers['x-concentus-desktop']
       if (!matchesKey(session ?? desktopKey, supplied)) return json(403, { error: '无效的客户端。' })
     }
+    if (desktopKey && method === 'GET' && url === '/api/health')
+      return json(200, { desktop: true, status: 'ok' })
     if (library && method === 'GET' && url === '/api/publisher-icons') return json(200, library.images())
     if (library && method === 'GET' && url === '/api/catalog') return json(200, library.snapshot())
     if (updates && method === 'GET' && url === '/api/updates') return json(200, updates.snapshot())
@@ -231,6 +234,14 @@ export function createApp(
     let body, spec, budget
     try {
       body = await readBody(req)
+      if (
+        setup?.busy() &&
+        (taskPaths.includes(url) ||
+          url === '/api/workspace' ||
+          (['/api/login', '/api/qwen-login', '/api/browser-login'].includes(url) &&
+            body?.action !== 'cancel'))
+      )
+        return json(409, { error: '客户端正在安装或切换，请稍后再试。' })
       if (taskPaths.includes(url)) {
         spec = validate(body)
         if (budgetPaths.includes(url) !== !!spec.limits)
@@ -241,7 +252,21 @@ export function createApp(
           )
         if (spec.limits) {
           budget = prepareTaskBudget(spec, clients)
-          if (url === '/api/budget-preview') return json(200, { budget: budget.preview })
+          if (url === '/api/budget-preview') return json(200, { budget: budget.preview, stamp: budget.stamp })
+          // Legacy call-count-only clients have no price or per-step quote.
+          // Never allow an unstamped monetary approval to silently change.
+          const pinned =
+            body.executionDetails === true ||
+            body.budgetStamp !== undefined ||
+            spec.limits.usd !== undefined ||
+            !!spec.tokenLimit
+          if (pinned && body.budgetStamp !== budget.stamp)
+            return json(409, {
+              error:
+                spec.language === 'en'
+                  ? 'Prices, output limits or task settings changed. Refresh the app and approve the updated budget. No calls were made.'
+                  : '报价、输出上限或任务设置已变化，请刷新页面后重新确认预算。本次未调用模型。',
+            })
         } else {
           if ((url === '/api/resume-relay') !== !!spec.resume) throw Error('请指定待恢复的接力。')
           if ((url === '/api/resume-team') !== !!spec.resumeTeam)
@@ -295,7 +320,7 @@ export function createApp(
     if (url === '/api/clients/setup') {
       try {
         const code =
-          busy && body?.action !== 'cancel'
+          (busy || clients.loginPending?.()) && body?.action !== 'cancel'
             ? 409
             : await setup.request(body, (force) => clients.discover(force))
         if (code === 200) return json(code, { ok: true })
@@ -431,6 +456,7 @@ export function createApp(
     res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8' })
     try {
       await execute(spec, {
+        executionDetails: body.executionDetails === true,
         invoke: clients.invoke,
         quote: clients.quote,
         budget,

@@ -3,7 +3,7 @@ import { language, t } from './i18n'
 import type { WorkspaceSpeed } from '../shared/workspace-speed.mjs'
 import type { BudgetLimits, BudgetSummary } from '../shared/budget-controls.mjs'
 import type { ContextOptions } from '../shared/context-plan.mjs'
-import type { VerificationSummary } from './WorkspaceVerify'
+import type { VerificationSummary, VerificationPlan } from './WorkspaceVerify'
 
 type Model = { provider: Provider; model: string }
 type Usage = { inputTokens?: number; outputTokens?: number }
@@ -19,6 +19,7 @@ export type WorkspaceProgress = Update & { started: number; text: string }
 export type WorkspaceReport = Call & Model & { summary: string; usage?: Usage }
 export type WorkspaceResult = {
   verification?: VerificationSummary
+  verificationPlan?: VerificationPlan
   budget?: BudgetSummary
   durationMs: number
   summary: string
@@ -30,6 +31,7 @@ export type WorkspaceResult = {
 }
 
 type Task = {
+  requestId?: string
   context?: ContextOptions
   limits?: BudgetLimits
   stamp?: string
@@ -92,7 +94,7 @@ export async function runWorkspace(
   try {
     while (true) {
       const { done, value } = await reader.read()
-      if (done) throw Error(t('工作区连接已中断。', 'Workspace connection interrupted.'))
+      if (done) throw new TypeError(t('工作区连接已中断。', 'Workspace connection interrupted.'))
       const lines = (buffer + value).split('\n')
       buffer = lines.pop()!
       for (const line of lines) {

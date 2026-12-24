@@ -31,6 +31,23 @@ async function fixture(platform) {
   return { files, env, registry, inspect, links }
 }
 
+test('managed and system commands can be selected explicitly without fallback on disappearance', async () => {
+  const { inspect, files } = await fixture('darwin')
+  const managed = '/Users/X/.concentus/clients/agy/agy'
+  const system = '/usr/bin/agy'
+  files.add(managed)
+  files.add(system)
+  const both = await inspect('agy', { details: true })
+  assert.equal(both.cliSource, 'managed')
+  assert.equal(both.cliAlternative, 'system')
+  const choice = { source: 'system' }
+  assert.deepEqual((await inspect('agy', { commandOnly: true, choice })).command, [system])
+  files.delete(system)
+  const missing = await inspect('agy', { details: true, choice })
+  assert.equal(missing.command, undefined)
+  assert.equal(missing.cliAlternative, 'managed')
+})
+
 test('a desktop link in PATH yields to the next CLI on disk', async (t) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'concentus-desktop-link-')))
   t.after(() => rm(root, { recursive: true, force: true }))
@@ -162,7 +179,11 @@ test('Windows detects a standalone Claude desktop install outside PATH without h
   const managed = 'C:\\Users\\X\\.concentus\\clients\\claude\\claude.exe'
   files.add('C:\\Users\\X\\AppData\\Local\\AnthropicClaude\\Claude.exe')
   files.add(managed)
-  assert.deepEqual(await inspect('claude'), { desktopInstalled: true, cliInstalled: true, command: [managed] })
+  assert.deepEqual(await inspect('claude'), {
+    desktopInstalled: true,
+    cliInstalled: true,
+    command: [managed],
+  })
 })
 
 test('Windows skips a managed GUI link and still checks a CLI installed beside the desktop app', async () => {
@@ -174,7 +195,11 @@ test('Windows skips a managed GUI link and still checks a CLI installed beside t
   files.add(gui)
   files.add(shortcut)
   links.set(shortcut, gui)
-  assert.deepEqual(await inspect('claude'), { desktopInstalled: true, cliInstalled: false, command: undefined })
+  assert.deepEqual(await inspect('claude'), {
+    desktopInstalled: true,
+    cliInstalled: false,
+    command: undefined,
+  })
   const cli = dir + '\\node_modules\\@anthropic-ai\\claude-code\\cli.js'
   files.add(dir + '\\claude.cmd')
   files.add(cli)

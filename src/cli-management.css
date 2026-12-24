@@ -1,0 +1,22 @@
+.cli-management {
+  background: none;
+  margin: 0.25em 0 0;
+  padding: 0;
+  font-size: inherit;
+}
+.cli-management summary {
+  width: fit-content;
+  color: var(--sub);
+  padding-block: 0.15em;
+}
+.cli-management summary:hover {
+  color: var(--blue);
+}
+.cli-management[open] .client-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25em 0.9em;
+}
+.cli-management[open] > div {
+  margin-top: 0.35em;
+}

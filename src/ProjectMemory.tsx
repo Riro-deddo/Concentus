@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { BookOpen } from 'lucide-react'
 import {
   maxProjectNotes,
@@ -21,9 +21,10 @@ export type TaskStats = Omit<ProjectProgress, 'time' | 'status'>
 export function useProjectMemory(projectKey: string | undefined, recipients: readonly unknown[]) {
   const [record, setRecord] = useState<ProjectRecord>({ notes: '' })
   const [draft, edit] = useState<Draft>()
-  const [issue, setIssue] = useState<'read' | 'save'>()
+  const [issue, setIssue] = useState<'read' | 'save' | 'stale'>()
   // A changed lineup or an edit to the note invalidates the previous audience.
   const [audience, approve] = useState<readonly unknown[]>()
+  const clearingVersion = useRef<string | null>(null)
   const shared = !!record.notes && recipients === audience
 
   function load(key?: string) {
@@ -50,6 +51,11 @@ export function useProjectMemory(projectKey: string | undefined, recipients: rea
     if (!projectKey) return
     try {
       if (!change) {
+        if (localStorage.getItem(memoryKey(projectKey)) !== clearingVersion.current) {
+          load(projectKey)
+          setIssue('stale')
+          return
+        }
         localStorage.removeItem(memoryKey(projectKey))
         setRecord({ notes: '' })
       } else setRecord(saveMemory(localStorage, projectKey, change))
@@ -80,6 +86,7 @@ export function useProjectMemory(projectKey: string | undefined, recipients: rea
   }
 
   function open(summary?: string) {
+    if (issue === 'stale') setIssue(undefined)
     const previous = record.notes
     edit({ previous, notes: summary ? summaryDraft(previous, summary) : previous, excerpt: !!summary })
   }
@@ -94,6 +101,22 @@ export function useProjectMemory(projectKey: string | undefined, recipients: rea
     progress,
     consume,
     load,
+    prepareClear() {
+      if (!projectKey) return false
+      try {
+        const key = memoryKey(projectKey)
+        clearingVersion.current = localStorage.getItem(key)
+        if (!issue && JSON.stringify(readMemory(localStorage, projectKey)) !== JSON.stringify(record)) {
+          load(projectKey)
+          setIssue('stale')
+          return false
+        }
+        return true
+      } catch {
+        setIssue('read')
+        return false
+      }
+    },
     write,
     open,
   }
@@ -136,7 +159,7 @@ export function ProjectMemory({ memory, locked, pending, count, reuse }: Props) 
   const changed = draft && draft.previous !== notes
   const warning = (issue || changed) && (
     <small role="alert" className="error">
-      {changed
+      {changed || issue === 'stale'
         ? t(
             '笔记已在其他窗口更改，请复制草稿后重新打开。',
             'Notes changed in another window. Copy your draft and reopen.',
@@ -214,6 +237,7 @@ export function ProjectMemory({ memory, locked, pending, count, reuse }: Props) 
                   </button>
                   <button
                     className="outline danger ws-memory-confirm"
+                    disabled={!!changed || issue === 'stale'}
                     onClick={() => {
                       memory.write(null)
                       setClearing(false)
@@ -301,7 +325,13 @@ export function ProjectMemory({ memory, locked, pending, count, reuse }: Props) 
                 {warning}
                 <div className="actions">
                   {(notes || last || issue) && (
-                    <button className="left danger ws-memory-clear" onClick={() => setClearing(true)}>
+                    <button
+                      className="left danger ws-memory-clear"
+                      onClick={() => {
+                        if (memory.prepareClear()) setClearing(true)
+                      }}
+                      disabled={!!changed || issue === 'stale'}
+                    >
                       {t('清除记忆', 'Clear memory')}
                     </button>
                   )}

@@ -14,6 +14,9 @@ import {
 } from 'lucide-react'
 import {
   display,
+  executionSummary,
+  executionStep,
+  exportStage,
   exportRun,
   fallback,
   isWeb,
@@ -39,9 +42,81 @@ import { ModelLogo } from './ModelLogo'
 import { executionModes } from './ModeSelect'
 import { WebReply, type Replies } from './Web'
 import './conversation.css'
+import './execution-log.css'
 import './web.css'
 
 const AnswerDiff = onDemand(() => import('./AnswerDiff').then((m) => m.AnswerDiff))
+
+function ExecutionLog({ run, rows }: { run: Run; rows: Step[] }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <details className="execution-log" onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>
+        <ChevronRight aria-hidden />
+        <strong>{t('执行记录', 'Execution log')}</strong>
+        {!open && <span>{executionSummary(run)[0]}</span>}
+      </summary>
+      {open && (
+        <>
+          <div className="execution-totals">
+            {executionSummary(run).map((line, i) => (
+              <div key={i}>{line}</div>
+            ))}
+          </div>
+          <ol>
+            {rows.map((step, index) => {
+              const row = run.results[index]
+              // Hide unused capacity for optional speakers only. An explicit
+              // pass or a failed call still belongs in the record.
+              if (
+                run.team?.live &&
+                index > run.steps.length &&
+                index < rows.length - 1 &&
+                !row.attempted &&
+                !row.carried &&
+                ['skipped', 'stopped', 'waiting'].includes(row.status)
+              )
+                return null
+              const { state, time, cost } = executionStep(run, step, row)
+              return (
+                <li key={index}>
+                  <div className="execution-title">
+                    <b>
+                      {exportStage(run, index)} · {display(step)}
+                    </b>
+                    <span>{state}</span>
+                  </div>
+                  <div className="execution-metrics">
+                    <span>
+                      {t('耗时 ', 'Elapsed ')}
+                      {time}
+                    </span>
+                    <span>
+                      {t('Token 输入 / 输出 ', 'Tokens in / out ')}
+                      {row.carried ? '—' : (row.inputTokens ?? '—')} /{' '}
+                      {row.carried ? '—' : (row.outputTokens ?? '—')}
+                    </span>
+                    <span>
+                      {t('费用 ', 'Cost ')}
+                      {cost}
+                    </span>
+                  </div>
+                  {row.error && <div className="execution-reason">{systemText(row.error)}</div>}
+                </li>
+              )
+            })}
+          </ol>
+          <p>
+            {t(
+              '只统计工作台发起的自动调用，重试单独计入。耗时从调用开始计算。手动回填和沿用步骤不增加自动调用次数。破折号表示无记录，失败或停止也可能计费。',
+              'Counts automatic attempts, including retries. Timing starts at dispatch. Manual entries and reused steps add no automatic call. A dash means unavailable. Failed or stopped requests can still incur charges.',
+            )}
+          </p>
+        </>
+      )}
+    </details>
+  )
+}
 
 function CopyButton({ text }: { text: string }) {
   const [state, set] = useState('')
@@ -664,11 +739,11 @@ export function Results({
             : completionLabel(run)}
           {limit &&
             ' · ' +
-              (run.demo ? t('模拟 ', 'Simulated ') : t('整场已用 ', 'Overall ')) +
+              (run.demo ? t('模拟 ', 'Simulated ') : t('讨论进度 ', 'Discussion slots ')) +
               attempted +
               ' / ' +
               limit +
-              t(' 次', ' calls')}
+              t(' 步', ' steps')}
           {active &&
             !run.budget &&
             !run.demo &&
@@ -688,6 +763,7 @@ export function Results({
         {run.budget && <BudgetReport summary={run.budget} limits={run.limits} />}
         {!active && <UsageSummary run={run} />}
       </div>
+      {!run.demo && <ExecutionLog key={'log-' + run.id} run={run} rows={rows} />}
       <EarlierTurns key={'turns-' + run.id} run={run} />
       <Prompt text={question(run)} />
       {!active && !unsaved && <ResumeTask key={'resume-' + run.id} source={run} {...resumeProps} />}

@@ -25,6 +25,8 @@ Both desktop editions share `%LOCALAPPDATA%\Concentus\Data`. Uninstalling preser
 
 ## In-app updates
 
+From v0.30.3, an open browser pane pauses automatic restarts. Save any web form edits before installing. A download making progress can continue. A 30-second stall triggers a retry. After restart, the local service and main UI are checked independently of third-party client scans.
+
 From v0.30.2, browser sign-in and unsaved answers pause restart. Finish or cancel sign-in, handle the unsaved answer and approve installation again. Third-party client downloads can also resume. After 30 seconds without progress, the downloader retries up to three times. Retry manually to continue, or cancel to remove progress. Downloads with different versions or digests are kept separate.
 
 Coming from v0.22.0 or earlier? Install v0.23.0 or later manually once. The Windows installer, portable app and Mac app then check for stable releases at startup and every six hours. Check manually in **Settings → Check for updates**. Offline mode disables network checks.
@@ -69,10 +71,12 @@ For manual web steps, choose the destination if multiple replies are waiting. On
 
 ## Local storage and recovery
 
+The first upgrade migrates the index and per-task content in a single transaction. Large histories load summaries first and fetch bodies for details, full-text searches or exports. A failed migration keeps the old records. If space runs out, export readable history, free space and reload. Close older windows before upgrading to avoid simultaneous writes across versions.
+
 Open **Settings → Local storage** for task, checkpoint and draft counts and the UTF-8 size of the history JSON. Actual disk use can also include indexes and compatibility copies. Near the checkpoint limit, back up before removing records in **Search tasks → Unfinished only**.
 
 - **Export history** saves plain JSON containing prompts, replies, models and usage. Prompts may include pasted file text and quotes. Account settings, separate drafts and saved workspace reviews are excluded. Keep the file private.
-- **Import history** accepts Concentus backups up to 64 MiB. Check the count before merging. Identical entries are skipped. Conflicting IDs, insufficient capacity or invalid records cancel the entire import. Importing never starts a task.
+- **Import history** accepts the new format and legacy backups up to 256 MiB. New backups combine all checked parts in one JSON file. The app tests the restore reader before download. Keep the original file intact and import it in v0.30.3 or later. Check the count before merging. Identical entries are skipped. Conflicting IDs, insufficient capacity or failed checks cancel the entire import. Importing never starts a task or restores project snapshots.
 - **Remove completed tasks** includes resolved continuations. Open checkpoints and separate new task drafts remain. Follow-up drafts belonging to deleted records are removed. Unreadable records can be exported separately. Clearing all history also removes isolated records.
 - If a save fails, choose **Retry save** without another model request. Export the answer or remove completed tasks to free space. A forced quit can lose results still in memory.
 
@@ -95,6 +99,10 @@ Workspace records the last task’s time, status, file and model counts, and exe
 Reload the same window to return to a pending review while the session is valid. The update panel also links back to the workspace. On desktop, enable local drafts and separately confirm **Save review locally** to encrypt the proposal, original files and selected dependencies for up to seven days. The local profile holds the recovery key. Reopen the same folder to review or delete it. Applying changes requires a file check and your confirmation. Disabling local drafts removes the key. The service cleans up expired files.
 
 ## Develop a local project with one or more models
+
+**Snapshots** capture affected files before applying, undoing or restoring workspace changes. Reopen the same path, preview a snapshot, select files and confirm. Restore removes newly added files and recreates deleted ones. Conflicting later edits block restoration of those files. If the snapshot cannot be saved, writing stops. Terminal command effects are outside this protection.
+
+Each project keeps up to 20 batches for 30 days. Delete individual batches as needed. The desktop app uses local app data. Browser sessions use the local service account’s `~/.concentus/workspace-snapshots`. Encrypted snapshots and the key share a directory accessible to the same OS account. Keep a separate project backup. If a write response is lost, Concentus checks recent results in the original service and workspace session. After a service restart, inspect the files and snapshots first.
 
 Pending reviews expire after two hours of inactivity. Extend the session during the last five minutes. On expiry, reopen the project to keep a read-only diff for reference before starting a new task. Excluded files are left out of the sharing allowance. Files with identical names are distinguished by paths and references.
 
@@ -149,6 +157,8 @@ A task keeps the coordination instructions it started with. For team discussions
 
 ## Choose how to work
 
+Expand **Execution log** in an answer to see model steps, calls, retries, time and usage. Reported, estimated and unknown values are distinguished. Failed or stopped calls may incur charges. Check your provider’s bill for actual costs. A reused answer does not count as a new call. Logs stay with the task and appear in Markdown exports. Changed rates or effective limits require fresh approval before execution.
+
 If a model disconnects before confirmation, remove offline members or pick a replacement lead. Limits are kept and checked again before you approve. A live discussion can resume with a smaller budget for the required steps. If only review remains, other participants need not reconnect. Relay instructions use each step’s known output limit. Truncated answers retain valid usage reports. Unknown charges are tracked separately.
 
 | Mode | What happens |
@@ -194,6 +204,8 @@ The composer and confirmation screen estimate the prompt locally with `o200k_bas
 Expand **Token usage** in Results to see reported input and output by provider and model. For example, `2/3` means two out of three steps reported that count. A dash means unavailable. The table is hidden if no counts were reported. Markdown exports include the same breakdown. Tracking makes no extra model calls and cannot determine remaining credit or fees.
 
 ## Connect models
+
+In **My models → Clients**, inspect detected CLI sources and versions. If a system and a managed copy are available, switch between them here. Repair downloads and verifies a separate copy before switching. Allow extra disk space. Check sign-in after installation or switching.
 
 - **[Clients](#local-clients)** detects Codex, Antigravity, Claude Code, Gemini CLI, Qwen Code and Ollama.
 - **Web** opens official websites such as DeepSeek, Doubao and Kimi in the desktop side browser or your current browser. Sign in there, send the prompt and paste the full response back. Concentus does not read browser cookies or automate web chats.

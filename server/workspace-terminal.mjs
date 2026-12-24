@@ -17,7 +17,13 @@ const tests = run({ files: [process.argv[1]], isolation: 'none' })
 tests.on('test:fail', () => { process.exitCode = 1 })
 // Reporter output can contain arbitrary test text and varies between Node
 // releases. Keep the runner's structured summary on a separate channel.
-tests.on('test:summary', ({ counts }) => process.send(counts))
+let fileOnly = false
+const fileTest = ({ name, nesting }) => {
+  if (nesting === 0 && name === process.argv[1]) fileOnly = true
+}
+tests.on('test:pass',fileTest)
+tests.on('test:fail',fileTest)
+tests.on('test:summary', ({ counts }) => process.send({ ...counts, fileOnly }))
 tests.compose(spec).pipe(process.stdout)
 `
 
@@ -26,7 +32,15 @@ function testCounts(message) {
   if (!fields.every((key) => Number.isSafeInteger(message?.[key]) && message[key] >= 0)) return
   const { tests, passed, failed, cancelled, skipped, todo } = message
   if (tests === passed + failed + cancelled + skipped + todo)
-    return { tests, passed, failed, cancelled, skipped, todo }
+    return {
+      tests,
+      passed,
+      failed,
+      cancelled,
+      skipped,
+      todo,
+      ...(message.fileOnly && tests === 1 && { fileOnly: true }),
+    }
 }
 
 // Never pass a wildcard permission or let the test runner expand a file glob.

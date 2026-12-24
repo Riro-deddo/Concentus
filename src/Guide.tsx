@@ -14,10 +14,24 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
         )}
       </p>
       <p>
+        <b>{t('项目快照', 'Snapshots')}</b>{' '}
+        {t(
+          '每次写入前备份受影响的文件。重新打开原项目，预览差异并按文件恢复。快照和密钥都保存在本机应用数据中，每个项目保留最近 30 天内最多 20 批。',
+          'Each write backs up affected files. Reopen the project to preview a diff and restore selected files. Snapshots and the key stay in local app data. Each project keeps up to 20 batches for 30 days.',
+        )}
+      </p>
+      <p>
         <b>{t('副本验证', 'Verify in copies')}</b>{' '}
         {t(
           '在待审方案中选择 Node 语法检查或测试。原版和修改版分别在临时目录运行，修改版通过后仍需确认才会写入。失败或中断后需重新验证。只运行可信代码，网络未隔离。',
           'Choose Node syntax checks or tests on a pending review. The original and proposed versions run in separate temporary folders. Confirm application after checks pass. Retry failed or interrupted checks. Only run trusted code. Network access is possible.',
+        )}
+      </p>
+      <p>
+        <b>{t('执行记录', 'Execution log')}</b>{' '}
+        {t(
+          '在回答中展开记录，查看每个模型的调用、重试、耗时和用量。估算可能与账单不同，失败或中断仍可能计费。导出 Markdown 时包含这些记录。',
+          'Expand the log in an answer for calls, retries, time and usage by model. Estimates can differ from your bill. Failed or stopped calls may still cost money. Markdown exports include the log.',
         )}
       </p>
       <p>

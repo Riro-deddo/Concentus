@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api, type Spec } from './data'
 import { language, t } from './i18n'
 import type { ContextPlan } from '../shared/context-plan.mjs'
@@ -28,17 +28,26 @@ export function useBudgetPlan(spec?: Spec | null) {
   }
   // Keep the local display copy of the thread out of all server requests.
   const { thread, ...body } = spec ?? {}
-  const preview = usePlan<{ budget: BudgetSummary }>(
+  const preview = usePlan<{ budget: BudgetSummary; stamp: string }>(
     'budget-preview',
     !invalid && spec?.limits ? body : undefined,
   )
-  return { ...preview, blocked: !!spec?.limits && !preview.plan }
+  return { ...preview, blocked: !!spec?.limits && (!preview.plan || preview.verifying) }
 }
 
-function usePlan<T>(endpoint: string, input?: object) {
+function usePlan<T extends { stamp: string }>(endpoint: string, input?: object) {
   const [result, setResult] = useState<{ key: string; plan?: T; error?: string }>()
   const [revision, refresh] = useState(0)
   const key = input && JSON.stringify(input)
+  const verification = useRef<AbortController | null>(null)
+  const [verifying, setVerifying] = useState(false)
+  useEffect(() => {
+    setVerifying(false)
+    return () => {
+      verification.current?.abort()
+      verification.current = null
+    }
+  }, [key, revision])
   useEffect(() => {
     if (!key) {
       setResult(undefined)
@@ -50,7 +59,7 @@ function usePlan<T>(endpoint: string, input?: object) {
         const response = await api(endpoint, JSON.parse(key), controller.signal)
         const plan = await response.json()
         if (plan.error) throw Error(plan.error)
-        if ((endpoint === 'workspace' && (!plan.stamp || !plan.context)) || !plan.budget)
+        if (!plan.stamp || (endpoint === 'workspace' && !plan.context) || !plan.budget)
           throw Error(t('请重启新版服务。', 'Restart the updated service.'))
         if (!controller.signal.aborted) setResult({ key, plan })
       } catch (error) {
@@ -64,6 +73,35 @@ function usePlan<T>(endpoint: string, input?: object) {
   }, [key, revision, endpoint])
   const current = key && key === result?.key ? result : undefined
   return {
+    verifying,
+    async verify() {
+      if (!key || !current?.plan || verification.current) return false
+      const controller = new AbortController()
+      verification.current = controller
+      setVerifying(true)
+      try {
+        const response = await api(endpoint, JSON.parse(key), controller.signal)
+        const refreshed = await response.json()
+        if (controller.signal.aborted) return false
+        if (refreshed.error) throw Error(refreshed.error)
+        if (!refreshed.budget || refreshed.stamp !== current.plan.stamp)
+          throw Error(
+            t(
+              '模型报价或输出上限已变化。请重新检查预算后确认，本次未发送任务。',
+              'Model prices or output limits changed. Recheck the budget before approving. No task was sent.',
+            ),
+          )
+        return true
+      } catch (error) {
+        if (!controller.signal.aborted) setResult({ key, error: (error as Error).message })
+        return false
+      } finally {
+        if (verification.current === controller) {
+          verification.current = null
+          setVerifying(false)
+        }
+      }
+    },
     plan: current?.plan,
     error: current?.error,
     checking: !!key && !current,
