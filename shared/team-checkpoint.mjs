@@ -202,11 +202,14 @@ export function teamCheckpoint(run) {
   }
 }
 
-export function teamRemaining({ team, steps }, checkpoint) {
+export function teamRemaining({ team, steps, limits }, checkpoint) {
   const last = steps.length * (1 + (team.rounds ?? 0)) + 1
   const occupied = new Set([...checkpoint.rows, ...(checkpoint.quiet ?? [])].map((row) => row.index))
   const remaining = []
-  let replies = (team.callBudget ?? Infinity) - steps.length - 2
+  // The client preview may have a tighter per-run cap than the saved policy.
+  // Account for carried turns once, reserving every opening and the reviewer.
+  const cap = team.live && limits?.calls !== undefined ? occupied.size + limits.calls : Infinity
+  let replies = Math.min(team.callBudget ?? Infinity, cap) - steps.length - 2
   for (const index of occupied) if (index > steps.length) replies--
   if (!checkpoint.reviewOnly) {
     for (let i = 1; i < last && (i <= steps.length || replies > 0); i++) {

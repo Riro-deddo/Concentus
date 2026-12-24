@@ -469,6 +469,34 @@ namespace Concentus
             Close();
         }
 
+        // ExecuteScriptAsync serializes a Promise immediately. Read the result
+        // of this specific request instead, bounded even if the renderer hangs.
+        async Task<bool> FlushHistory()
+        {
+            try
+            {
+                var core = view.CoreWebView2;
+                var id = Guid.NewGuid().ToString("N");
+                var deadline = Task.Delay(4000);
+                var script = "(() => {" +
+                    "if(typeof window.concentusFlushHistory !== 'function')return 1;" +
+                    "const request = window.__concentusClose = {id:'" + id + "', saved:0};" +
+                    "Promise.resolve().then(()=>window.concentusFlushHistory(true))" +
+                    ".then(ok=>request.saved=ok===true?1:-1,()=>request.saved=-1);return 0;})()";
+                while (!closing && !IsDisposed && !deadline.IsCompleted)
+                {
+                    var read = core.ExecuteScriptAsync(script);
+                    if (await Task.WhenAny(read, deadline) != read) return false;
+                    var state = await read;
+                    if (state != "0") return state == "1";
+                    await Task.Delay(40);
+                    script = "window.__concentusClose?.id === '" + id + "' ? window.__concentusClose.saved : -1";
+                }
+            }
+            catch (Exception) { }
+            return false;
+        }
+
         protected override async void OnFormClosing(FormClosingEventArgs e)
         {
             base.OnFormClosing(e);
@@ -493,16 +521,28 @@ namespace Concentus
                 }
                 catch (Exception) { }
                 if (closing || IsDisposed) return;
-                checking = false;
                 if (busy && MessageBox.Show(this, review ? Desktop.T("有待审的修改。退出将丢弃未暂存的方案并停止任务。选择“否”返回工作区，可先暂存或处理修改。仍要退出吗？",
                     "Quitting discards unsaved reviews and stops tasks. Choose No to return to the workspace and save or resolve the review. Quit anyway?") :
                     Desktop.T("关闭窗口会停止正在执行的任务。仍要退出吗？",
                     "Closing the window will stop any running task. Quit anyway?"), Text,
                     MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
                 {
+                    checking = false;
                     if (review) try { await view.CoreWebView2.ExecuteScriptAsync("window.dispatchEvent(new Event('concentus:review-open'))"); } catch (Exception) { }
                     return;
                 }
+                if (busy && !await FlushHistory())
+                {
+                    if (closing || IsDisposed) return;
+                    if (MessageBox.Show(this, Desktop.T("无法确认最新进度已保存。选择“否”保留窗口，可先导出结果。仍要退出吗？",
+                        "Could not confirm that the latest progress was saved. Choose No to keep the window open and export results. Quit anyway?"),
+                        Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                    {
+                        checking = false;
+                        return;
+                    }
+                }
+                if (closing || IsDisposed) return;
                 closing = true;
                 BeginInvoke(new Action(Close));
                 return;

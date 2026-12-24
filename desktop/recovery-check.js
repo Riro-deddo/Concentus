@@ -1,14 +1,40 @@
-// Shared by the disposable WebView2 and WebKit profiles. No direct calls to
-// model APIs or fabricated checkpoints: only the reusable demo preset is seeded.
-async function checkRecovery(again, root, inspectClient = false) {
+// Disposable offline WebView2 and WebKit profiles only. The native host keeps
+// independent evidence of completed work across all three launches. On the
+// first interruption only, replay an older, observed localStorage mirror.
+async function checkRecovery(again, root, inspectClient = false, prior = '', finish = false) {
   const query = (selector) => document.querySelector(selector)
   const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
-  const history = () => JSON.parse(localStorage.getItem('concentus:history:v1') || '[]')
+  const historyKey = 'concentus:history:v1'
+  const history = () => JSON.parse(localStorage.getItem(historyKey) || '[]')
   const note = 'Keep task state local to this project.'
   const draft = 'Unsent project A task across a restart.'
   const prompt = 'Plan a weekend book club.'
   function assert(value, detail) {
     if (!value) throw Error(detail)
+  }
+  function evidence(run) {
+    const rows = run.results.flatMap((row, index) =>
+      row.status === 'done' ? [{ index, output: row.output }] : [],
+    )
+    assert(run.id && rows.length && rows.every((row) => row.output), 'empty checkpoint evidence')
+    return { id: run.id, rows }
+  }
+  function verify(run, expected, carried) {
+    const stage = carried ? 'after resume' : 'after restart'
+    assert(run.demo && run.prompt === prompt, 'changed task ' + stage)
+    assert(carried ? run.id !== expected.id : run.id === expected.id, 'wrong task ID ' + stage)
+    assert(expected.rows.length, 'missing pre-exit evidence')
+    for (const { index, output } of expected.rows) {
+      const row = run.results[index]
+      const label = 'step ' + index + ' ' + stage
+      assert(row?.status === 'done', label + ' is ' + (row?.status ?? 'missing'))
+      assert(row.output === output, label + ' has changed content')
+      if (carried) assert(row.carried, label + ' was recomputed')
+    }
+    if (carried) {
+      const source = history().find((item) => item.id === expected.id)
+      assert(source?.resumedBy === run.id, 'missing continuation link')
+    }
   }
   async function wait(read, label) {
     const deadline = Date.now() + 15000
@@ -106,18 +132,29 @@ async function checkRecovery(again, root, inspectClient = false) {
       const start = await element('button.send-task')
       assert(/^(Start demo|开始演练)$/.test(start.getAttribute('aria-label')), 'expected offline demo')
       start.click()
-      await wait(() => {
+      const initial = await wait(() => {
+        const raw = localStorage.getItem(historyKey)
+        const run = JSON.parse(raw || '[]')[0]
+        if (run?.interrupted && run.results.length && run.results.every((r) => r.status === 'stopped'))
+          return { id: run.id, raw }
+      }, 'initial demo checkpoint')
+      const active = await wait(() => {
         const run = history()[0]
         return (
           run?.demo &&
           run.prompt === prompt &&
           run.interrupted &&
           run.results.some((r) => r.status === 'done') &&
-          run.results.some((r) => r.status === 'stopped')
+          run.results.some((r) => r.status === 'stopped') &&
+          run
         )
       }, 'an unfinished task with completed steps')
       assert(query('[data-task-active]'), 'demo should still be in progress at shutdown')
-      return 'interrupt'
+      const receipt = evidence(active)
+      assert(initial.id === receipt.id, 'initial checkpoint ID changed')
+      localStorage.setItem(historyKey, initial.raw)
+      assert(history()[0].results.every((r) => r.status === 'stopped'), 'stale mirror injection failed')
+      return 'interrupt:' + JSON.stringify(receipt)
     }
 
     assert(field.value === note, 'project notes missing after relaunch')
@@ -129,32 +166,45 @@ async function checkRecovery(again, root, inspectClient = false) {
     await click('button.ws-memory-cancel')
     assert((await open('Project A')).value === note, 'original project notes changed')
     assert((await element('.ws-compose textarea')).value === draft, 'original project draft changed')
-    await click('button.ws-memory-clear')
-    await click('button.ws-memory-confirm')
-    await wait(() => !query('#project-notes'), 'memory editor closing')
-    await click('button.ws-memory-toggle')
-    assert(!(await element('#project-notes')).value, 'cleared notes returned')
+    if (finish) {
+      await click('button.ws-memory-clear')
+      await click('button.ws-memory-confirm')
+      await wait(() => !query('#project-notes'), 'memory editor closing')
+      await click('button.ws-memory-toggle')
+      assert(!(await element('#project-notes')).value, 'cleared notes returned')
+    }
     await click('button.ws-memory-cancel')
 
     const previous = history()[0]
     assert(previous?.interrupted && previous.demo && previous.prompt === prompt, 'missing demo checkpoint')
+    verify(previous, JSON.parse(prior), false)
+    const saved = evidence(previous)
     assert(!query('[data-task-active]'), 'unexpected automatic restart')
     await click('.history-entry > button:first-child')
     await click('.resume-task button')
+    await element('dialog[open] .resume-confirm')
+    const preview = document.querySelectorAll('dialog[open] .resume-used pre')
+    assert(preview.length === saved.rows.length, 'resume preview lost completed steps')
+    saved.rows.forEach((row, i) => assert(preview[i].textContent === row.output, 'wrong preview content'))
     await click('dialog[open] .resume-confirm')
     const result = await wait(() => {
       const run = history()[0]
-      if (run && run.id !== previous.id && !run.interrupted && !query('[data-task-active]')) return run
-    }, 'resumed task completion')
-    assert(result.demo && result.prompt === prompt, 'changed task during resume')
-    assert(
-      result.results.some((r) => r.carried && r.status === 'done'),
-      'no completed steps reused',
-    )
+      if (!run || run.id === previous.id) return
+      if (finish) return !run.interrupted && !query('[data-task-active]') && run
+      if (run.results.some((r) => r.status === 'done' && !r.carried)) return run
+    }, finish ? 'resumed task completion' : 'fresh work on resumed task')
+    verify(result, saved, true)
+    if (!finish) {
+      assert(result.interrupted && result.results.some((r) => r.status === 'stopped'), 'task already ended')
+      assert(query('[data-task-active]'), 'resumed demo ended before second shutdown')
+      // No fault injection and no flush here. Shut down with the demo active.
+      return 'interrupt:' + JSON.stringify(evidence(result))
+    }
     assert(
       result.results.some((r) => r.final && r.status === 'done' && !r.carried),
       'no fresh final result',
     )
+    assert(typeof window.concentusFlushHistory === 'function', 'missing native quit handshake')
     return 'resumed'
   } catch (error) {
     return 'failed: ' + error.message

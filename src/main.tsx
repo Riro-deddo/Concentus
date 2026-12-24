@@ -7,6 +7,7 @@ import {
   comparisonRequest,
   overflowsCheckpoints,
   recordTask,
+  retainedHistory,
   removeTask,
   reopensCheckpoint,
   taskSnapshot,
@@ -15,7 +16,7 @@ import {
 import { TokenEstimate } from './TokenEstimate'
 import { maxCalls, validateBudget } from '../shared/budget.mjs'
 import { exceedsLegacyCapacity, runMixed } from '../shared/web-tasks.mjs'
-import { validateLimits, validateRoutes } from '../shared/budget-controls.mjs'
+import { budgetSteps, validateLimits, validateRoutes } from '../shared/budget-controls.mjs'
 import { BudgetControls, BudgetReport } from './BudgetControls'
 import { useBudgetPlan } from './useWorkspacePlan'
 import { hideRecent } from '../shared/recent-combinations.mjs'
@@ -45,15 +46,11 @@ import {
   webClients,
   webIds,
   category,
-  historyKey,
   initialSlots,
-  readHistory,
   runRows,
   reconcileSlots,
   routeAvailable,
   setupBusy,
-  saveHistory,
-  writeHistory,
   slot,
   sources,
   stream,
@@ -66,6 +63,7 @@ import {
   type Spec,
   type View,
 } from './data'
+import { HistoryConflict, readHistory, changeHistory, flushHistory, watchHistory } from './historyStore'
 import { Composer, type Draft } from './Composer'
 import { onDemand } from './onDemand'
 import { Modal, Shell } from './ui'
@@ -129,7 +127,16 @@ function saveFollowUp(id: string, draft: Draft) {
   if (stored) saveLocalDraft('follow:' + id, stored)
 }
 
-function App() {
+declare global {
+  interface Window {
+    concentusFlushHistory?: (exiting?: boolean) => Promise<boolean>
+  }
+}
+
+class StaleCheckpoint extends HistoryConflict {}
+class CheckpointLimit extends HistoryConflict {}
+
+function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   const uiLanguage = useLanguage()
   const [view, show] = useState<View>('compose')
   const [visitedWorkspace, setVisitedWorkspace] = useState(reviewOpen)
@@ -162,13 +169,7 @@ function App() {
   const savedRevision = useRef(0)
   const [history, setHistory] = useState(readHistory)
   const [removal, askRemoval] = useState<Removal>()
-  useEffect(() => {
-    function syncHistory(event: StorageEvent) {
-      if (event.key === historyKey || event.key === null) setHistory(readHistory())
-    }
-    window.addEventListener('storage', syncHistory)
-    return () => window.removeEventListener('storage', syncHistory)
-  }, [])
+  useEffect(() => watchHistory(setHistory), [])
   const [current, setCurrent] = useState<Run | null>(null)
   const followDrafts = useRef(new Map<string, Draft>())
   useEffect(() => {
@@ -202,6 +203,19 @@ function App() {
   const reviewed = useRef<{ draft: Draft; patch: (change: Partial<Draft>) => void } | undefined>(undefined)
   const timer = useRef(0)
   const controller = useRef<AbortController | null>(null)
+  const running = useRef<Promise<void> | undefined>(undefined)
+  useEffect(() => {
+    window.concentusFlushHistory = async (exiting = false) => {
+      if (exiting) {
+        controller.current?.abort()
+        await running.current
+      }
+      return flushHistory()
+    }
+    return () => {
+      delete window.concentusFlushHistory
+    }
+  }, [])
   const seeded = useRef(false)
   const revision = useRef<string | undefined>(undefined)
   const scan = useRef(0)
@@ -228,6 +242,15 @@ function App() {
     }, 5200)
   }, [])
   const library = useFlowLibrary(notify, clients, draft.slots)
+  useEffect(() => {
+    if (historyUnavailable)
+      notify(
+        t(
+          '断点存储暂时不可用，当前显示的本机历史可能不完整。请检查存储后刷新。',
+          'Checkpoint storage is unavailable. Local history may be incomplete. Check storage and reload.',
+        ),
+      )
+  }, [historyUnavailable, notify])
   useEffect(() => {
     const openReview = () => {
       setVisitedWorkspace(true)
@@ -576,19 +599,6 @@ function App() {
       )
     nav('compose')
   }
-  function save(runs: Run[]) {
-    try {
-      setHistory(saveHistory(runs))
-      return true
-    } catch {
-      notify(
-        t(
-          '无法写入浏览器历史，请导出重要结果。',
-          'Unable to save history. Export any results you want to keep.',
-        ),
-      )
-    }
-  }
   function confirmRemoval() {
     if (!removal) return
     const busy = () => {
@@ -600,34 +610,38 @@ function App() {
         ),
       )
     }
-    if (removal.kind === 'recent') return removeStoredTask()
+    if (removal.kind === 'recent') return void removeStoredTask()
     if (controller.current) return busy()
     if (!navigator.locks) return removeStoredTask()
     void navigator.locks.request('concentus:run', { ifAvailable: true }, (lock) => {
       if (!lock) return busy()
-      removeStoredTask()
+      return removeStoredTask()
     })
   }
-  function removeStoredTask() {
+  async function removeStoredTask() {
     if (!removal) return
-    const all = readHistory()
-    const next =
-      removal.kind === 'recent'
-        ? hideRecent(all, sources, removal.flow)
-        : removal.run
-          ? removeTask(all, removal.run.id)
-          : []
     askRemoval(undefined)
-    if (overflowsCheckpoints(all, next))
-      return notify(
-        t(
-          '删除这条续跑记录会重新打开上一个断点，超过 20 条上限。请先清理一个未完成任务。',
-          'Deleting this continuation would reopen a checkpoint beyond the 20-task limit. Remove another unfinished task first.',
-        ),
-      )
+    let next: Run[]
     try {
-      setHistory(writeHistory(next))
-    } catch {
+      next = await changeHistory((all) => {
+        const updated =
+          removal.kind === 'recent'
+            ? hideRecent(all, sources, removal.flow)
+            : removal.run
+              ? removeTask(all, removal.run.id)
+              : []
+        if (overflowsCheckpoints(all, updated)) throw new CheckpointLimit()
+        return updated
+      })
+      setHistory(next)
+    } catch (error) {
+      if (error instanceof CheckpointLimit)
+        return notify(
+          t(
+            '删除这条续跑记录会重新打开上一个断点，超过 20 条上限。请先清理一个未完成任务。',
+            'Deleting this continuation would reopen a checkpoint beyond the 20-task limit. Remove another unfinished task first.',
+          ),
+        )
       return notify(
         t('无法更新浏览器历史，未保存更改。', 'Unable to update history. Your changes were not saved.'),
       )
@@ -656,9 +670,7 @@ function App() {
         return notify(t('请更新本地服务后再使用任务预算。', 'Update the local service to use task budgets.'))
       try {
         const comparison = source && comparisonPlan(source)
-        const steps = comparison
-          ? comparisonRequest(spec, comparison.remaining).steps
-          : spec.steps.slice(spec.resume?.length ?? 0)
+        const steps = comparison ? comparisonRequest(spec, comparison.remaining).steps : budgetSteps(spec)
         validateRoutes(validateLimits(spec.limits, spec.language), steps, spec.language)
         if (spec.tokenLimit && spec.limits.outputTokens)
           spec = { ...spec, tokenLimit: Math.min(spec.tokenLimit, spec.limits.outputTokens) }
@@ -669,16 +681,12 @@ function App() {
     setRetry(undefined)
     setReview(null)
     const start = () => {
-      if (source && !unchangedSource(readHistory(), source)) {
-        notify(
-          t(
-            '断点已更新或删除，请重新打开历史记录。',
-            'The checkpoint changed or was deleted. Reopen it in History.',
-          ),
-        )
-        return
-      }
-      return dispatchTask(spec, source)
+      if (controller.current) return
+      const job = dispatchTask(spec, source)
+      running.current = job
+      return job.finally(() => {
+        if (running.current === job) running.current = undefined
+      })
     }
     if (!navigator.locks) return start()
     // The same profile may have another window showing a still-running task.
@@ -735,15 +743,50 @@ function App() {
       )
       return
     }
-    // Paint partial text at most once per frame. The terminal event always replaces the preview.
+    // Never dispatch a continuation until its source and the new run ID
+    // have been committed together. Also protects clients without Web Locks.
+    function persist(snapshot: Run, first = false) {
+      return changeHistory((all) => {
+        if (first) {
+          if (source && !unchangedSource(all, source)) throw new StaleCheckpoint()
+        } else if (!all.some((item) => item.id === snapshot.id && !item.resumedBy)) {
+          throw new StaleCheckpoint()
+        }
+        return retainedHistory(recordTask(all, snapshot, source?.id))
+      })
+    }
+    try {
+      await persist(taskSnapshot(task), true)
+      setUnsaved(undefined)
+    } catch (error) {
+      controller.current = null
+      setActive(null)
+      const saved = readHistory()
+      setHistory(saved)
+      setCurrent(source ?? current)
+      nav(view)
+      notify(
+        error instanceof StaleCheckpoint
+          ? t(
+              '断点已更新或删除，请重新打开历史记录。',
+              'The checkpoint changed or was deleted. Reopen it in History.',
+            )
+          : t(
+              '无法保存初始断点，任务未发送。请检查本机存储或清理未完成任务。',
+              'The initial checkpoint could not be saved. Nothing was sent. Check storage or clear unfinished tasks.',
+            ),
+      )
+      return
+    }
+    // Paint partial text at most once per frame. Never put stream fragments
+    // into the history, even while waiting for an earlier disk commit.
     let frame = 0
     let warned = false
-    function checkpoint() {
+    async function checkpoint(snapshot: Run) {
       try {
-        // Synchronous at dispatch and completed step boundaries. A page
-        // crash must not depend on beforeunload, timers, or an extra fetch.
-        saveHistory(recordTask(readHistory(), taskSnapshot(task), source?.id))
+        const saved = await persist(snapshot)
         setUnsaved(undefined)
+        return saved
       } catch {
         setUnsaved(task.id)
         if (!warned)
@@ -751,7 +794,6 @@ function App() {
         warned = true
       }
     }
-    checkpoint()
     function update(index: number, result: Result) {
       if (controller.current !== cancel || cancel.signal.aborted || !task.results[index]) return
       if (result.budget) {
@@ -780,7 +822,7 @@ function App() {
           (result.status === 'running' && task.budget) ||
           (result.status === 'skipped' && result.attempted))
       )
-        checkpoint()
+        void checkpoint(taskSnapshot(task))
     }
     function handoff(index: number, webPrompt: string) {
       return new Promise<string | null>((resolve, reject) => {
@@ -829,11 +871,12 @@ function App() {
     } finally {
       if (frame) cancelAnimationFrame(frame)
       cancel.abort()
-      controller.current = null
       pendingReplies.current.clear()
       setReplies({})
       task = taskSnapshot(task)
-      const recorded = save(recordTask(readHistory(), task, source?.id))
+      const recorded = await checkpoint(task)
+      controller.current = null
+      if (recorded) setHistory(recorded)
       setUnsaved(recorded ? undefined : task.id)
       if (recorded && !source && !task.interrupted) {
         if (followId) forgetFollowUp(followId)
@@ -1261,7 +1304,7 @@ function App() {
           </p>
           {retry.source.budget && <BudgetReport summary={retry.source.budget} />}
           <BudgetControls
-            steps={checkedSpec?.steps.slice(checkedSpec.resume?.length ?? 0)}
+            steps={checkedSpec ? budgetSteps(checkedSpec) : undefined}
             items={catalog?.items}
             value={retry.spec.limits}
             onChange={(limits) => setRetry({ ...retry, spec: { ...retry.spec, limits } })}
@@ -1719,4 +1762,10 @@ function App() {
   return <PublisherImages.Provider value={publisherImages}>{shell}</PublisherImages.Provider>
 }
 
-createRoot(document.getElementById('root')!).render(<App />)
+// Resolve the committed version before any composer, history entry or
+// continuation dialog can read an older snapshot left by an abrupt exit.
+const root = createRoot(document.getElementById('root')!)
+void changeHistory().then(
+  () => root.render(<App historyUnavailable={false} />),
+  () => root.render(<App historyUnavailable={true} />),
+)

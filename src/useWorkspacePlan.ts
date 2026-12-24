@@ -2,7 +2,12 @@ import { useEffect, useState } from 'react'
 import { api, type Spec } from './data'
 import { language, t } from './i18n'
 import type { ContextPlan } from '../shared/context-plan.mjs'
-import { validateLimits, validateRoutes, type BudgetSummary } from '../shared/budget-controls.mjs'
+import {
+  budgetSteps,
+  validateLimits,
+  validateRoutes,
+  type BudgetSummary,
+} from '../shared/budget-controls.mjs'
 
 type Preview = { stamp: string; context: ContextPlan; budget: BudgetSummary }
 
@@ -16,11 +21,7 @@ export function useBudgetPlan(spec?: Spec | null) {
   let invalid = false
   if (spec?.limits) {
     try {
-      validateRoutes(
-        validateLimits(spec.limits, spec.language),
-        spec.steps.slice(spec.resume?.length ?? 0),
-        spec.language,
-      )
+      validateRoutes(validateLimits(spec.limits, spec.language), budgetSteps(spec), spec.language)
     } catch {
       invalid = true
     }

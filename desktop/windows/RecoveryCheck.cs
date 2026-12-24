@@ -134,7 +134,9 @@ static class RecoveryCheck
     static int Main(string[] args)
     {
         var dir = args[0];
-        var again = args[1] == "second";
+        var again = args[1] != "first";
+        var finish = args[1] == "third";
+        var prior = again ? File.ReadAllText(Path.Combine(dir, finish ? "second.json" : "first.json")) : "";
         var report = Path.Combine(dir, args[1] + ".log");
         var path = AppDomain.CurrentDomain.BaseDirectory;
         var script = File.ReadAllText(Path.Combine(dir, "recovery-check.js"));
@@ -174,7 +176,8 @@ static class RecoveryCheck
                     for (int step = again ? 1 : 0; step <= 1; step++)
                     {
                         var invoke = script + "\nwindow.recoveryResult = null; checkRecovery(" + json.Serialize(again) + "," +
-                            json.Serialize(dir) + "," + json.Serialize(step == 0) + ").then(value => window.recoveryResult = value)";
+                            json.Serialize(dir) + "," + json.Serialize(step == 0) + "," +
+                            json.Serialize(prior) + "," + json.Serialize(finish) + ").then(value => window.recoveryResult = value)";
                         // ExecuteScriptAsync serializes only the immediate return value.
                         await core.ExecuteScriptAsync("(()=>{" + invoke + "})()");
                         string result;
@@ -185,16 +188,32 @@ static class RecoveryCheck
                             if (watch.Elapsed.TotalSeconds > 90) throw new TimeoutException("Recovery test stalled.");
                             await Task.Delay(50);
                         }
-                        if (result != json.Serialize(step == 0 ? "login" : again ? "resumed" : "interrupt"))
-                            throw new InvalidDataException(result);
+                        string value = json.Deserialize<string>(result);
+                        const string prefix = "interrupt:";
+                        if (step == 0 ? value != "login" : finish ? value != "resumed" : !value.StartsWith(prefix, StringComparison.Ordinal))
+                            throw new InvalidDataException(value.StartsWith("failed:") ? value : "Unexpected recovery result.");
                         if (step == 0)
                             File.WriteAllText(Path.Combine(dir, "CLI fixture", "signed-in"), "fixture");
+                        else if (!finish)
+                            File.WriteAllText(Path.Combine(dir, args[1] + ".json"), value.Substring(prefix.Length));
                     }
-                    File.WriteAllText(report, again
-                        ? "WebView2 resumed a saved task and verified project memory isolation and deletion."
+                    if (finish)
+                    {
+                        var flush = type.GetMethod("FlushHistory", flags);
+                        if (await core.ExecuteScriptAsync("typeof window.concentusFlushHistory === 'function'") != "true" ||
+                            !await (Task<bool>)flush.Invoke(form, null))
+                            throw new InvalidDataException("Could not confirm the final history commit.");
+                        // On the disposable page, verify that a failed commit cannot authorize a silent quit.
+                        await core.ExecuteScriptAsync("window.concentusFlushHistory = async () => false");
+                        if (await (Task<bool>)flush.Invoke(form, null))
+                            throw new InvalidDataException("A failed commit was treated as saved.");
+                    }
+                    File.WriteAllText(report, finish
+                        ? "WebView2 resumed a saved task and verified project memory isolation and deletion. All carried steps and quit checks passed."
+                        : again ? "WebView2 repaired the stale mirror, reused verified results and interrupted again without injection."
                         : "WebView2 verified isolated preview, quote selection and tab retention.\r\n" +
                           "WebView2 verified client sign-in and refresh using a local fixture.\r\n" +
-                          "WebView2 saved notes and interrupted a running demo at a real checkpoint.");
+                          "WebView2 saved notes and interrupted a running demo after replaying its stale initial mirror.");
                     passed = true;
                 }
                 catch (Exception ex) { File.WriteAllText(report, ex.ToString()); }

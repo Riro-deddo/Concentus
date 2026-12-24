@@ -1,5 +1,4 @@
 import { question } from '../shared/conversation.mjs'
-import { retainedHistory } from '../shared/task-checkpoint.mjs'
 import { systemText, t } from './i18n'
 import openai from '@lobehub/icons-static-svg/icons/openai.svg'
 import agy from '@lobehub/icons-static-svg/icons/antigravity-color.svg'
@@ -614,56 +613,46 @@ export async function stream(
 }
 
 export const historyKey = 'concentus:history:v1'
-export function readHistory(): Run[] {
-  try {
-    const value = JSON.parse(localStorage.getItem(historyKey) || '[]')
-    if (!Array.isArray(value)) return []
-    return value.filter(
-      (r) =>
-        typeof r?.id === 'string' &&
-        typeof r.prompt === 'string' &&
-        (!r.thread ||
-          (typeof r.thread.question === 'string' &&
-            Array.isArray(r.thread.turns) &&
-            r.thread.turns.every(
-              (turn: { question?: unknown; answer?: unknown }) =>
-                typeof turn?.question === 'string' && typeof turn.answer === 'string',
-            ))) &&
-        ['single', 'parallel', 'relay'].includes(r.mode) &&
-        Number.isFinite(r.time) &&
-        Array.isArray(r.steps) &&
-        r.steps.length > 0 &&
-        r.steps.every((s: Step) => s && Object.hasOwn(sources, s.provider) && typeof s.model === 'string') &&
-        (!r.team ||
-          (r.mode === 'parallel' &&
-            Number.isInteger(r.team.lead) &&
-            r.steps[r.team.lead] &&
-            Number.isInteger(r.team.reviewer) &&
-            r.steps[r.team.reviewer] &&
-            Number.isInteger(r.team.rounds ?? 0) &&
-            (r.team.rounds ?? 0) >= 0 &&
-            (r.team.rounds ?? 0) <= 3)) &&
-        Array.isArray(r.results) &&
-        r.results.length === runRows(r).length &&
-        r.results.every(
-          (row: Result) =>
-            row &&
-            typeof row.status === 'string' &&
-            (row.output === undefined || typeof row.output === 'string'),
-        ),
-    )
-  } catch {
-    return []
-  }
-}
-export function saveHistory(runs: Run[]) {
-  return writeHistory(retainedHistory(runs))
-}
-
-// Removing a recent shortcut must not evict a previously retained task near the size limit.
-export function writeHistory(runs: Run[]) {
-  localStorage.setItem(historyKey, JSON.stringify(runs))
-  return runs
+export function decodeHistory(raw: string, committed = false): Run[] {
+  const value = JSON.parse(raw)
+  if (!Array.isArray(value)) throw Error('Invalid history')
+  const valid = value.filter(
+    (r) =>
+      typeof r?.id === 'string' &&
+      typeof r.prompt === 'string' &&
+      (!r.thread ||
+        (typeof r.thread.question === 'string' &&
+          Array.isArray(r.thread.turns) &&
+          r.thread.turns.every(
+            (turn: { question?: unknown; answer?: unknown }) =>
+              typeof turn?.question === 'string' && typeof turn.answer === 'string',
+          ))) &&
+      ['single', 'parallel', 'relay'].includes(r.mode) &&
+      Number.isFinite(r.time) &&
+      Array.isArray(r.steps) &&
+      r.steps.length > 0 &&
+      r.steps.every((s: Step) => s && Object.hasOwn(sources, s.provider) && typeof s.model === 'string') &&
+      (!r.team ||
+        (r.mode === 'parallel' &&
+          Number.isInteger(r.team.lead) &&
+          r.steps[r.team.lead] &&
+          Number.isInteger(r.team.reviewer) &&
+          r.steps[r.team.reviewer] &&
+          Number.isInteger(r.team.rounds ?? 0) &&
+          (r.team.rounds ?? 0) >= 0 &&
+          (r.team.rounds ?? 0) <= 3)) &&
+      Array.isArray(r.results) &&
+      r.results.length === runRows(r).length &&
+      r.results.every(
+        (row: Result) =>
+          row &&
+          typeof row.status === 'string' &&
+          (row.output === undefined || typeof row.output === 'string'),
+      ),
+  )
+  // An incompatible history must not be re-saved as an empty database.
+  if (valid.length !== value.length && (committed || !valid.length)) throw Error('Invalid checkpoint')
+  return valid
 }
 export function exportRun(run: Run, usage = '', trace = '') {
   const rows = runRows(run)

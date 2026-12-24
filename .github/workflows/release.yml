@@ -128,11 +128,12 @@ jobs:
           package-manager-cache: false
       - run: npm ci --ignore-scripts
       - run: npm run build
-      - name: Verify draft recovery, review evidence and export in Chrome
+      - name: Verify task recovery, drafts, review evidence and export in Chrome
         run: |
           npm install --prefix "$RUNNER_TEMP/qa" --ignore-scripts --no-audit --no-fund playwright-core@1.62.1
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-workbench.cjs
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-planning.cjs
+          NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-recovery.cjs
       - name: Package tracked files and the built UI, then test the extracted ZIP
         shell: bash
         env:

@@ -69,15 +69,18 @@ trap 'kill "$preview" 2>/dev/null || true' EXIT
 for _ in {1..100}; do [[ ! -s "$stage/browser-port" ]] || break; sleep 0.1; done
 export CONCENTUS_PREVIEW_CHECK_PORT=$(cat "$stage/browser-port")
 mkdir 'Project A' 'Project B'
-for pass in first second; do
+for pass in first second third; do
   args=(--desktop-smoke --verify-recovery)
-  if [[ $pass == second ]]; then args+=(--verify-relaunch); fi
+  if [[ $pass != first ]]; then args+=(--verify-relaunch); fi
+  if [[ $pass == third ]]; then args+=(--verify-final); fi
   PATH="$out/CLI fixture:$PATH" "$bin/Concentus" "${args[@]}" | tee "$pass.log"
   grep -q "Concentus WebKit OK" "$pass.log"
   if [[ $pass == first ]]; then
     grep -q 'WebKit preview and selection check passed' "$pass.log"
     grep -q 'WebKit verified client sign-in and refresh' "$pass.log"
     grep -q 'WebKit saved notes and interrupted a running demo' "$pass.log"
+  elif [[ $pass == second ]]; then
+    grep -q 'WebKit repaired the stale mirror' "$pass.log"
   else
     grep -q 'WebKit resumed a saved task and verified project memory' "$pass.log"
   fi
@@ -93,6 +96,6 @@ kill "$preview"
 trap - EXIT
 unset CONCENTUS_PREVIEW_CHECK_PORT
 [[ -z $(find 'Project A' 'Project B' -mindepth 1 -print) ]]
-echo "Two native launches and shutdown checks passed on $(uname -m)."
+echo "Three native launches and shutdown checks passed on $(uname -m)."
 bash "$out/../desktop/macos/test-update.sh" "$stage" "$version" "$saved"
 if [[ -n ${GITHUB_OUTPUT:-} ]]; then printf 'app=%s\n' "$app" >> "$GITHUB_OUTPUT"; fi

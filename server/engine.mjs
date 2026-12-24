@@ -11,7 +11,7 @@ import { validateRounds, workflow } from '../shared/workflow.mjs'
 import { validateBlind } from '../shared/blind-review.mjs'
 import { createScheduler } from '../shared/concurrency.mjs'
 import { validateBudget } from '../shared/budget.mjs'
-import { BudgetError, validateLimits, validateRoutes } from '../shared/budget-controls.mjs'
+import { BudgetError, budgetSteps, validateLimits, validateRoutes } from '../shared/budget-controls.mjs'
 import { prepareTaskBudget } from './task-budget.mjs'
 import { sampleAnswer, sampleTask } from '../shared/sample-task.mjs'
 import { sampleDiscussion } from '../shared/sample-discussion.mjs'
@@ -82,7 +82,6 @@ export function validate(input) {
           'Budgets require a complete, non-demo task.',
         ),
       )
-    validateRoutes(limits, clean.slice(resume?.length ?? 0), language)
     options.limits = limits
     if (tokenLimit && limits.outputTokens !== undefined) {
       if (limits.outputTokens < 256)
@@ -117,6 +116,7 @@ export function validate(input) {
       )
     spec.team.callBudget = Math.min(spec.team.callBudget ?? Infinity, used + limits.calls)
   }
+  if (limits) validateRoutes(limits, budgetSteps(spec), language)
   return spec
 }
 

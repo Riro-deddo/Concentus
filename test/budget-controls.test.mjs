@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import test from 'node:test'
-import { BudgetError, validateLimits, validateRoutes } from '../shared/budget-controls.mjs'
+import { BudgetError, budgetSteps, validateLimits, validateRoutes } from '../shared/budget-controls.mjs'
 import { createTaskBudget, prepareTaskBudget } from '../server/task-budget.mjs'
 import { createCatalog } from '../server/catalog.mjs'
 import { invoke as native } from '../server/providers.mjs'
@@ -170,6 +170,88 @@ test('live task limits shorten optional dialogue without consuming the reviewer 
     assert.equal(events.at(-1).final, true)
     assert.equal(events.at(-1).budget.calls, spec.limits.calls)
   }
+})
+
+test('resuming a team can cap remaining calls without reauthorizing a completed client', async () => {
+  const task = {
+    ...single,
+    mode: 'parallel',
+    steps: [cli, local],
+    team: { lead: 0, reviewer: 1 },
+    limits: { calls: 2, usd: 0, outputTokens: 100 },
+    resumeTeam: {
+      tasks: ['a', 'b'],
+      rows: [
+        { index: 0, output: '1. a\n2. b' },
+        { index: 1, output: 'saved draft' },
+      ],
+    },
+  }
+  const spec = validate(task)
+  const calls = [],
+    events = []
+  const budget = prepareTaskBudget(spec, {
+    invoke: async ({ provider, outputLimit }) => {
+      calls.push([provider, outputLimit])
+      return 'done'
+    },
+  })
+  assert.equal(budget.preview.calls, 2)
+  await assert.rejects(budget.invoke(cli), /model changed/)
+  await execute(spec, { budget, signal: signal(), emit: (e) => events.push(e) })
+  assert.deepEqual(calls, [
+    ['ollama', 100],
+    ['ollama', 100],
+  ])
+  assert.equal(events.at(-1).final, true)
+  assert.throws(() => validate({ ...task, team: { lead: 0, reviewer: 0 } }), /codex/)
+  assert.throws(
+    () => validate({ ...task, resumeTeam: { ...task.resumeTeam, reviewOnly: true } }),
+    /checkpoint/,
+  )
+})
+
+test('resumed live and blind budgets include any remaining possible speaker and the reviewer', () => {
+  const base = {
+    ...single,
+    mode: 'parallel',
+    steps: [cli, local],
+    limits: { calls: 1, usd: 0 },
+  }
+  const live = {
+    ...base,
+    team: { lead: 0, reviewer: 1, rounds: 1, live: true, callBudget: 6 },
+    resumeTeam: {
+      tasks: ['a', 'b'],
+      rows: [
+        { index: 0, output: '1. a\n2. b' },
+        { index: 1, sequence: 1, output: 'saved first' },
+        { index: 2, sequence: 2, output: 'saved second' },
+      ],
+    },
+  }
+  // Preview runs before the server folds the new call limit into the live policy.
+  assert.deepEqual(budgetSteps(live), [local])
+  assert.deepEqual(budgetSteps({ ...live, limits: { calls: 2 } }), [cli, local])
+  assert.equal(prepareTaskBudget(validate(live), {}).preview.calls, 1)
+  assert.throws(() => validate({ ...live, limits: { calls: 2, usd: 0 } }), /codex/)
+  const rows = [
+    { index: 0, output: 'criteria' },
+    { index: 1, alias: 'B', output: 'first' },
+    { index: 2, alias: 'A', output: 'second' },
+    { index: 3, output: 'first critique' },
+    { index: 4, output: 'second critique' },
+  ]
+  const blind = {
+    ...base,
+    team: { lead: 0, reviewer: 1, rounds: 1, blind: true },
+    resumeTeam: { rows },
+  }
+  assert.equal(prepareTaskBudget(validate(blind), {}).preview.calls, 1)
+  assert.throws(
+    () => validate({ ...blind, resumeTeam: { rows: rows.filter((r) => r.index !== 3) } }),
+    /codex/,
+  )
 })
 
 test('admission charges each concurrent attempt once, with no refund for failure or interruption', async (t) => {

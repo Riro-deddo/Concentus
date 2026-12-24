@@ -1,5 +1,6 @@
 import { translator } from './language.mjs'
 import { localTag } from './model-id.mjs'
+import { teamRemaining } from './team-checkpoint.mjs'
 import web from './web.json' with { type: 'json' }
 
 export class BudgetError extends Error {
@@ -51,6 +52,16 @@ export function validateLimits(raw, language) {
 }
 
 const capped = new Set(['openrouter', 'ollama', 'openai', 'anthropic', 'bedrock'])
+
+// Use the same potential routes for the client preview, server validation and
+// admission. A saved proposal can still have replies or be the final reviewer.
+export function budgetSteps({ steps, team, resume, resumeTeam, limits }) {
+  if (!team || !resumeTeam) return steps.slice(resume?.length ?? 0)
+  const remaining = teamRemaining({ steps, team, limits }, resumeTeam)
+  const eligible = new Set([team.reviewer])
+  for (const index of remaining.slice(0, -1)) eligible.add((index - 1) % steps.length)
+  return steps.filter((_, index) => eligible.has(index))
+}
 
 export function validateRoutes(limits, steps, language) {
   if (!limits) return

@@ -18,7 +18,7 @@ function Test-ConcentusRecovery {
     if (Test-Path -LiteralPath $hostExe) { throw 'Unexpected test host in archive.' }
     & $compiler /nologo /target:winexe /platform:x64 /codepage:65001 /warnaserror+ "/out:$hostExe" /r:System.Web.Extensions.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll "/r:$Portable\Microsoft.Web.WebView2.Core.dll" "/r:$Portable\Microsoft.Web.WebView2.WinForms.dll" "$PSScriptRoot\RecoveryCheck.cs"
     if ($LASTEXITCODE) { throw 'Failed to compile the WebView2 recovery check.' }
-    foreach ($pass in 'first', 'second') {
+    foreach ($pass in 'first', 'second', 'third') {
         $start = [Diagnostics.ProcessStartInfo]::new($hostExe)
         $start.Arguments = '"' + $profileRoot + '" ' + $pass
         $start.WorkingDirectory = $Portable

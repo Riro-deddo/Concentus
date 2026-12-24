@@ -26,7 +26,8 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
     private var browser: BrowserPane?
     private var home: URL?
     private var ready = false
-    private var checking = false
+    private var quitRequest: UUID?
+    private var checking: Bool { quitRequest != nil }
     private var stopping = false
     private var installing = false
     private var dataDirectory: URL!
@@ -353,25 +354,61 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
         if installing { return .terminateCancel }
         if !ready || stopping { return .terminateNow }
         if checking { return .terminateCancel }
-        checking = true
+        let request = UUID()
+        quitRequest = request
         view.evaluateJavaScript("document.querySelector('[data-review-pending]') ? 2 : document.querySelector('[data-task-active]') ? 1 : 0") { [weak self] result, _ in
             let state = result as? Int ?? 1
-            self?.confirmQuit(busy: state != 0, review: state == 2)
+            self?.confirmQuit(request, busy: state != 0, review: state == 2)
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.confirmQuit(busy: true) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.confirmQuit(request, busy: true) }
         return .terminateLater
     }
 
-    private func confirmQuit(busy: Bool, review: Bool = false) {
-        guard checking else { return }
-        checking = false
+    private func flushHistory(_ completion: @escaping (Bool) -> Void) {
+        let script = """
+        if (typeof window.concentusFlushHistory !== 'function') return true
+        return (await window.concentusFlushHistory(true)) === true
+        """
+        view.callAsyncJavaScript(script, arguments: [:], in: nil, in: .page) { result in
+            guard case let .success(value) = result else { completion(false); return }
+            completion(value as? Bool == true)
+        }
+    }
+
+    private func confirmQuit(_ request: UUID, busy: Bool, review: Bool = false) {
+        guard quitRequest == request else { return }
+        // Invalidate previous deadlines before entering a nested modal run loop.
+        let ticket = UUID()
+        quitRequest = ticket
         if busy {
             let alert = NSAlert()
             alert.messageText = review ? t("退出会丢弃未暂存的修改方案并停止任务。可先返回工作区暂存或处理修改。", "Quitting discards unsaved reviews and stops tasks. Return to the workspace to save or resolve the review.") : t("退出会停止正在执行的任务。", "Quitting will stop the running task.")
             alert.addButton(withTitle: review ? t("返回工作区", "Review changes") : t("继续运行", "Keep Running"))
             alert.addButton(withTitle: review ? t("放弃并退出", "Discard and quit") : t("退出", "Quit"))
             if alert.runModal() != .alertSecondButtonReturn {
+                quitRequest = nil
                 if review { view.evaluateJavaScript("window.dispatchEvent(new Event('concentus:review-open'))", completionHandler: nil) }
+                NSApp.reply(toApplicationShouldTerminate: false)
+                return
+            }
+            flushHistory { [weak self] saved in self?.finishQuit(ticket, saved: saved) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.finishQuit(ticket, saved: false) }
+        } else {
+            finishQuit(ticket, saved: true)
+        }
+    }
+
+    private func finishQuit(_ ticket: UUID, saved: Bool) {
+        guard quitRequest == ticket else { return }
+        if !saved {
+            quitRequest = UUID()
+            let alert = NSAlert()
+            alert.messageText = t("无法确认最新进度已保存。", "Could not confirm that the latest progress was saved.")
+            alert.informativeText = t("可以保留窗口，先导出结果。", "Keep the window open to export results before quitting.")
+            alert.addButton(withTitle: t("保留窗口", "Keep Window Open"))
+            alert.addButton(withTitle: t("仍然退出", "Quit Anyway"))
+            if alert.runModal() != .alertSecondButtonReturn {
+                quitRequest = nil
                 NSApp.reply(toApplicationShouldTerminate: false)
                 return
             }
@@ -581,28 +618,64 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
     // Only the disposable offline smoke profile exits with a demo in flight.
     // Keep the normal close confirmation and update probes independent.
     private func checkRecovery(_ again: Bool, inspectClient: Bool = false) {
-        let script = recoveryCheck + "\nreturn await checkRecovery(again, root, inspectClient)"
+        let script = recoveryCheck + "\nreturn await checkRecovery(again, root, inspectClient, prior, finish)"
         let root = FileManager.default.currentDirectoryPath
-        let args: [String: Any] = ["again": again, "root": root, "inspectClient": inspectClient]
-        let expected = inspectClient ? "login" : (again ? "resumed" : "interrupt")
+        let finish = CommandLine.arguments.contains("--verify-final")
+        let fixture = URL(fileURLWithPath: root).appendingPathComponent("CLI fixture")
+        let evidence = fixture.appendingPathComponent(finish ? "second.json" : "first.json")
+        var prior = ""
+        if again {
+            do { prior = try String(contentsOf: evidence, encoding: .utf8) }
+            catch { fail("Missing pre-exit recovery evidence"); return }
+        }
+        let args: [String: Any] = ["again": again, "root": root, "inspectClient": inspectClient,
+                                   "prior": prior, "finish": finish]
         view.callAsyncJavaScript(script, arguments: args, in: nil, in: .page) { [weak self] result in
             guard let self = self else { return }
-            guard case let .success(value) = result, value as? String == expected else {
+            guard case let .success(value) = result, let text = value as? String else {
                 self.fail("WebKit recovery check failed: \(result)")
                 return
             }
+            let prefix = "interrupt:"
+            let valid = inspectClient ? text == "login" : (finish ? text == "resumed" : text.hasPrefix(prefix))
+            guard valid else {
+                self.fail(text.hasPrefix("failed:") ? "WebKit recovery check \(text)" : "Unexpected recovery result")
+                return
+            }
             if inspectClient {
-                let marker = URL(fileURLWithPath: root).appendingPathComponent("CLI fixture/signed-in")
+                let marker = fixture.appendingPathComponent("signed-in")
                 do { try Data("fixture".utf8).write(to: marker, options: .withoutOverwriting) }
                 catch { self.fail("Cannot advance the offline CLI fixture"); return }
                 self.checkRecovery(false)
                 return
             }
+            if finish {
+                self.checkQuitHandshake()
+                return
+            }
+            let target = fixture.appendingPathComponent(again ? "second.json" : "first.json")
+            do { try Data(text.dropFirst(prefix.count).utf8).write(to: target, options: .withoutOverwriting) }
+            catch { self.fail("Cannot save pre-exit recovery evidence"); return }
             if !again { print("WebKit verified client sign-in and refresh using a local fixture.") }
-            print(again ? "WebKit resumed a saved task and verified project memory isolation and deletion."
-                        : "WebKit saved notes and interrupted a running demo at a real checkpoint.")
-            if !again { self.stopping = true }
+            print(again ? "WebKit repaired the stale mirror, reused verified results and interrupted again without injection."
+                        : "WebKit saved notes and interrupted a running demo after replaying its stale initial mirror.")
+            self.stopping = true
             NSApp.terminate(nil)
+        }
+    }
+
+    private func checkQuitHandshake() {
+        flushHistory { [weak self] saved in
+            guard let self = self else { return }
+            guard saved else { self.fail("Could not confirm the final history commit"); return }
+            self.view.evaluateJavaScript("void (window.concentusFlushHistory = async () => false)") { _, error in
+                guard error == nil else { self.fail("Cannot inject a failed commit"); return }
+                self.flushHistory { accepted in
+                    guard !accepted else { self.fail("A failed commit was treated as saved"); return }
+                    print("WebKit resumed a saved task and verified project memory isolation and deletion. All carried steps and quit checks passed.")
+                    NSApp.terminate(nil)
+                }
+            }
         }
     }
 }

@@ -71,6 +71,9 @@ Starting with v0.24.0, **New task** saves a local checkpoint at launch and after
 
 - Independent comparisons retry only missing answers. Team runs can reuse completed assignments, contributions and reviews. Rounds that depend on missing answers run again. Live discussions account for saved contributions and recorded silent turns against the budget.
 - Restarting the app sends no new task requests. Partial streams must be retried and previous calls may already have been billed. Reconnect expired sessions first. A continuation creates a new entry, with earlier entries subject to history limits.
+- Starting with v0.30.1, the first write imports existing history from the same profile and address into local IndexedDB. Restarting reads the committed records first. A local copy in the old format supports compatibility. Clearing site data removes both copies. Avoid alternating between old and new versions in the same profile.
+- If the first checkpoint cannot be saved, the task stays unsent. Check free space, site storage permissions and the number of unfinished tasks. After you confirm quitting a running task, the desktop app waits for the save. If warned, keep the window open to export results.
+- A resumed task uses a fresh budget. The check covers models that can still contribute or review. Contributors with no remaining work no longer block a new limit.
 - History stores prompts and replies as plain text in this profile. Keep up to 20 recent entries and 20 open checkpoints. Use **Search tasks → Unfinished only** to manage them. Older completed entries expire first when storage runs low. Export important work if the app cannot save. Team and relay checkpoints each have a 2 MiB JSON limit.
 - Loading a preset with no prompt keeps the current draft and conversation. If both contain text, choose which to keep.
 

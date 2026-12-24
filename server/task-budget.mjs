@@ -1,4 +1,4 @@
-import { BudgetError, validateLimits, validateRoutes } from '../shared/budget-controls.mjs'
+import { BudgetError, budgetSteps, validateLimits, validateRoutes } from '../shared/budget-controls.mjs'
 import { translator } from '../shared/language.mjs'
 import { teamRemaining } from '../shared/team-checkpoint.mjs'
 
@@ -26,10 +26,11 @@ function validRate(rate, model) {
   )
 }
 
-export function createTaskBudget({ limits: raw, steps, language, invoke, quote, tokenLimit, resume }) {
+export function createTaskBudget(spec) {
+  const { limits: raw, steps, language, invoke, quote, tokenLimit } = spec
   const t = translator(language)
   const limits = validateLimits(raw, language)
-  const remaining = steps.slice(resume?.length ?? 0)
+  const remaining = budgetSteps(spec)
   validateRoutes(limits, remaining, language)
   const cap = limits?.usd === undefined ? undefined : BigInt(Math.round(limits.usd * 1e6)) * 1000n
   const perCall = Math.min(limits?.outputTokens ?? Infinity, tokenLimit ?? Infinity)
