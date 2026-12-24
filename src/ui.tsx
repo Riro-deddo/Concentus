@@ -3,6 +3,7 @@ import { language, locale, setLanguage, systemText, t } from './i18n'
 import { useEffect, useLayoutEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   BookOpen,
+  HardDrive,
   Download,
   ExternalLink,
   RefreshCw,
@@ -172,6 +173,9 @@ type ShellProps = {
   dark: boolean
   online: boolean | undefined
   active: boolean
+  unsaved: boolean
+  loginPending: boolean
+  manageStorage: () => void
   workspaceBusy: boolean
   toggle: () => void
   menu: boolean
@@ -272,7 +276,13 @@ export function Shell(p: ShellProps) {
     return () => button?.focus({ preventScroll: true })
   }, [drawer])
   const [settings, setSettings] = useState(false)
-  const updates = useDesktopUpdates(p.desktopUpdates, p.active || p.workspaceBusy, p.workspacePending)
+  const updates = useDesktopUpdates(
+    p.desktopUpdates,
+    p.active || p.workspaceBusy,
+    p.workspacePending,
+    p.loginPending,
+    p.unsaved,
+  )
   const [hideFlows, setHideFlows] = useState(false)
   const [hideRecent, setHideRecent] = useState(false)
   const recent = useMemo(() => recentCombinations(p.history, sources), [p.history])
@@ -291,6 +301,7 @@ export function Shell(p: ShellProps) {
       className={'shell' + (p.menu ? ' menu-open' : '') + (p.dark ? ' dark' : '')}
       data-task-active={p.active || p.workspaceBusy ? 'true' : undefined}
       data-review-pending={p.workspacePending ? 'true' : undefined}
+      data-result-unsaved={p.unsaved ? 'true' : undefined}
     >
       {drawer && <div className="shade" aria-hidden onClick={p.toggleMenu} />}
       <aside
@@ -517,6 +528,18 @@ export function Shell(p: ShellProps) {
               {p.dark ? <Moon /> : <Sun />} {t('深色模式', 'Dark mode')} <i />
             </button>
             <DraftSetting />
+            <button
+              className="storage-setting"
+              onClick={() => {
+                setSettings(false)
+                p.manageStorage()
+              }}
+              aria-haspopup="dialog"
+            >
+              <HardDrive />
+              {t('本地存储', 'Local storage')}
+              <ChevronRight />
+            </button>
             <button
               onClick={() => {
                 setSettings(false)

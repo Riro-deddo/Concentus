@@ -205,6 +205,14 @@ async function checkRecovery(again, root, inspectClient = false, prior = '', fin
       'no fresh final result',
     )
     assert(typeof window.concentusFlushHistory === 'function', 'missing native quit handshake')
+    await click('aside .bottom > button')
+    await click('dialog[open] .storage-setting')
+    await element('dialog[open] .local-store dl')
+    const metrics = document.querySelectorAll('dialog[open] .local-store dd')
+    assert(history().length === 3 && metrics[0].textContent === '3', 'missing history after two resumes')
+    assert(metrics[1].textContent === '0 / 20', 'completed chain is still pending')
+    await click('dialog[open] .dialog-inner > .line > button.icon')
+    await wait(() => !query('dialog[open]'), 'storage closing')
     return 'resumed'
   } catch (error) {
     return 'failed: ' + error.message

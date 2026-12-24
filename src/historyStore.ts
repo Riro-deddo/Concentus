@@ -7,6 +7,8 @@ const store = 'history'
 const key = 'current'
 let database: Promise<IDBDatabase> | undefined
 let committed: Run[] | undefined
+let isolated: unknown[] = []
+export const unreadableHistory = () => isolated
 let notifications: BroadcastChannel | undefined
 type Edit = (runs: Run[]) => Run[]
 export class HistoryConflict extends Error {}
@@ -45,14 +47,22 @@ function connect(): Promise<IDBDatabase> {
   return pending
 }
 
+function unpack(raw: unknown) {
+  if (typeof raw !== 'string') return decodeHistory(raw)
+  try {
+    return decodeHistory(JSON.parse(raw))
+  } catch {
+    return { valid: [], rejected: [raw] }
+  }
+}
 function legacy() {
-  return decodeHistory(localStorage.getItem(historyKey) ?? '[]')
+  return unpack(localStorage.getItem(historyKey) ?? '[]')
 }
 
 export function readHistory(): Run[] {
   if (committed) return committed
   try {
-    return legacy()
+    return legacy().valid
   } catch {
     return []
   }
@@ -72,14 +82,17 @@ function mirror(raw: string) {
   }
 }
 
-async function transact(edit?: Edit): Promise<Run[]> {
+async function transact(edit?: Edit, clearIsolated = false): Promise<Run[]> {
   const db = await connect()
   return new Promise((resolve, reject) => {
     // Each writer reads the current head inside the same write transaction.
     // Never overwrite another window's deletion with an earlier UI snapshot.
     const tx = edit ? db.transaction(store, 'readwrite', { durability: 'strict' }) : db.transaction(store)
     const table = tx.objectStore(store)
+    const previous = table.get('unreadable')
     const request = table.get(key)
+    let rejected: unknown[] = []
+    let publish = false
     let raw: string | undefined
     let next: Run[]
     let error: unknown
@@ -93,11 +106,17 @@ async function transact(edit?: Edit): Promise<Run[]> {
     request.onsuccess = () => {
       try {
         raw = request.result
-        const before = raw === undefined ? legacy() : decodeHistory(raw, true)
-        next = edit ? edit(before) : before
+        const decoded = raw === undefined ? legacy() : unpack(raw)
+        const prior = previous.result
+        rejected = clearIsolated ? [] : [...(Array.isArray(prior) ? prior : []), ...decoded.rejected]
+        next = edit ? edit(decoded.valid) : decoded.valid
+        publish = raw !== undefined && !decoded.rejected.length
         if (edit) {
+          if (clearIsolated) table.delete('unreadable')
+          else if (decoded.rejected.length) table.put(rejected, 'unreadable')
           raw = JSON.stringify(next)
           table.put(raw, key)
+          publish = true
         }
       } catch (reason) {
         error = reason
@@ -111,9 +130,10 @@ async function transact(edit?: Edit): Promise<Run[]> {
     tx.oncomplete = () => {
       clearTimeout(timer)
       committed = next
+      isolated = rejected
       // Keep an explicit empty array on Clear. A stale browser cache cannot
       // cause a deleted record to be imported as a pre-upgrade history.
-      if (raw !== undefined) mirror(raw)
+      if (publish && raw !== undefined) mirror(raw)
       if (edit) {
         try {
           notifications?.postMessage('committed')
@@ -130,8 +150,8 @@ async function transact(edit?: Edit): Promise<Run[]> {
 // write transactions across other windows, even when Web Locks is unavailable.
 let queue: Promise<void> = Promise.resolve()
 let lastSaved = true
-export function changeHistory(edit?: Edit) {
-  const result = queue.then(() => transact(edit))
+export function changeHistory(edit?: Edit, clearIsolated = false) {
+  const result = queue.then(() => transact(edit, clearIsolated))
   queue = result.then(
     () => {
       if (edit) lastSaved = true

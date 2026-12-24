@@ -154,7 +154,7 @@ function ResumeDialog({
       </label>
       {!!next.length && <p className="summary">{next.map(display).join(' → ')}</p>}
       <p>
-        {t('每棒预算 ', 'Per step · ')}
+        {t('每棒申请预算 ', 'Requested per step · ')}
         {tokenLimit?.toLocaleString(locale())}
         {t(' Token', ' tokens')}
       </p>

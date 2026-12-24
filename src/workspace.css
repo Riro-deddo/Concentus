@@ -83,6 +83,30 @@
 .ws-title small {
   margin-top: 0.15em;
 }
+.ws-expiry,
+.ws-previous {
+  padding: 0.86em 1em;
+  margin-bottom: var(--space);
+  background: var(--tint);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-size: 0.94em;
+}
+.ws-expiry > span {
+  flex: 1 1 22em;
+  line-height: 1.6;
+}
+.ws-previous > summary {
+  font-weight: 600;
+}
+.ws-previous .ws-diff pre {
+  overflow: auto;
+  max-height: 35vh;
+  white-space: pre-wrap;
+}
+.ws-previous > button {
+  margin-top: 0.75em;
+}
 .ws-grid {
   display: grid;
   grid-template-columns: minmax(14em, 26%) minmax(0, 1fr);

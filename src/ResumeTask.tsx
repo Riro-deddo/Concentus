@@ -67,6 +67,22 @@ export function ResumeTask(props: Props) {
           ),
       )
   const incompatible = (team && !teamSupported) || (tokenLimit && !native)
+  // A live participant with only optional replies left must not lock the
+  // budget dialog. A smaller cap keeps every opening and the final review.
+  const mandatory =
+    team?.live && teamData && missing.length
+      ? teamRemaining({ ...spec, limits: { calls: 1 } }, teamData).map((i) => all[i])
+      : []
+  const canAdjust =
+    mandatory.length > 0 &&
+    mandatory.every(
+      (s) =>
+        !isWeb(s.provider) &&
+        routeAvailable(
+          s,
+          clients.find((c) => c.id === s.provider),
+        ),
+    )
   const close = () => setOpen(false)
   const automatic = Math.min(limit, routes.filter((s) => !isWeb(s.provider)).length)
   return (
@@ -160,11 +176,21 @@ export function ResumeTask(props: Props) {
               {t('请先重启新版服务。', 'Please restart the updated local service.')}
             </p>
           )}
-          {!!missing.length && (
-            <p className="error" role="alert">
-              {t('请先重新连接 ', 'Reconnect ')}
+          {canAdjust ? (
+            <p className="resume-optional">
+              {t(
+                '仅可选的回应需要离线模型。可先调整预算，保留必要步骤和最终检验。批准前不会发送请求。',
+                'Only optional replies need the offline models. Adjust the budget to keep required steps and the final review. No requests are sent until you approve.',
+              )}{' '}
               {missing.map(display).join(' / ')}
             </p>
+          ) : (
+            !!missing.length && (
+              <p className="error" role="alert">
+                {t('请先重新连接 ', 'Reconnect ')}
+                {missing.map(display).join(' / ')}
+              </p>
+            )
           )}
           <div className="actions">
             <button className="outline" onClick={close}>
@@ -172,13 +198,23 @@ export function ResumeTask(props: Props) {
             </button>
             <button
               className="primary resume-confirm"
-              disabled={!!incompatible || !!missing.length || !(limit > 0)}
+              disabled={!!incompatible || (!!missing.length && !canAdjust) || !(limit > 0)}
               onClick={() => {
                 close()
-                execute(spec)
+                execute(
+                  canAdjust
+                    ? {
+                        ...spec,
+                        limits: {
+                          ...source.limits,
+                          calls: Math.min(source.limits?.calls ?? Infinity, mandatory.length),
+                        },
+                      }
+                    : spec,
+                )
               }}
             >
-              {t('确认继续', 'Confirm and resume')}
+              {canAdjust ? t('调整续跑预算', 'Adjust resume budget') : t('确认继续', 'Confirm and resume')}
             </button>
           </div>
         </Modal>

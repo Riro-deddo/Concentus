@@ -25,6 +25,8 @@ Both desktop editions share `%LOCALAPPDATA%\Concentus\Data`. Uninstalling preser
 
 ## In-app updates
 
+From v0.30.2, browser sign-in and unsaved answers pause restart. Finish or cancel sign-in, handle the unsaved answer and approve installation again. Third-party client downloads can also resume. After 30 seconds without progress, the downloader retries up to three times. Retry manually to continue, or cancel to remove progress. Downloads with different versions or digests are kept separate.
+
 Coming from v0.22.0 or earlier? Install v0.23.0 or later manually once. The Windows installer, portable app and Mac app then check for stable releases at startup and every six hours. Check manually in **Settings → Check for updates**. Offline mode disables network checks.
 
 Confirm to download the matching package in the background. The client verifies the signed release metadata, version, file size and SHA-256. It waits for tasks and outstanding edit approvals before restarting. Save any unsubmitted work first. You can cancel, snooze or skip a version. If the new app fails to start, the updater attempts to restore the previous version. Keep your profile directory to retain local history and presets.
@@ -65,6 +67,15 @@ On the desktop app, open the browser at the top right. Select up to 4,000 charac
 
 For manual web steps, choose the destination if multiple replies are waiting. Only the selected text goes into a reply. Check the full response, especially JSON, before submitting it. Pasting the task itself or a repeated contribution to a budgeted discussion triggers a warning. Use copy and paste for longer answers or exact formatting.
 
+## Local storage and recovery
+
+Open **Settings → Local storage** for task, checkpoint and draft counts and the UTF-8 size of the history JSON. Actual disk use can also include indexes and compatibility copies. Near the checkpoint limit, back up before removing records in **Search tasks → Unfinished only**.
+
+- **Export history** saves plain JSON containing prompts, replies, models and usage. Prompts may include pasted file text and quotes. Account settings, separate drafts and saved workspace reviews are excluded. Keep the file private.
+- **Import history** accepts Concentus backups up to 64 MiB. Check the count before merging. Identical entries are skipped. Conflicting IDs, insufficient capacity or invalid records cancel the entire import. Importing never starts a task.
+- **Remove completed tasks** includes resolved continuations. Open checkpoints and separate new task drafts remain. Follow-up drafts belonging to deleted records are removed. Unreadable records can be exported separately. Clearing all history also removes isolated records.
+- If a save fails, choose **Retry save** without another model request. Export the answer or remove completed tasks to free space. A forced quit can lose results still in memory.
+
 ## Task checkpoints and project memory
 
 Starting with v0.24.0, **New task** saves a local checkpoint at launch and after each completed step. After a stop or unexpected exit, choose **Review progress** on the home screen or open the unfinished task in **History**. Select **Resume task**, review the saved answers, remaining models and call limit, then choose **Confirm and resume**. Long-form tasks with a handoff use the relay continuation controls.
@@ -74,7 +85,7 @@ Starting with v0.24.0, **New task** saves a local checkpoint at launch and after
 - Starting with v0.30.1, the first write imports existing history from the same profile and address into local IndexedDB. Restarting reads the committed records first. A local copy in the old format supports compatibility. Clearing site data removes both copies. Avoid alternating between old and new versions in the same profile.
 - If the first checkpoint cannot be saved, the task stays unsent. Check free space, site storage permissions and the number of unfinished tasks. After you confirm quitting a running task, the desktop app waits for the save. If warned, keep the window open to export results.
 - A resumed task uses a fresh budget. The check covers models that can still contribute or review. Contributors with no remaining work no longer block a new limit.
-- History stores prompts and replies as plain text in this profile. Keep up to 20 recent entries and 20 open checkpoints. Use **Search tasks → Unfinished only** to manage them. Older completed entries expire first when storage runs low. Export important work if the app cannot save. Team and relay checkpoints each have a 2 MiB JSON limit.
+- History stores prompts and replies as plain text in this profile. Keep up to 20 recent entries and 20 open checkpoints, subject to available storage. Team and relay checkpoints each have a 2 MiB JSON limit.
 - Loading a preset with no prompt keeps the current draft and conversation. If both contain text, choose which to keep.
 
 Use **Workspace → Project memory** to save conventions and next steps. **Extract from result** creates a local draft to review before saving. Notes are limited to 4,000 characters and isolated by folder. Moving or recreating a folder may start a new memory. Edit or clear notes at any time. Only **Share project memory for this task** sends the notes to the selected models for that run. Changing models or editing notes clears consent. Keep credentials out of notes.
@@ -84,6 +95,10 @@ Workspace records the last task’s time, status, file and model counts, and exe
 Reload the same window to return to a pending review while the session is valid. The update panel also links back to the workspace. On desktop, enable local drafts and separately confirm **Save review locally** to encrypt the proposal, original files and selected dependencies for up to seven days. The local profile holds the recovery key. Reopen the same folder to review or delete it. Applying changes requires a file check and your confirmation. Disabling local drafts removes the key. The service cleans up expired files.
 
 ## Develop a local project with one or more models
+
+Pending reviews expire after two hours of inactivity. Extend the session during the last five minutes. On expiry, reopen the project to keep a read-only diff for reference before starting a new task. Excluded files are left out of the sharing allowance. Files with identical names are distinguished by paths and references.
+
+Once you request verification, reopening the same saved proposal still requires passing checks. Review the counts if all Node tests were skipped, fewer ran, or results could not be confirmed. Syntax checks cover syntax only.
 
 1. Open **Workspace** and choose a project folder or enter its absolute path. Click a name to preview a file and select the files to share. Switching projects clears the model selection.
 2. Click **Choose models** to select one or more models across providers. For a team, choose the speed, lead and reviewer. One model can fill both roles. Check the estimated calls before starting and expand **Assignments and contributions** afterward to see replies and timings.
@@ -133,6 +148,8 @@ Choose **English** or **中文** at the top right, or open **Settings → Langua
 A task keeps the coordination instructions it started with. For team discussions and relays, models are asked to answer in the requested language, or in the language of the original prompt if you do not specify one. Changing the interface leaves user text and model replies untouched. Markdown exports use the current interface language for headings and system labels.
 
 ## Choose how to work
+
+If a model disconnects before confirmation, remove offline members or pick a replacement lead. Limits are kept and checked again before you approve. A live discussion can resume with a smaller budget for the required steps. If only review remains, other participants need not reconnect. Relay instructions use each step’s known output limit. Truncated answers retain valid usage reports. Unknown charges are tracked separately.
 
 | Mode | What happens |
 | --- | --- |

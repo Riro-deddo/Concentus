@@ -17,7 +17,7 @@ import { TokenEstimate } from './TokenEstimate'
 import { maxCalls, validateBudget } from '../shared/budget.mjs'
 import { exceedsLegacyCapacity, runMixed } from '../shared/web-tasks.mjs'
 import { budgetSteps, validateLimits, validateRoutes } from '../shared/budget-controls.mjs'
-import { BudgetControls, BudgetReport } from './BudgetControls'
+import { BudgetControls, BudgetReport, RelayLimitPreview } from './BudgetControls'
 import { useBudgetPlan } from './useWorkspacePlan'
 import { hideRecent } from '../shared/recent-combinations.mjs'
 import { restoreFlow, snapshotFlow, type SavedFlow } from '../shared/saved-flows.mjs'
@@ -40,6 +40,7 @@ import {
   api,
   defaultRounds,
   display,
+  exportRun,
   fromList,
   isCloud,
   isWeb,
@@ -63,7 +64,14 @@ import {
   type Spec,
   type View,
 } from './data'
-import { HistoryConflict, readHistory, changeHistory, flushHistory, watchHistory } from './historyStore'
+import {
+  HistoryConflict,
+  readHistory,
+  changeHistory,
+  flushHistory,
+  watchHistory,
+  unreadableHistory,
+} from './historyStore'
 import { Composer, type Draft } from './Composer'
 import { onDemand } from './onDemand'
 import { Modal, Shell } from './ui'
@@ -77,6 +85,7 @@ const Workspace = onDemand(() => import('./Workspace').then((m) => m.default))
 const Guide = onDemand(() => import('./Guide').then((m) => m.Guide))
 const History = onDemand(() => import('./History').then((m) => m.History))
 const Results = onDemand(() => import('./Results').then((m) => m.Results))
+const LocalStoragePanel = onDemand(() => import('./LocalStoragePanel').then((m) => m.default))
 
 type Removal = { kind: 'history'; run?: Run } | { kind: 'recent'; flow?: SavedFlow }
 
@@ -150,7 +159,13 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   const [mineVisit, setMineVisit] = useState(0)
   const [mobile, setMobile] = useState(narrow)
   const [menu, setMenu] = useState(!mobile)
-  const [dark, setDark] = useState(() => localStorage.getItem('concentus:theme') === 'dark')
+  const [dark, setDark] = useState(() => {
+    try {
+      return localStorage.getItem('concentus:theme') === 'dark'
+    } catch {
+      return false
+    }
+  })
   const [clients, setClients] = useState<Client[]>([])
   const [catalog, setCatalog] = useState<Catalog>()
   const publisherImages = usePublisherImages(catalog?.iconSync?.revision)
@@ -210,7 +225,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         controller.current?.abort()
         await running.current
       }
-      return flushHistory()
+      return (await flushHistory()) && !unwritten.current
     }
     return () => {
       delete window.concentusFlushHistory
@@ -231,7 +246,20 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   const [flowId, setFlowId] = useState<string>()
   const [undo, setUndo] = useState<{ draft: Draft; flowId?: string; source?: string }>()
   const [pendingFlow, setPendingFlow] = useState<SavedFlow>()
-  const [unsaved, setUnsaved] = useState<string>()
+  const [unsaved, setUnsaved] = useState<Run>()
+  const unwritten = useRef<Run | undefined>(undefined)
+  const [discardAnswer, askDiscardAnswer] = useState(false)
+  const [storageOpen, setStorageOpen] = useState(false)
+  const [saving, setSaving] = useState(false)
+  useEffect(() => {
+    if (!unsaved || desktop) return
+    function protect(event: BeforeUnloadEvent) {
+      event.preventDefault()
+      event.returnValue = true
+    }
+    window.addEventListener('beforeunload', protect)
+    return () => window.removeEventListener('beforeunload', protect)
+  }, [unsaved, desktop])
   const notify = useCallback((msg: string) => {
     setUndo(undefined)
     setMessage(systemText(msg))
@@ -242,6 +270,30 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     }, 5200)
   }, [])
   const library = useFlowLibrary(notify, clients, draft.slots)
+  // Close obsolete details and follow-ups when another window removes a run.
+  useEffect(() => {
+    if (!current || active || unsaved?.id === current.id) return
+    const next = history.find((item) => item.id === current.id)
+    if (next) {
+      if (next !== current) setCurrent(next)
+      return
+    }
+    setCurrent(null)
+    if (view === 'results') {
+      setReview(null)
+      setRetry(undefined)
+      show('history')
+    }
+  }, [current, history, active, unsaved, view])
+  useEffect(() => {
+    if (unreadableHistory().length)
+      notify(
+        t(
+          '已隔离无法读取的历史，可在设置的本地存储中导出。',
+          'Unreadable records isolated. Export them in Settings → Local storage.',
+        ),
+      )
+  }, [notify])
   useEffect(() => {
     if (historyUnavailable)
       notify(
@@ -336,7 +388,9 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         setOnline(true)
         if (manual)
           notify(
-            list.some((c: Client) => c.discoveryError)
+            list.some(
+              (c: Client) => c.discoveryError || c.qwenLogin === 'failed' || c.browserLogin === 'failed',
+            )
               ? t(
                   '已刷新，部分账号清单暂时不可用。',
                   'Refreshed. Some account model lists are temporarily unavailable.',
@@ -407,15 +461,15 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     const id = window.setTimeout(() => void refresh(), Math.max(0, next - Date.now()) + 100)
     return () => clearTimeout(id)
   }, [clients, refresh])
-  const settingUp = clients.some(
+  const loginPending = clients.some(
     (c) =>
-      setupBusy(c) ||
       c.qwenLogin === 'starting' ||
       c.qwenLogin === 'waiting' ||
       c.browserLogin === 'starting' ||
       c.browserLogin === 'waiting' ||
       c.browserLogin === 'verifying',
   )
+  const settingUp = loginPending || clients.some(setupBusy)
   useEffect(() => {
     let checking = false
     let focusTimer = 0
@@ -621,18 +675,23 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   async function removeStoredTask() {
     if (!removal) return
     askRemoval(undefined)
+    if (unsaved && removal.kind === 'history' && (!removal.run || removal.run.id === unsaved.id))
+      return notify(t('请先保存或放弃未保存的结果。', 'Save or discard the unsaved result first.'))
     let next: Run[]
     try {
-      next = await changeHistory((all) => {
-        const updated =
-          removal.kind === 'recent'
-            ? hideRecent(all, sources, removal.flow)
-            : removal.run
-              ? removeTask(all, removal.run.id)
-              : []
-        if (overflowsCheckpoints(all, updated)) throw new CheckpointLimit()
-        return updated
-      })
+      next = await changeHistory(
+        (all) => {
+          const updated =
+            removal.kind === 'recent'
+              ? hideRecent(all, sources, removal.flow)
+              : removal.run
+                ? removeTask(all, removal.run.id)
+                : []
+          if (overflowsCheckpoints(all, updated)) throw new CheckpointLimit()
+          return updated
+        },
+        removal.kind === 'history' && !removal.run,
+      )
       setHistory(next)
     } catch (error) {
       if (error instanceof CheckpointLimit)
@@ -663,6 +722,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     )
   }
   async function run(spec: Spec, source?: Run) {
+    if (unwritten.current) return notify(t('请先处理未保存的回答。', 'Resolve the unsaved answer first.'))
     if (workspaceBusy) return notify(t('请等待工作区任务结束。', 'Wait for the workspace task to finish.'))
     if (controller.current) return
     if (spec.limits) {
@@ -681,7 +741,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     setRetry(undefined)
     setReview(null)
     const start = () => {
-      if (controller.current) return
+      if (controller.current || unwritten.current) return
       const job = dispatchTask(spec, source)
       running.current = job
       return job.finally(() => {
@@ -757,7 +817,6 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     }
     try {
       await persist(taskSnapshot(task), true)
-      setUnsaved(undefined)
     } catch (error) {
       controller.current = null
       setActive(null)
@@ -784,11 +843,8 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     let warned = false
     async function checkpoint(snapshot: Run) {
       try {
-        const saved = await persist(snapshot)
-        setUnsaved(undefined)
-        return saved
+        return await persist(snapshot)
       } catch {
-        setUnsaved(task.id)
         if (!warned)
           notify(t('断点保存失败，请导出重要结果。', 'Checkpoint unavailable. Export any important results.'))
         warned = true
@@ -877,7 +933,8 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       const recorded = await checkpoint(task)
       controller.current = null
       if (recorded) setHistory(recorded)
-      setUnsaved(recorded ? undefined : task.id)
+      unwritten.current = recorded ? undefined : task
+      setUnsaved(unwritten.current)
       if (recorded && !source && !task.interrupted) {
         if (followId) forgetFollowUp(followId)
         else if (submitted === revisionDraft.current) {
@@ -891,6 +948,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     }
   }
   function start(draft: Draft, patch: (change: Partial<Draft>) => void) {
+    if (unwritten.current) return notify(t('请先处理未保存的回答。', 'Resolve the unsaved answer first.'))
     if (controller.current || review || document.querySelector('dialog[open]')) return
     const limit = draft.turns?.length ? maxQuestion : maxPrompt
     if (!draft.prompt.trim() || draft.prompt.length > limit) {
@@ -1049,11 +1107,57 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   const result = active || current
   const interrupted = history.find((task) => task.interrupted && !task.resumedBy)
   const only = review?.steps.filter((s) => !missing.includes(s)) || []
+  const leadMissing = !!review?.team && !only.includes(review.steps[review.team.lead])
+  function useOnlineMembers(replacement = 0) {
+    const source = reviewed.current
+    if (!source || !review || !only.length) return
+    const selected = only.map((s) => source.draft.selected[review.steps.indexOf(s)])
+    const team = only.length > 1 && review.team ? { ...review.team } : undefined
+    if (team) {
+      const lead = only.indexOf(review.steps[team.lead])
+      const reviewer = only.indexOf(review.steps[team.reviewer])
+      team.lead = lead < 0 ? replacement : lead
+      team.reviewer = reviewer < 0 ? team.lead : reviewer
+      if (team.callBudget !== undefined)
+        team.callBudget = Math.min(team.callBudget, maxCalls(only.length, team.rounds ?? 0))
+    }
+    const mode = only.length === 1 ? 'single' : review.mode
+    const change = {
+      mode,
+      selected,
+      lead: team ? selected[team.lead] : undefined,
+      reviewer: team ? selected[team.reviewer] : undefined,
+      callBudget: team?.callBudget,
+    }
+    source.patch(change)
+    source.draft = { ...source.draft, ...change }
+    setReviewNote([
+      ...(review.thread ? reviewNote.slice(0, 1) : []),
+      t('已移除不可用模型，请核对分工和预算。', 'Unavailable models removed. Review the roles and budget.'),
+    ])
+    setReview({
+      ...review,
+      mode,
+      steps: only,
+      team,
+      tokenLimit: mode === 'relay' ? review.tokenLimit : undefined,
+    })
+  }
   const calls = review ? runRows(review) : []
   const subset = retry && comparisonPlan(retry.source)
   const checkedSpec =
     retry && subset ? comparisonRequest(retry.spec, subset.remaining) : (retry?.spec ?? review)
   const budgetPlan = useBudgetPlan(budgetSupported ? checkedSpec : null)
+  const offlineRoutes =
+    retry && checkedSpec && !checkedSpec.demo
+      ? budgetSteps(checkedSpec).filter(
+          (s) =>
+            !routeAvailable(
+              s,
+              clients.find((c) => c.id === s.provider),
+            ),
+        )
+      : []
   const budgetStatus = budgetPlan.error ? (
     <p role="alert" className="error">
       {budgetPlan.error}{' '}
@@ -1082,6 +1186,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   const manualCount = Math.min(manual, budget - fixed.length + fixedManual)
   const autoCount = Math.min(calls.length - manual, budget - fixedManual)
   function openRun(run: Run) {
+    if (run.id === unsaved?.id) run = unsaved
     if (active)
       return notify(
         t(
@@ -1161,8 +1266,95 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       setUndo(undefined)
     }
   }
+  async function saveAgain() {
+    if (!unsaved || saving) return
+    setSaving(true)
+    try {
+      const saved = await changeHistory((all) => {
+        if (!all.some((r) => r.id === unsaved.id && !r.resumedBy)) throw new StaleCheckpoint()
+        return retainedHistory(recordTask(all, unsaved))
+      })
+      setHistory(saved)
+      unwritten.current = undefined
+      setUnsaved(undefined)
+      notify(t('回答已保存，未重新调用模型。', 'Answer saved without another model call.'))
+    } catch (error) {
+      notify(
+        error instanceof StaleCheckpoint
+          ? t('原断点已变更，请导出这份回答。', 'The checkpoint has changed. Export this answer.')
+          : t(
+              '仍无法保存，请导出回答或清理本地存储。',
+              'Still unable to save. Export the answer or free local storage.',
+            ),
+      )
+    } finally {
+      setSaving(false)
+    }
+  }
   const content = (
     <BrowserQuotes desktop={desktop} notify={notify}>
+      {unsaved && (
+        <section className="save-warning" role="alert">
+          <strong>{t('最新进度未能保存', 'Latest result not saved')}</strong>
+          <button className="text" onClick={() => openRun(unsaved)}>
+            {t('查看', 'View')}
+          </button>
+          <button className="text" disabled={saving} onClick={() => void saveAgain()}>
+            {t('重试保存', 'Retry save')}
+          </button>
+          <button className="text" onClick={() => exportRun(unsaved)}>
+            {t('导出回答', 'Export answer')}
+          </button>
+          <button className="text" onClick={() => setStorageOpen(true)}>
+            {t('管理存储', 'Manage storage')}
+          </button>
+          <button className="text" disabled={saving} onClick={() => askDiscardAnswer(true)}>
+            {t('放弃', 'Discard')}
+          </button>
+        </section>
+      )}
+      {discardAnswer && unsaved && (
+        <Modal
+          title={t('放弃未保存的回答？', 'Discard unsaved answer?')}
+          close={() => askDiscardAnswer(false)}
+        >
+          <p>
+            {t(
+              '此回答可能无法恢复。上次成功保存的断点会保留。',
+              'This answer may be lost. The last saved checkpoint will remain.',
+            )}
+          </p>
+          <div className="actions">
+            <button className="outline" onClick={() => askDiscardAnswer(false)}>
+              {t('取消', 'Cancel')}
+            </button>
+            <button
+              className="danger"
+              onClick={() => {
+                askDiscardAnswer(false)
+                unwritten.current = undefined
+                setUnsaved(undefined)
+                if (current?.id === unsaved.id) {
+                  setCurrent(null)
+                  nav('history')
+                }
+              }}
+            >
+              {t('确认放弃', 'Discard answer')}
+            </button>
+          </div>
+        </Modal>
+      )}
+      {storageOpen && (
+        <Modal title={t('本地存储', 'Local storage')} close={() => setStorageOpen(false)}>
+          <LocalStoragePanel
+            runs={history}
+            changed={setHistory}
+            busy={!!active || saving}
+            protectedId={unsaved?.id}
+          />
+        </Modal>
+      )}
       {visitedWorkspace && (
         <div hidden={view !== 'workspace'}>
           {hasWorkspace ? (
@@ -1250,13 +1442,14 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       {view === 'results' && result && (
         <Results
           run={result}
-          unsaved={result.id === unsaved}
+          unsaved={result.id === unsaved?.id}
           resumeProps={{
             clients,
             native: supportsResume,
             teamSupported: supportsTeamResume,
             execute: (spec) => {
-              if (result.limits) setRetry({ spec: { ...spec, limits: result.limits }, source: result })
+              if (spec.limits || result.limits)
+                setRetry({ spec: { ...spec, limits: spec.limits ?? result.limits }, source: result })
               else void run(spec, result)
             },
           }}
@@ -1310,13 +1503,20 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
             onChange={(limits) => setRetry({ ...retry, spec: { ...retry.spec, limits } })}
           />
           {budgetStatus}
-          <div className="actions">
+          <RelayLimitPreview spec={checkedSpec} budget={budgetPlan.plan?.budget} items={catalog?.items} />
+          {!!offlineRoutes.length && (
+            <p className="error" role="alert">
+              {t('请调整额度或重新连接以下模型。', 'Adjust the budget or reconnect these models.')}{' '}
+              {offlineRoutes.map(display).join(t('、', ', '))}
+            </p>
+          )}
+          <div className="actions confirm-actions">
             <button className="outline" onClick={() => setRetry(undefined)}>
               {t('取消', 'Cancel')}
             </button>
             <button
               className="primary"
-              disabled={!budgetSupported || budgetPlan.blocked}
+              disabled={!budgetSupported || budgetPlan.blocked || !!offlineRoutes.length}
               onClick={() => void run(retry.spec, retry.source)}
             >
               {t('批准并继续', 'Approve and resume')}
@@ -1350,26 +1550,30 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
                 )}
               </p>
               {only.length === 1 && (
-                <button
-                  className="text"
-                  onClick={() => {
-                    const from = reviewed.current!
-                    const id = from.draft.selected[review.steps.indexOf(only[0])]
-                    from.patch({ mode: 'single', selected: [id] })
-                    setReviewNote(review.thread ? reviewNote.slice(0, 1) : [])
-                    setReview({
-                      language: review.language,
-                      thread: review.thread,
-                      prompt: review.prompt,
-                      demo: false,
-                      mode: 'single',
-                      steps: only,
-                    })
-                  }}
-                >
+                <button className="text" onClick={() => useOnlineMembers()}>
                   {t('仅用', 'Run with')} {display(only[0])} {t('执行', 'only')}
                 </button>
               )}
+              {only.length > 1 &&
+                (leadMissing ? (
+                  <div className="replacement-list">
+                    <p>
+                      {t(
+                        '保留已连接的成员，选择新的主模型。',
+                        'Keep connected members and choose a new lead.',
+                      )}
+                    </p>
+                    {only.map((s, i) => (
+                      <button key={i} className="outline" onClick={() => useOnlineMembers(i)}>
+                        {display(s)}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <button className="text" onClick={() => useOnlineMembers()}>
+                    {t('仅用剩余模型重新核算', 'Review with connected models only')}
+                  </button>
+                ))}
               <div className="actions">
                 <button
                   className="outline"
@@ -1398,6 +1602,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
                 />
               )}
               {budgetStatus}
+              <RelayLimitPreview spec={checkedSpec} budget={budgetPlan.plan?.budget} items={catalog?.items} />
               {review.team && (
                 <div className="run-plan">
                   <span>
@@ -1501,7 +1706,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
               )}
               {review.tokenLimit && (
                 <p>
-                  {t('每棒输出预算', 'Output budget per step ·')}{' '}
+                  {t('每棒申请预算', 'Requested per step ·')}{' '}
                   {Math.min(review.tokenLimit, review.limits?.outputTokens ?? Infinity)}{' '}
                   {t(
                     'Token。任务完成即停止。支持限额的接口会设置输出上限，其他客户端和网页依靠模型主动交接，可能超过预算。',
@@ -1590,7 +1795,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
                     'Local Open WebUI may also forward content to cloud services.',
                   )}
               </p>
-              <div className="actions">
+              <div className="actions confirm-actions">
                 <button className="outline" onClick={() => setReview(null)}>
                   {t('取消', 'Cancel')}
                 </button>
@@ -1667,6 +1872,9 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
                     'Later turns keep their own copy of this exchange. Delete them separately. ',
                   )}
                 {!removal.run && t('「最近」也会清空。', 'Recent setups will also be cleared. ')}
+                {!removal.run &&
+                  !!unreadableHistory().length &&
+                  t('隔离的记录也将删除。', 'Isolated records will also be deleted. ')}
                 {t('常用组合和已导出的文件不受影响。', 'Presets and exported files will stay intact.')}
               </p>
             </>
@@ -1714,11 +1922,18 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       online={online}
       desktop={desktop}
       desktopUpdates={desktopUpdates}
+      loginPending={loginPending}
+      unsaved={!!unsaved}
+      manageStorage={() => setStorageOpen(true)}
       workspacePending={workspacePending}
       active={!!active}
       workspaceBusy={workspaceBusy}
       toggle={() => {
-        localStorage.setItem('concentus:theme', dark ? 'light' : 'dark')
+        try {
+          localStorage.setItem('concentus:theme', dark ? 'light' : 'dark')
+        } catch {
+          notify(t('主题仅本次生效。', 'Theme changed for this session only.'))
+        }
         setDark(!dark)
       }}
       nav={(page) =>

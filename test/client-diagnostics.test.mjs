@@ -47,6 +47,27 @@ test('terminal handoff is not a callback and subscription checks do not authoriz
   ])
 })
 
+test('Qwen diagnostics distinguish a connection loss from an expired session and a missing subscription', () => {
+  const row = {
+    id: 'qwencli',
+    status: 'installed',
+    qwenBlocked: true,
+    qwenLogin: 'failed',
+    qwenModelCheck: true,
+    qwenError: 'network',
+  }
+  const en = loginChecks(row, 'en')
+  assert.match(en[3].text, /reconnect.+refresh/i)
+  assert.doesNotMatch(en[3].text, /subscription|plan/i)
+  assert.match(loginChecks(row, 'zh')[3].text, /联网.+刷新/)
+  for (const qwenError of ['expired', 'denied']) {
+    const rejected = loginChecks({ ...row, qwenError }, 'en')
+    assert.equal(rejected[2].state, 'issue')
+    assert.match(rejected[2].text, new RegExp(qwenError))
+  }
+  assert.match(loginChecks({ ...row, qwenError: 'subscription' }, 'en')[3].text, /plan/)
+})
+
 test('diagnostics localize fixed messages and never propagate arbitrary CLI output or account identifiers', () => {
   const row = {
     ...base,

@@ -10,20 +10,30 @@ const { chromium } = require('playwright-core')
 async function check() {
   const { createApp } = await import('../server/http.mjs')
   const root = await realpath(await mkdtemp(join(tmpdir(), 'Concentus 项目 ')))
+  const dataDir = await mkdtemp(join(tmpdir(), 'Concentus reviews '))
+  const desktopSecret = 'ab'.repeat(32)
   const file = join(root, 'sum.mjs')
   const original = 'export const total = 1'
   const proposed = 'export const total = 2'
   await writeFile(file, original)
   await writeFile(join(root, 'private.md'), 'SECRET_FIXTURE')
   await writeFile(join(root, 'values.json'), '{"expected":2}')
+  await writeFile(
+    join(root, 'sum.test.mjs'),
+    "import {total} from './sum.mjs'; if (total !== 1) throw Error('bad sum')",
+  )
   const calls = []
-  const app = createApp({
-    discover: async () => [{ id: 'codex', status: 'ready', models: [], verifiedModels: [], detail: '' }],
-    invoke: async ({ prompt }) => {
-      calls.push(prompt)
-      return JSON.stringify({ summary: 'Patch', files: [{ path: 'sum.mjs', content: proposed }] })
+  const app = createApp(
+    {
+      discover: async () => [{ id: 'codex', status: 'ready', models: [], verifiedModels: [], detail: '' }],
+      invoke: async ({ prompt }) => {
+        calls.push(prompt)
+        return JSON.stringify({ summary: 'Patch', files: [{ path: 'sum.mjs', content: proposed }] })
+      },
     },
-  })
+    undefined,
+    { desktopSecret, dataDir },
+  )
   const browser = await chromium.launch({ channel: 'chrome' })
   try {
     app.listen(0, '127.0.0.1')
@@ -42,7 +52,10 @@ async function check() {
       if (['error', 'warning'].includes(m.type())) errors.push(m.text())
     })
     await page.route('**/*', (route) => {
-      if (route.request().url().startsWith(url)) return route.continue()
+      if (route.request().url().startsWith(url))
+        return route.continue({
+          headers: { ...route.request().headers(), 'x-concentus-desktop': desktopSecret },
+        })
       errors.push('Unexpected external request')
       return route.abort()
     })
@@ -57,6 +70,7 @@ async function check() {
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
     }
     try {
+      await page.addInitScript(() => localStorage.setItem('concentus:keep-drafts:v1', 'yes'))
       await page.goto(url)
       await l('.service .on').waitFor({ state: 'attached' })
       await click('工作区')
@@ -108,6 +122,52 @@ async function check() {
       await click('确认撤销')
       await button('撤销修改').waitFor({ state: 'detached' })
       assert.equal(await readFile(file, 'utf8'), original)
+
+      // Reopening an already parked review must not lift a failed check.
+      await label('选择 sum.test.mjs').check()
+      await click('开始执行')
+      await click('暂存到本机')
+      await click('确认暂存')
+      await click('恢复审阅')
+      await click('在副本中验证')
+      await click('确认验证')
+      await l('.ws-verify details').waitFor()
+      assert.match(await l('.ws-verify details').innerText(), /原版\s*通过.*修改版\s*退出码 1/)
+      assert.ok(await button('应用修改').isDisabled())
+      await click('保留暂存并收起')
+      await click('恢复审阅')
+      await button('重新验证').waitFor()
+      assert.ok(await button('应用修改').isDisabled())
+      // Advance the service clock only. Foreground notifications do not renew
+      // the review. The user can explicitly extend it or reopen the project.
+      const now = Date.now
+      try {
+        const advance = async (minutes) => {
+          Date.now = () => now() + minutes * 60000
+          await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+        }
+        await advance(116)
+        await click('延长审阅时间')
+        await l('.ws-expiry').waitFor({ state: 'detached' })
+        await advance(238)
+        await button('重新打开项目').waitFor()
+        assert.equal(await button('应用修改').count(), 0)
+        await page.setViewportSize({ width: 390, height: 844 })
+        await layout()
+        await click('重新打开项目')
+        await l('.ws-previous > summary').click()
+        assert.match(await l('.ws-previous').innerText(), /total = 2/)
+        assert.equal(await readFile(file, 'utf8'), original)
+        await page.setViewportSize({ width: 1366, height: 920 })
+        await click('恢复审阅')
+        await button('重新验证').waitFor()
+        assert.ok(await button('应用修改').isDisabled())
+        await click('放弃修改')
+        await click('确认放弃')
+        await button('应用修改').waitFor({ state: 'detached' })
+      } finally {
+        Date.now = now
+      }
       await page.evaluate(() =>
         localStorage.setItem(
           'concentus:flows:v1',
@@ -132,7 +192,7 @@ async function check() {
       await l('dialog').getByLabel('任务总额 (USD)').fill('0')
       await l('dialog .budget-warning').waitFor()
       assert.equal(await button('确认执行').isDisabled(), true)
-      assert.equal(calls.length, 1)
+      assert.equal(calls.length, 2)
       await l('dialog').getByLabel('任务总额 (USD)').fill('')
       await l('dialog').getByLabel('最多调用次数').fill('1')
       await click('确认执行')
@@ -142,7 +202,7 @@ async function check() {
           (r) => r.budget?.calls === 1 && r.results[0].status === 'done',
         ),
       )
-      assert.equal(calls.length, 2)
+      assert.equal(calls.length, 3)
       assert.match(await l('.budget-report:visible').first().innerText(), /费用未知/)
       await l('.language-switch').click()
       await page.setViewportSize({ width: 390, height: 844 })
@@ -150,7 +210,7 @@ async function check() {
       assert.match(await l('.budget-report:visible').first().innerText(), /unknown cost/)
       assert.deepEqual(errors, [])
       console.log(
-        'PASS workspace preview, file exclusion, budget, copy checks, apply, undo and bilingual layouts',
+        'PASS workspace preview, file exclusion, budget, copy checks, apply, undo, saved reviews, expiry and bilingual layouts',
       )
     } catch (error) {
       console.error(errors, (await l('body').innerText()).slice(-900))
@@ -162,6 +222,7 @@ async function check() {
     app.closeAllConnections()
     app.close()
     await rm(root, { recursive: true, force: true, maxRetries: 3 })
+    await rm(dataDir, { recursive: true, force: true, maxRetries: 3 })
   }
 }
 check().catch((error) => {

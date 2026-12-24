@@ -1,19 +1,17 @@
 import { createHash } from 'node:crypto'
-import { createWriteStream } from 'node:fs'
-import { chmod, lstat, mkdir, mkdtemp, rename, rm } from 'node:fs/promises'
+import { chmod, lstat, mkdir, mkdtemp, rename, rm, rmdir } from 'node:fs/promises'
 import { execFile, spawn } from 'node:child_process'
 import { join, dirname } from 'node:path'
-import { pipeline } from 'node:stream/promises'
 import { setTimeout as pause } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import catalog from './client-packages.json' with { type: 'json' }
 import { managedRoot, locateClient, npmEntries } from './client-locations.mjs'
+import { IntegrityError, discardPartial, transfer } from './update-download.mjs'
 
 const system = process.platform + '-' + process.arch
 const programs = new Set(['agy', 'codex', 'gemini', 'qwencli', 'claude', 'ollama'])
 const extract = promisify(execFile)
 const failure = (reason) => Object.assign(Error('Client setup failed'), { reason })
-const cdns = new Set(['release-assets.githubusercontent.com', 'objects.githubusercontent.com'])
 
 // The UI supplies only a client id. No executable, URL, flags or install path
 // are taken from an HTTP request. The release pins each vendor artifact.
@@ -42,45 +40,51 @@ export function packagePlan(id, platform = system) {
   return { files, entry, bytes: files.reduce((sum, f) => sum + f.bytes, 0) }
 }
 
-export async function downloadFile(asset, path, { fetchImpl = fetch, signal, progress }) {
-  let url = new URL(asset.url)
-  const github = url.hostname === 'github.com'
-  for (let hops = 0; hops <= 3; hops++) {
-    if (url.protocol !== 'https:' || url.username || url.password || url.port) throw failure('verify')
-    const res = await fetchImpl(url.href, {
-      signal,
-      redirect: 'manual',
-      headers: { 'accept-encoding': 'identity' },
-    })
-    if (res.status !== 200 || !res.body) {
-      await res.body?.cancel()
-      const location = res.headers.get('location')
-      if (!github || ![301, 302, 303, 307, 308].includes(res.status) || !location) throw failure('network')
-      url = new URL(location, url)
-      if (!cdns.has(url.hostname)) throw failure('verify')
-      continue
-    }
-    let bytes = 0
-    const algorithm = asset.sha512 ? 'sha512' : 'sha256'
-    const hash = createHash(algorithm)
-    await pipeline(
-      res.body,
-      async function* (chunks) {
-        for await (const chunk of chunks) {
-          bytes += chunk.byteLength
-          if (bytes > asset.bytes) throw failure('verify')
-          hash.update(chunk)
-          progress?.(bytes)
-          yield chunk
-        }
-      },
-      createWriteStream(path, { flags: 'wx', mode: 0o600 }),
-      { signal },
-    )
-    if (bytes !== asset.bytes || hash.digest('hex') !== asset[algorithm]) throw failure('verify')
-    return
+function componentPart(asset, dir, ready) {
+  // Bind a partial to the exact pinned URL, algorithm, size and digest.
+  // Never persist vendor redirect URLs or authentication state.
+  const algorithm = asset.sha512 ? 'sha512' : 'sha256'
+  const pin = [asset.url, asset.bytes, algorithm, asset[algorithm]].join(':')
+  const id = createHash('sha256').update(pin).digest('hex').slice(0, 32)
+  return {
+    dir,
+    ready,
+    path: join(dir, 'resume-' + id + '.part'),
+    size: asset.bytes,
+    [algorithm]: asset[algorithm],
   }
-  throw failure('network')
+}
+
+export async function downloadFile(
+  asset,
+  path,
+  {
+    fetchImpl = fetch,
+    signal = new AbortController().signal,
+    progress = () => {},
+    cache = join(dirname(path), '.downloads'),
+    retryDelays = [1000, 3000, 8000],
+    retry = () => {},
+    idleMs,
+  },
+) {
+  const url = new URL(asset.url)
+  if (url.protocol !== 'https:' || url.username || url.password || url.port) throw failure('verify')
+  const part = componentPart(asset, cache, path)
+  const existing = await lstat(path).catch((error) => {
+    if (error.code !== 'ENOENT') throw error
+  })
+  if (existing) throw failure('storage')
+  try {
+    await transfer(part, signal, fetchImpl, retryDelays, progress, retry, {
+      url: url.href,
+      component: true,
+      idleMs,
+    })
+  } catch (error) {
+    if (error instanceof IntegrityError) throw failure('verify')
+    throw error
+  }
 }
 
 async function directory(dir) {
@@ -110,7 +114,18 @@ async function unpack(file, archive, stage, entry, signal) {
 
 export async function installClient(
   id,
-  { root = managedRoot(), platform = system, signal, progress, fetchImpl } = {},
+  {
+    root = managedRoot(),
+    platform = system,
+    signal,
+    progress,
+    fetchImpl,
+    retry,
+    retryDelays,
+    resumed,
+    installing,
+    onPartial,
+  } = {},
 ) {
   const plan = packagePlan(id, platform)
   if (!plan) throw failure('unsupported')
@@ -128,15 +143,35 @@ export async function installClient(
   await requireVacantDestination()
   const job = await mkdtemp(join(root, '.install-'))
   const stage = join(job, 'payload')
+  const cache = join(root, '.downloads')
+  let createdCache
   try {
+    createdCache = await mkdir(cache, { recursive: true, mode: 0o700 })
+    onPartial?.(async () => {
+      for (const file of plan.files) await discardPartial(componentPart(file, cache))
+      if (createdCache) await rmdir(cache).catch(() => {})
+    })
     let completed = 0
     for (const [i, file] of plan.files.entries()) {
       const archive = join(job, 'download-' + i)
+      let first = true
       await downloadFile(file, archive, {
+        cache,
+        retryDelays,
         signal,
         fetchImpl,
-        progress: (bytes) => progress?.(Math.floor(((completed + bytes) * 100) / plan.bytes)),
+        retry: (n, at) => {
+          first = true
+          retry?.(n, at)
+        },
+        progress: (bytes) => {
+          if (first || !bytes) resumed?.(bytes > 0)
+          first = false
+          progress?.(Math.floor(((completed + bytes) * 100) / plan.bytes), bytes > 0)
+        },
       })
+      signal?.throwIfAborted()
+      if (i === plan.files.length - 1) installing?.()
       await unpack(file, archive, stage, plan.entry, signal)
       completed += file.bytes
     }
@@ -149,6 +184,7 @@ export async function installClient(
     await rename(stage, dest)
   } finally {
     await rm(job, { force: true, recursive: true, maxRetries: 3 }).catch(() => {})
+    if (createdCache) await rmdir(cache).catch(() => {})
   }
 }
 
@@ -193,8 +229,9 @@ export function createClientSetup({
   start = startOllama,
 } = {}) {
   const jobs = new Map()
+  const partials = new Map()
   const shutdown = new AbortController()
-  let pending, owned
+  let pending, owned, cancellation
   function actionFor(row) {
     if (!row || row.status !== 'missing' || !programs.has(row.id)) return
     if (row.cliInstalled) return row.id === 'ollama' ? 'start' : undefined
@@ -213,23 +250,42 @@ export function createClientSetup({
       ...jobs.get(row.id),
     }
   }
-  async function run(id, action, job, discover) {
-    const signal = AbortSignal.any([shutdown.signal, AbortSignal.timeout(20 * 60_000)])
+  async function run(id, action, job, discover, cancel) {
+    let partial = false
+    // Transfers enforce an idle deadline, not a wall-clock limit on slow links.
+    const signal = AbortSignal.any([shutdown.signal, cancel.signal])
     try {
       if (action === 'install') {
+        job.setupCancellable = true
         await install(id, {
           signal,
           platform,
-          progress: (percent) => {
+          onPartial: (discard) => partials.set(id, discard),
+          resumed: (value) => {
+            job.setupResuming = value
+          },
+          retry: (attempt, at) => {
+            if (at) job.setupRetry = attempt
+            else delete job.setupRetry
+          },
+          installing: () => {
+            delete job.setupCancellable
+            delete job.setupResuming
+            partials.delete(id)
+          },
+          progress: (percent, hasBytes) => {
             job.setupPercent = percent
+            partial = hasBytes
           },
         })
         signal.throwIfAborted()
+        delete job.setupCancellable
+        partials.delete(id)
       }
       if (id === 'ollama') {
         job.setupStatus = 'starting'
         delete job.setupPercent
-        owned = await start(signal)
+        owned = await start(AbortSignal.any([signal, AbortSignal.timeout(60_000)]))
       }
       // A concurrent watcher may finish a scan which started before the atomic rename.
       const refresh = async () => (await discover(true)).find((c) => c.id === id)
@@ -242,7 +298,9 @@ export function createClientSetup({
       delete job.setupPercent
       job.setupStatus = 'complete'
     } catch (err) {
-      delete job.setupPercent
+      delete job.setupRetry
+      delete job.setupResuming
+      delete job.setupCancellable
       job.setupStatus = 'failed'
       job.setupError = ['verify', 'storage', 'incomplete', 'start', 'unsupported', 'unavailable'].includes(
         err?.reason,
@@ -251,6 +309,20 @@ export function createClientSetup({
         : ['ENOSPC', 'EACCES', 'EPERM', 'EROFS', 'ENOTEMPTY'].includes(err?.code)
           ? 'storage'
           : 'network'
+      if (cancel.signal.aborted) {
+        try {
+          await partials.get(id)?.()
+          job.setupError = 'cancelled'
+        } catch {
+          job.setupError = 'storage'
+        }
+      }
+      if (!cancel.signal.aborted && partials.has(id) && job.setupError === 'network' && partial) {
+        job.setupCancellable = true
+      } else {
+        delete job.setupPercent
+        partials.delete(id)
+      }
       if (!signal.aborted) await discover(true).catch(() => {})
     }
   }
@@ -263,19 +335,45 @@ export function createClientSetup({
         !body ||
         Object.keys(body).length !== 2 ||
         !programs.has(body.provider) ||
-        !['install', 'start'].includes(body.action) ||
+        !['install', 'start', 'cancel'].includes(body.action) ||
         (body.action === 'start' && body.provider !== 'ollama')
       )
         return 400
-      if (pending || checking || shutdown.signal.aborted) return 409
+      if (checking || shutdown.signal.aborted) return 409
+      if (body.action === 'cancel') {
+        const job = jobs.get(body.provider)
+        if (!job?.setupCancellable) return 409
+        if (pending) {
+          if (job.setupStatus !== 'installing' || cancellation.signal.aborted) return 409
+          cancellation.abort()
+          await pending
+        } else {
+          const discard = partials.get(body.provider)
+          if (!discard) return 409
+          checking = true
+          try {
+            await discard()
+            partials.delete(body.provider)
+            delete job.setupCancellable
+            delete job.setupPercent
+            job.setupError = 'cancelled'
+          } finally {
+            checking = false
+          }
+        }
+        return 200
+      }
+      if (pending) return 409
       checking = true
       try {
         const row = (await discover(true)).find((c) => c.id === body.provider)
         if (shutdown.signal.aborted || actionFor(row) !== body.action) return 409
         const job = { setupStatus: body.action === 'install' ? 'installing' : 'starting' }
         jobs.set(body.provider, job)
-        pending = run(body.provider, body.action, job, discover).finally(() => {
+        cancellation = new AbortController()
+        pending = run(body.provider, body.action, job, discover, cancellation).finally(() => {
           pending = undefined
+          cancellation = undefined
         })
         return 200
       } finally {

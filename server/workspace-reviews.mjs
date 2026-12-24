@@ -1,7 +1,7 @@
 // A user explicitly parks one review. Only the opaque retrieval key enters
 // the local draft store. File snapshots never enter browser history or chat.
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto'
-import { lstat, mkdir, readFile, readdir, unlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 const ttl = 7 * 86400000
@@ -28,20 +28,25 @@ export async function cleanReviews(dataDir) {
   }
 }
 
-export async function saveReview(dataDir, projectKey, pending) {
-  const dir = await directory(dataDir)
-  const key = randomBytes(32)
+function seal(key, projectKey, record) {
   const iv = randomBytes(12)
   const cipher = createCipheriv('aes-256-gcm', key, iv)
   cipher.setAAD(Buffer.from(projectKey))
-  const bytes = cipher.update(JSON.stringify({ time: Date.now(), pending }))
+  const bytes = cipher.update(JSON.stringify(record))
   const envelope = Buffer.concat([iv, bytes, cipher.final(), cipher.getAuthTag()])
   if (envelope.length > max) throw Error('Review too large')
+  return envelope
+}
+
+export async function saveReview(dataDir, projectKey, pending) {
+  const dir = await directory(dataDir)
+  const key = randomBytes(32)
+  const envelope = seal(key, projectKey, { time: Date.now(), pending })
   await writeFile(file(dir, key), envelope, { flag: 'wx', mode: 0o600 })
   return key.toString('hex')
 }
 
-export async function loadReview(dataDir, projectKey, ticket, remove = false) {
+async function openReview(dataDir, projectKey, ticket) {
   if (typeof ticket !== 'string' || !/^[a-f0-9]{64}$/.test(ticket)) throw Error('Invalid ticket')
   const key = Buffer.from(ticket, 'hex')
   const dir = await directory(dataDir)
@@ -55,7 +60,29 @@ export async function loadReview(dataDir, projectKey, ticket, remove = false) {
   const { time, pending } = JSON.parse(
     Buffer.concat([cipher.update(bytes.subarray(12, -16)), cipher.final()]).toString(),
   )
+  return { key, path, time, pending }
+}
+
+export async function loadReview(dataDir, projectKey, ticket, remove = false) {
+  const { path, time, pending } = await openReview(dataDir, projectKey, ticket)
   if (remove) return unlink(path)
   if (Date.now() - time >= ttl) throw Error('Expired')
   return pending
+}
+
+// A new verification invalidates every previous authorization, even in a
+// different window. Publish that requirement before starting any child.
+// Re-encrypt with a fresh IV and the original expiry, never store test output.
+export async function requireReviewCheck(dataDir, projectKey, ticket, attempt) {
+  const { key, path, time, pending } = await openReview(dataDir, projectKey, ticket)
+  if (Date.now() - time >= ttl) throw Error('Expired')
+  pending.verification = { status: 'interrupted', attempt }
+  const envelope = seal(key, projectKey, { time, pending })
+  const temp = path + '.' + randomBytes(8).toString('hex') + '.tmp'
+  await writeFile(temp, envelope, { flag: 'wx', mode: 0o600, flush: true })
+  try {
+    await rename(temp, path)
+  } finally {
+    await unlink(temp).catch(() => {})
+  }
 }

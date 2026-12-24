@@ -134,6 +134,8 @@ jobs:
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-workbench.cjs
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-planning.cjs
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-recovery.cjs
+          NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-history.cjs
+          NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-model-limits.cjs
       - name: Package tracked files and the built UI, then test the extracted ZIP
         shell: bash
         env:

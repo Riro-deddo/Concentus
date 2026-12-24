@@ -107,6 +107,7 @@ export function createApp(
     forcing,
     lastLogin = 0
   async function snapshot(force = false, manual = false) {
+    if (!busy && !manual && !updates?.installing()) clients.retryLogin?.()
     const read = async () => clients.discover(force, manual && !busy)
     // A focus or background probe can already have sampled the previous
     // account. Coalesce waiters into one fresh scan after that probe settles.
@@ -259,8 +260,10 @@ export function createApp(
     if (updates && url === '/api/updates') {
       try {
         const review = !busy && workspace.hasPending()
-        const status = updates.request(body, busy || review || !!setup?.busy())
-        return json(200, review && status.error === 'busy' ? { ...status, error: 'review' } : status)
+        const signingIn = clients.loginPending?.()
+        const status = updates.request(body, busy || review || !!setup?.busy() || signingIn)
+        const reason = review ? 'review' : signingIn ? 'login' : undefined
+        return json(200, reason && status.error === 'busy' ? { ...status, error: reason } : status)
       } catch {
         return json(400, { error: 'Invalid update request.' })
       }
@@ -291,7 +294,10 @@ export function createApp(
     }
     if (url === '/api/clients/setup') {
       try {
-        const code = busy ? 409 : await setup.request(body, (force) => clients.discover(force))
+        const code =
+          busy && body?.action !== 'cancel'
+            ? 409
+            : await setup.request(body, (force) => clients.discover(force))
         if (code === 200) return json(code, { ok: true })
         return json(code, { error: code === 400 ? '客户端安装参数无效。' : '请刷新客户端状态后再试。' })
       } catch {
@@ -426,6 +432,7 @@ export function createApp(
     try {
       await execute(spec, {
         invoke: clients.invoke,
+        quote: clients.quote,
         budget,
         signal: controller.signal,
         emit,

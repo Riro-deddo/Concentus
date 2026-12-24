@@ -622,11 +622,17 @@ function splitHandoff(text, limited, prompt) {
   return { part: limited ? body.slice(0, start).trimEnd() : text }
 }
 
-async function continueTask({ prompt, steps, tokenLimit, language, resume }, request, skip) {
+async function continueTask(
+  { prompt, steps, tokenLimit: requested, language, resume },
+  request,
+  skip,
+  relayLimit,
+) {
   const t = translator(language)
   const last = steps.length - 1
   let { content, separator, progress } = joinedRelay(resume)
   for (let i = progress.length; i <= last; i++) {
+    const tokenLimit = relayLimit?.(i) ?? requested
     const messages = [
       originalTask(prompt, t),
       t(
@@ -690,7 +696,10 @@ async function continueTask({ prompt, steps, tokenLimit, language, resume }, req
   }
 }
 
-export async function workflow(spec, { call, signal, emit: sendEvent, schedule = (_, run) => run() }) {
+export async function workflow(
+  spec,
+  { call, signal, emit: sendEvent, schedule = (_, run) => run(), relayLimit },
+) {
   const t = translator(spec.language)
   const { mode, steps, team, tokenLimit } = spec
   if (!Array.isArray(steps) || steps.length < 2) throw Error('请至少选择 2 个模型。')
@@ -781,6 +790,7 @@ export async function workflow(spec, { call, signal, emit: sendEvent, schedule =
           if (team?.live && args.seenThrough !== undefined) base.seenThrough = args.seenThrough
           emit({ ...base, status: 'running' })
           signal.throwIfAborted()
+          if (args.tokenLimit) base.effectiveTokenLimit = args.tokenLimit
           return team?.live ? liveCall(args, base) : call(args)
         })
     } catch (error) {
@@ -829,7 +839,7 @@ export async function workflow(spec, { call, signal, emit: sendEvent, schedule =
     return result
   }
 
-  const run = mode === 'parallel' ? collaborate : continueTask
   const resume = validateResume(spec.resume, mode, tokenLimit, steps.length)
-  await run(resume ? { ...spec, resume } : spec, request, skip, emit)
+  if (mode === 'parallel') await collaborate(spec, request, skip, emit)
+  else await continueTask(resume ? { ...spec, resume } : spec, request, skip, relayLimit)
 }

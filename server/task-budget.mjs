@@ -1,4 +1,10 @@
-import { BudgetError, budgetSteps, validateLimits, validateRoutes } from '../shared/budget-controls.mjs'
+import {
+  BudgetError,
+  budgetSteps,
+  relayOutputLimit,
+  validateLimits,
+  validateRoutes,
+} from '../shared/budget-controls.mjs'
 import { translator } from '../shared/language.mjs'
 import { teamRemaining } from '../shared/team-checkpoint.mjs'
 
@@ -59,8 +65,8 @@ export function createTaskBudget(spec) {
         ),
       )
     let limit = perCall
-    if (strict)
-      limit = Math.min(Number.isFinite(limit) ? limit : 4096, rate.outputLimit ?? Infinity, rate.context)
+    if (strict || (tokenLimit && rate?.model === step.model))
+      limit = relayOutputLimit(Number.isFinite(limit) ? limit : 4096, rate)
     // A character estimate cannot bound tokenizer overhead. Reserve the
     // entire advertised input window and cap the actual response upstream.
     const reserve = strict ? charge(rate.context, rate.inputPrice) + charge(limit, rate.outputPrice) : 0n
@@ -115,6 +121,7 @@ export function createTaskBudget(spec) {
     return {
       calls: calls + required.length,
       reservedUsd: dollars(amount),
+      ...(tokenLimit && { relayLimits: required.map((entry) => entry.outputLimit) }),
       unpricedCalls: required.filter((entry) => !entry.local && !entry.strict).length,
     }
   }
@@ -132,6 +139,13 @@ export function createTaskBudget(spec) {
   async function run(step, onReserved) {
     step.signal?.throwIfAborted()
     const { rate, strict, reserve, local: isLocal, outputLimit } = price(step)
+    if (tokenLimit && step.tokenLimit !== undefined && step.tokenLimit !== outputLimit)
+      throw new BudgetError(
+        t(
+          '模型输出上限已改变，请重新确认接力预算。',
+          'Model output limits changed. Review the relay budget again.',
+        ),
+      )
     check(calls + 1, reserved + reserve)
     // Synchronous admission before the first await. Keep reservations even
     // on timeout or cancellation: the provider may have accepted the request.

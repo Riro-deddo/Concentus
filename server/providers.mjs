@@ -575,7 +575,10 @@ export async function invoke({
         throw new ProviderError('Ollama 未完成任务，请检查模型与本地服务。')
       const text = data.message?.content ?? ''
       const limited = data.done_reason === 'length'
-      if (limited && !tokenLimit) throw new ProviderError('Ollama 回复被截断，请缩短任务后重试。')
+      if (limited && !tokenLimit) {
+        reportUsage(onUsage, data.prompt_eval_count, data.eval_count)
+        throw new ProviderError('Ollama 回复被截断，请缩短任务后重试。')
+      }
       if (typeof text !== 'string' || (!limited && !text.trim()))
         throw new ProviderError('模型没有返回文本。')
       reportUsage(onUsage, data.prompt_eval_count, data.eval_count)

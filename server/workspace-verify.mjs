@@ -101,7 +101,7 @@ export function verificationSummary(pending) {
   return { status: record.token === pending.token ? record.status : 'interrupted' }
 }
 
-export async function verifyWorkspace(session, body, signal, identity) {
+export async function verifyWorkspace(session, body, signal, identity, begin) {
   const pending = session.pending
   if (!pending || pending.token !== body.token) stale()
   const plan = selection(body)
@@ -109,6 +109,7 @@ export async function verifyWorkspace(session, body, signal, identity) {
   // even if the new request is subsequently cancelled or fails to launch.
   const record = { token: pending.token, status: 'interrupted' }
   pending.verification = record
+  if (begin) await begin(record)
   signal?.throwIfAborted()
   const { files, digest } = await snapshot(session, pending, plan, identity)
   async function current() {
@@ -141,12 +142,25 @@ export async function verifyWorkspace(session, body, signal, identity) {
       body.language,
       signal,
     )
-    results = plan.checks.map((_, i) => ({ baseline: baseline[i], candidate: candidate[i] }))
+    results = plan.checks.map(({ kind }, i) => {
+      const before = baseline[i]
+      const after = candidate[i]
+      if (kind === 'test' && after.exitCode === 0) {
+        // Node exits successfully for a file containing only skip/todo tests.
+        // A file with only top-level assertions is counted by Node as one test.
+        const stats = before.counts
+        const executed = stats ? stats.passed + stats.failed + stats.cancelled : 0
+        if (!after.counts) after.reason = 'unconfirmed'
+        else if (!after.counts.passed) after.reason = 'empty'
+        else if (after.counts.passed < executed) after.reason = 'reduced'
+      }
+      return { baseline: before, candidate: after }
+    })
   } finally {
     await rm(dir, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 })
   }
   await current()
-  const status = results.every((r) => r.candidate.exitCode === 0) ? 'passed' : 'failed'
+  const status = results.every((r) => r.candidate.exitCode === 0 && !r.candidate.reason) ? 'passed' : 'failed'
   // Output stays in this response only. The in-memory receipt covers the
   // proposal, project identity, exact commands and every dependency's bytes.
   Object.assign(record, { status, plan, digest })

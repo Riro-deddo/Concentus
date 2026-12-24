@@ -89,7 +89,11 @@ export function answerText(provider, data, limited = false) {
 export function apiAnswer(provider, data, secret, tokenLimit, onUsage) {
   if (data?.error || data?.error_code || data?.base_resp?.status_code)
     throw Error('服务商拒绝了请求，请检查权限、额度和任务内容。')
-  const limited = !!tokenLimit && hitLimit(provider, data)
+  const cutoff = hitLimit(provider, data)
+  const limited = !!tokenLimit && cutoff
+  // A confirmed output cutoff can be billed even though the partial answer
+  // cannot be used as a completed result. Never infer usage from the limit.
+  if (cutoff && !limited) apiUsage(provider, data.usage, secret, onUsage)
   const text = answerText(provider, data, limited) ?? ''
   if (typeof text !== 'string' || (!limited && !text.trim()) || text.includes(secret))
     throw Error(

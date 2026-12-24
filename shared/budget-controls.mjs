@@ -53,6 +53,13 @@ export function validateLimits(raw, language) {
 
 const capped = new Set(['openrouter', 'ollama', 'openai', 'anthropic', 'bedrock'])
 
+// Match the actual per-request ceiling before constructing handoff prompts.
+// Missing or malformed catalog entries must never raise the user's budget.
+export function relayOutputLimit(requested, rate) {
+  const valid = (n) => (Number.isSafeInteger(n) && n > 0 ? n : Infinity)
+  return Math.min(requested, valid(rate?.outputLimit), valid(rate?.context))
+}
+
 // Use the same potential routes for the client preview, server validation and
 // admission. A saved proposal can still have replies or be the final reviewer.
 export function budgetSteps({ steps, team, resume, resumeTeam, limits }) {

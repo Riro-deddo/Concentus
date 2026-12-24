@@ -13,7 +13,7 @@ type Status = {
   retryAttempt?: number
   maxRetries?: number
   checkedAt?: number
-  error?: Action | 'verify' | 'busy' | 'review' | 'offline'
+  error?: Action | 'verify' | 'busy' | 'review' | 'login' | 'offline'
   offline?: boolean
   canInstall: boolean
 }
@@ -62,7 +62,14 @@ function notification(status: Status, queued: boolean, reminder?: Reminder) {
   return ''
 }
 
-export function useDesktopUpdates(enabled: boolean, busy: boolean, pending: boolean) {
+export function useDesktopUpdates(
+  enabled: boolean,
+  busy: boolean,
+  pending: boolean,
+  loginPending = false,
+  unsaved = false,
+) {
+  const blocked = pending || loginPending || unsaved
   const [status, setStatus] = useState<Status>()
   const [reminder, setReminder] = useState<Reminder>()
   const [open, setOpen] = useState(false)
@@ -80,6 +87,7 @@ export function useDesktopUpdates(enabled: boolean, busy: boolean, pending: bool
       setStatus(data)
       if (
         data.error === 'review' ||
+        data.error === 'login' ||
         !data.canInstall ||
         (data.phase !== 'downloading' && data.phase !== 'ready')
       )
@@ -134,11 +142,11 @@ export function useDesktopUpdates(enabled: boolean, busy: boolean, pending: bool
 
   useEffect(() => {
     if (!enabled || !queued || requesting === 'install') return
-    if (pending) {
+    if (blocked) {
       approve(undefined)
       return
     }
-    const ready = phase === 'ready' && !busy && !pending && !requesting && status?.canInstall
+    const ready = phase === 'ready' && !busy && !requesting && status?.canInstall
     const delay = status?.error === 'busy' ? 5000 : 300
     return guardUpdateRestart(
       window,
@@ -146,7 +154,7 @@ export function useDesktopUpdates(enabled: boolean, busy: boolean, pending: bool
       () => void request('install', version),
       ready ? delay : undefined,
     )
-  }, [enabled, busy, pending, queued, version, phase, status, requesting, request])
+  }, [enabled, busy, blocked, queued, version, phase, status, requesting, request])
 
   function dismiss(skip: boolean) {
     if (!version || requesting) return
@@ -177,7 +185,7 @@ export function useDesktopUpdates(enabled: boolean, busy: boolean, pending: bool
 
   function update() {
     if (!version || !status?.canInstall || requesting) return
-    approve(pending ? undefined : version)
+    approve(blocked ? undefined : version)
     if (phase !== 'ready') void request('download', version)
   }
 
@@ -200,6 +208,9 @@ export function useDesktopUpdates(enabled: boolean, busy: boolean, pending: bool
     notice: enabled && status ? notification(status, queued, reminder) : '',
     busy,
     pending,
+    blocked,
+    loginPending,
+    unsaved,
     queued,
     requesting,
     close: () => setOpen(false),

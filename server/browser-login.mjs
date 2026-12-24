@@ -14,6 +14,40 @@ const commands = new Map([
   ['agy', ['login']],
 ])
 
+// Only a prefix of a known phrase survives a read boundary. In particular
+// never keep a tail containing the CLI's URL, state or authorization code.
+const phrases = [
+  'https://',
+  'open browser',
+  'open your browser',
+  'opening browser',
+  'opening your browser',
+  'waiting for sign in',
+  'waiting for sign-in',
+  'no browser found',
+  'could not open',
+  ...['failed', 'unable', 'could not', 'cannot'].flatMap((word) => [word + ' to open', word + ' to launch']),
+]
+const prefixes = new Set(
+  phrases.flatMap((word) => Array.from({ length: word.length - 1 }, (_, i) => word.slice(0, i + 1))),
+)
+const longest = Math.max(...phrases.map((word) => word.length))
+function observeStream(observe) {
+  let prefix = ''
+  return (bytes) => {
+    const text = prefix + bytes.toString('utf8')
+    observe(text)
+    prefix = ''
+    const end = text.slice(-longest).toLowerCase()
+    for (let i = 0; i < end.length; i++) {
+      if (prefixes.has(end.slice(i))) {
+        prefix = end.slice(i)
+        break
+      }
+    }
+  }
+}
+
 export function createBrowserLogin({ locate = locateClient, startupMs = 30_000, timeoutMs = 300_000 } = {}) {
   const jobs = new Map()
   let closed = false
@@ -30,11 +64,10 @@ export function createBrowserLogin({ locate = locateClient, startupMs = 30_000, 
       timer = setTimeout(() => job.abort.abort(), ms)
       timer.unref()
     }
-    function observe(bytes) {
+    function observe(text) {
       if (job.phase !== 'starting' && job.phase !== 'waiting') return
       // Only retain the match result. Both stdout and stderr are used by
       // official clients, including when a browser handler reports failure.
-      const text = bytes.toString('utf8')
       const failed =
         /(?:failed|unable|could not|cannot) to (?:open|launch)|could not open|no browser found/i.test(text)
       if (failed) job.error = 'open'
@@ -81,7 +114,7 @@ export function createBrowserLogin({ locate = locateClient, startupMs = 30_000, 
         child.stdin.on('error', () => {})
         for (const stream of [child.stdout, child.stderr]) {
           stream.on('error', () => {})
-          stream.on('data', observe)
+          stream.on('data', observeStream(observe))
         }
       })
       clearTimeout(timer)
@@ -112,6 +145,7 @@ export function createBrowserLogin({ locate = locateClient, startupMs = 30_000, 
   }
   return {
     cancel,
+    busy: () => [...jobs.values()].some((job) => job.phase !== 'failed'),
     async close() {
       closed = true
       await Promise.allSettled(Array.from(jobs.keys(), cancel))

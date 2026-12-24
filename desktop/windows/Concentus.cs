@@ -509,14 +509,16 @@ namespace Concentus
                 checking = true;
                 bool busy = true;
                 bool review = false;
+                bool unsaved = false;
                 try
                 {
-                    var status = view.CoreWebView2.ExecuteScriptAsync("document.querySelector('[data-review-pending]') ? 2 : document.querySelector('[data-task-active]') ? 1 : 0");
+                    var status = view.CoreWebView2.ExecuteScriptAsync("document.querySelector('[data-review-pending]') ? 2 : document.querySelector('[data-task-active]') ? 1 : document.querySelector('[data-result-unsaved]') ? 3 : 0");
                     if (await Task.WhenAny(status, Task.Delay(1000)) == status)
                     {
                         string state = await status;
                         review = state == "2";
-                        busy = state != "0";
+                        unsaved = state == "3";
+                        busy = state != "0" && !unsaved;
                     }
                 }
                 catch (Exception) { }
@@ -531,7 +533,7 @@ namespace Concentus
                     if (review) try { await view.CoreWebView2.ExecuteScriptAsync("window.dispatchEvent(new Event('concentus:review-open'))"); } catch (Exception) { }
                     return;
                 }
-                if (busy && !await FlushHistory())
+                if (unsaved || (busy && !await FlushHistory()))
                 {
                     if (closing || IsDisposed) return;
                     if (MessageBox.Show(this, Desktop.T("无法确认最新进度已保存。选择“否”保留窗口，可先导出结果。仍要退出吗？",

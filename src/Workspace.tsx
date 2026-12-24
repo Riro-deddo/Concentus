@@ -215,7 +215,10 @@ export default function Workspace({
   })
   const [progress, setProgress] = useState(workspaceProgress)
   const [result, showResult] = useState<Result>()
+  const [expiry, setExpiry] = useState<'soon' | 'expired'>()
+  const [previousDiff, setPreviousDiff] = useState<Change[]>()
   function setResult(next?: Result, current = folder) {
+    setExpiry(undefined)
     showResult(next)
     onPending?.(next?.status === 'pending')
     if (next?.status !== 'pending') {
@@ -239,7 +242,59 @@ export default function Workspace({
   const [error, setError] = useState('')
   const controller = useRef<AbortController | null>(null)
   const pending = result?.status === 'pending'
+  const expired = pending && expiry === 'expired'
   const locked = !!operation || busy || !!restoring
+  // Read the server's remaining lease without extending it. Sleeping tabs
+  // recheck when foregrounded. A transient network error never discards work.
+  useEffect(() => {
+    const id = folder?.id
+    const token = result?.token
+    if (!pending || !id || !token || locked || expired) return
+    const abort = new AbortController()
+    const warning = 5 * 60_000
+    let timer = 0
+    let checking = false
+    function schedule(delay: number) {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => void check(), delay)
+    }
+    async function check() {
+      if (checking || abort.signal.aborted) return
+      checking = true
+      try {
+        const response = await api(
+          'workspace',
+          { action: 'review-time', id, token, language: language() },
+          abort.signal,
+        )
+        const { remainingMs } = await response.json()
+        if (abort.signal.aborted || !Number.isFinite(remainingMs)) return
+        if (remainingMs <= 0) {
+          setExpiry('expired')
+          setConfirm(undefined)
+          return
+        }
+        setExpiry(remainingMs <= warning ? 'soon' : undefined)
+        schedule(remainingMs > warning ? remainingMs - warning : remainingMs)
+      } catch {
+        if (!abort.signal.aborted) schedule(30_000)
+      } finally {
+        checking = false
+      }
+    }
+    const resume = () => {
+      if (!document.hidden) void check()
+    }
+    schedule(0)
+    document.addEventListener('visibilitychange', resume)
+    window.addEventListener('focus', resume)
+    return () => {
+      abort.abort()
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', resume)
+      window.removeEventListener('focus', resume)
+    }
+  }, [folder?.id, pending, result?.token, locked, expired, error])
   const allocation = normalizeContext(context, selected, steps)
   const sharedPaths = selected.filter((path) => !allocation.excluded?.includes(path))
   const task = { prompt, paths: selected, mode, speed, steps, team, context: allocation, limits }
@@ -255,7 +310,7 @@ export default function Workspace({
   const approved = preflight.plan
   const blocked = !previewSupported || !approved
   const test =
-    folder && pending && !result.verification && mode === 'review'
+    folder && pending && !expired && !result.verification && mode === 'review'
       ? testCommand(folder.root, sharedPaths, result.changes)
       : undefined
   const policy = workspacePolicy({ speed, steps, paths: sharedPaths, prompt, mode })
@@ -403,23 +458,34 @@ export default function Workspace({
       setResult(undefined)
     })
   }
-  function open(pick: boolean) {
-    if (pending) return
+  function open(pick: boolean, reopen = false) {
+    if (pending && !expired) return
     void perform('open', async () => {
-      const root = pick ? (await request<{ path: string | null }>('pick')).path : path.trim()
+      const root = reopen
+        ? folder?.root
+        : pick
+          ? (await request<{ path: string | null }>('pick')).path
+          : path.trim()
       if (!root) return
       const next = await request<Folder>('open', {
         path: root,
         replace: !!folder,
       })
+      const sameProject = expired && !!folder?.projectKey && folder.projectKey === next.projectKey
+      setPreviousDiff(sameProject ? result.changes : undefined)
       loadFolder(next)
+      if (sameProject) {
+        setPrompt(prompt)
+        setLimits(limits)
+        setContext(context)
+      }
       // A new project may have a different audience. Choose recipients explicitly.
       models.change({ steps: [], lead: 0, reviewer: 0 })
       setEditing(false)
-      setSelected([])
+      setSelected(sameProject ? selected.filter((p) => next.files.includes(p)) : [])
       setQuery('')
       setMode('review')
-      setSpeed('balanced')
+      if (!sameProject) setSpeed('balanced')
       setResult(undefined)
       setUndo(undefined)
       setScript('')
@@ -506,7 +572,7 @@ export default function Workspace({
         try {
           await request(action, { token: target.token })
         } catch (error) {
-          if (action === 'apply' && target.verification)
+          if (action === 'apply' && (target.verification || restored.current))
             showResult({ ...target, verification: { status: 'interrupted' } })
           throw error
         }
@@ -672,7 +738,7 @@ export default function Workspace({
           className="outline"
           disabled={locked}
           onClick={() => {
-            if (pending) {
+            if (pending && !expired) {
               setError(
                 t(
                   '请先暂存、应用或放弃当前修改，再切换目录。',
@@ -690,6 +756,53 @@ export default function Workspace({
           {t('切换目录', 'Switch folder')}
         </button>
       </div>
+      {pending && expiry && (
+        <div className="ws-row ws-expiry" role="status">
+          {expired ? (
+            <>
+              <span>
+                {t(
+                  '工作区已过期。下方差异仍可复制。重新打开后可恢复暂存或重新生成方案。',
+                  'Workspace expired. You can still copy the diff. Reopen to restore a saved review or generate a new proposal.',
+                )}
+              </span>
+              <button className="outline" disabled={locked} onClick={() => open(false, true)}>
+                {t('重新打开项目', 'Reopen project')}
+              </button>
+            </>
+          ) : (
+            <>
+              <span>
+                {t(
+                  '待审修改将在 5 分钟内过期，请及时延长审阅时间。',
+                  'This review expires within 5 minutes. Extend it to keep reviewing.',
+                )}
+              </span>
+              <button
+                className="outline"
+                disabled={locked}
+                onClick={() =>
+                  void perform('list', async () => {
+                    await refresh()
+                    setExpiry(undefined)
+                  })
+                }
+              >
+                {t('延长审阅时间', 'Extend review')}
+              </button>
+            </>
+          )}
+        </div>
+      )}
+      {previousDiff && (
+        <details className="ws-previous">
+          <summary>{t('上次过期的差异（只读）', 'Previous expired diff (read only)')}</summary>
+          <Changes changes={previousDiff} />
+          <button className="text" onClick={() => setPreviousDiff(undefined)}>
+            {t('移除此差异', 'Dismiss previous diff')}
+          </button>
+        </details>
+      )}
       <div className="ws-grid">
         <div className="ws-browser">
           <div className="line">
@@ -978,11 +1091,13 @@ export default function Workspace({
             <div className="ws-result">
               <div className="line">
                 <h3>
-                  {pending
-                    ? t('待确认的修改', 'Review changes')
-                    : result.status === 'applied'
-                      ? t('已应用修改', 'Changes applied')
-                      : t('执行结果', 'Result')}
+                  {expired
+                    ? t('已过期的修改（只读）', 'Expired changes (read only)')
+                    : pending
+                      ? t('待确认的修改', 'Review changes')
+                      : result.status === 'applied'
+                        ? t('已应用修改', 'Changes applied')
+                        : t('执行结果', 'Result')}
                 </h3>
                 <small>
                   {t('总耗时 ', 'Total ')}
@@ -1005,7 +1120,7 @@ export default function Workspace({
                 </button>
               )}
               <Changes changes={result.changes} />
-              {pending && previewSupported && (
+              {pending && !expired && previewSupported && (
                 <WorkspaceVerify
                   key={result.token}
                   initial={result.verification}
@@ -1026,7 +1141,7 @@ export default function Workspace({
                   }
                 />
               )}
-              {pending && conflict && (
+              {pending && !expired && conflict && (
                 <p className="error">
                   {t(
                     '文件已变更，不能应用这份方案。请放弃后重新生成。',
@@ -1034,7 +1149,7 @@ export default function Workspace({
                   )}
                 </p>
               )}
-              {pending && folder.canPark && !drafts && (
+              {pending && !expired && folder.canPark && !drafts && (
                 <small>
                   {t(
                     '如需跨重启暂存，请先在设置中开启本地草稿。',
@@ -1055,7 +1170,7 @@ export default function Workspace({
                   <small>{test.path}</small>
                 </label>
               )}
-              {pending && (
+              {pending && !expired && (
                 <div className="actions">
                   {folder.canPark && drafts && !ticket && (
                     <button className="outline" disabled={locked} onClick={park}>

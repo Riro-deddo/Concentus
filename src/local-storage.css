@@ -1,0 +1,44 @@
+.local-store {
+  display: grid;
+  gap: 1em;
+  font-size: 0.93em;
+}
+.local-store dl {
+  margin: 0;
+  border-radius: var(--radius);
+  background: var(--soft);
+  padding: 0.3em 1em;
+}
+.local-store dl div {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.8em;
+  padding: 0.58em 0;
+}
+.local-store dl div + div {
+  border-top: 1px solid var(--line);
+}
+.local-store dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.local-store p {
+  font-size: 0.93em;
+  color: var(--muted);
+}
+.local-store .error {
+  color: var(--red);
+}
+.storage-buttons {
+  display: flex;
+  gap: 0.72em;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.storage-buttons input[hidden] {
+  display: none;
+}
+.storage-buttons button {
+  min-height: 2.4em;
+}

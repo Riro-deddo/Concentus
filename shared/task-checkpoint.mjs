@@ -90,16 +90,31 @@ export function retainedHistory(runs) {
   let finished = 0
   const kept = runs.filter((r) => isPending(r) || ++finished <= 20)
   if (kept.filter(isPending).length > maxPending) throw Error('Checkpoint capacity reached')
-  const sizes = kept.map((r) => JSON.stringify(r).length + 1)
-  let size = sizes.reduce((sum, n) => sum + n, 1)
-  for (let i = kept.length - 1; size > 1_800_000 && i > 0; i--) {
-    if (isPending(kept[i])) continue
-    size -= sizes[i]
-    kept.splice(i, 1)
-  }
-  // As before, a single large task may fit the actual storage quota.
-  if (kept.length > 1 && size > 1_800_000) throw Error('Checkpoint storage full')
+  // The compatibility mirror has a smaller quota. Never use its character
+  // limit to decide whether an IndexedDB commit can keep a completed answer.
   return kept
+}
+
+// Restoring a backup must not replace a newer continuation or silently
+// evict a task. Run this again inside the same transaction as the write.
+export function mergeArchive(current, incoming) {
+  const map = new Map(current.map((r) => [r.id, r]))
+  for (const row of incoming) {
+    const previous = map.get(row.id)
+    if (previous && JSON.stringify(row) !== JSON.stringify(previous)) throw Error('History conflict')
+    if (!previous) map.set(row.id, row)
+  }
+  if (map.size > 40) throw Error('History capacity reached')
+  for (const row of map.values()) {
+    const visited = new Set()
+    for (let node = row; node?.resumedBy; node = map.get(node.resumedBy)) {
+      if (visited.has(node.id)) throw Error('Continuation cycle')
+      visited.add(node.id)
+    }
+  }
+  const merged = Array.from(map.values()).sort((a, b) => b.time - a.time)
+  if (retainedHistory(merged).length !== merged.length) throw Error('History capacity reached')
+  return merged
 }
 
 export function recordTask(history, task, sourceId) {

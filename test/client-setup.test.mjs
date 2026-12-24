@@ -210,6 +210,168 @@ test('failed setup leaves no work in the managed directory and never overwrites 
   await assert.rejects(installClient('agy', options))
   assert.equal(await readFile(existing, 'utf8'), 'keep')
 })
+
+function part(bytes, algorithm = 'sha512') {
+  return {
+    url: 'https://github.com/ollama/ollama/releases/download/v1.0.0/test.zip',
+    [algorithm]: createHash(algorithm).update(bytes).digest('hex'),
+    bytes: Buffer.byteLength(bytes),
+  }
+}
+const cut = () => new Response('abc', { headers: { 'Content-Length': '6' } })
+const suffix = (prefix = 'bytes 3-5/6') =>
+  new Response('def', {
+    status: 206,
+    headers: { 'Content-Range': prefix, 'Content-Length': '3' },
+  })
+test('interrupted component downloads resume across attempts and processes, verify all bytes and respect redirects', async (t) => {
+  const dir = await sandbox(t)
+  const asset = part('abcdef')
+  const path = join(dir, 'new')
+  const options = { cache: join(dir, 'cache'), retryDelays: [] }
+  await assert.rejects(downloadFile(asset, path, { ...options, fetchImpl: async () => cut() }))
+  const ranges = [],
+    retries = []
+  await downloadFile(asset, path, {
+    ...options,
+    retryDelays: [1],
+    retry: (n, at) => {
+      if (at) retries.push(n)
+    },
+    fetchImpl: async (url, { headers }) => {
+      ranges.push(new Headers(headers).get('Range'))
+      if (ranges.length === 1) return new Response(null, { status: 503 })
+      if (url === asset.url) return Response.redirect('https://release-assets.githubusercontent.com/test')
+      return suffix()
+    },
+  })
+  assert.deepEqual(ranges, ['bytes=3-', 'bytes=3-', 'bytes=3-'])
+  assert.deepEqual(retries, [1])
+  assert.equal(await readFile(path, 'utf8'), 'abcdef')
+})
+test('component retries reject bad offsets, corrupt prefixes and reused content from another pin', async (t) => {
+  const dir = await sandbox(t)
+  const path = join(dir, 'new')
+  const options = { cache: join(dir, 'cache'), retryDelays: [] }
+  const load = (bytes, fn) => downloadFile(part(bytes, 'sha256'), path, { ...options, fetchImpl: fn })
+  for (const response of [suffix('bytes 2-4/6'), suffix()]) {
+    await assert.rejects(load('zzzdef', async () => cut()))
+    await assert.rejects(
+      load('zzzdef', async () => response),
+      { reason: 'verify' },
+    )
+    assert.deepEqual(await readdir(options.cache), [])
+  }
+  await assert.rejects(load('abcxyz', async () => cut()))
+  let range
+  await load('abcdef', async (url, { headers }) => {
+    range = new Headers(headers).get('range')
+    return new Response('abcdef')
+  })
+  assert.equal(range, null)
+})
+test('a stalled component retries while regular progress extends the idle deadline', async (t) => {
+  const dir = await sandbox(t)
+  const path = join(dir, 'new')
+  let attempts = 0
+  await downloadFile(part('abcdef'), path, {
+    idleMs: 500,
+    retryDelays: [1],
+    fetchImpl: async (url, { signal }) => {
+      if (++attempts === 1) {
+        await once(signal, 'abort')
+        throw Error('no progress')
+      }
+      return new Response(
+        new ReadableStream({
+          async start(c) {
+            for (const ch of 'abcdef') {
+              c.enqueue(Buffer.from(ch))
+              await pause(110)
+            }
+            c.close()
+          },
+        }),
+      )
+    },
+  })
+  assert.equal(attempts, 2)
+  assert.equal(await readFile(path, 'utf8'), 'abcdef')
+})
+test('shutdown preserves a pinned component prefix, restart retries from disk and explicit discard removes it', async (t) => {
+  const root = await sandbox(t)
+  const ranges = []
+  const begin = { provider: 'ollama', action: 'install' }
+  for (const stage of ['close', 'fail', 'cancel']) {
+    let open
+    const fetchImpl = async (url, { headers }) => {
+      ranges.push(new Headers(headers).get('range'))
+      if (stage === 'fail') return new Response(null, { status: 503 })
+      return new Response(
+        new ReadableStream({
+          start(c) {
+            open = c
+            c.enqueue(new Uint8Array(32 * 1024))
+          },
+        }),
+      )
+    }
+    const { post, setup, poll, state } = await api(t, () => [missing('ollama')], {
+      install: (id, options) => installClient(id, { ...options, root, retryDelays: [], fetchImpl }),
+    })
+    assert.equal((await post(begin)).status, 200)
+    const cache = join(root, '.downloads')
+    if (stage === 'fail') {
+      const failed = await poll('failed')
+      assert.equal(failed.setupError, 'network')
+      assert.equal(failed.setupCancellable, true)
+      assert.equal((await post({ ...begin, action: 'cancel' })).status, 200)
+      assert.equal((await state()).setupError, 'cancelled')
+    } else {
+      for (let i = 0; i < 150; i++) {
+        const [file] = await readdir(cache).catch(() => [])
+        if (open && file && (await readFile(join(cache, file))).length === 32768) break
+        await pause(10)
+      }
+      assert.ok(open)
+      if (stage === 'close') {
+        await setup.close()
+        assert.equal((await readdir(cache)).length, 1)
+        continue
+      }
+      assert.equal((await post({ ...begin, action: 'cancel' })).status, 200)
+      assert.equal((await state()).setupError, 'cancelled')
+    }
+    assert.deepEqual(
+      await readdir(cache).catch((e) => {
+        if (e.code === 'ENOENT') return []
+        throw e
+      }),
+      [],
+    )
+    await setup.close()
+  }
+  assert.deepEqual(ranges, [null, 'bytes=32768-', null])
+})
+
+test('only the active component can be cancelled, even from a second view', async (t) => {
+  const gate = Promise.withResolvers()
+  const { post, poll, setup } = await api(t, () => [missing()], {
+    install: async (id, { signal, progress }) => {
+      progress(32)
+      gate.resolve()
+      await once(signal, 'abort')
+      signal.throwIfAborted()
+    },
+  })
+  assert.equal((await post(install)).status, 200)
+  await gate.promise
+  assert.equal((await poll('installing')).setupCancellable, true)
+  assert.equal((await post({ action: 'cancel', provider: 'ollama' })).status, 409)
+  assert.equal((await post({ action: 'cancel', provider: 'agy' })).status, 200)
+  assert.equal((await poll('failed')).setupError, 'cancelled')
+  assert.equal(setup.busy(), false)
+})
 test('incomplete client folders report a specific setup error without downloading or changing files', async (t) => {
   const root = await sandbox(t)
   const dest = join(root, 'agy')

@@ -331,7 +331,8 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
         }
         let panel = NSSavePanel()
         let name = (suggestedFilename as NSString).lastPathComponent
-        panel.nameFieldStringValue = name.hasSuffix(".md") ? name : "Concentus.md"
+        let backup = name.hasPrefix("Concentus-") && name.hasSuffix(".json")
+        panel.nameFieldStringValue = name.hasSuffix(".md") || backup ? name : "Concentus.md"
         panel.beginSheetModal(for: window) { result in completionHandler(result == .OK ? panel.url : nil) }
     }
 
@@ -356,8 +357,12 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
         if checking { return .terminateCancel }
         let request = UUID()
         quitRequest = request
-        view.evaluateJavaScript("document.querySelector('[data-review-pending]') ? 2 : document.querySelector('[data-task-active]') ? 1 : 0") { [weak self] result, _ in
+        view.evaluateJavaScript("document.querySelector('[data-review-pending]') ? 2 : document.querySelector('[data-task-active]') ? 1 : document.querySelector('[data-result-unsaved]') ? 3 : 0") { [weak self] result, _ in
             let state = result as? Int ?? 1
+            if state == 3 {
+                self?.finishQuit(request, saved: false)
+                return
+            }
             self?.confirmQuit(request, busy: state != 0, review: state == 2)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.confirmQuit(request, busy: true) }

@@ -27,6 +27,7 @@ export function usageReport(run, rows, display, language) {
   if (run.demo) return
   const groups = new Map()
   const total = counters()
+  const incomplete = counters()
   for (const [index, result] of run.results.entries()) {
     const step = rows[index]
     if (!step || !result || result.carried || result.attempted === false) continue
@@ -37,6 +38,7 @@ export function usageReport(run, rows, display, language) {
     if (!groups.has(key)) groups.set(key, { name: display(step), ...counters() })
     record(groups.get(key), result)
     record(total, result)
+    if (result.status === 'error' || result.status === 'stopped') record(incomplete, result)
   }
   if (!total.inputs && !total.outputs) return
 
@@ -51,6 +53,7 @@ export function usageReport(run, rows, display, language) {
     return [name, number.format(steps), count(inputTokens, inputs), count(outputTokens, outputs)]
   }
   const partial = total.inputs < total.steps || total.outputs < total.steps
+  const [, failedCount, failedInput, failedOutput] = row(incomplete)
   return {
     title: t('Token 用量', 'Token usage'),
     columns: [
@@ -67,6 +70,24 @@ export function usageReport(run, rows, display, language) {
         ? t(
             '破折号表示未提供，括号内为报告该项的步骤数与总步骤数。',
             ' A dash means unavailable. Fractions show how many steps reported each count.',
+          )
+        : '') +
+      (incomplete.steps
+        ? t(
+            '其中失败或中断 ' +
+              failedCount +
+              ' 步，输入 ' +
+              failedInput +
+              '，输出 ' +
+              failedOutput +
+              '。未回报用量的请求也可能已计费。',
+            ' Failed or interrupted steps · ' +
+              failedCount +
+              '. Input · ' +
+              failedInput +
+              '. Output · ' +
+              failedOutput +
+              '. Calls without reported usage may still be billed.',
           )
         : ''),
   }

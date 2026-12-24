@@ -10,7 +10,7 @@ import { confirmedModels } from '../shared/policy.mjs'
 type Props = {
   clients: Client[]
   canLogin: boolean
-  refresh: (reason?: 'return') => Promise<void>
+  refresh: (reason?: 'return' | 'manual') => Promise<void>
   use: (id: Provider) => void
   notify: (message: string) => void
 }
@@ -70,12 +70,17 @@ function downloadSize(bytes?: number) {
   return <span className="setup-size">{t('约 ', 'About ') + size}</span>
 }
 
-function SetupProgress({ starting, percent }: { starting: boolean; percent?: number }) {
+function SetupProgress({ starting, client }: { starting: boolean; client: Client }) {
+  const { setupPercent: percent, setupRetry, setupResuming } = client
   if (starting) return t('正在启动本机 Ollama 服务…', 'Starting the local Ollama service…')
   if (percent === undefined)
     return t('正在下载并安装官方组件…', 'Downloading and installing the official component…')
-  if (percent >= 100) return t('下载完成，正在安装…', 'Download complete. Installing…')
-  const label = t('正在下载', 'Downloading')
+  if (percent >= 100) return t('正在校验并安装…', 'Verifying and installing…')
+  const label = setupRetry
+    ? t(`等待第 ${setupRetry} 次重试`, `Retry ${setupRetry} pending`)
+    : setupResuming
+      ? t('正在续传', 'Resuming')
+      : t('正在下载', 'Downloading')
   return (
     <div className="setup-progress">
       {label} {percent}%
@@ -84,9 +89,16 @@ function SetupProgress({ starting, percent }: { starting: boolean; percent?: num
   )
 }
 
-function setupFailure({ id, setupError }: Client) {
+function setupFailure({ id, setupError, setupPercent, setupCancellable }: Client) {
   switch (setupError) {
+    case 'cancelled':
+      return t('已取消安装，已清理下载进度。', 'Installation cancelled. Partial download removed.')
     case 'network':
+      if (setupCancellable)
+        return t(
+          `下载中断，已保留 ${setupPercent}% 进度。请联网后继续。`,
+          `Download interrupted at ${setupPercent}%. Reconnect to resume.`,
+        )
       return t('下载失败，请检查网络。', 'Download failed. Check your connection.')
     case 'verify':
       return t('安装包校验失败。', 'Package verification failed.')
@@ -117,6 +129,7 @@ function desktopOnly(client: Client) {
 
 function stateLabel(client: Client, retry: boolean) {
   const { id, status, setupAction, setupStatus } = client
+  if (client.setupError === 'cancelled') return t('已取消', 'Cancelled')
   if (retry) return setupAction === 'start' ? t('启动失败', 'Start failed') : t('安装失败', 'Install failed')
   if (setupAction === 'start' || ollamaStopped(client)) return t('未启动', 'Stopped')
   if (id === 'ollama' && status === 'installed') return t('暂无模型', 'No models')
@@ -137,7 +150,7 @@ function ollamaStopped(client: Client) {
 }
 
 type BrowserAction = 'authorize' | 'open' | 'cancel'
-type ClientAction = NonNullable<Client['setupAction']> | 'login' | BrowserAction
+type ClientAction = NonNullable<Client['setupAction']> | 'login' | 'cancelInstall' | BrowserAction
 
 function busyMessage() {
   return t(
@@ -308,7 +321,10 @@ function qwenFailure(error: Client['qwenError']) {
     case 'unsupported':
       return t('当前版本不支持浏览器授权。', 'Browser authorization is unavailable for this version.')
     case 'network':
-      return t('无法连接 Qwen，请检查网络。', 'Cannot reach Qwen. Check your connection.')
+      return t(
+        '无法连接 Qwen。联网后请刷新状态，仍无法验证时再登录。',
+        'Cannot reach Qwen. Refresh after reconnecting, then sign in again if needed.',
+      )
     case 'expired':
       return t('授权已过期，请重新登录。', 'Authorization expired. Please sign in again.')
     case 'subscription':
@@ -558,8 +574,8 @@ export function ClientList({ clients, canLogin, use: select, notify, refresh }: 
   }, [clients, notices, failed])
 
   async function request(id: Provider, action: ClientAction) {
-    const setup = action === 'install' || action === 'start'
-    if (pending || (setup && busy)) return
+    const setup = action === 'install' || action === 'start' || action === 'cancelInstall'
+    if (pending || (setup && busy && action !== 'cancelInstall')) return
     setPending({ id, action })
     setNotices((old) => ({ ...old, [id]: undefined }))
     setFailed((old) => ({ ...old, [id]: undefined }))
@@ -570,7 +586,7 @@ export function ClientList({ clients, canLogin, use: select, notify, refresh }: 
         // Keep the login button locked during the service's launch cooldown.
         await Promise.all([refresh('return'), new Promise((resolve) => window.setTimeout(resolve, 3000))])
       } else if (setup) {
-        await api('clients/setup', { provider: id, action })
+        await api('clients/setup', { provider: id, action: action === 'cancelInstall' ? 'cancel' : action })
         // The service owns this job. The regular client watcher tracks it across views.
         await refresh()
       } else {
@@ -616,7 +632,8 @@ export function ClientList({ clients, canLogin, use: select, notify, refresh }: 
           setupBusy(client) ||
           (pending?.id === id && (pending.action === 'install' || pending.action === 'start'))
         const starting = setupStatus === 'starting' || setupAction === 'start'
-        const retry = !!setupAction && (setupStatus === 'failed' || failed[id] === setupAction)
+        const cancelled = client.setupError === 'cancelled'
+        const retry = !!setupAction && !cancelled && (setupStatus === 'failed' || failed[id] === setupAction)
         const notice = notices[id]
         if (client.browserLogin && !ready && !missing && !installing && !setupAction)
           return (
@@ -655,10 +672,11 @@ export function ClientList({ clients, canLogin, use: select, notify, refresh }: 
             </div>
             <div className="client-hint" aria-live="polite">
               {installing ? (
-                <SetupProgress starting={starting} percent={client.setupPercent} />
+                <SetupProgress starting={starting} client={client} />
               ) : (
                 <>
                   {retry && <div className="error">{setupFailure(client)}</div>}
+                  {cancelled && <div>{setupFailure(client)}</div>}
                   {desktopOnly(client) && t('需补装命令行组件。', 'The command-line component is required. ')}
                   {setupAction ? (
                     <>
@@ -709,11 +727,22 @@ export function ClientList({ clients, canLogin, use: select, notify, refresh }: 
               )}
             </div>
             <div className="connect-actions">
-              {installing ? (
-                <button className="outline" disabled aria-busy="true">
-                  <RefreshCw className="spin" />
-                  {starting ? t('启动中', 'Starting') : t('安装中', 'Installing')}
+              {client.setupCancellable && (
+                <button
+                  className="outline"
+                  disabled={!!pending || (busy && !installing)}
+                  onClick={() => request(id, 'cancelInstall')}
+                >
+                  {installing ? t('取消安装', 'Cancel install') : t('清除下载', 'Discard download')}
                 </button>
+              )}
+              {installing ? (
+                client.setupCancellable ? null : (
+                  <button className="outline" disabled aria-busy="true">
+                    <RefreshCw className="spin" />
+                    {starting ? t('启动中', 'Starting') : t('安装中', 'Installing')}
+                  </button>
+                )
               ) : usable ? (
                 <button className="primary" onClick={() => select(id)}>
                   <Plus />
@@ -726,7 +755,13 @@ export function ClientList({ clients, canLogin, use: select, notify, refresh }: 
                   onClick={() => request(id, setupAction)}
                 >
                   {retry ? <RefreshCw /> : starting ? <Play /> : <Download />}
-                  {retry ? t('重试', 'Retry') : starting ? t('启动', 'Start') : t('安装', 'Install')}
+                  {retry && client.setupCancellable
+                    ? t('继续下载', 'Resume download')
+                    : retry
+                      ? t('重试', 'Retry')
+                      : starting
+                        ? t('启动', 'Start')
+                        : t('安装', 'Install')}
                 </button>
               ) : ollamaStopped(client) ? (
                 <a className="outline" href={source.url} {...external}>

@@ -1,0 +1,286 @@
+const { chromium } = require('playwright-core')
+const { once } = require('node:events')
+const assert = require('node:assert/strict')
+;(async () => {
+  const { createApp } = await import('../server/http.mjs')
+  let calls = 0,
+    answer = '离线回答'
+  const errors = []
+  const clients = ['codex', 'agy'].map((id) => ({
+    id,
+    status: 'ready',
+    models: [],
+    verifiedModels: [],
+    detail: '',
+  }))
+  const app = createApp({
+    discover: async () => clients,
+    invoke: async () => {
+      calls++
+      return answer
+    },
+  })
+  const browser = await chromium.launch({ channel: 'chrome' })
+  try {
+    app.listen(0, '127.0.0.1')
+    await once(app, 'listening')
+    const base = 'http://127.0.0.1:' + app.address().port + '/'
+
+    const seeded = {
+      id: 'qa',
+      time: Date.now(),
+      mode: 'single',
+      steps: [{ provider: 'codex', model: '' }],
+      prompt: '旧任务仅作本机测试',
+      results: [{ status: 'done', output: '原有记录仅供测试，此处不含用户信息。' }],
+    }
+    const stored = () => JSON.parse(localStorage.getItem('concentus:history:v1') || '[]')
+    async function open(test, entries = [], viewport = { width: 1200, height: 820 }) {
+      const context = await browser.newContext({
+        locale: 'zh-CN',
+        viewport,
+        reducedMotion: 'reduce',
+        serviceWorkers: 'block',
+        storageState: {
+          cookies: [],
+          origins: [
+            {
+              origin: new URL(base).origin,
+              localStorage: [{ name: 'concentus:history:v1', value: JSON.stringify(entries) }],
+            },
+          ],
+        },
+      })
+      context.setDefaultTimeout(12000)
+      context.on('weberror', (e) => errors.push([test, e.error().message]))
+      context.on('console', (m) => {
+        if (['error', 'warning'].includes(m.type())) errors.push([test, m.type(), m.text().slice(0, 180)])
+      })
+      await context.route('**/*', (r) => (r.request().url().startsWith(base) ? r.continue() : r.abort()))
+      const page = await context.newPage()
+      return { context, page }
+    }
+    async function load(p) {
+      await p.goto(base)
+      await p.locator('.service .on').waitFor({ state: 'attached' })
+      assert.equal(p.url(), base)
+      assert.match(await p.title(), /Concentus/)
+      assert.equal(await p.locator('vite-error-overlay,nextjs-portal').count(), 0)
+    }
+    async function submit(p) {
+      await p.evaluate(() => {
+        const key = 'concentus:flows:v1'
+        localStorage.setItem(
+          key,
+          JSON.stringify([
+            {
+              id: 'test',
+              updatedAt: Date.now(),
+              name: '断点验收',
+              steps: [{ provider: 'codex', model: '' }],
+              mode: 'single',
+              prompt: '验证这条任务能否正确保存',
+              demo: false,
+            },
+          ]),
+        )
+        window.dispatchEvent(new StorageEvent('storage', { key }))
+      })
+      await p.getByTitle('断点验收', { exact: true }).click()
+      await p.locator('button.send-task').click()
+      await p.locator('dialog[open] .primary').click()
+    }
+    const button = (page, name) => page.getByRole('button', { name, exact: true })
+    async function settings(page) {
+      await page.locator('aside .bottom > button').click()
+      await button(page, '本地存储').click()
+      await page.locator('.local-store').waitFor()
+    }
+    {
+      const { context, page } = await open('mid-write')
+      await load(page)
+      await page.evaluate(() => {
+        const put = IDBObjectStore.prototype.put
+        IDBObjectStore.prototype.put = function (v, ...args) {
+          if (typeof v === 'string' && JSON.parse(v)[0]?.results[0].status === 'done')
+            throw new DOMException('Quota', 'QuotaExceededError')
+          return put.call(this, v, ...args)
+        }
+        window.restoreStorage = () => {
+          IDBObjectStore.prototype.put = put
+        }
+      })
+      await submit(page)
+      await page.locator('[data-result-unsaved] .save-warning').waitFor()
+      assert.equal(await page.evaluate(() => window.concentusFlushHistory()), false)
+      assert.equal(await page.locator('[data-task-active]').count(), 0)
+      await page.locator('aside nav button').first().click()
+      await page.evaluate(() => window.restoreStorage())
+      await button(page, '重试保存').click()
+      await page.locator('[data-result-unsaved]').waitFor({ state: 'detached' })
+      assert.equal(await page.evaluate(() => window.concentusFlushHistory()), true)
+      assert.equal(calls, 1)
+      await load(page)
+      assert.equal((await page.evaluate(stored))[0].results[0].output, answer)
+      console.log('PASS final-write failure, protected navigation, retry without another call')
+      await context.close()
+    }
+    {
+      const { context, page } = await open('concurrent-delete', [seeded])
+      await load(page)
+      await page.locator('.history-entry > button:first-child').first().click()
+      await page.locator('.follow-up textarea').waitFor()
+      const second = await context.newPage()
+      await load(second)
+      await second.locator('.history-entry').first().hover()
+      await second.locator('.history-entry .side-remove').first().click()
+      await second.locator('dialog[open] .danger').click()
+      await page.locator('.follow-up textarea').waitFor({ state: 'detached' })
+      assert.equal(await page.getByText(seeded.results[0].output, { exact: true }).count(), 0)
+      assert.deepEqual(await page.evaluate(stored), [])
+      await context.close()
+      console.log('PASS removal closes the other window’s stale detail view')
+    }
+    {
+      const { context, page } = await open('incompatible', [seeded])
+      await load(page)
+      await page.evaluate(async (row) => {
+        const req = indexedDB.open('concentus-history', 1)
+        const db = await new Promise((y, n) => {
+          req.onsuccess = () => y(req.result)
+          req.onerror = n
+        })
+        const tx = db.transaction('history', 'readwrite')
+        tx.objectStore('history').put(JSON.stringify([row, { id: 'incompatible' }]), 'current')
+        await new Promise((y, n) => {
+          tx.oncomplete = y
+          tx.onabort = n
+        })
+        db.close()
+      }, seeded)
+      await load(page)
+      await submit(page)
+      await page.waitForFunction(
+        () =>
+          JSON.parse(localStorage.getItem('concentus:history:v1'))[0]?.results[0]?.status === 'done' &&
+          !document.querySelector('[data-task-active]') &&
+          document.querySelector('.follow-up'),
+      )
+      const rows = await page.evaluate(stored)
+      assert.equal(rows.length, 2)
+      assert.deepEqual(rows[1], seeded)
+      await load(page)
+      await settings(page)
+      await button(page, '导出隔离记录').waitFor()
+      const download = page.waitForEvent('download')
+      await button(page, '导出全部历史').click()
+      const file = await download
+      const raw = await require('node:fs/promises').readFile(await file.path())
+      assert.deepEqual(JSON.parse(raw).runs, rows)
+      await button(page, '清理已完成任务').click()
+      await button(page, '确认清理').click()
+      await page.locator('.local-store [role=status]').filter({ hasText: '清理完成' }).waitFor()
+      assert.deepEqual(await page.evaluate(stored), [])
+      const restore = async (buffer) => {
+        await page
+          .locator('.local-store input[type=file]')
+          .setInputFiles({ name: file.suggestedFilename(), mimeType: 'application/json', buffer })
+      }
+      await restore(
+        Buffer.from(
+          JSON.stringify({
+            format: 'concentus-history-v1',
+            runs: [seeded, { ...seeded, id: 'bad', results: [{ status: 'done', final: {} }] }],
+          }),
+        ),
+      )
+      await page.locator('.local-store [role=status]').filter({ hasText: '未导入' }).waitFor()
+      assert.deepEqual(await page.evaluate(stored), [])
+      await restore(raw)
+      assert.deepEqual(await page.evaluate(stored), [])
+      await button(page, '确认导入').click()
+      await page.locator('.local-store [role=status]').filter({ hasText: '新增 2' }).waitFor()
+      assert.deepEqual(await page.evaluate(stored), rows)
+      assert.equal(calls, 2)
+      await context.close()
+      console.log(
+        'PASS corrupt row isolation, backup, cleanup, invalid import rejection and restore without dispatch',
+      )
+    }
+    {
+      const pending = Array.from({ length: 19 }, (_, i) => ({
+        ...seeded,
+        id: 'task-' + i,
+        mode: 'parallel',
+        demo: false,
+        prompt: 'pending ' + i,
+        interrupted: true,
+        hiddenFromRecent: true,
+        steps: [
+          { provider: 'codex', model: '' },
+          { provider: 'agy', model: '' },
+        ],
+        results: [
+          { status: 'done', output: 'saved '.repeat(15650) },
+          { status: 'stopped', attempted: true },
+        ],
+      }))
+      answer = 'sample output '.repeat(2300)
+      const { context, page } = await open('large', pending)
+      await load(page)
+      await submit(page)
+      await page.waitForFunction(
+        () =>
+          JSON.parse(localStorage.getItem('concentus:history:v1'))[0]?.results[0].output?.startsWith(
+            'sample',
+          ) && !document.querySelector('[data-task-active]'),
+      )
+      await load(page)
+      const all = await page.evaluate(stored)
+      assert.equal(all[0].results[0].output, answer)
+      assert.deepEqual(all.slice(1), pending)
+      await context.close()
+      console.log('PASS 19 open checkpoints plus a result beyond the legacy size limit')
+    }
+    {
+      const { context, page } = await open('blocked')
+      await page.addInitScript(() =>
+        Object.defineProperty(window, 'localStorage', {
+          get() {
+            throw new DOMException('Site storage unavailable', 'SecurityError')
+          },
+        }),
+      )
+      await load(page)
+      await page.locator('.composer textarea').waitFor()
+      await context.close()
+      console.log('PASS storage blocked without blank screen')
+    }
+    {
+      const { context, page } = await open('narrow', [seeded], { width: 360, height: 720 })
+      await load(page)
+      await page.locator('.composer textarea').fill('确认按钮应在首屏可见')
+      await page.locator('button.send-task').click()
+      await page.locator('dialog[open] .primary').waitFor()
+      assert.equal(
+        await page.evaluate(
+          () =>
+            document.body.scrollWidth <= innerWidth &&
+            document.querySelector('dialog[open] .primary').getBoundingClientRect().bottom <= innerHeight,
+        ),
+        true,
+      )
+      await context.close()
+      console.log('PASS narrow confirmation footer')
+    }
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+    app.emit('shutdown')
+    app.closeAllConnections()
+    app.close()
+  }
+})().catch((e) => {
+  console.error(e)
+  process.exitCode = 1
+})

@@ -173,6 +173,39 @@ test('temporary folders inside the real project are refused before writing', asy
   await assert.rejects(apply(session), WorkspaceFileError)
 })
 
+test('a green process with all tests skipped or pending is not an effective check', async (t) => {
+  const session = await workspace(
+    t,
+    "import { test } from 'node:test'; test.skip('later',()=>{}); test.todo('future')",
+  )
+  const report = await verify(session)
+  const { candidate } = report.results[0]
+  assert.equal(candidate.exitCode, 0)
+  assert.equal(report.status, 'failed')
+  assert.equal(candidate.counts.passed, 0)
+  assert.equal(candidate.counts.skipped, 1)
+  assert.equal(candidate.counts.todo, 1)
+  assert.equal(candidate.reason, 'empty')
+  await assert.rejects(apply(session), WorkspaceFileError)
+})
+
+test('fewer executed tests in a proposed script flag a regression even if the remaining test passes', async (t) => {
+  const before = "import { test } from 'node:test'; test('first',()=>{}); test('second',()=>{})"
+  const session = await workspace(t, before)
+  session.pending.changes.push({
+    path: testFile,
+    before,
+    after: before.replace("test('second'", "test.skip('second'"),
+  })
+  const report = await verify(session)
+  const { baseline, candidate } = report.results[0]
+  assert.equal(baseline.counts.passed, 2)
+  assert.equal(candidate.counts.passed, 1)
+  assert.equal(candidate.reason, 'reduced')
+  assert.equal(report.status, 'failed')
+  await assert.rejects(apply(session), WorkspaceFileError)
+})
+
 test('both copies handle spaces and Unicode paths without permission to run children or workers', async (t) => {
   const session = await workspace(t, '')
   const temp = await temporary(t)

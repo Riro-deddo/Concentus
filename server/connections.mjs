@@ -373,6 +373,8 @@ export function createConnections({
     return answer
   }
   return {
+    loginPending: () => !!(browserLogin?.busy?.() || qwenLogin?.busy?.()),
+    retryLogin: () => !closed && discoverAccounts() && qwenLogin?.retryIfDue?.(),
     ...(browserLogin && {
       browserLogin: (body) =>
         browserLogin.request(body, () => (watch ? watch.verifyClients() : native.discover())),

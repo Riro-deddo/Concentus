@@ -27,3 +27,6 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/qa" --ignore-scripts --no-audit --no-fund playwright-core@1.62.1
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-workbench.cjs
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-recovery.cjs
+          NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-history.cjs
+          NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-model-limits.cjs
+          NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-planning.cjs

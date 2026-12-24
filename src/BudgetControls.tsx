@@ -1,7 +1,9 @@
 import { useState } from 'react'
 import { ChevronDown, Wallet } from 'lucide-react'
 import { language, t } from './i18n'
+import { display, type Spec } from './data'
 import {
+  relayOutputLimit,
   validateLimits,
   validateRoutes,
   type BudgetLimits,
@@ -185,7 +187,46 @@ export function BudgetControls({ value, steps = [], items = [], disabled = false
   )
 }
 
-export function BudgetReport({ summary }: { summary?: BudgetSummary }) {
+type RelayPreviewProps = {
+  spec?: Spec | null
+  budget?: BudgetSummary
+  items?: readonly { router: string; outputLimit: number | null; context: number | null }[]
+}
+
+export function RelayLimitPreview({ spec, budget, items = [] }: RelayPreviewProps) {
+  if (!spec?.tokenLimit || spec.mode !== 'relay' || spec.demo) return null
+  const offset = spec.resume?.length ?? 0
+  const requested = Math.min(spec.tokenLimit, spec.limits?.outputTokens ?? Infinity)
+  if (!Number.isSafeInteger(requested) || requested < 256) return null
+  const limits = spec.steps.slice(offset).map((step, i) => {
+    const rate = step.provider === 'openrouter' ? items.find((item) => item.router === step.model) : undefined
+    return { step, limit: budget?.relayLimits?.[i] ?? relayOutputLimit(requested, rate) }
+  })
+  if (!limits.some(({ limit }) => limit < requested)) return null
+  return (
+    <div className="relay-limit-preview">
+      <strong>
+        {budget?.relayLimits
+          ? t('每棒输出预算', 'Output budget by step')
+          : t('按本机模型库预计', 'Estimated from the local catalog')}
+      </strong>
+      {limits.map(({ step, limit }, i) => (
+        <div key={i}>
+          <span>
+            {offset + i + 1} · {display(step)}
+          </span>
+          <span>
+            {limit} {t('Token', 'tokens')} · {t('约 ', 'handoff near ')}
+            {Math.floor(limit * 0.85)}
+            {t(' 时交接', '')}
+          </span>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+export function BudgetReport({ summary, limits }: { summary?: BudgetSummary; limits?: BudgetLimits }) {
   if (!summary) return null
   const { calls, reportedUsd, estimatedUsd, reservedUsd, unpricedCalls } = summary
   return (
@@ -194,10 +235,22 @@ export function BudgetReport({ summary }: { summary?: BudgetSummary }) {
         {t('本次调用 ', 'Calls this run · ')}
         {calls}
       </strong>
+      {limits?.calls !== undefined && (
+        <span>
+          {t('剩余调用 ', 'Calls left · ')}
+          {Math.max(0, limits.calls - calls)}
+        </span>
+      )}
       {reservedUsd > 0 && (
         <span>
           {t('已预留 ', 'Reserved ')}
           {money(reservedUsd)}
+        </span>
+      )}
+      {limits?.usd !== undefined && (
+        <span>
+          {t('可再预留 ', 'Available to reserve · ')}
+          {money(Math.max(0, Math.round((limits.usd - reservedUsd) * 1e9) / 1e9))}
         </span>
       )}
       {reportedUsd != null && (

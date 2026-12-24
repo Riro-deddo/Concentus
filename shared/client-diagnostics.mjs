@@ -11,7 +11,10 @@ export function loginChecks(client, language, terminal) {
   const missing = client.cliInstalled === false || status === 'missing'
   const phase = qwenLogin || browserLogin
   const ready = status === 'ready' && !client.qwenBlocked
-  const checking = client.qwenModelCheck || qwenError === 'subscription'
+  const connectionLost = qwenError === 'network'
+  const rejected = qwenError === 'expired' || qwenError === 'denied'
+  const checking = (client.qwenModelCheck && !rejected) || qwenError === 'subscription'
+  const refresh = t('无法连接 Qwen，请联网后刷新状态', 'Cannot reach Qwen. Reconnect and refresh status.')
   const verifying = phase === 'verifying' || browserError === 'unverified'
   const waiting = phase === 'waiting'
   const handoffFailed = browserError === 'open' || (waiting && qwenError === 'failed')
@@ -48,12 +51,21 @@ export function loginChecks(client, language, terminal) {
   else if (waiting)
     add(handoff, 'pending', t('已请求打开浏览器，请查看授权页', 'Browser requested. Check the sign-in page.'))
   else if (phase === 'starting') add(handoff, 'pending', t('正在启动授权流程', 'Starting sign-in.'))
+  else if (connectionLost) add(handoff, 'issue', refresh)
   else if (phase === 'failed') add(handoff, 'issue', t('流程中断，请重新登录', 'Sign-in stopped. Try again.'))
   else add(handoff, 'idle', t('尚未启动', 'Not started'))
 
   const auth = t('登录确认', 'Sign-in confirmation')
   if (missing || offline || terminalFailed) add(auth, 'idle', t('未检查', 'Not checked'))
   else if (ready || checking) add(auth, 'ok', t('客户端已确认登录', 'Sign-in confirmed by the client.'))
+  else if (rejected)
+    add(
+      auth,
+      'issue',
+      qwenError === 'expired'
+        ? t('授权已过期，请重新登录', 'Authorization expired. Sign in again.')
+        : t('授权被拒绝，请检查账号权限', 'Authorization denied. Check account access.'),
+    )
   else if (terminal || (!phase && status === 'installed'))
     add(
       auth,
@@ -75,7 +87,8 @@ export function loginChecks(client, language, terminal) {
   const models = t('具体型号', 'Model access')
   if (count) add(models, 'ok', t(`已确认 ${count} 款`, `${count} verified`))
   else if (checking) {
-    if (phase === 'failed')
+    if (connectionLost) add(models, 'issue', refresh)
+    else if (phase === 'failed')
       add(
         models,
         'issue',

@@ -295,10 +295,12 @@ test('only the desktop session can install and the task lock stays held across n
   const { client, sent } = await fixture(t)
   assert.throws(() => createApp({}, undefined, { updates: client }), /authenticated/)
   const desktopSecret = '12'.repeat(32)
+  let authorizing = false
   const blocked = Promise.withResolvers(),
     started = Promise.withResolvers()
   const server = createApp(
     {
+      loginPending: () => authorizing,
       invoke: async () => {
         started.resolve()
         return blocked.promise
@@ -337,6 +339,10 @@ test('only the desktop session can install and the task lock stays held across n
     blocked.resolve('Complete')
   }
   await (await running).text()
+  authorizing = true
+  assert.equal((await (await post('updates', install)).json()).error, 'login')
+  assert.equal(sent.length, 0)
+  authorizing = false
   assert.equal((await (await post('updates', install)).json()).phase, 'installing')
   assert.equal((await post('run', task)).status, 409)
   assert.equal(sent.length, 1)

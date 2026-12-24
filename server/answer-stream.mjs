@@ -1,4 +1,5 @@
 import { answerText, apiAnswer } from './protocols.mjs'
+import { apiUsage } from './usage.mjs'
 
 const limit = 1024 * 1024
 const interrupted = '模型回复流中断，请重试。'
@@ -186,6 +187,11 @@ export async function readCloudStream(body, provider, key, onDelta, signal, onUs
         answer.finish()
         return final
       }
+      if (
+        data.type === 'response.incomplete' &&
+        data.response?.incomplete_details?.reason === 'max_output_tokens'
+      )
+        apiUsage(provider, data.response.usage, key, onUsage)
       if (data.type === 'response.failed' || data.type === 'response.incomplete')
         throw Object.assign(Error(interrupted), { modelDenied: modelDenied(data.response) })
     } else if (provider === 'anthropic') {
@@ -236,12 +242,22 @@ export async function readCloudStream(body, provider, key, onDelta, signal, onUs
       // tool arguments, heartbeat events, metadata or alternate choices.
       // Compatible providers may send a final usage-only chunk with choices: [].
       if (data.usage) {
-        usage = data.usage
-        onCost?.(usage.cost)
+        // Some routes report billing separately from the token totals.
+        usage ??= {}
+        for (const field of ['prompt_tokens', 'completion_tokens'])
+          if (data.usage[field] != null) usage[field] = data.usage[field]
+        onCost?.(data.usage.cost)
       }
       const choice = data.choices?.[0]
       if (!choice || (choice.index != null && choice.index !== 0)) continue
+      // Keep draining the bounded stream for its final usage/cost trailer.
+      // A later choice cannot overwrite a length stop or publish new text.
+      if (reason === 'length') continue
       if (choice.error && modelDenied(data)) throw Object.assign(Error(interrupted), { modelDenied: true })
+      if (!choice.error && choice.finish_reason === 'length') {
+        reason = 'length'
+        continue
+      }
       const message = choice.delta ?? choice.message
       if (message?.role) assistant = message.role === 'assistant'
       const part = answerText(provider, { choices: [{ ...choice, message }] })
@@ -252,7 +268,10 @@ export async function readCloudStream(body, provider, key, onDelta, signal, onUs
   if (provider === 'openai' || provider === 'anthropic' || !reason) throw Error(interrupted)
   return apiAnswer(
     provider,
-    { choices: [{ message: { content: answer.finish() }, finish_reason: reason }], usage },
+    {
+      choices: [{ message: { content: reason === 'length' ? '' : answer.finish() }, finish_reason: reason }],
+      usage,
+    },
     key,
     undefined,
     onUsage,

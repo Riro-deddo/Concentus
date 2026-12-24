@@ -258,10 +258,21 @@ export type Client = {
   desktopInstalled?: boolean
   cliInstalled?: boolean
   setupAction?: 'install' | 'start'
+  setupRetry?: number
+  setupResuming?: boolean
+  setupCancellable?: boolean
   setupStatus?: 'installing' | 'starting' | 'failed' | 'complete'
   setupBytes?: number
   setupPercent?: number
-  setupError?: 'network' | 'verify' | 'storage' | 'incomplete' | 'unsupported' | 'start' | 'unavailable'
+  setupError?:
+    | 'network'
+    | 'verify'
+    | 'storage'
+    | 'incomplete'
+    | 'unsupported'
+    | 'start'
+    | 'unavailable'
+    | 'cancelled'
   workspaceDefault?: boolean
   verifiedModels?: string[]
   retiredModels?: string[]
@@ -317,6 +328,7 @@ export type Spec = {
   tokenLimit?: number
 }
 export type Result = {
+  effectiveTokenLimit?: number
   budget?: import('../shared/budget-controls.mjs').BudgetSummary
   trace?: import('../shared/review-trace.mjs').TraceEntry[]
   status: 'waiting' | 'running' | 'done' | 'error' | 'skipped' | 'stopped' | 'handoff'
@@ -613,46 +625,119 @@ export async function stream(
 }
 
 export const historyKey = 'concentus:history:v1'
-export function decodeHistory(raw: string, committed = false): Run[] {
-  const value = JSON.parse(raw)
-  if (!Array.isArray(value)) throw Error('Invalid history')
-  const valid = value.filter(
-    (r) =>
+function validResult(row: Result) {
+  return (
+    row &&
+    ['done', 'skipped', 'error', 'stopped'].includes(row.status) &&
+    [row.output, row.note, row.assignment, row.error, row.alias, row.webPrompt, row.delta].every(
+      (v) => v === undefined || typeof v === 'string',
+    ) &&
+    [row.attempted, row.carried, row.exhausted, row.limitApplied, row.continued, row.final].every(
+      (v) => v === undefined || typeof v === 'boolean',
+    ) &&
+    [
+      row.inputTokens,
+      row.outputTokens,
+      row.effectiveTokenLimit,
+      row.sequence,
+      row.replyTo,
+      row.duplicateOf,
+      row.seenThrough,
+    ].every((v) => v === undefined || Number.isSafeInteger(v)) &&
+    (!row.tasks || (Array.isArray(row.tasks) && row.tasks.every((v) => typeof v === 'string'))) &&
+    (!row.handover || (typeof row.handover.progress === 'string' && typeof row.handover.next === 'string')) &&
+    (!row.trace ||
+      (Array.isArray(row.trace) &&
+        row.trace.every(
+          (item) =>
+            item &&
+            ['adopt', 'dispute', 'open'].includes(item.kind) &&
+            Number.isSafeInteger(item.index) &&
+            typeof item.quote === 'string' &&
+            typeof item.reason === 'string',
+        )))
+  )
+}
+// Keep valid siblings readable when a record is incomplete or from an
+// incompatible build. Never feed unvalidated backup fields to the renderer.
+export function decodeHistory(value: unknown) {
+  const seen = new Set<string>()
+  const valid: Run[] = []
+  const rejected: unknown[] = []
+  if (!Array.isArray(value)) return { valid, rejected: [value] }
+  for (const r of value) {
+    if (
       typeof r?.id === 'string' &&
+      r.id.length &&
+      !seen.has(r.id) &&
+      (r.resumedBy === undefined || typeof r.resumedBy === 'string') &&
       typeof r.prompt === 'string' &&
+      [r.demo, r.hiddenFromRecent, r.interrupted, r.handoff].every(
+        (v) => v === undefined || typeof v === 'boolean',
+      ) &&
+      (r.tokenLimit === undefined || Number.isSafeInteger(r.tokenLimit)) &&
+      (!r.budget ||
+        (typeof r.budget === 'object' &&
+          !Array.isArray(r.budget) &&
+          Object.entries(r.budget).every(([key, n]) =>
+            key === 'relayLimits'
+              ? Array.isArray(n) && n.every(Number.isSafeInteger)
+              : typeof n === 'number' && Number.isFinite(n),
+          ))) &&
+      (!r.limits ||
+        (typeof r.limits === 'object' &&
+          !Array.isArray(r.limits) &&
+          Object.values(r.limits).every((n) => typeof n === 'number' && Number.isFinite(n)))) &&
       (!r.thread ||
         (typeof r.thread.question === 'string' &&
           Array.isArray(r.thread.turns) &&
           r.thread.turns.every(
-            (turn: { question?: unknown; answer?: unknown }) =>
-              typeof turn?.question === 'string' && typeof turn.answer === 'string',
+            (turn: Thread['turns'][number]) =>
+              typeof turn?.question === 'string' &&
+              typeof turn.answer === 'string' &&
+              (!turn.answerOptions ||
+                (Array.isArray(turn.answerOptions) &&
+                  turn.answerOptions.every(
+                    (o) =>
+                      o &&
+                      typeof o.text === 'string' &&
+                      typeof o.label === 'string' &&
+                      Number.isInteger(o.id),
+                  ))),
           ))) &&
       ['single', 'parallel', 'relay'].includes(r.mode) &&
       Number.isFinite(r.time) &&
+      Math.abs(r.time) <= 8.64e15 &&
       Array.isArray(r.steps) &&
       r.steps.length > 0 &&
-      r.steps.every((s: Step) => s && Object.hasOwn(sources, s.provider) && typeof s.model === 'string') &&
+      r.steps.every(
+        (s: Step) =>
+          s &&
+          typeof s.provider === 'string' &&
+          Object.hasOwn(sources, s.provider) &&
+          typeof s.model === 'string' &&
+          (s.instruction === undefined || typeof s.instruction === 'string'),
+      ) &&
       (!r.team ||
         (r.mode === 'parallel' &&
           Number.isInteger(r.team.lead) &&
           r.steps[r.team.lead] &&
           Number.isInteger(r.team.reviewer) &&
           r.steps[r.team.reviewer] &&
+          [r.team.live, r.team.blind].every((v) => v === undefined || typeof v === 'boolean') &&
+          (r.team.callBudget === undefined || Number.isSafeInteger(r.team.callBudget)) &&
           Number.isInteger(r.team.rounds ?? 0) &&
           (r.team.rounds ?? 0) >= 0 &&
           (r.team.rounds ?? 0) <= 3)) &&
       Array.isArray(r.results) &&
-      r.results.length === runRows(r).length &&
-      r.results.every(
-        (row: Result) =>
-          row &&
-          typeof row.status === 'string' &&
-          (row.output === undefined || typeof row.output === 'string'),
-      ),
-  )
-  // An incompatible history must not be re-saved as an empty database.
-  if (valid.length !== value.length && (committed || !valid.length)) throw Error('Invalid checkpoint')
-  return valid
+      r.results.length === (r.team ? 2 + r.steps.length * (1 + (r.team.rounds ?? 0)) : r.steps.length) &&
+      r.results.every(validResult)
+    ) {
+      seen.add(r.id)
+      valid.push(r)
+    } else rejected.push(r)
+  }
+  return { valid, rejected }
 }
 export function exportRun(run: Run, usage = '', trace = '') {
   const rows = runRows(run)
@@ -687,6 +772,12 @@ export function exportRun(run: Run, usage = '', trace = '') {
       r.carried && t('沿用已保存的正文，本次未调用。', 'Restored from a saved step. No new call.'),
       r.inputTokens !== undefined && t('输入 Token 数 ', 'Input tokens · ') + r.inputTokens,
       r.outputTokens !== undefined && t('输出 Token 数 ', 'Output tokens · ') + r.outputTokens,
+      r.effectiveTokenLimit !== undefined &&
+        !run.demo &&
+        !r.carried &&
+        (r.limitApplied ? t('输出上限 ', 'Output limit · ') : t('提示预算 ', 'Requested limit · ')) +
+          r.effectiveTokenLimit +
+          t(' Token', ' tokens'),
       r.final && t('### 最终答复', '### Final answer'),
       r.output,
       r.final && trace,
@@ -710,8 +801,7 @@ export function exportRun(run: Run, usage = '', trace = '') {
       ]),
       question(run),
       run.team?.callBudget && t('总调用预算 ', 'Call budget · ') + run.team.callBudget + t(' 次', ' calls'),
-      run.tokenLimit &&
-        t('每棒输出预算 ', 'Output budget per step · ') + run.tokenLimit + t(' Token', ' tokens'),
+      run.tokenLimit && t('每棒申请预算 ', 'Requested per step · ') + run.tokenLimit + t(' Token', ' tokens'),
       usage,
       ...items,
     ]

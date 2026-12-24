@@ -21,6 +21,12 @@ async function fixture(t, mode = 'success', options = {}) {
     const [mode, id, marker, ...args] = process.argv.slice(2)
     if (args.join(' ') !== (id === 'claude' ? 'auth login' : 'login')) process.exit(11)
     if (mode === 'silent') setInterval(() => {}, 1000)
+    else if (mode === 'split') {
+      process.stdout.write('htt')
+      process.stderr.write('ps://example.invalid/SECRET-STATE')
+      setTimeout(() => process.stdout.write('ps://example.invalid/SECRET-STATE'), 95)
+      setInterval(() => {}, 1000)
+    }
     else {
       process.stderr.write('Opening browser to sign in…\\nhttps://example.invalid/SECRET-STATE\\n')
       process.stdin.resume()
@@ -84,6 +90,14 @@ async function fixture(t, mode = 'success', options = {}) {
 }
 
 for (const provider of ids) {
+  test(provider + ' recognizes a split login signal and releases the restart guard on cancel', async (t) => {
+    const f = await fixture(t, 'split')
+    assert.equal(await f.send({ provider, action: 'start' }), 200)
+    await f.until(provider, 'waiting')
+    assert.equal(f.clients.loginPending(), true)
+    assert.equal(await f.send({ provider, action: 'cancel' }), 200)
+    assert.equal(f.clients.loginPending(), false)
+  })
   test(
     provider + ' starts the official login directly, then checks fresh credentials before Use',
     async (t) => {

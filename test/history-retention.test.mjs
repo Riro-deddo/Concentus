@@ -20,13 +20,24 @@ test('recent results cannot displace unfinished tasks and completed history stay
     completed.slice(0, 20),
   )
 })
-test('evict old finished work first under pressure and never silently discard an unfinished record', () => {
+test('IndexedDB history can exceed the legacy mirror limit without losing finished or pending work', () => {
   const bulky = { id: 'old', prompt: 'x'.repeat(1000000) }
   const fresh = { id: 'new', prompt: 'y'.repeat(900000) }
-  assert.deepEqual(storage.retainedHistory([fresh, bulky, old]), [fresh, old])
-  assert.throws(() => storage.retainedHistory([fresh, { ...bulky, interrupted: true }]), /checkpoint/i)
+  assert.deepEqual(storage.retainedHistory([fresh, bulky, old]), [fresh, bulky, old])
+  const interrupted = { ...bulky, interrupted: true }
+  assert.deepEqual(storage.retainedHistory([fresh, interrupted]), [fresh, interrupted])
   assert.deepEqual(storage.retainedHistory([fresh]), [fresh])
   const pending = completed.slice(0, 20).map((r) => ({ ...r, interrupted: true }))
   assert.throws(() => storage.retainedHistory([old, ...pending]), /checkpoint/i)
   assert.equal(storage.retainedHistory([...pending, bulky]).length, 21)
+})
+
+test('backup imports are idempotent and reject conflicts or eviction of existing entries', () => {
+  const source = { ...old, resumedBy: 'done' },
+    tip = { ...old, id: 'done' }
+  assert.deepEqual(storage.mergeArchive([], [tip, source]), [tip, source])
+  assert.deepEqual(storage.mergeArchive([source, tip], [tip, source]), [source, tip])
+  assert.throws(() => storage.mergeArchive([old], [source, tip]), /conflict/)
+  assert.throws(() => storage.mergeArchive(completed.slice(0, 20), completed.slice(20)), /capacity/)
+  assert.throws(() => storage.mergeArchive([], [{ ...source, resumedBy: 'pending' }]), /cycle/)
 })

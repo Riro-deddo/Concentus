@@ -1,0 +1,266 @@
+import { useRef, useState } from 'react'
+import { Download, Upload, Trash2 } from 'lucide-react'
+import { decodeHistory, type Run } from './data'
+import { changeHistory, HistoryConflict, unreadableHistory } from './historyStore'
+import { mergeArchive } from '../shared/task-checkpoint.mjs'
+import { t } from './i18n'
+import './local-storage.css'
+
+type Props = { runs: Run[]; changed: (runs: Run[]) => void; busy: boolean; protectedId?: string }
+type Action =
+  | { type: 'import'; rows: Run[] }
+  | { type: 'clean'; ids: string[] }
+  | { type: 'isolated'; items: unknown[] }
+const format = 'concentus-history-v1'
+
+function download(items: unknown[], isolated = false) {
+  const link = document.createElement('a')
+  link.download =
+    'Concentus-' + (isolated ? 'isolated' : 'history') + '-' + new Date().toISOString().slice(0, 10) + '.json'
+  link.href = URL.createObjectURL(
+    new Blob([JSON.stringify(isolated ? { isolated: items } : { format, runs: items })], {
+      type: 'application/json',
+    }),
+  )
+  link.click()
+  window.setTimeout(() => URL.revokeObjectURL(link.href), 30000)
+}
+function draftCount() {
+  try {
+    return Object.keys(localStorage).filter(
+      (k) => k.startsWith('concentus:draft:v1:') && !k.startsWith('concentus:draft:v1:proposal:'),
+    ).length
+  } catch {
+    return '—'
+  }
+}
+
+// Only clean chains whose final result was saved. Never remove an earlier
+// link to an open checkpoint, even if the user has already resumed it once.
+function completed(runs: Run[], protectedId?: string) {
+  const ids = new Set(runs.filter((r) => !r.interrupted && r.id !== protectedId).map((r) => r.id))
+  for (let i = 0; i < runs.length; i++) {
+    const size = ids.size
+    for (const r of runs) if (r.id !== protectedId && r.resumedBy && ids.has(r.resumedBy)) ids.add(r.id)
+    if (size === ids.size) break
+  }
+  return ids
+}
+
+export default function LocalStoragePanel({ runs, changed, busy, protectedId }: Props) {
+  const field = useRef<HTMLInputElement>(null)
+  const [action, confirm] = useState<Action>()
+  const [working, wait] = useState(false)
+  const [info, message] = useState('')
+  const pending = runs.filter((r) => r.interrupted && !r.resumedBy).length
+  const size = new Blob([JSON.stringify(runs)]).size
+  const isolated = unreadableHistory()
+  const cleanable = completed(runs, protectedId)
+  const disabled = busy || working
+  async function read(file?: File) {
+    if (!file) return
+    wait(true)
+    message('')
+    try {
+      if (file.size > 64 * 1024 * 1024) throw Error()
+      const data = JSON.parse(await file.text())
+      if (data?.format !== format || !Array.isArray(data.runs) || !data.runs.length || data.runs.length > 40)
+        throw Error()
+      const { valid, rejected } = decodeHistory(data.runs)
+      if (rejected.length) throw Error()
+      confirm({ type: 'import', rows: valid })
+    } catch {
+      message(
+        t(
+          '请选择不超过 64 MiB 的有效 Concentus 历史备份，未导入任何内容。',
+          'Select a valid Concentus history backup up to 64 MiB. Nothing was imported.',
+        ),
+      )
+    } finally {
+      wait(false)
+    }
+  }
+  async function apply() {
+    if (!action || disabled) return
+    wait(true)
+    try {
+      const edit = () =>
+        changeHistory((all) => {
+          // Recheck the preview under the IDB write lock before any mutation.
+          if (JSON.stringify(runs) !== JSON.stringify(all)) throw new HistoryConflict()
+          if (action.type === 'import') {
+            try {
+              return mergeArchive(all, action.rows)
+            } catch {
+              throw new HistoryConflict('merge')
+            }
+          }
+          if (action.type === 'isolated') {
+            if (JSON.stringify(action.items) !== JSON.stringify(unreadableHistory()))
+              throw new HistoryConflict()
+            return all
+          }
+          const safe = completed(all, protectedId)
+          return all.filter((r) => !safe.has(r.id) || !action.ids.includes(r.id))
+        }, action.type === 'isolated')
+      const next = navigator.locks
+        ? await navigator.locks.request('concentus:run', { ifAvailable: true }, (lock) => {
+            if (!lock) throw new HistoryConflict()
+            return edit()
+          })
+        : await edit()
+      changed(next)
+      message(
+        action.type === 'import'
+          ? t('新增 ', 'Imported ') +
+              (next.length - runs.length) +
+              t(' 条，已跳过重复项。', ' tasks. Duplicates skipped.')
+          : t('清理完成。', 'Cleanup complete.'),
+      )
+    } catch (error) {
+      message(
+        error instanceof HistoryConflict
+          ? error.message === 'merge'
+            ? t(
+                '备份与本机记录冲突或超过容量。未覆盖任何记录。',
+                'Conflicting records or too many tasks. Nothing was overwritten.',
+              )
+            : t(
+                '任务正在运行或历史已更新，请重新检查。',
+                'A task is running or history changed. Review it again.',
+              )
+          : t('无法写入，请检查存储空间和权限。', 'Could not save. Check storage space and permissions.'),
+      )
+    } finally {
+      wait(false)
+      confirm(undefined)
+    }
+  }
+  return (
+    <div className="local-store">
+      <dl>
+        <div>
+          <dt>{t('任务记录', 'Task records')}</dt>
+          <dd>{runs.length}</dd>
+        </div>
+        <div>
+          <dt>{t('未完成断点', 'Open checkpoints')}</dt>
+          <dd>{pending} / 20</dd>
+        </div>
+        <div>
+          <dt>{t('本地草稿', 'Local drafts')}</dt>
+          <dd>{draftCount()}</dd>
+        </div>
+        <div>
+          <dt>{t('历史正文与元数据', 'History data')}</dt>
+          <dd>{size < 1048576 ? Math.ceil(size / 1024) + ' KiB' : (size / 1048576).toFixed(1) + ' MiB'}</dd>
+        </div>
+      </dl>
+      {pending >= 16 && (
+        <p className="error">
+          {t(
+            '断点接近上限，请导出后在搜索任务中清理。',
+            'Near checkpoint capacity. Export and remove old records in Search tasks.',
+          )}
+        </p>
+      )}
+      <p>
+        {t(
+          '备份以明文包含任务、上下文和回答，不含账号配置、草稿和暂存的修改。请妥善保管，仅导入可信备份。',
+          'Backups include prompts, context and answers in plain text. Account settings, drafts and saved edits are excluded. Keep backups private. Import trusted files only.',
+        )}
+      </p>
+      {!!isolated.length && (
+        <p className="error" role="alert">
+          {t('已隔离无法读取的记录 ', 'Unreadable records isolated · ')}
+          {isolated.length}
+        </p>
+      )}
+      {action ? (
+        <div role="group">
+          <p>
+            {action.type === 'import'
+              ? t('合并备份中的 ', 'Merge ') +
+                action.rows.length +
+                t(
+                  ' 条记录？不会自动执行任务或替换现有记录。',
+                  ' records? No tasks will run and no records will be replaced.',
+                )
+              : action.type === 'clean'
+                ? t(
+                    '永久清理已完成的任务和相关续跑记录，共 ',
+                    'Permanently remove completed tasks and their continuations · ',
+                  ) +
+                  action.ids.length +
+                  t(
+                    ' 条？相关追问草稿也将删除。未完成任务和其他草稿会保留。',
+                    ' records? Their follow-up drafts will also be deleted. Open checkpoints and other drafts will stay.',
+                  )
+                : t(
+                    '永久删除隔离的记录？请先导出备份。',
+                    'Permanently delete isolated records? Export them first.',
+                  )}
+          </p>
+          <div className="actions">
+            <button className="outline" disabled={working} onClick={() => confirm(undefined)}>
+              {t('取消', 'Cancel')}
+            </button>
+            <button
+              className={action.type === 'import' ? 'primary' : 'danger'}
+              disabled={disabled}
+              onClick={() => void apply()}
+            >
+              {action.type === 'import' ? t('确认导入', 'Import backup') : t('确认清理', 'Confirm cleanup')}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
+          <div className="storage-buttons">
+            <button className="outline" disabled={!runs.length} onClick={() => download(runs)}>
+              <Download />
+              {t('导出全部历史', 'Export history')}
+            </button>
+            <button className="outline" disabled={disabled} onClick={() => field.current?.click()}>
+              <Upload />
+              {t('导入历史', 'Import history')}
+            </button>
+            <input
+              hidden
+              type="file"
+              ref={field}
+              accept=".json,application/json"
+              onChange={(e) => {
+                void read(e.target.files?.[0])
+                e.target.value = ''
+              }}
+            />
+            <button
+              className="danger"
+              disabled={disabled || !cleanable.size}
+              onClick={() => confirm({ type: 'clean', ids: [...cleanable] })}
+            >
+              <Trash2 />
+              {t('清理已完成任务', 'Remove completed tasks')}
+            </button>
+          </div>
+          {isolated.length > 0 && (
+            <div className="storage-buttons">
+              <button className="text" onClick={() => download(isolated, true)}>
+                {t('导出隔离记录', 'Export isolated records')}
+              </button>
+              <button
+                className="danger"
+                disabled={disabled}
+                onClick={() => confirm({ type: 'isolated', items: isolated })}
+              >
+                {t('删除隔离记录', 'Delete isolated records')}
+              </button>
+            </div>
+          )}
+        </>
+      )}
+      {info && !action && <p role="status">{info}</p>}
+    </div>
+  )
+}

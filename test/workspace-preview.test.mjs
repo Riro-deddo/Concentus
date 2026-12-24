@@ -40,8 +40,102 @@ async function fixture(t, after = 'export const total = 2') {
   }
   const preview = await request('preview', spec)
   const run = (changes) => request('develop-v2', { ...spec, stamp: preview.stamp, ...changes })
-  return { root, original, file, spec, invoke, discover, preview, run, open, request }
+  return { root, original, file, spec, invoke, discover, preview, run, open, request, dir }
 }
+
+test('a verification started after parking also blocks earlier windows and reopened tickets', async (t) => {
+  const { root, dir, file, original, run, request } = await fixture(t)
+  await writeFile(
+    join(root, 'sum.test.mjs'),
+    "import { total } from './sum.mjs'; if (total !== 1) throw Error()",
+  )
+  const review = await run()
+  const saved = await request('park', { token: review.token })
+  assert.deepEqual(await request('park', { token: review.token }), saved)
+  await request('discard', { token: review.token })
+  const { result } = await request('restore', saved)
+  assert.equal(result.verification, undefined)
+  const extra = await request('open', { path: root })
+  const second = await request('restore', { id: extra.id, ...saved })
+  const third = await request('open', { path: root })
+  const stale = await request('restore', { id: third.id, ...saved })
+  const verification = await request('verify', {
+    token: result.token,
+    confirm: true,
+    checks: [{ kind: 'test', path: 'sum.test.mjs' }],
+  })
+  assert.equal(verification.status, 'failed')
+  await assert.rejects(request('apply', { id: third.id, token: stale.result.token }))
+  const refreshed = await request('recover', { id: extra.id, token: second.result.token })
+  assert.equal(refreshed.result.verification.status, 'interrupted')
+  await assert.rejects(request('apply', { id: extra.id, token: second.result.token }))
+  await request('discard', { token: result.token })
+  const restarted = createWorkspace({}, undefined, dir)
+  t.after(() => restarted.close())
+  const signal = new AbortController().signal
+  const { id } = await restarted.handle({ action: 'open', language: 'en', path: root }, signal)
+  const call = (action, body) => restarted.handle({ id, action, language: 'en', ...body }, signal)
+  const reopened = (await call('restore', saved)).result
+  assert.equal(reopened.verification.status, 'interrupted')
+  const { token } = reopened
+  await assert.rejects(call('apply', { token }))
+  assert.equal(await readFile(file, 'utf8'), original)
+  await writeFile(
+    join(root, 'sum.test.mjs'),
+    "import { total } from './sum.mjs'; if (total !== 2) throw Error()",
+  )
+  assert.equal(
+    (await call('verify', { token, confirm: true, checks: [{ kind: 'test', path: 'sum.test.mjs' }] })).status,
+    'passed',
+  )
+  await call('apply', { token })
+  assert.equal(await readFile(file, 'utf8'), 'export const total = 2')
+})
+
+test('exclude before taking snapshots and disambiguate local-only files with the same basename', async (t) => {
+  const { request, root, spec } = await fixture(t)
+  const paths = ['public/index.mjs', 'private/index.mjs', 'backup.mjs']
+  await mkdir(join(root, 'public'))
+  await mkdir(join(root, 'private'))
+  for (const path of paths) await writeFile(join(root, path), 'x'.repeat(100 * 1024))
+  const context = { mode: 'smart', excluded: paths.slice(1), localOnly: [paths[1]] }
+  const body = { ...spec, paths, context, prompt: 'Edit public/index.mjs' }
+  const plan = await request('preview', body)
+  assert.deepEqual(plan.context.paths, [paths[0]])
+  for (const prompt of ['Edit private/index.mjs', 'Edit index.mjs', 'Check private\\index.mjs']) {
+    await assert.rejects(request('preview', { ...body, prompt }), /Ollama/)
+  }
+  await assert.rejects(request('preview', { ...body, context: { mode: 'smart' } }))
+  await writeFile(join(root, paths[0]), "import '../private/index.mjs'")
+  await assert.rejects(request('preview', body), /Ollama/)
+})
+
+test('a disappearing excluded file cannot be recreated as a new model output', async (t) => {
+  const { root, run, invoke } = await fixture(t)
+  const path = join(root, 'notes.md')
+  await rm(path)
+  invoke.mock.mockImplementation(async () =>
+    JSON.stringify({ summary: 'Updated', files: [{ path: 'notes.md', content: 'new notes' }] }),
+  )
+  await assert.rejects(run(), { en: /excluded file/ })
+  await assert.rejects(readFile(path), { code: 'ENOENT' })
+})
+
+test('the read-only lease check does not prolong an idle review and reopening never applies it', async (t) => {
+  const { request, run, file, original, root } = await fixture(t)
+  const { token } = await run()
+  const now = Date.now()
+  let elapsed = 115 * 60000
+  t.mock.method(Date, 'now', () => now + elapsed)
+  const { remainingMs } = await request('review-time', { token })
+  assert.ok(remainingMs > 0 && remainingMs <= 300000)
+  elapsed = 121 * 60000
+  assert.equal((await request('review-time', { token })).remainingMs, 0)
+  await assert.rejects(request('apply', { token }))
+  const { id } = await request('open', { path: root, replace: true })
+  await assert.rejects(request('apply', { id, token }))
+  assert.equal(await readFile(file, 'utf8'), original)
+})
 
 test('preview is local and binds the exact project snapshots, routing, prompts and budget', async (t) => {
   const { file, spec, invoke, discover, preview, run, request } = await fixture(t)

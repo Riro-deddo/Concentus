@@ -130,7 +130,15 @@ export async function launchQwen(signal) {
     }
     const data = await res.json().catch(() => ({}))
     if (!res.ok && data.code !== 'subscription_required')
-      throw fail(res.status === 404 ? 'unsupported' : 'network')
+      throw fail(
+        res.status === 404
+          ? 'unsupported'
+          : res.status === 401
+            ? 'expired'
+            : res.status === 403
+              ? 'denied'
+              : 'network',
+      )
     return data
   }
   try {
@@ -164,10 +172,13 @@ export function createQwenLogin({
   launch = launchQwen,
   open = openPage,
   interval = 900,
+  now = Date.now,
   choiceFile,
   offline = false,
 } = {}) {
   let active, model, reason, checkingModel
+  let retryAt = 0,
+    retries = 0
   // A failed or cancelled subscription must not silently redirect a saved
   // task to a metered API key configured separately in the CLI.
   // Remember the chosen billing route only. A previous process is never
@@ -245,11 +256,19 @@ export function createQwenLogin({
       if (active === job) {
         active = undefined
         model = verified
+        // Only renew a previously selected subscription check. Do not start
+        // a new interactive flow, open a page or fall back to API billing.
+        resume = job.check && reason === 'network'
+        const delay = [5000, 15000, 60000][retries]
+        retryAt = resume && delay ? now() + delay : 0
+        if (retryAt) retries++
       }
     }
   }
   async function cancel() {
     const job = active
+    resume = false
+    retries = retryAt = 0
     active = undefined
     model = reason = checkingModel = undefined
     if (job) {
@@ -261,6 +280,7 @@ export function createQwenLogin({
     const job = { abort: new AbortController(), check, retry: !check && reason === 'subscription' }
     subscriptionSelected = true
     resume = false
+    retryAt = 0
     reason = model = checkingModel = undefined
     active = job
     job.done = flow(job)
@@ -269,9 +289,16 @@ export function createQwenLogin({
   return {
     cancel,
     offline,
+    busy: () => !!active,
+    retryIfDue() {
+      if (retryAt && now() >= retryAt && !offline && resume && !active) void begin(true)
+    },
     blocked: () => subscriptionSelected && !model,
     async revalidate() {
-      if (!offline && (model || resume) && !active) await begin(true)
+      if (!offline && (model || resume) && !active) {
+        retries = 0
+        await begin(true)
+      }
     },
     model: () => model,
     decorate(row) {
@@ -332,6 +359,7 @@ export function createQwenLogin({
       if (active) return 409
       await remember()
       if (active) return 409
+      retries = 0
       void begin(false)
       return 200
     },

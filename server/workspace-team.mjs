@@ -138,14 +138,32 @@ function localRequired() {
   )
 }
 
+// Validate the full selection before narrowing it. Excluded paths still have
+// to be legal, but their contents must never be opened or charged to the task.
+export function workspacePaths(body) {
+  const paths = body.paths === undefined && !body.context ? [] : body.paths
+  validatePaths(paths)
+  const excluded = body.context?.excluded
+  if (excluded === undefined) return paths
+  if (
+    !Array.isArray(excluded) ||
+    excluded.length > paths.length ||
+    new Set(excluded).size !== excluded.length ||
+    !excluded.every((path) => paths.includes(path))
+  )
+    invalidContext()
+  return paths.filter((path) => !excluded.includes(path))
+}
+
 function validateContext(body, files) {
   const { steps, context } = body
-  const paths = body.paths === undefined && !context ? [] : body.paths
-  validatePaths(paths)
+  const paths = body.paths ?? []
+  const included = workspacePaths(body)
+  const supplied = files?.length === paths.length ? paths : included
   if (
     !Array.isArray(files) ||
-    paths.length !== files.length ||
-    paths.some((path, i) => files[i]?.path !== path || typeof files[i].content !== 'string')
+    supplied.length !== files.length ||
+    supplied.some((path, i) => files[i]?.path !== path || typeof files[i].content !== 'string')
   )
     invalidContext()
   if (context === undefined) return
@@ -156,15 +174,13 @@ function validateContext(body, files) {
   )
     invalidContext()
   const { localOnly = [], excluded = [], assignments = {} } = context
-  for (const list of [localOnly, excluded]) {
-    if (
-      !Array.isArray(list) ||
-      list.length > paths.length ||
-      new Set(list).size !== list.length ||
-      !list.every((path) => paths.includes(path))
-    )
-      invalidContext()
-  }
+  if (
+    !Array.isArray(localOnly) ||
+    localOnly.length > paths.length ||
+    new Set(localOnly).size !== localOnly.length ||
+    !localOnly.every((path) => paths.includes(path))
+  )
+    invalidContext()
   if (!assignments || typeof assignments !== 'object' || Array.isArray(assignments)) invalidContext()
   for (const [path, ids] of Object.entries(assignments)) {
     if (
@@ -184,13 +200,26 @@ function validateContext(body, files) {
   // second check below covers generated assignments, notes and peer reports.
   const canonical = (s) => s.normalize('NFC').replaceAll('\\', '/').toLowerCase()
   const privateNames = localOnly.map((path) => canonical(path.split('/').at(-1)))
+  // A fully qualified public path may have the same basename as an excluded
+  // file. Bare names and ambiguous relative references remain blocked.
+  const publicNames = included
+    .map(canonical)
+    .filter((path) => path.includes('/') && privateNames.includes(path.split('/').at(-1)))
+    .map(
+      (path) =>
+        new RegExp(
+          String.raw`(^|[\s"'(\[=:,\x60])(?:\./)?${path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[\s"')\]:,;\x60])`,
+          'g',
+        ),
+    )
   const check = (text) => {
-    const normalized = canonical(text)
+    let normalized = canonical(text)
+    for (const path of publicNames) normalized = normalized.replace(path, '$1')
     if (privateNames.some((name) => normalized.includes(name))) localRequired()
   }
   check(body.prompt)
   if (body.memory) check(body.memory.notes)
-  for (const file of files) if (!excluded.includes(file.path)) check(file.path + '\n' + file.content)
+  for (const file of files) if (!excluded.includes(file.path)) check(file.content)
   return check
 }
 
@@ -230,7 +259,9 @@ export function prepareWorkspace(body, files, timings = createTimings()) {
     // Count static instructions, task, memory, files and known roles. Future
     // generated plans and peer responses are unknown at preview time.
     const prompt = instructions(body, scope(included, selected), phase, data)
-    check?.(prompt)
+    // Selected file names and plan scopes already came from the validated
+    // public list. Only check free-form data, not those metadata fields.
+    if (phase !== 'plan' && data) check?.(JSON.stringify(data))
     const inputTokens = Math.ceil(Buffer.byteLength(prompt) / 2)
     calls.push({ phase, index, provider: m.provider, model: m.model, paths: selected, inputTokens })
     m.calls++
@@ -325,7 +356,7 @@ export async function runModels(
     if (!entry || entry.provider !== step.provider || entry.model !== step.model) invalidContext()
     const selected = scope(files, entry.paths)
     const prompt = instructions(body, selected, phase, context)
-    check?.(prompt)
+    if (phase !== 'plan' && context) check?.(JSON.stringify(context))
     const deadline = AbortSignal.any([combined, AbortSignal.timeout(300_000)])
     deadline.throwIfAborted()
     emit({ phase, index, status: 'running' })

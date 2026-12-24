@@ -17,12 +17,14 @@ async function fixture(t, opts = {}) {
     closed = 0
   const auth = createQwenLogin({
     interval: 10,
+    now: opts.now,
     open: async (url) => {
       opened.push(url)
     },
     launch: async () => ({
       async request(route, method = 'GET') {
         calls.push([route, method])
+        if (opts.unreachable) throw Error('connection unavailable')
         if (route === path) return { enabled: true, signedIn: !!opts.signedIn }
         if (route === path + '/model') {
           if (opts.modelGate) await opts.modelGate
@@ -265,6 +267,71 @@ test('a terminal login, default switch or subscription login cannot race a runni
   }
   assert.equal((await f.row()).status, 'ready')
 })
+test('a transient subscription check can recover without opening another login or billing an API', async (t) => {
+  const opts = { signedIn: true }
+  const f = await fixture(t, opts)
+  const refresh = () =>
+    fetch(f.origin + '/api/clients/refresh', {
+      headers: f.headers,
+      method: 'POST',
+      body: JSON.stringify({ accounts: true }),
+    })
+  await f.post('start')
+  await f.until('connected')
+  opts.unreachable = true
+  await refresh()
+  assert.equal((await f.row()).qwenError, 'network')
+  await assert.rejects(f.clients.invoke(ask))
+  opts.unreachable = false
+  await refresh()
+  assert.equal((await f.row()).qwenLogin, 'connected')
+  assert.deepEqual(f.opened, [])
+  opts.unreachable = true
+  await refresh()
+  await f.post('cancel')
+  opts.unreachable = false
+  await refresh()
+  assert.equal((await f.row()).qwenBlocked, true)
+  assert.equal((await f.row()).qwenLogin, 'available')
+})
+
+test('automatic Qwen retries are bounded, read-only and never clear a cancellation', async (t) => {
+  let now = 1000
+  const opts = { signedIn: true, now: () => now }
+  const f = await fixture(t, opts)
+  await f.post('start')
+  await f.until('connected')
+  opts.unreachable = true
+  await f.clients.discover(true, true)
+  const initial = f.closed()
+  assert.equal((await f.row()).qwenError, 'network')
+  assert.equal(f.closed(), initial)
+  for (const ms of [5000, 15000, 60000]) {
+    now += ms
+    await f.row()
+    assert.equal((await f.until('failed')).qwenBlocked, true)
+  }
+  now += 900000
+  opts.unreachable = false
+  assert.equal((await f.row()).qwenError, 'network')
+  assert.equal(f.closed(), initial + 3)
+  await f.clients.discover(true, true)
+  await f.until('connected')
+  opts.unreachable = true
+  await f.clients.discover(true, true)
+  now += 5000
+  opts.unreachable = false
+  await f.until('connected')
+  opts.unreachable = true
+  await f.clients.discover(true, true)
+  await f.post('cancel')
+  now += 5000
+  opts.unreachable = false
+  assert.equal((await f.row()).qwenLogin, 'available')
+  assert.equal((await f.row()).qwenBlocked, true)
+  assert.deepEqual(f.opened, [])
+})
+
 test('manual refresh rechecks an existing subscription and never starts a login on logout', async (t) => {
   const opts = { signedIn: true }
   const f = await fixture(t, opts)

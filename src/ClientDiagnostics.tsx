@@ -8,7 +8,7 @@ import './client-diagnostics.css'
 type Props = {
   client: Client
   notice?: LoginState
-  refresh: (reason: 'return') => Promise<void>
+  refresh: (reason: 'return' | 'manual') => Promise<void>
   children?: ReactNode
 }
 
@@ -20,7 +20,7 @@ export function ClientDiagnostics({ client, notice, refresh, children }: Props) 
   async function check() {
     setChecking(true)
     try {
-      await refresh('return')
+      await refresh(client.id === 'qwencli' ? 'manual' : 'return')
     } finally {
       setChecking(false)
     }

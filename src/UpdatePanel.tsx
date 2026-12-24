@@ -63,17 +63,27 @@ export default function UpdatePanel(props: UpdateControls) {
             : offer
               ? 'Concentus v' + release.version
               : t('已是最新版本', 'Up to date')
-  const restart = pending
+  const restart = props.unsaved
     ? t(
-        '请先在工作区暂存、应用或放弃修改，再手动安装。下载可继续。',
-        'Save, apply or discard the pending review before installing manually. The download can continue.',
+        '最新结果尚未保存。请先保存或导出，再手动安装。',
+        'Your latest result is unsaved. Save or export it before installing manually.',
       )
-    : busy || error === 'busy'
-      ? t('当前任务结束后，客户端会自动重启。', 'The app will restart after the current task finishes.')
-      : t(
-          '更新完成后将自动重启，请先保存草稿。',
-          'The app will restart automatically. Save any drafts first.',
+    : props.loginPending
+      ? t(
+          '登录期间可以下载更新。请完成或取消登录，再手动安装。',
+          'The download can continue. Finish or cancel sign-in before installing manually.',
         )
+      : pending
+        ? t(
+            '请先在工作区暂存、应用或放弃修改，再手动安装。下载可继续。',
+            'Save, apply or discard the pending review before installing manually. The download can continue.',
+          )
+        : busy || error === 'busy'
+          ? t('当前任务结束后，客户端会自动重启。', 'The app will restart after the current task finishes.')
+          : t(
+              '更新完成后将自动重启，请先保存草稿。',
+              'The app will restart automatically. Save any drafts first.',
+            )
 
   return (
     <div className="update-panel">
@@ -131,21 +141,26 @@ export default function UpdatePanel(props: UpdateControls) {
                   '请先将 Concentus 移至「应用程序」文件夹，再从那里打开并更新。',
                   'Move Concentus to Applications and open it there to install updates.',
                 )
-              : error === 'review'
-                ? t(
-                    '有工作区修改待确认。请先在原窗口处理，再手动安装。',
-                    'A workspace review is pending. Resolve it in the original window, then install manually.',
-                  )
-                : pending
-                  ? restart
-                  : phase === 'ready' && !queued
+              : props.blocked
+                ? restart
+                : error === 'review'
+                  ? t(
+                      '有工作区修改待确认。请先在原窗口处理，再手动安装。',
+                      'A workspace review is pending. Resolve it in the original window, then install manually.',
+                    )
+                  : error === 'login'
                     ? t(
-                        '安装包最多保留 7 天。自动重启已暂停，准备好后可手动安装。',
-                        'The download is kept for up to 7 days. Automatic restart is paused. Install when ready.',
+                        '登录期间已暂停重启。完成登录后，请手动安装。',
+                        'Restart paused for sign-in. Install manually once sign-in finishes.',
                       )
-                    : downloading && !queued
-                      ? t('下载完成后可手动安装。', 'Install manually when the download finishes.')
-                      : restart}
+                    : phase === 'ready' && !queued
+                      ? t(
+                          '安装包最多保留 7 天。自动重启已暂停，准备好后可手动安装。',
+                          'The download is kept for up to 7 days. Automatic restart is paused. Install when ready.',
+                        )
+                      : downloading && !queued
+                        ? t('下载完成后可手动安装。', 'Install manually when the download finishes.')
+                        : restart}
           </p>
         </>
       ) : (
@@ -211,7 +226,7 @@ export default function UpdatePanel(props: UpdateControls) {
                 <button
                   className="primary"
                   onClick={update}
-                  disabled={!!requesting || (phase === 'ready' && pending)}
+                  disabled={!!requesting || (phase === 'ready' && props.blocked)}
                 >
                   {phase === 'ready' ? (
                     t('安装并重启', 'Install and restart')

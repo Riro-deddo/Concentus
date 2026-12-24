@@ -107,8 +107,15 @@ async function scenario(browser, { locale, compare, relay, capped }) {
       issues.push('Unexpected external request')
       return route.abort()
     })
-    async function open(snapshot) {
+    async function open(snapshot, disconnected = false) {
       const page = await context.newPage()
+      if (disconnected)
+        await page.addInitScript(() => {
+          // Model a suspended tab which missed both change notifications.
+          Object.defineProperty(window, 'BroadcastChannel', { value: undefined })
+          Object.defineProperty(navigator, 'locks', { value: undefined })
+          window.addEventListener('storage', (event) => event.stopImmediatePropagation(), true)
+        })
       // Simulate a WebView restoring a stale (or missing) localStorage mirror
       // on cold start. Leave the committed database and the app code intact.
       if (snapshot !== undefined)
@@ -188,7 +195,7 @@ async function scenario(browser, { locale, compare, relay, capped }) {
     await reopened.keyboard.press('Escape')
     await reopened.locator('.resume-relay button').click()
     assert.equal(calls.length, pending)
-    let stale
+    let stale, watching
     if (team) {
       await denyCheckpoint(reopened)
       assert.equal(calls.length, pending)
@@ -196,8 +203,9 @@ async function scenario(browser, { locale, compare, relay, capped }) {
       reopened = await open()
       assert.deepEqual(await reopened.evaluate(history), [restored])
       await preview(reopened)
-      stale = await open()
-      await stale.evaluate(() => Object.defineProperty(navigator, 'locks', { value: undefined }))
+      watching = await open()
+      await preview(watching)
+      stale = await open(undefined, true)
       await preview(stale)
     }
     await reopened.locator('dialog[open] .primary').click()
@@ -214,6 +222,9 @@ async function scenario(browser, { locale, compare, relay, capped }) {
     if (compare) assert.deepEqual((await reopened.evaluate(history))[2], legacy)
     assert.equal(await reopened.evaluate(() => window.concentusFlushHistory()), true)
     if (stale) {
+      await watching.locator('dialog[open]').waitFor({ state: 'detached' })
+      assert.equal(await watching.locator('.resume-task button').count(), 0)
+      await watching.close()
       // A second window with the old confirmation still open cannot launch
       // the same continuation twice, even without the Web Locks API.
       await stale.locator('dialog[open] .primary').click()

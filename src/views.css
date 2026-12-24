@@ -29,6 +29,38 @@ dialog::backdrop {
 .dialog-inner {
   padding: 1.55em;
 }
+@media (max-width: 680px), (max-height: 760px) {
+  .dialog-inner > .confirm-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    padding-block: 0.8em;
+    background: var(--surface);
+    border-top: 1px solid var(--line);
+    flex-wrap: wrap;
+  }
+  dialog:has(.confirm-actions) {
+    scroll-padding-bottom: 6em;
+  }
+}
+.replacement-list {
+  display: grid;
+  gap: 0.65em;
+}
+.save-warning {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  padding: 0.75em;
+  gap: 0.5em 1em;
+  color: var(--red);
+  background: var(--soft);
+  border: 1px solid var(--border);
+  border-radius: 0.75em;
+  margin: 0 auto 1em;
+  font-size: 0.9em;
+}
 dialog label {
   display: block;
   margin-top: 1em;

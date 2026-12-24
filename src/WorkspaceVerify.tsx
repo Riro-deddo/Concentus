@@ -9,7 +9,8 @@ type Step = {
   command: string
   output: string
   exitCode: number | null
-  reason?: 'missing' | 'timeout' | 'output'
+  reason?: 'missing' | 'timeout' | 'output' | 'empty' | 'unconfirmed' | 'reduced'
+  counts?: { passed: number; failed: number; skipped: number; todo: number; cancelled: number }
 }
 export type VerificationSummary = { status: 'passed' | 'failed' | 'interrupted' }
 export type Verification = VerificationSummary & { results: { baseline: Step; candidate: Step }[] }
@@ -34,6 +35,9 @@ function command({ kind, path }: Check) {
 }
 
 function outcome(step: Step) {
+  if (step.reason === 'empty') return t('未有效验证，无实际通过的测试', 'No tests actually passed')
+  if (step.reason === 'unconfirmed') return t('无法确认测试结果', 'Test results unavailable')
+  if (step.reason === 'reduced') return t('实际执行的测试减少，请检查', 'Fewer tests ran. Check the changes.')
   if (step.reason === 'missing') return t('原版没有此文件', 'New file, no baseline')
   if (step.reason === 'timeout') return t('超时', 'Timed out')
   if (step.reason === 'output') return t('输出过长', 'Output limit reached')
@@ -123,6 +127,22 @@ export default function WorkspaceVerify({
             {[baseline, candidate].map((step, index) => (
               <div key={index}>
                 <b>{index ? t('修改版', 'Proposed') : t('原版', 'Original')}</b> · {outcome(step)}
+                {step.counts && (
+                  <p>
+                    {t('通过 ', 'Passed ')}
+                    {step.counts.passed}
+                    {' · '}
+                    {t('失败 ', 'Failed ')}
+                    {step.counts.failed}
+                    {' · '}
+                    {t('跳过 ', 'Skipped ')}
+                    {step.counts.skipped}
+                    {' · '}
+                    {t('待办 ', 'Todo ')}
+                    {step.counts.todo}
+                    {step.counts.cancelled > 0 && ' · ' + t('取消 ', 'Cancelled ') + step.counts.cancelled}
+                  </p>
+                )}
                 {step.output && <pre className="ws-output">{step.output}</pre>}
               </div>
             ))}

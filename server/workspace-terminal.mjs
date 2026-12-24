@@ -15,8 +15,19 @@ const { run } = require('node:test')
 const { spec } = require('node:test/reporters')
 const tests = run({ files: [process.argv[1]], isolation: 'none' })
 tests.on('test:fail', () => { process.exitCode = 1 })
+// Reporter output can contain arbitrary test text and varies between Node
+// releases. Keep the runner's structured summary on a separate channel.
+tests.on('test:summary', ({ counts }) => process.send(counts))
 tests.compose(spec).pipe(process.stdout)
 `
+
+function testCounts(message) {
+  const fields = ['tests', 'passed', 'failed', 'cancelled', 'skipped', 'todo']
+  if (!fields.every((key) => Number.isSafeInteger(message?.[key]) && message[key] >= 0)) return
+  const { tests, passed, failed, cancelled, skipped, todo } = message
+  if (tests === passed + failed + cancelled + skipped + todo)
+    return { tests, passed, failed, cancelled, skipped, todo }
+}
 
 // Never pass a wildcard permission or let the test runner expand a file glob.
 export function terminalPath(path, dependency = false) {
@@ -84,12 +95,19 @@ export async function runTerminal(root, request, signal) {
         shell: false,
         windowsHide: true,
         env: { NO_COLOR: '1' },
-        stdio: ['ignore', 'pipe', 'pipe'],
+        stdio: ['ignore', 'pipe', 'pipe', ...(kind === 'test' ? ['ipc'] : [])],
       })
     } catch {
       return reject(failure)
     }
     const output = []
+    let counts
+    let received = false
+    if (kind === 'test')
+      child.on('message', (message) => {
+        counts = received ? undefined : testCounts(message)
+        received = true
+      })
     let size = 0
     let stopped
     function stop(reason) {
@@ -131,6 +149,7 @@ export async function runTerminal(root, request, signal) {
         command,
         output: text,
         exitCode: stopped ? null : code,
+        ...(counts && { counts }),
         ...(stopped && { reason: stopped === timeout ? 'timeout' : 'output' }),
       })
     })

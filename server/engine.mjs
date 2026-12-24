@@ -11,7 +11,13 @@ import { validateRounds, workflow } from '../shared/workflow.mjs'
 import { validateBlind } from '../shared/blind-review.mjs'
 import { createScheduler } from '../shared/concurrency.mjs'
 import { validateBudget } from '../shared/budget.mjs'
-import { BudgetError, budgetSteps, validateLimits, validateRoutes } from '../shared/budget-controls.mjs'
+import {
+  BudgetError,
+  budgetSteps,
+  relayOutputLimit,
+  validateLimits,
+  validateRoutes,
+} from '../shared/budget-controls.mjs'
 import { prepareTaskBudget } from './task-budget.mjs'
 import { sampleAnswer, sampleTask } from '../shared/sample-task.mjs'
 import { sampleDiscussion } from '../shared/sample-discussion.mjs'
@@ -219,6 +225,13 @@ export async function execute(
       signal,
       emit,
       schedule,
+      relayLimit(index) {
+        const planned = budget?.preview?.relayLimits?.[index - (spec.resume?.length ?? 0)]
+        if (planned) return planned
+        const step = spec.steps[index]
+        const rate = !spec.demo && step.provider === 'openrouter' ? quote?.(step.model) : undefined
+        return relayOutputLimit(spec.tokenLimit, rate?.model === step.model ? rate : undefined)
+      },
       async call({ index, stepIndex, prompt, tokenLimit, replyTo, onDelta }) {
         signal.throwIfAborted()
         const { provider, model } = spec.steps[stepIndex]

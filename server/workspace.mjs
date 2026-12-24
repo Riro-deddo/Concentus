@@ -13,11 +13,11 @@ import {
 import { expandEdits } from './workspace-edits.mjs'
 import { createTimings } from './workspace-routing.mjs'
 import { validModel } from '../shared/model-id.mjs'
-import { prepareWorkspace, runModels } from './workspace-team.mjs'
+import { prepareWorkspace, runModels, workspacePaths } from './workspace-team.mjs'
 import { createTaskBudget, BudgetError } from './task-budget.mjs'
 import { checkVerification, verificationSummary, verifyWorkspace } from './workspace-verify.mjs'
 import { runTerminal } from './workspace-terminal.mjs'
-import { cleanReviews, loadReview, saveReview } from './workspace-reviews.mjs'
+import { cleanReviews, loadReview, requireReviewCheck, saveReview } from './workspace-reviews.mjs'
 
 function fail(zh, en) {
   throw new WorkspaceFileError(zh, en)
@@ -43,7 +43,7 @@ async function identity(root) {
 
 // Only the server constructs a change set. A model cannot supply the original text,
 // and confirmation accepts an opaque ticket, never a replacement patch from the browser.
-async function proposal(root, selected, text) {
+async function proposal(root, selected, text, excluded = []) {
   let result
   try {
     result = JSON.parse(text.trim().replace(/^```(?:json)?\s*\n([\s\S]*)\n```$/i, '$1'))
@@ -64,6 +64,13 @@ async function proposal(root, selected, text) {
     )
 
   result.files = expandEdits(result.files, selected)
+  const canonical = (path) => path.normalize('NFC').toLowerCase()
+  const omitted = new Set(excluded.map(canonical))
+  if (result.files.some(({ path }) => omitted.has(canonical(path))))
+    fail(
+      '方案涉及已排除的文件，未写入。请重新检查文件分配。',
+      'The proposal targets an excluded file. Review the file selection and try again.',
+    )
   const originals = new Map(selected.map((f) => [f.path, f.content]))
   const current = await snapshotFiles(
     root,
@@ -108,7 +115,7 @@ async function ask(clients, session, body, signal, emit, resources, timings) {
   const preview = body.action === 'preview'
   const planned = preview || body.action === 'develop-v2'
   if (planned ? !body.context : 'context' in body || 'limits' in body || 'stamp' in body) invalid()
-  const snapshots = await snapshotFiles(session.root, paths)
+  const snapshots = await snapshotFiles(session.root, workspacePaths(body))
   if (snapshots.some((f) => f.content === null)) stale()
   if (body.memory !== undefined) {
     const { projectKey, notes } = body.memory ?? {}
@@ -147,6 +154,7 @@ async function ask(clients, session, body, signal, emit, resources, timings) {
           memory,
           context,
           limits,
+          paths,
           snapshots,
           prepared.context,
           prepared.calls,
@@ -188,7 +196,9 @@ async function ask(clients, session, body, signal, emit, resources, timings) {
   if ((await identity(session.root)) !== session.projectKey) expired()
   const accounting = planned ? { budget: budget.summary() } : {}
   const plan =
-    mode === 'read' ? { summary: text.trim(), changes: [] } : await proposal(session.root, files, text)
+    mode === 'read'
+      ? { summary: text.trim(), changes: [] }
+      : await proposal(session.root, files, text, context?.excluded)
   // Do not expose raw reviewer JSON as a second copy of every edited file.
   reports.at(-1).summary = plan.summary
   if (!plan.changes.length) return { ...plan, status: 'answered', usage, reports, ...accounting }
@@ -237,6 +247,14 @@ export function createWorkspace(clients, resources, dataDir) {
   const archiveCleanup =
     dataDir && setInterval(() => void cleanReviews(dataDir).catch(() => {}), 3600000).unref()
 
+  async function syncReviewCheck({ projectKey, pending }) {
+    const { archiveTicket, verification } = pending
+    if (!archiveTicket) return
+    const saved = await loadReview(dataDir, projectKey, archiveTicket)
+    if (saved.verification && (!verification || verification.attempt !== saved.verification.attempt))
+      pending.verification = { status: 'interrupted' }
+  }
+
   async function handle(body, signal, emit) {
     if (!body || !['en', 'zh'].includes(body.language)) invalid()
     const { action, token } = body
@@ -269,21 +287,44 @@ export function createWorkspace(clients, resources, dataDir) {
       return { id, projectKey, ...folder, ...(dataDir && { canPark: true }) }
     }
     const session = sessions.get(body.id)
+    // The warning timer must not itself renew the two-hour inactivity lease.
+    if (action === 'review-time')
+      return {
+        remainingMs:
+          session?.pending && session.pending.token === token
+            ? Math.max(0, session.used + lifetime - Date.now())
+            : 0,
+      }
     if (!session) expired()
     session.used = Date.now()
     const { root } = session
     if (action !== 'discard' && (await identity(root)) !== session.projectKey) expired()
-    if (action === 'verify') return verifyWorkspace(session, body, signal, identity)
+    if (action === 'verify') {
+      const ticket = session.pending?.archiveTicket
+      return verifyWorkspace(session, body, signal, identity, async (record) => {
+        if (!ticket) return
+        record.attempt = randomUUID()
+        await requireReviewCheck(dataDir, session.projectKey, ticket, record.attempt)
+      })
+    }
     if (action === 'park') {
       if (!dataDir || !session.pending || session.pending.token !== token) stale()
+      // Retrying the same save must not create another independently restorable copy.
+      if (session.pending.archiveTicket) return { ticket: session.pending.archiveTicket }
       // A successful check only covers this particular in-memory review.
       const saved = { ...session.pending }
       if (saved.verification) saved.verification = { status: 'interrupted' }
-      return { ticket: await saveReview(dataDir, session.projectKey, saved) }
+      const ticket = await saveReview(dataDir, session.projectKey, saved)
+      session.pending.archiveTicket = ticket
+      return { ticket }
     }
     if (action === 'forget') {
       if (!dataDir) invalid()
       await loadReview(dataDir, session.projectKey, body.ticket, true)
+      // The browser may be undoing a failed attempt to save the retrieval
+      // key. Keep the original in-memory proposal usable in that case.
+      if (session.pending?.archiveTicket === body.ticket && !session.pending.parked)
+        delete session.pending.archiveTicket
       return { ok: true }
     }
     if (action === 'recover' || action === 'restore') {
@@ -301,8 +342,10 @@ export function createWorkspace(clients, resources, dataDir) {
         }
         proposal.token = randomUUID()
         proposal.parked = true
+        proposal.archiveTicket = body.ticket
       }
       validateChanges(proposal.changes)
+      if (action === 'recover') await syncReviewCheck(session)
       if (action === 'recover' && proposal.verification?.status === 'passed') {
         // A changed extra test dependency invalidates the check, not the diff.
         await checkVerification(session, body, identity).catch(() => {})
@@ -371,6 +414,7 @@ export function createWorkspace(clients, resources, dataDir) {
     if (action === 'apply' || action === 'discard') {
       if (!session.pending || session.pending.token !== token) stale()
       if (action === 'apply') {
+        await syncReviewCheck(session)
         if (session.pending.inputs.length) await checkInputs(root, session.pending.inputs)
         await checkVerification(session, body, identity)
         if ((await identity(root)) !== session.projectKey) expired()

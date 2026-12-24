@@ -139,7 +139,7 @@ function roleName(run: Run, index: number, item: Result) {
 
 function usage(item: Result, limit: number) {
   const tokens = item.outputTokens?.toLocaleString(locale())
-  const budget = limit.toLocaleString(locale())
+  const budget = (item.effectiveTokenLimit ?? limit).toLocaleString(locale())
   return [
     tokens && t('本棒输出 ', 'Output · ') + tokens + t(' Token', ' tokens'),
     item.limitApplied
@@ -521,7 +521,9 @@ function recordSummary(run: Run) {
   const count = results.filter((r) => r.continued).length
   const skipped = results.filter((r) => r.status === 'skipped').length
   return [
-    t('每棒预算 ', 'Per step · ') + run.tokenLimit.toLocaleString(locale()) + t(' Token', ' tokens'),
+    t('每棒申请预算 ', 'Requested per step · ') +
+      run.tokenLimit.toLocaleString(locale()) +
+      t(' Token', ' tokens'),
     count
       ? t('交接 ', 'Handoffs · ') + count + t(' 次', '')
       : results.some((r) => r.final) && t('无需交接', 'No handoff needed'),
@@ -537,6 +539,33 @@ function comparableAnswers(run: Run) {
     if (item?.status !== 'done' || !item.output?.trim()) return []
     return [{ label: (item.alias || '#' + (i + 1)) + ' · ' + display(step), text: item.output }]
   })
+}
+
+// Keep time updates separate from the live status and streamed transcript.
+function Elapsed({ start }: { start: number }) {
+  const seconds = () => Math.max(0, Math.floor((Date.now() - start) / 1000))
+  const [elapsed, setElapsed] = useState(seconds)
+  useEffect(() => {
+    const timer = window.setInterval(() => setElapsed(seconds()), 1000)
+    return () => window.clearInterval(timer)
+  }, [start])
+  return (
+    <span role="timer" className="task-elapsed">
+      {t('已用时 ', 'Elapsed ')}
+      {Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, '0')}
+    </span>
+  )
+}
+
+function phase(run: Run) {
+  const current = run.results.findIndex((row) => row.status === 'running')
+  if (current < 0) return t('正在执行', 'Running')
+  if (run.mode === 'relay') return t('接力第 ' + (current + 1) + ' 棒', 'Relay step ' + (current + 1))
+  if (!run.team) return t('正在生成', 'Generating')
+  if (!current) return t('主模型开场', 'Opening')
+  if (current === run.results.length - 1) return t('检验与汇总', 'Final review')
+  if (current <= run.steps.length) return t('各自提案', 'Proposals')
+  return run.team.blind ? t('匿名互评', 'Blind review') : t('讨论中', 'Discussing')
 }
 
 export function Results({
@@ -573,10 +602,16 @@ export function Results({
   const inFlight =
     active && run.mode === 'parallel' ? run.results.filter((r) => r.status === 'running').length : 0
   const limit = run.team?.callBudget
-  const attempted =
-    limit &&
-    run.results.filter((r) => r.attempted ?? ['running', 'handoff', 'done', 'error'].includes(r.status))
-      .length
+  const attempted = run.results.filter(
+    (r) => r.attempted ?? ['running', 'handoff', 'done', 'error'].includes(r.status),
+  ).length
+  const freshCalls = run.results.filter(
+    (r, i) =>
+      !r.carried &&
+      rows[i] &&
+      !isWeb(rows[i].provider) &&
+      (r.attempted ?? ['running', 'done', 'error'].includes(r.status)),
+  ).length
   function turn(step: Step, index: number) {
     return <Turn key={index} run={run} index={index} step={step} active={active} replies={replies} />
   }
@@ -625,37 +660,34 @@ export function Results({
           {active
             ? waiting
               ? t('等待回填回复', 'Awaiting your reply')
-              : limit
-                ? t('正在执行', 'Running')
-                : t('正在执行 · 已完成 ', 'Running · Completed ') + count + ' / ' + rows.length
+              : phase(run) + (limit ? '' : t(' · 已完成 ', ' · Completed ') + count + ' / ' + rows.length)
             : completionLabel(run)}
           {limit &&
             ' · ' +
-              (run.demo ? t('模拟 ', 'Simulated ') : t('已用 ', 'Used ')) +
+              (run.demo ? t('模拟 ', 'Simulated ') : t('整场已用 ', 'Overall ')) +
               attempted +
               ' / ' +
               limit +
               t(' 次', ' calls')}
+          {active &&
+            !run.budget &&
+            !run.demo &&
+            !limit &&
+            freshCalls > 0 &&
+            ' · ' + t('调用 ' + freshCalls + ' 次', freshCalls + (freshCalls === 1 ? ' call' : ' calls'))}
           {inFlight > 1 && ' · ' + inFlight + t(' 个模型并发中', ' models running')}
           {run.demo && t(' · 离线演练（未调用模型）', ' · Offline demo (no models called)')}
         </div>
+        {active && <Elapsed key={run.id} start={run.time} />}
         {answers.length >= 2 && (
           <button type="button" aria-expanded={open} onClick={() => setDiffRun(open ? undefined : run.id)}>
             <GitCompareArrows />
             {open ? t('收起差异', 'Hide changes') : t('查看差异', 'Show changes')}
           </button>
         )}
-        {run.budget && <BudgetReport summary={run.budget} />}
+        {run.budget && <BudgetReport summary={run.budget} limits={run.limits} />}
         {!active && <UsageSummary run={run} />}
       </div>
-      {unsaved && (
-        <p className="error" role="alert">
-          {t(
-            '最新进度未能保存。请在离开前导出结果，并在历史中清理不再需要的断点或释放本机空间。',
-            'Latest progress could not be saved. Export before leaving and clear unneeded checkpoints or free up local storage.',
-          )}
-        </p>
-      )}
       <EarlierTurns key={'turns-' + run.id} run={run} />
       <Prompt text={question(run)} />
       {!active && !unsaved && <ResumeTask key={'resume-' + run.id} source={run} {...resumeProps} />}

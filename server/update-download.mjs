@@ -19,8 +19,9 @@ class Interrupted extends Error {
 }
 
 // Start each attempt at GitHub, never at an expired or persisted CDN URL.
-export async function getFile(url, signal, fetchImpl, offset = 0) {
-  for (let i = 0; i < 5; i++) {
+export async function getFile(url, signal, fetchImpl, offset = 0, component = false) {
+  const github = component && new URL(url).hostname === 'github.com'
+  for (let i = 0; i < (component ? 4 : 5); i++) {
     signal.throwIfAborted()
     let response
     try {
@@ -29,7 +30,13 @@ export async function getFile(url, signal, fetchImpl, offset = 0) {
         credentials: 'omit',
         cache: 'no-store',
         signal,
-        headers: offset ? { Range: 'bytes=' + offset + '-' } : undefined,
+        headers:
+          component || offset
+            ? {
+                ...(component && { 'accept-encoding': 'identity' }),
+                ...(offset && { Range: 'bytes=' + offset + '-' }),
+              }
+            : undefined,
       })
     } catch {
       signal.throwIfAborted()
@@ -53,7 +60,7 @@ export async function getFile(url, signal, fetchImpl, offset = 0) {
       next.username ||
       next.password ||
       next.port ||
-      !(next.href.startsWith(origin) || cdn.has(next.hostname))
+      !(component ? github && cdn.has(next.hostname) : next.href.startsWith(origin) || cdn.has(next.hostname))
     )
       throw new IntegrityError()
     url = next.href
@@ -196,12 +203,15 @@ async function receive(response, handle, asset, offset, signal, progress, timer)
   }
   let position = start
   const reader = response.body.getReader()
+  const abort = () => void reader.cancel().catch(() => {})
+  signal.addEventListener('abort', abort, { once: true })
   try {
     while (true) {
       signal.throwIfAborted()
       const { value, done } = await reader.read().catch(() => {
         throw new Interrupted()
       })
+      signal.throwIfAborted()
       if (done) break
       if (position + value.byteLength > asset.size) throw new IntegrityError()
       let written = 0
@@ -222,24 +232,39 @@ async function receive(response, handle, asset, offset, signal, progress, timer)
       throw new IntegrityError()
     }
   } finally {
+    signal.removeEventListener('abort', abort)
     await reader.cancel().catch(() => {})
   }
 }
 
 // Hash the actual file, including bytes from any earlier session, before the
 // atomic rename to a UUID path accepted by either native installer.
-async function verify(handle, asset, signal) {
+async function verify(handle, asset, signal, algorithm = 'sha256') {
   await handle.sync()
-  const hash = createHash('sha256')
+  const hash = createHash(algorithm)
   for await (const chunk of handle.createReadStream({ start: 0, autoClose: false, signal })) {
     hash.update(chunk)
   }
-  if ((await handle.stat()).size !== asset.size || hash.digest('hex') !== asset.sha256)
+  if ((await handle.stat()).size !== asset.size || hash.digest('hex') !== asset[algorithm])
     throw new IntegrityError()
 }
 
 export async function downloadPackage(asset, signal, fetchImpl, delays, progress, retry) {
   const url = origin + 'download/v' + asset.version + '/' + asset.name
+  return transfer(asset, signal, fetchImpl, delays, progress, retry, { url })
+}
+
+// The desktop updater and pinned CLI packages share the range checks and
+// on-disk verification. Release downloads always use their signed SHA-256.
+export async function transfer(
+  asset,
+  signal,
+  fetchImpl,
+  delays,
+  progress,
+  retry,
+  { url, component = false, idleMs = 30000 },
+) {
   try {
     const handle = await openPartial(asset)
     try {
@@ -249,11 +274,11 @@ export async function downloadPackage(asset, signal, fetchImpl, delays, progress
         progress(offset)
         if (offset === asset.size) break
         const idle = new AbortController()
-        const timer = setTimeout(() => idle.abort(), 30000)
+        const timer = setTimeout(() => idle.abort(), idleMs)
         const attempt = AbortSignal.any([signal, idle.signal])
         let wait
         try {
-          const response = await getFile(url, attempt, fetchImpl, offset)
+          const response = await getFile(url, attempt, fetchImpl, offset, component)
           await receive(response, handle, asset, offset, attempt, progress, timer)
           break
         } catch (error) {
@@ -268,7 +293,7 @@ export async function downloadPackage(asset, signal, fetchImpl, delays, progress
         await sleep(wait, undefined, { signal })
         retry(i + 1)
       }
-      await verify(handle, asset, signal)
+      await verify(handle, asset, signal, component && asset.sha512 ? 'sha512' : 'sha256')
     } finally {
       await handle.close()
     }
