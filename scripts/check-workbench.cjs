@@ -40,6 +40,20 @@ async function check() {
         results: ids.map((_, n) => ({ status: 'done', output: String.fromCharCode(65 + n).repeat(9000) })),
       }))
       localStorage.setItem('concentus:history:v1', JSON.stringify(history))
+      localStorage.setItem(
+        'concentus:flows:v1',
+        JSON.stringify(
+          ['', 'preset text'].map((prompt, i) => ({
+            id: 'preset' + i,
+            name: 'Fixture' + i,
+            mode: 'single',
+            demo: true,
+            prompt,
+            updatedAt: Date.now(),
+            steps: [{ provider: 'codex', model: '' }],
+          })),
+        ),
+      )
     }, ids)
     const l = (s) => page.locator(s)
     const reload = async () => {
@@ -88,6 +102,19 @@ async function check() {
     await reload()
     assert.equal(await composer.inputValue(), 'unfinished task')
     assert.equal(await expiry(), expiryBefore)
+    await page.getByRole('button', { name: '我的模型', exact: true }).click()
+    await page.getByTitle('Fixture0', { exact: true }).click()
+    assert.equal(await composer.inputValue(), 'unfinished task')
+    await reload()
+    assert.equal(await composer.inputValue(), 'unfinished task')
+    await l('button[title="Fixture1"]').click()
+    await page.getByRole('button', { name: '保留当前内容' }).click()
+    assert.equal(await composer.inputValue(), 'unfinished task')
+    await l('button[title="Fixture1"]').click()
+    await page.getByRole('button', { name: '使用组合内容' }).click()
+    assert.equal(await composer.inputValue(), 'preset text')
+    await page.getByRole('button', { name: '撤销', exact: true }).click()
+    assert.equal(await composer.inputValue(), 'unfinished task')
     await select(1)
     assert.equal(await input.inputValue(), 'second draft')
     await select(0)
@@ -100,13 +127,78 @@ async function check() {
     await openSettings()
     await l('.draft-setting .danger').click()
     await page.keyboard.press('Escape')
+    await openSettings()
+    await page.keyboard.press('Escape')
+    assert.equal(
+      await page.evaluate(() => Object.keys(localStorage).some((k) => k.startsWith('concentus:draft:v1:'))),
+      false,
+    )
     await reload()
     await select(0)
     assert.equal(await input.inputValue(), '')
     assert.equal(await l('.history-entry').count(), 2)
+    const { workflow } = await import('../shared/workflow.mjs')
+    const task = {
+      id: 'trace',
+      prompt: '分享草稿前要做什么？',
+      time: Date.now(),
+      mode: 'parallel',
+      demo: false,
+      language: 'zh',
+      steps: ids.slice(0, 2).map((provider) => ({ provider, model: '' })),
+      team: { lead: 0, reviewer: 1, live: true, rounds: 1, callBudget: 4 },
+      results: [],
+    }
+    const quote = '先在本机预览差异'
+    const answer = '预览后再分享。'
+    await workflow(task, {
+      signal: new AbortController().signal,
+      emit: (event) => {
+        task.results[event.index] = event
+      },
+      call: ({ index }) =>
+        [
+          '{"tasks":[{"id":1,"task":"核对差异"},{"id":2,"task":"检查范围"}]}',
+          '建议' + quote + '，然后逐条确认。',
+          '检查共享内容的范围。',
+          '',
+          '',
+          answer +
+            '\n<concentus-review>' +
+            JSON.stringify([
+              { kind: 'adopt', reason: '让用户先核对内容。', quote },
+              { kind: 'open', reason: '实际权限还要复核。', quote: '检查共享内容的范围' },
+            ]) +
+            '</concentus-review>',
+        ][index],
+    })
+    await page.evaluate((task) => localStorage.setItem('concentus:history:v1', JSON.stringify([task])), task)
+    await reload()
+    await select(0)
+    assert.equal(
+      await l('.final-answer .turn-response')
+        .textContent()
+        .then((s) => s.includes('<concentus-review>')),
+      false,
+    )
+    await l('.review-trace > summary').click()
+    assert.equal(await l('.trace-entry').count(), 2)
+    await l('.trace-entry summary').first().click()
+    assert.equal(await l('.trace-entry mark').first().textContent(), quote)
+    const download = page.waitForEvent('download')
+    await page.getByRole('button', { name: '导出', exact: true }).click()
+    const md = await require('node:fs/promises').readFile(await (await download).path(), 'utf8')
+    assert.match(md, /协作依据/)
+    assert.match(md, /href|#source-1/)
+    assert.match(md, /id="source-1"/)
+    assert.doesNotMatch(md, /<concentus-review>/)
+    await page.setViewportSize({ width: 390, height: 844 })
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
+    await l('.language-switch').click()
+    assert.match(await l('.review-trace').textContent(), /Review evidence/)
     assert.deepEqual(errors, [])
     console.log(
-      'PASS independent drafts, opt-in restore, selected long answer preview, clearing and history retention',
+      'PASS drafts, presets, context preview, clearing, saved review evidence, export and mobile layout',
     )
   } finally {
     await browser.close()

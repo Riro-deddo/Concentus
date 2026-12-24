@@ -105,14 +105,50 @@ test('multiple exhausted continuations split cumulative drafts exactly once and 
   assert.deepEqual(usage.groups, [['writer-3', '1', '17', '4']])
 })
 
-test('an empty final cutoff keeps the earlier text and separator, but cannot start a draft alone', async () => {
+test('an empty final cutoff keeps the earlier text and separator without fabricating draft text', async () => {
   const empty = { text: '', limited: true }
   const { run } = await play(relay(2), ['开头' + marker, empty])
   const parts = relayParts(run)
   assert.deepEqual(parts, [part, { text: '' }])
   assert.equal(joinedRelay(parts).separator, '\n\n')
   assert.equal((await play(relay(3, parts), ['结尾'])).run.results[2].output, '开头\n\n结尾')
-  assert.deepEqual(relayParts((await play(relay(2), [empty, empty])).run), [])
+  const exhausted = relayParts((await play(relay(2), [empty, empty])).run)
+  assert.deepEqual(exhausted, [empty, empty])
+  const retried = await play(relay(3, exhausted), ['New draft'])
+  assert.deepEqual(
+    retried.calls.map((call) => call.model),
+    ['writer-2'],
+  )
+  assert.equal(retried.run.results[2].output, 'New draft')
+})
+
+test('a valid cutoff or handoff before any draft is resumable after a later failure', async () => {
+  for (const [answer, saved] of [
+    [
+      { text: '', limited: true },
+      { text: '', limited: true },
+    ],
+    [marker, { text: '', handoff }],
+  ]) {
+    const { run } = await play(relay(2), [answer, Error('timeout')])
+    const parts = relayParts(run)
+    assert.deepEqual(parts, [saved])
+    assert.deepEqual(relayParts(relaySnapshot(run)), [saved])
+    const second = await play(relay(2, parts), [Error('timeout again')])
+    assert.deepEqual(relayParts(second.run), parts)
+    const retried = await play(relay(2, parts), ['First paragraph'])
+    assert.deepEqual(
+      retried.calls.map((call) => call.model),
+      ['writer-1'],
+    )
+    const prompt = retried.calls[0].prompt
+    assert.doesNotMatch(prompt, /Continue directly from the end/)
+    assert.deepEqual(JSON.parse(prompt.split('\n').at(-1)), {
+      content: '',
+      progress: [{ step: 1, ...(saved.handoff ?? { limited: true }) }],
+    })
+    assert.equal(retried.run.results[1].output, 'First paragraph')
+  }
 })
 
 for (const [language, i] of [
@@ -189,6 +225,9 @@ test('invalid or oversized checkpoints are rejected before either engine can dis
     [part, part],
     [null],
     [{ text: 1 }],
+    [{ text: '' }],
+    [{ text: '', limited: false }],
+    [{ text: '', limited: 'true' }],
     [{ text: '  ' }],
     [{ text: 'draft', handoff: null }],
     [{ text: 'draft', handoff: { progress: '', next: 'go' } }],

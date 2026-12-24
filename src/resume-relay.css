@@ -44,6 +44,7 @@
   margin: 0;
   padding-top: 0.75em;
   border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
 }
 .resume-preview b {
   color: var(--blue);
@@ -83,6 +84,20 @@
   width: 100%;
   min-width: 0;
   text-overflow: ellipsis;
+}
+@media (max-height: 760px), (max-width: 530px) {
+  .dialog-inner:has(> .resume-model) > p {
+    margin-block: 0.6em;
+    line-height: 1.45;
+  }
+  .resume-model {
+    gap: 0;
+    margin-block: 0.75em;
+  }
+  .resume-model ~ .actions {
+    margin-top: 0.75em;
+    flex-wrap: wrap;
+  }
 }
 @container conversation (max-width: 370px) {
   .resume-relay {

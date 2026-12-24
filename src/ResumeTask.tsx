@@ -22,7 +22,8 @@ export function ResumeTask(props: Props) {
   const [open, setOpen] = useState(false)
   const { source, clients, execute, teamSupported, native } = props
   if (source.resumedBy || source.results.some((r) => r.final && r.status === 'done')) return null
-  if (source.tokenLimit && relayParts(source).length) return <ResumeRelay {...props} />
+  const parts = source.tokenLimit && relayParts(source)
+  if (parts && parts.length) return <ResumeRelay {...props} parts={parts} />
   if (!source.interrupted || typeof source.demo !== 'boolean') return null
   const { mode, prompt, language, demo, tokenLimit, team } = source
   if (mode === 'relay' && !tokenLimit) return null

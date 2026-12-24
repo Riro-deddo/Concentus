@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createConnections } from '../server/connections.mjs'
+import { chooseModel } from '../shared/policy.mjs'
+import { workspaceChoices } from '../shared/workspace-models.mjs'
 
 function setup(t) {
   const state = {
@@ -45,6 +47,31 @@ test('only actual Gemini and Qwen replies confirm exact CLI IDs or the default, 
   assert.deepEqual((await info('qwencli')).verifiedModels, ['pro'])
   assert.deepEqual(state.rows, original)
   assert.doesNotMatch(JSON.stringify(await info('qwencli')), /private task|handoff|actual reply/)
+})
+
+test('Gemini and Qwen exact replies qualify for selection without authorizing their other models', async (t) => {
+  const { clients, call, info } = setup(t)
+  for (const provider of ['gemini', 'qwencli']) {
+    const vendor = provider === 'gemini' ? 'google' : 'qwen'
+    const model = 'example-1'
+    const items = [
+      { provider: vendor, model, score: 60, created: 1 },
+      { provider: vendor, model: 'example-2', score: 95, created: 2 },
+    ]
+    const choose = async (policy) => chooseModel({ policy, provider, model }, items, [await info(provider)])
+    await call(provider, '')
+    await assert.rejects(choose('smart'))
+    await call(provider, model)
+    assert.equal((await choose('smart')).model, model)
+    assert.equal((await choose('latest')).model, model)
+    assert.deepEqual(workspaceChoices([await info(provider)]), [
+      { provider, model: '' },
+      { provider, model },
+    ])
+    await clients.openLogin(provider)
+    await assert.rejects(choose('smart'))
+    assert.deepEqual(workspaceChoices([await info(provider)]), [])
+  }
 })
 
 test('empty replies, invalid model IDs, cancellations and CLI failures do not grant access', async (t) => {

@@ -18,6 +18,45 @@ static class RecoveryCheck
 
     static object Field(object item, string name) { return item.GetType().GetField(name, flags).GetValue(item); }
 
+    // Check the actual controls after layout, not only the divider arithmetic.
+    static void CheckCompactBrowser(Form form, Control pane)
+    {
+        var dpi = form.GetType().GetField("windowDpi", flags);
+        var original = dpi.GetValue(form);
+        var previous = form.ClientSize;
+        try
+        {
+            foreach (int scale in new[] { 288, 144, 96 })
+            foreach (int width in new[] { 700, 350, 550, 1300 })
+            {
+                dpi.SetValue(form, scale);
+                form.ClientSize = new Size(width, 560);
+                pane.GetType().GetMethod("Arrange", flags).Invoke(pane, null);
+                foreach (string name in new[] { "tabs", "bar" })
+                {
+                    var row = (Control)Field(pane, name);
+                    foreach (Control button in row.Controls)
+                    {
+                        if (!button.Visible) continue;
+                        if (!row.ClientRectangle.Contains(button.Bounds))
+                            throw new InvalidDataException("Clipped browser control at " + width + "/" + scale + ": " + name);
+                        foreach (Control other in row.Controls)
+                            if (other != button && other.Visible && other.Bounds.IntersectsWith(button.Bounds))
+                                throw new InvalidDataException("Browser overlap at " + width + "/" + scale + ": " + name);
+                    }
+                }
+                if (!((Control)Field(pane, "address")).Visible || !((Control)Field(pane, "hide")).Visible ||
+                    (!((Control)Field(pane, "quote")).Visible && !((Control)Field(pane, "more")).Visible))
+                    throw new InvalidDataException("Compact browser controls inaccessible.");
+            }
+        }
+        finally
+        {
+            dpi.SetValue(form, original);
+            form.ClientSize = previous;
+        }
+    }
+
     // Serve an offline preview from memory. The native address bar, navigation
     // policy, selection, toolbar and workspace must all participate in this test.
     static async Task CheckBrowser(Form form, CoreWebView2 workspace)
@@ -87,6 +126,7 @@ static class RecoveryCheck
         if (pane.Visible) throw new InvalidDataException("Side browser did not hide.");
         toggle.Invoke(form, null);
         if (!pane.Visible || browser.DocumentTitle != "周末读书会") throw new InvalidDataException("Lost browser tab.");
+        CheckCompactBrowser(form, pane);
         toggle.Invoke(form, null);
     }
 

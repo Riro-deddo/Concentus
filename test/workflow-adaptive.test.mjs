@@ -269,6 +269,23 @@ test('identical proposals are shown once, while every speaker can confirm exactl
   assert.equal(new Set(votes).size, 9)
 })
 
+test('literal code, quoted text and mathematical symbols are not interchangeable proposals', async () => {
+  for (const [first, second] of [
+    ['if valid:\n    save()\nnotify()', 'if valid:\n    save()\n    notify()'],
+    ['return "a  b"', 'return "a b"'],
+    ['x²', 'x2'],
+    ['n!', 'n'],
+    ['  nested: true', 'nested: true'],
+  ]) {
+    const { review } = await run(live(), ({ index }) => (index === 1 ? first : index === 2 ? second : pass))
+    assert.deepEqual(
+      review.messages.map((m) => m.report),
+      [first, second],
+    )
+    assert.equal(review.unanimous, false)
+  }
+})
+
 test('a control mixed with public content is stripped rather than counted as agreement', async () => {
   const { review, events } = await run(live(2, 1), ({ index, onDelta }) => {
     if (index <= 2) return '提案' + index

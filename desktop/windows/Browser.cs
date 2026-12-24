@@ -82,6 +82,9 @@ namespace Concentus
         }
 
         protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); Track(); }
+        // PerformClick ignores hidden controls. The overflow menu invokes the
+        // same action even when the toolbar button has no space to appear.
+        internal void InvokeFromMenu() { if (Enabled) OnClick(EventArgs.Empty); }
         protected override void OnMouseLeave(EventArgs e)
         {
             base.OnMouseLeave(e);
@@ -244,10 +247,19 @@ namespace Concentus
             tabs.Height = Scaled(42);
             bar.Height = Scaled(48);
             int gap = Scaled(4), pad = Scaled(8), side = Scaled(30), top = (tabs.Height - side) / 2;
+            int label = Math.Max(Scaled(48), TextRenderer.MeasureText(quote.Glyph, Font).Width + gap);
+            // Reserve space for the address, including its rounded border. Move
+            // actions that no longer fit to the tab menu instead of covering it.
+            int free = bar.Width - 2 * pad - Scaled(20) - Scaled(32) - Scaled(18);
+            bool showQuote = free >= label;
+            bool showReload = free >= label + side + Scaled(2);
+            bool showHistory = bar.Width >= Scaled(244) && free >= label + 3 * (side + Scaled(2));
+            bool compact = tabs.Width < 2 * pad + 3 * (side + gap) + Scaled(24) + gap || !showReload;
+            bool showAdd = tabs.Width >= 2 * pad + 3 * side + 2 * gap;
             int room = tabs.Width - pad * 2 - (side + gap) * 2;
-            bool overflow = room < pages.Count * (Scaled(80) + gap);
+            bool overflow = compact || room < pages.Count * (Scaled(80) + gap);
             if (overflow) room -= side + gap;
-            int visible = overflow ? Math.Max(1, room / (Scaled(80) + gap)) : pages.Count;
+            int visible = compact ? 0 : overflow ? Math.Max(1, room / (Scaled(80) + gap)) : pages.Count;
             int first = Math.Max(0, pages.IndexOf(current) - visible + 1);
             int width = visible == 0 ? 0 :
                 Math.Max(Scaled(24), Math.Min(Scaled(190), room / visible - gap));
@@ -263,30 +275,46 @@ namespace Concentus
                 page.Close.SetBounds(width - close - Scaled(6), (side - close) / 2, close, close);
                 x += width + gap;
             }
+            int edge = Math.Min(pad, tabs.Width / 12);
+            int icon = Math.Max(1, Math.Min(side, (tabs.Width - edge * 2 - gap) / 2));
+            add.Visible = showAdd;
             add.SetBounds(x, top, side, side);
-            hide.SetBounds(tabs.Width - side - pad, top, side, side);
+            hide.SetBounds(tabs.Width - icon - edge, top, icon, side);
             more.Visible = overflow;
-            more.SetBounds(hide.Left - side - gap, top, side, side);
+            more.SetBounds(hide.Left - icon - gap, top, icon, side);
             top = (bar.Height - side) / 2;
             x = pad;
-            back.Visible = forward.Visible = bar.Width >= Scaled(244);
+            back.Visible = forward.Visible = showHistory;
+            reload.Visible = showReload;
             foreach (var button in new[] { back, forward, reload })
             {
                 if (!button.Visible) continue;
                 button.SetBounds(x, top, side, side);
                 x += side + Scaled(2);
             }
-            int label = Math.Max(Scaled(48), TextRenderer.MeasureText(quote.Glyph, Font).Width + gap);
+            quote.Visible = showQuote;
             quote.SetBounds(bar.Width - pad - label, top, label, side);
-            x += Scaled(20);
+            int right = showQuote ? quote.Left - Scaled(18) : bar.Width - Math.Min(Scaled(20), bar.Width / 3);
+            x = showQuote ? x + Scaled(20) : bar.Width - right;
             address.SetBounds(x, (bar.Height - address.PreferredHeight) / 2,
-                Math.Max(Scaled(32), quote.Left - x - Scaled(18)), address.PreferredHeight);
+                Math.Max(1, right - x), address.PreferredHeight);
             bar.Invalidate();
         }
 
         void ShowTabs(object sender, EventArgs e)
         {
             var menu = new ContextMenuStrip { ShowImageMargin = false, ShowCheckMargin = true };
+            foreach (var button in new[] { add, back, forward, reload, quote })
+            {
+                if (button.Visible) continue;
+                var item = menu.Items.Add(button.AccessibleName);
+                item.Enabled = button.Enabled;
+                item.Click += delegate { button.InvokeFromMenu(); };
+            }
+            if (current != null && !current.Close.Visible)
+                menu.Items.Add(Desktop.T("关闭当前标签页", "Close current tab"), null,
+                    delegate { if (current != null) Defer(current); });
+            if (menu.Items.Count > 0) menu.Items.Add(new ToolStripSeparator());
             foreach (var page in pages)
             {
                 var title = page.Tab.Text;

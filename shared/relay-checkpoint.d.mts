@@ -1,5 +1,5 @@
 import type { Result, Run } from '../src/data'
-export type CheckpointPart = { text: string; handoff?: { progress: string; next: string } }
+export type CheckpointPart = { text: string; handoff?: { progress: string; next: string }; limited?: true }
 export function validateResume(
   resume: CheckpointPart[],
   mode: string,

@@ -1,4 +1,5 @@
 import { question } from '../shared/conversation.mjs'
+import { retainedHistory } from '../shared/task-checkpoint.mjs'
 import { systemText, t } from './i18n'
 import openai from '@lobehub/icons-static-svg/icons/openai.svg'
 import agy from '@lobehub/icons-static-svg/icons/antigravity-color.svg'
@@ -251,8 +252,9 @@ export type Provider = keyof typeof sources
 export type Client = {
   browserLogin?: 'available' | 'starting' | 'waiting' | 'verifying' | 'failed'
   browserError?: 'unsupported' | 'open' | 'expired' | 'failed' | 'unverified'
-  qwenLogin?: 'available' | 'starting' | 'waiting' | 'connected' | 'failed'
+  qwenLogin?: 'available' | 'starting' | 'waiting' | 'connected' | 'failed' | 'offline'
   qwenBlocked?: boolean
+  qwenModelCheck?: boolean
   qwenError?: 'unsupported' | 'network' | 'expired' | 'subscription' | 'denied' | 'busy' | 'failed'
   desktopInstalled?: boolean
   cliInstalled?: boolean
@@ -315,8 +317,10 @@ export type Spec = {
   tokenLimit?: number
 }
 export type Result = {
+  trace?: import('../shared/review-trace.mjs').TraceEntry[]
   status: 'waiting' | 'running' | 'done' | 'error' | 'skipped' | 'stopped' | 'handoff'
   attempted?: boolean
+  duplicateOf?: number
   sequence?: number
   tasks?: string[]
   seenThrough?: number
@@ -384,7 +388,7 @@ export function runRows({ team, steps }: Spec): Step[] {
   for (let round = 1; round <= (team.rounds ?? 0) && round <= 3; round++) rows.push(...steps)
   return [...rows, steps[team.reviewer]]
 }
-function exportStage(run: Run, index: number) {
+export function exportStage(run: Run, index: number) {
   if (!run.team) return t('第 ', 'Step ') + (index + 1) + t(' 步', '')
   if (index === run.results.length - 1) return t('检验与汇总', 'Review and synthesis')
   if (run.team.blind) {
@@ -648,9 +652,7 @@ export function readHistory(): Run[] {
   }
 }
 export function saveHistory(runs: Run[]) {
-  const kept = runs.slice(0, 20)
-  while (kept.length > 1 && JSON.stringify(kept).length > 1_800_000) kept.pop()
-  return writeHistory(kept)
+  return writeHistory(retainedHistory(runs))
 }
 
 // Removing a recent shortcut must not evict a previously retained task near the size limit.
@@ -658,7 +660,7 @@ export function writeHistory(runs: Run[]) {
   localStorage.setItem(historyKey, JSON.stringify(runs))
   return runs
 }
-export function exportRun(run: Run, usage = '') {
+export function exportRun(run: Run, usage = '', trace = '') {
   const rows = runRows(run)
   // Unused reply slots share the same stop reason as the review. Keep actual
   // votes, failed calls and the final row, without exporting placeholder turns.
@@ -683,6 +685,7 @@ export function exportRun(run: Run, usage = '') {
     const stage = exportStage(run, i)
     const role = run.mode === 'relay' && !run.tokenLimit ? s.instruction || fallback(i, run.steps.length) : ''
     return [
+      trace && i > 0 && !r.final && '<a id="source-' + i + '"></a>',
       '## ' + stage + ' · ' + display(s),
       role,
       r.assignment,
@@ -692,6 +695,7 @@ export function exportRun(run: Run, usage = '') {
       r.outputTokens !== undefined && t('输出 Token 数 ', 'Output tokens · ') + r.outputTokens,
       r.final && t('### 最终答复', '### Final answer'),
       r.output,
+      r.final && trace,
       r.error && systemText(r.error),
       !r.output && !r.error && stateNames[r.status],
     ]

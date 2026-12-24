@@ -13,7 +13,7 @@ export type TeamCheckpoint = {
   }[]
   tasks?: string[]
   fallback?: boolean
-  quiet?: { index: number; seenThrough: number }[]
+  quiet?: { index: number; seenThrough: number; duplicateOf?: number; legacyDuplicate?: true }[]
   reviewOnly?: boolean
 }
 

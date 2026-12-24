@@ -76,6 +76,31 @@ export function removeTask(history, id) {
     })
 }
 
+const isPending = (r) => r.interrupted && !r.resumedBy
+const maxPending = 20
+export function overflowsCheckpoints(previous, next) {
+  const count = next.filter(isPending).length
+  return count > maxPending && count > previous.filter(isPending).length
+}
+
+// Keep unresolved tips outside the ordinary history count. Retain the new
+// result and every open checkpoint or fail before replacing storage.
+export function retainedHistory(runs) {
+  let finished = 0
+  const kept = runs.filter((r) => isPending(r) || ++finished <= 20)
+  if (kept.filter(isPending).length > maxPending) throw Error('Checkpoint capacity reached')
+  const sizes = kept.map((r) => JSON.stringify(r).length + 1)
+  let size = sizes.reduce((sum, n) => sum + n, 1)
+  for (let i = kept.length - 1; size > 1_800_000 && i > 0; i--) {
+    if (isPending(kept[i])) continue
+    size -= sizes[i]
+    kept.splice(i, 1)
+  }
+  // As before, a single large task may fit the actual storage quota.
+  if (kept.length > 1 && size > 1_800_000) throw Error('Checkpoint storage full')
+  return kept
+}
+
 export function recordTask(history, task, sourceId) {
   const entries = history.filter((item) => item.id !== task.id)
   // Each continuation already contains the carried results. Follow the

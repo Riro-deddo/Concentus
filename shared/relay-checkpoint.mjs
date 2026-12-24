@@ -19,10 +19,11 @@ export function validateResume(resume, mode, tokenLimit, count) {
     throw Error(invalid)
   const parts = resume.map((item) => {
     if (typeof item?.text !== 'string') throw Error(invalid)
-    return { text: item.text, ...(item.handoff !== undefined && { handoff: cleanHandoff(item.handoff) }) }
+    if (item.handoff !== undefined) return { text: item.text, handoff: cleanHandoff(item.handoff) }
+    return { text: item.text, ...(!item.text && item.limited === true && { limited: true }) }
   })
   if (
-    !parts.some((p) => p.text.trim()) ||
+    (!parts.some((p) => p.text.trim()) && !parts.every((p) => p.handoff || p.limited)) ||
     new TextEncoder().encode(JSON.stringify(parts)).length > 2 * 1024 * 1024
   )
     throw Error(invalid)
@@ -80,7 +81,11 @@ export function relayParts(run) {
     }
     if (exhausted) break
   }
-  return parts.some((p) => p.text.trim()) ? parts : []
+  if (parts.some((p) => p.text.trim())) return parts
+  // A model can spend its entire budget before writing a single character.
+  // Only keep an empty step with a handoff or an explicit cutoff notice.
+  if (parts.some((p, i) => !p.handoff && !notices.emptyCutoff.includes(run.results[i].note))) return []
+  return parts.map(({ handoff }) => (handoff ? { text: '', handoff } : { text: '', limited: true }))
 }
 
 export function carriedResults(parts, language) {
@@ -105,7 +110,7 @@ export function relaySnapshot(run) {
   if (run.mode !== 'relay' || !run.tokenLimit || run.demo || run.results.some((r) => r.final)) return
   const end = run.results.findIndex((r) => r.status !== 'done' || !r.continued)
   if (end <= 0 || run.results[end - 1].carried) return
-  if (!run.results.slice(0, end).some((row) => row.output?.trim())) return
+  if (relayParts(run).length !== end) return
   return {
     ...run,
     hiddenFromRecent: true,

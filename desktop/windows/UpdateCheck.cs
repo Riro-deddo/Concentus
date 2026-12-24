@@ -3,6 +3,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
+using System.Threading;
 using System.Threading.Tasks;
 using Concentus;
 
@@ -21,11 +22,9 @@ static class UpdateCheck
             {
                 bool probed = false;
                 int result = ClientUpdate.Worker(root => {
-                    // Exercise the upgraded package's actual runtime and service. No
-                    // WebView or logged-in model account is required on the CI host.
-                    Probe(root);
+                    bool accepted = Probe(root);
                     probed = true;
-                    return Case == "upgrade";
+                    return accepted;
                 }, root => { });
                 if (Case != "rejected")
                     File.WriteAllText(Status, !probed ? "probe failed" : result == 0 ? "upgrade" : "rollback");
@@ -39,7 +38,43 @@ static class UpdateCheck
         catch (Exception e) { File.WriteAllText(Status, e.ToString()); return 3; }
     }
 
-    static void Probe(string root)
+    static bool Probe(string root)
+    {
+        if (Environment.GetEnvironmentVariable("CONCENTUS_TEST_LONG") == "1")
+        {
+            ProbeLongPath(root);
+            return Case == "upgrade";
+        }
+        // The production form must signal the same private event as in ClientUpdate.Launch.
+        // Wait for its process to exit as well, so a failed probe can restore every file.
+        string id = Guid.NewGuid().ToString("N");
+        var start = new ProcessStartInfo(Path.Combine(root, "UpdateProbe.exe"), "--verify-update") {
+            UseShellExecute = false, WorkingDirectory = root, WindowStyle = ProcessWindowStyle.Hidden
+        };
+        start.EnvironmentVariables["CONCENTUS_UPDATE_PROBE"] = id;
+        start.EnvironmentVariables["CONCENTUS_OFFLINE"] = "1";
+        start.EnvironmentVariables["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] =
+            "--disable-background-timer-throttling --disable-backgrounding-occluded-windows";
+        string home = Path.GetDirectoryName(Status);
+        foreach (string key in new[] { "USERPROFILE", "HOME", "APPDATA", "LOCALAPPDATA" })
+            start.EnvironmentVariables[key] = home;
+        start.EnvironmentVariables["PATH"] = Path.Combine(home, "bin") + ";" + Environment.SystemDirectory;
+        using (var ready = new EventWaitHandle(false, EventResetMode.ManualReset, @"Local\Concentus.Update." + id))
+        using (var window = Process.Start(start))
+        {
+            if (!window.WaitForExit(50000))
+            {
+                window.Kill();
+                window.WaitForExit();
+                throw new TimeoutException();
+            }
+            if (window.ExitCode != 0) throw new InvalidDataException("Unverified WebView startup.");
+            return ready.WaitOne(0);
+        }
+    }
+
+    // Keep the MAX_PATH fixture focused on staging, deep assets and file restoration.
+    static void ProbeLongPath(string root)
     {
         var start = new ProcessStartInfo(Path.Combine(root, @"runtime\node.exe"), "server/desktop.mjs") {
             UseShellExecute = false, WorkingDirectory = Path.Combine(root, "app"), CreateNoWindow = true,

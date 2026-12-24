@@ -41,9 +41,24 @@ function verifyLive(data, count, last, budget, require) {
   // A quiet turn has consumed a response slot, but cannot prove a claim of
   // consensus. Never reconstruct a vote or a hidden control from local data.
   for (const item of quiet) {
-    require(fields(item, ['index', 'seenThrough']))
+    require(fields(item, ['index', 'seenThrough', 'duplicateOf', 'legacyDuplicate']))
     require(Number.isInteger(item.index) && item.index >= 1 && item.index < last && !slots.has(item.index))
     if (item.index <= count) require(item.seenThrough === 0)
+    if (item.legacyDuplicate !== undefined)
+      require(
+        item.legacyDuplicate === true &&
+          item.duplicateOf === undefined &&
+          item.index <= count &&
+          messages.length > 1,
+      )
+    if (item.duplicateOf !== undefined) {
+      require(
+        Number.isInteger(item.duplicateOf) && item.duplicateOf > 0 && item.duplicateOf <= messages.length,
+      )
+      const original = messages[item.duplicateOf - 1]
+      // A duplicate opening must refer to an existing contribution by someone else.
+      if (item.index <= count) require(((original.index - 1) % count) + 1 !== item.index)
+    }
     slots.set(item.index, item)
   }
   let remainingOpenings = count
@@ -151,7 +166,11 @@ export function teamCheckpoint(run) {
       const opening = index <= count
       if (team.callBudget && row?.status === 'skipped' && row.attempted) {
         data.quiet ??= []
-        data.quiet.push({ index, seenThrough: opening ? 0 : row.seenThrough })
+        data.quiet.push({
+          index,
+          seenThrough: opening ? 0 : row.seenThrough,
+          ...(row.duplicateOf !== undefined && { duplicateOf: row.duplicateOf }),
+        })
       } else if (row?.status === 'done') {
         data.rows.push({
           index,
@@ -161,6 +180,17 @@ export function teamCheckpoint(run) {
           ...(team.live && !opening && { seenThrough: row.seenThrough, replyTo: row.replyTo }),
         })
       } else if (!team.live || row?.status !== 'skipped' || opening) complete = false
+    }
+    // Older runs saved only a translated duplicate notice. If just one
+    // message was published it is the only possible source. Never guess
+    // which proposal a model repeated when several messages are present.
+    if (team.live && data.rows.length > 1 && data.quiet) {
+      for (const item of data.quiet) {
+        if (item.index > count || item.duplicateOf !== undefined) continue
+        if (!notices.duplicate.includes(results[item.index].note)) continue
+        if (data.rows.length === 2) item.duplicateOf = 1
+        else item.legacyDuplicate = true
+      }
     }
     // If every proposal was silent there is no discussion to restore. Let
     // the user retry the opening proposals instead of repeating a no-op.

@@ -71,7 +71,8 @@ Starting with v0.24.0, **New task** saves a local checkpoint at launch and after
 
 - Independent comparisons retry only missing answers. Team runs can reuse completed assignments, contributions and reviews. Rounds that depend on missing answers run again. Live discussions account for saved contributions and recorded silent turns against the budget.
 - Restarting the app sends no new task requests. Partial streams must be retried and previous calls may already have been billed. Reconnect expired sessions first. A continuation creates a new entry, with earlier entries subject to history limits.
-- History includes prompts and replies in plain text in the current app or browser profile. It holds up to 20 entries, fewer if space runs low. Team and relay checkpoints each have a 2 MiB JSON limit. Export important work.
+- History stores prompts and replies as plain text in this profile. Keep up to 20 recent entries and 20 open checkpoints. Use **Search tasks → Unfinished only** to manage them. Older completed entries expire first when storage runs low. Export important work if the app cannot save. Team and relay checkpoints each have a 2 MiB JSON limit.
+- Loading a preset with no prompt keeps the current draft and conversation. If both contain text, choose which to keep.
 
 Use **Workspace → Project memory** to save conventions and next steps. **Extract from result** creates a local draft to review before saving. Notes are limited to 4,000 characters and isolated by folder. Moving or recreating a folder may start a new memory. Edit or clear notes at any time. Only **Share project memory for this task** sends the notes to the selected models for that run. Changing models or editing notes clears consent. Keep credentials out of notes.
 
@@ -146,11 +147,17 @@ A task keeps the coordination instructions it started with. For team discussions
 
 Use **Presets** to save a model group, mode, roles and budget. You can include a prompt. **Recent** lists the last ten distinct multi-model setups. Restoring a setup never starts a task.
 
+### Inspect review evidence
+
+Team runs can show **Review evidence** under the final answer. The existing review call can identify adopted suggestions, disagreements and open questions. Choose **View original** to locate each quote in its full source. History and Markdown exports retain the references. Copying the answer or asking a follow-up uses the answer alone.
+
+Up to five notes can appear. Each quote must have a unique match in both the material seen by the reviewer and the original contributions. A text match establishes attribution only. It cannot establish factual correctness or a passing test. Notes use some tokens within the same call. No extra call is made if the reviewer omits them.
+
 ### Resume an unfinished relay
 
 Open the interrupted task in History and choose **Resume relay**. Check the end of the draft, the next step, the per-step budget and the maximum number of new calls. Follow the remaining order or select one model, including when the original list ran out. Choose **Confirm continuation** to start a separate task. Completed steps are skipped and their usage stays with the original task.
 
-After each handoff, the browser saves progress in plain text in local history. Use the same browser and address after a refresh, stop or error. Recovery needs some saved text. It restores the last completed handoff and excludes any reply still being generated. A checkpoint can contain up to 2 MiB of JSON. Long drafts are excerpted for the next model. Export important drafts before history fills up.
+After each handoff, the browser saves progress in plain text in local history. Use the same browser and address after a refresh, stop or error. You can also resume after a confirmed cutoff with no text or a complete handoff note alone. Recovery excludes replies still being generated. A checkpoint can contain up to 2 MiB of JSON. Long drafts are excerpted for the next model. Export important drafts before history fills up.
 
 ### Check token usage
 
@@ -168,6 +175,8 @@ Expand **Token usage** in Results to see reported input and output by provider a
 The model library updates daily by default. Rankings use available Artificial Analysis scores from OpenRouter or a personal scoring key. Coverage varies. You can disable online updates in the sync settings. Model visibility does not guarantee access, a successful call or sufficient quota.
 
 ### Local clients
+
+Expand **Sign-in diagnostics** to inspect the CLI, authorization handoff, account confirmation and exact model status. Refreshing does not send a paid model prompt. If you chose a Qwen subscription, disabling online discovery retains that billing choice. Re-enable discovery and verify the subscription or explicitly switch to your existing CLI configuration.
 
 Open **My models → Clients**. Concentus checks for the desktop app and a usable command-line tool (CLI) separately. If Antigravity shows **Desktop only**, install the CLI. If your client is already connected, choose **Use** to return to your task.
 
@@ -192,7 +201,7 @@ If the page does not open, choose **Reopen authorization page**. You can also ch
 
 The service listens on the local loopback address. Cloud providers receive your prompt, inserted files and any shared work required by the selected mode. Open WebUI may also forward requests to cloud providers. Calls may incur charges. Stopping a task cannot recall content already sent.
 
-History is stored as plain text in the current browser. It keeps at most 20 tasks, possibly fewer if storage is limited. You can delete individual tasks or clear history. Clearing history clears Recent and keeps presets. Export important results before deleting them.
+History is stored as plain text in the current browser. It keeps up to 20 recent entries and 20 open checkpoints, subject to available storage. You can delete individual tasks or clear history. Clearing history clears Recent and keeps presets. Export important results before deleting them.
 
 One task runs at a time. Concurrency adjusts to available processors, free memory and provider feedback. The task prompt limit is 12,000 characters. Automated calls time out after five minutes. Manual steps wait for your reply.
 

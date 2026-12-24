@@ -126,6 +126,12 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
           'Scroll up to read earlier messages. Open Transcript to review a live discussion, Discussion log for individual rounds, or Relay log for progress between models. Export saves your task, discussion and results.',
         )}
       </p>
+      <p>
+        {t(
+          '有可定位的引文时，展开检验结果下方的「协作依据」，查看采纳理由、分歧和待核实项。点「查看原文」可定位发言。匹配到原文只证明出处，事实和测试结果还需要核实。',
+          'Expand Review evidence below a team answer for choices, disagreements and open questions. View original highlights an exact quote. A match establishes attribution only. Verify facts and tests independently.',
+        )}
+      </p>
       <h2>{t('常用组合、最近和历史记录', 'Presets, recent setups and history')}</h2>
       <p>
         <b>{t('继续对话', 'Continue the conversation')}</b>{' '}
@@ -176,8 +182,8 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
       <p>
         <b>{t('客户端', 'Clients')}</b>{' '}
         {t(
-          '「我的模型 → 客户端」分别检测桌面应用和命令行组件。以 Antigravity 为例，若显示「仅桌面版」，点「安装」补齐组件，再点「登录」完成官方授权。切回工作台后会自动检测，已连接时点「选用」。',
-          'My models → Clients checks for desktop apps and command-line tools separately. If Antigravity shows Desktop only, choose Install, then Sign in and complete authorization. Concentus checks again when you return. Choose Use once connected.',
+          '「我的模型 → 客户端」分别检测桌面应用和命令行组件。若显示「仅桌面版」，点「安装」补齐组件，再点「登录」完成官方授权。展开「登录诊断」可核对授权和具体型号，确认后点「选用」。',
+          'My models → Clients checks for desktop apps and command-line tools separately. For Desktop only, choose Install, then Sign in. Expand Sign-in diagnostics to check authorization and model access. Choose Use once connected.',
         )}
       </p>
       <p>
@@ -261,8 +267,8 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
       </p>
       <p>
         {t(
-          '本机同一时间运行一个任务。手动步骤会等待你回填，每次自动调用最长等待 5 分钟。在执行页点停止，或关闭、刷新页面即可中止任务。已发出的内容无法撤回。 历史记录最多保留最近 20 条，空间不足时会更早移除旧记录。',
-          'The local service runs one task at a time. Manual steps wait for a reply. Each automatic call times out after five minutes. Stop the task from Results, or close or refresh the page. Content already sent cannot be recalled. History stores the last 20 tasks or fewer if space runs low.',
+          '本机同一时间运行一个任务。手动步骤会等待你回填，每次自动调用最长等待 5 分钟。在执行页点停止，或关闭、刷新页面即可中止任务。已发出的内容无法撤回。最近记录与未完成断点各保留最多 20 条，受本机空间限制。',
+          'The local service runs one task at a time. Manual steps wait for a reply. Each automatic call times out after five minutes. Stop the task from Results, or close or refresh the page. Content already sent cannot be recalled. History keeps up to 20 recent tasks and 20 open checkpoints, subject to available storage.',
         )}
       </p>
       <p>

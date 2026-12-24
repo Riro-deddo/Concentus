@@ -41,16 +41,13 @@ export function publicStream(emit) {
   }
 }
 
-// This is a conservative backstop for literal echoes. Retain meaningful signs,
-// numbers, case and internal punctuation, especially in code or calculations.
+// Keep literal whitespace, indentation, symbols and Unicode distinctions.
+// Ignore only line endings, the reply header and simple prose sentence endings.
 export function contentKey(text) {
-  return text
-    .normalize('NFKC')
-    .trim()
-    .replace(/^(?:回应|reply(?: to)?)\s*#\s*\d+[\s,:、。—]*/iu, '')
-    .replace(/\s+/gu, ' ')
-    .replace(/[。.!！]+$/u, '')
-    .trim()
+  const key = text
+    .replace(/\r\n/g, '\n')
+    .replace(/^(?:回应|reply(?: to)?)[ \t]*#[ \t]*\d+[ \t]*[,:，：、。—]?[ \t]*/iu, '')
+  return key.replace(/^(\p{Script=Han}{2,}|[a-z]+(?: [a-z]+)+)[。.!！]$/iu, '$1')
 }
 
 export function livePolicy(team, count, prompt, language) {
@@ -59,7 +56,7 @@ export function livePolicy(team, count, prompt, language) {
   // Reserve every proposal, the opening and the final review before allowing
   // any paid responses. Reservations are never returned for failed attempts.
   let used = count + 2
-  const published = new Set()
+  const published = new Map()
   const approvals = new Set()
   return {
     get remaining() {
@@ -68,9 +65,9 @@ export function livePolicy(team, count, prompt, language) {
     reserve() {
       used++
     },
-    restore(text) {
+    restore(text, sequence) {
       // A resumed transcript can suppress literal echoes, never cast votes.
-      published.add(contentKey(text))
+      published.set(contentKey(text), sequence)
     },
     get unanimous() {
       return approvals.size === count
@@ -87,7 +84,7 @@ export function livePolicy(team, count, prompt, language) {
     },
     // Silence, an error or similar text never counts as a vote. Only an explicit
     // response to this exact complete transcript can confirm it.
-    filter(speaker, answer, current) {
+    filter(speaker, answer, current, sequence) {
       const body = answer.text.trim()
       answer.text = answer.text.replace(controls, '')
       const key = contentKey(answer.text)
@@ -98,21 +95,24 @@ export function livePolicy(team, count, prompt, language) {
       } else if (
         body === pass ||
         /^(?:同意|赞同|无异议|无补充|没有新观点|暂无补充|同上|(?:i )?agree|agreed|no objections?|nothing to add|no new (?:ideas?|points?)|same here)$/iu.test(
-          key,
+          key.trim().replace(/[。.!！]+$/u, ''),
         )
       ) {
         note = t(...notices.pass)
       } else if (body === agree || /^<concentus-(?:agree|pass)/i.test(answer.text)) {
         note = t(...notices.outdated)
-      } else if (!key || published.has(key)) {
-        note = t(...notices.duplicate)
+      } else if (!key.trim()) {
+        note = t(...notices.pass)
+      } else if (published.has(key)) {
+        answer.finish({ status: 'skipped', note: t(...notices.duplicate), duplicateOf: published.get(key) })
+        return 'duplicate'
       } else {
-        published.add(key)
+        published.set(key, sequence)
         approvals.clear()
         return 'publish'
       }
       answer.finish({ status: 'skipped', note })
-      return key && published.has(key) ? 'duplicate' : 'silent'
+      return 'silent'
     },
     summary(exhausted, review) {
       const reason = this.unanimous

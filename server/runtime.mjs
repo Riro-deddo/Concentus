@@ -22,14 +22,13 @@ export function createRuntime({ dataDir, desktopSecret, webKit, updates } = {}) 
   delete process.env.CONCENTUS_AA_KEY
   const clients = createConnections({
     browserLogin: process.env.CONCENTUS_OFFLINE === '1' ? undefined : createBrowserLogin(),
-    qwenLogin:
-      process.env.CONCENTUS_OFFLINE === '1'
-        ? undefined
-        : createQwenLogin({
-            choiceFile:
-              cacheFile('qwen-subscription') ??
-              fileURLToPath(new URL('../.concentus/qwen-subscription', import.meta.url)),
-          }),
+    // Offline discovery must still respect the locally selected billing route.
+    qwenLogin: createQwenLogin({
+      offline: process.env.CONCENTUS_OFFLINE === '1',
+      choiceFile:
+        cacheFile('qwen-subscription') ??
+        fileURLToPath(new URL('../.concentus/qwen-subscription', import.meta.url)),
+    }),
     routerModels: library.routerModels,
     retiredRouterModels: library.retiredRouterModels,
     discoverAccounts: library.discoverAccounts,

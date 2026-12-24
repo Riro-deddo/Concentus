@@ -134,3 +134,14 @@
     width: 100%;
   }
 }
+.checkpoint-filter {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-block: 12px;
+}
+.checkpoint-filter button[aria-pressed='true'] {
+  color: var(--blue);
+  border-color: currentColor;
+}

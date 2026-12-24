@@ -21,13 +21,19 @@ export function History({
   const recentTime = new Intl.DateTimeFormat(locale(), { timeStyle: 'short' })
   const olderTime = new Intl.DateTimeFormat(locale(), { dateStyle: 'short', timeStyle: 'short' })
   const [query, setQuery] = useState('')
+  const [onlyPending, setOnlyPending] = useState(false)
+  const pending = runs.filter((r) => r.interrupted && !r.resumedBy)
   const field = useRef<HTMLInputElement>(null)
-  const { matches, excerpts } = searchHistory(runs, query, (run) => [
-    runTitle(run),
-    run.demo ? t('离线演练', 'Offline demo') : '',
-    ...run.steps.map(modelName),
-    ...run.steps.map(display),
-  ])
+  const { matches, excerpts } = searchHistory(
+    onlyPending && pending.length ? pending : runs,
+    query,
+    (run) => [
+      runTitle(run),
+      run.demo ? t('离线演练', 'Offline demo') : '',
+      ...run.steps.map(modelName),
+      ...run.steps.map(display),
+    ],
+  )
   function clearQuery() {
     setQuery('')
     field.current?.focus()
@@ -36,7 +42,7 @@ export function History({
     <div className="task-history">
       <div className="line">
         <h1>{t('搜索任务', 'Search tasks')}</h1>
-        {runs.length > 0 && !query.trim() && (
+        {runs.length > 0 && !query.trim() && !(onlyPending && pending.length) && (
           <button className="danger" onClick={() => remove()}>
             <Trash2 />
             {t('清空历史', 'Clear history')}
@@ -63,14 +69,34 @@ export function History({
               </button>
             )}
           </div>
+          {pending.length > 0 && (
+            <div className="checkpoint-filter">
+              <button
+                className="outline"
+                aria-pressed={onlyPending}
+                onClick={() => setOnlyPending(!onlyPending)}
+              >
+                {onlyPending ? t('查看全部任务', 'All tasks') : t('只看未完成', 'Unfinished only')} ·{' '}
+                {pending.length}
+              </button>
+              {pending.length >= 16 && (
+                <small>
+                  {t(
+                    '断点接近 20 条上限，请导出并清理不再需要的任务。',
+                    'Approaching the 20-checkpoint limit. Export and remove old tasks.',
+                  )}
+                </small>
+              )}
+            </div>
+          )}
           <small role="status">
             {query.trim()
               ? t('找到 ', 'Found ') +
                 matches.length +
                 t(' 条记录', matches.length === 1 ? ' task' : ' tasks')
               : t(
-                  '仅保存在当前浏览器，最多保留最近 20 条。',
-                  'Only the last 20 tasks are stored in this browser.',
+                  '仅存本机。最近记录与未完成断点各保留最多 20 条，受存储空间限制。',
+                  'On this device only. Up to 20 recent tasks plus 20 open checkpoints, subject to available storage.',
                 )}
           </small>
           {groupHistory(matches).map(({ label, runs: entries }) => (
@@ -112,7 +138,13 @@ export function History({
             <div className="empty">
               <Search />
               <h3>{t('没有找到相关任务', 'No matching tasks')}</h3>
-              <button className="text" onClick={clearQuery}>
+              <button
+                className="text"
+                onClick={() => {
+                  setOnlyPending(false)
+                  clearQuery()
+                }}
+              >
                 {t('查看全部记录', 'Show all tasks')}
               </button>
             </div>

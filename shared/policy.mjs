@@ -1,5 +1,6 @@
 import cloud from './cloud.json' with { type: 'json' }
 import { translator } from './language.mjs'
+import { validModel } from './model-id.mjs'
 
 export const clientsByProvider = {
   openai: ['codex'],
@@ -29,13 +30,24 @@ function series(id) {
   const split = id.lastIndexOf('/') + 1
   const owner = id.slice(0, split)
   const [name, offer] = id.slice(split).split(':')
-  const stem = name.replace(/-(?:20\d\d-|(?:20)?\d\d)?(?:0[1-9]|1[0-2])-?(?:0[1-9]|[12]\d|3[01])$/, '')
+  // Normalize dated snapshots, but never infer a year for an MMDD release.
+  const date = /-(?:(20\d\d)-?|(\d\d))?(\d\d)-?(\d\d)$/.exec(name)
+  let snapshot = ''
+  if (date) {
+    const year = date[1] || (date[2] ? '20' + date[2] : '')
+    const iso = (year || '2000') + '-' + date[3] + '-' + date[4]
+    const time = Date.parse(iso)
+    if (!Number.isFinite(time) || new Date(time).toISOString().slice(0, 10) !== iso) return null
+    snapshot = year + date[3] + date[4]
+  }
+  const stem = date ? name.slice(0, date.index) : name
   const match = /^([a-z][a-z._-]*)(\d{1,2}(?:[.-]\d{1,2})*)(?=-|$)/i.exec(stem)
   if (!match && name === stem) return null
   const family = match ? match[1] + '#' + stem.slice(match[0].length) : stem
   return {
-    key: owner + family + (name === stem ? '' : '-@') + (offer ? ':' + offer : ''),
+    key: owner + family + (date ? '-@' + snapshot.length : '') + (offer ? ':' + offer : ''),
     version: match ? match[2].split(/[.-]/).map(Number) : [],
+    snapshot,
   }
 }
 
@@ -46,7 +58,7 @@ function follows(current, candidate) {
     const delta = (candidate.version[i] ?? 0) - (current.version[i] ?? 0)
     if (delta) return delta > 0
   }
-  return true
+  return !current.snapshot || candidate.snapshot > current.snapshot
 }
 
 function* routes(items) {
@@ -72,6 +84,21 @@ function totalPrice({ inputPrice, outputPrice }) {
 }
 
 // Catalog membership, confirmed access and explicit denial have different meanings.
+function sessionCli(client) {
+  return client?.status === 'installed' && (client.id === 'gemini' || client.id === 'qwencli')
+}
+
+// A successful response can prove access to one CLI model even when the
+// program offers no account-status command. Never broaden that to its peers.
+export function confirmedModels(client) {
+  if (client.qwenBlocked || (!sessionCli(client) && !['ready', 'configured'].includes(client.status)))
+    return []
+  const unavailable = new Set([...(client.deniedModels ?? []), ...(client.retiredModels ?? [])])
+  return (client.verifiedModels ?? []).filter(
+    (id) => typeof id === 'string' && validModel.test(id) && !unavailable.has(id),
+  )
+}
+
 export function modelAccess(client, model) {
   if (client?.retiredModels?.includes(model)) return 'retired'
   if (client?.deniedModels?.includes(model)) return 'denied'
@@ -131,7 +158,13 @@ export function chooseModelWithReason(
   const eligible = choices.filter((candidate) => {
     const { item, provider, model } = candidate
     const client = accounts.get(provider)
-    if (client?.status !== 'ready' && !(client?.status === 'configured' && Object.hasOwn(cloud, provider)))
+    if (client?.qwenBlocked) return false
+    if (sessionCli(client)) {
+      if (!confirmedModels(client).includes(model)) return false
+    } else if (
+      client?.status !== 'ready' &&
+      !(client?.status === 'configured' && Object.hasOwn(cloud, provider))
+    )
       return false
     const access = modelAccess(client, model)
     if (access !== 'verified' && access !== 'unknown') return false
@@ -163,7 +196,17 @@ export function chooseModelWithReason(
           c.item.created > base.created &&
           follows(current, series(c.model))),
     )
-    family.sort((a, b) => priority(a, b) || b.item.created - a.item.created)
+    family.sort((a, b) => {
+      const order = priority(a, b)
+      if (order) return order
+      if (current?.snapshot) {
+        const left = series(a.model)
+        const right = series(b.model)
+        if (follows(left, right)) return 1
+        if (follows(right, left)) return -1
+      }
+      return b.item.created - a.item.created
+    })
     const best = family[0]
     if (!best) throw Error('未找到可用的同系列版本，请检查当前模型、账号权限或改用固定版本。')
     return explain(

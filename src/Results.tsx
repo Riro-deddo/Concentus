@@ -30,6 +30,7 @@ import {
 import { question } from '../shared/conversation.mjs'
 import { ResumeTask } from './ResumeTask'
 import { UsageSummary, usageMarkdown } from './UsageSummary'
+import { ReviewTrace, traceMarkdown } from './ReviewTrace'
 import { AnswerBody } from './AnswerBody'
 import { completionLabel } from './completionLabel'
 import { onDemand } from './onDemand'
@@ -255,6 +256,7 @@ function Turn({ run, index, step, active, replies }: TurnProps) {
           {item.note && systemText(item.note)}
         </div>
       )}
+      {item.final && run.team && <ReviewTrace run={run} />}
     </article>
   )
 }
@@ -538,6 +540,7 @@ function comparableAnswers(run: Run) {
 
 export function Results({
   run,
+  unsaved,
   active,
   stop,
   edit,
@@ -547,6 +550,7 @@ export function Results({
   ...replies
 }: {
   followUp?: ReactNode
+  unsaved?: boolean
   run: Run
   active: boolean
   stop: () => void
@@ -605,7 +609,7 @@ export function Results({
               <span>{saveLabel}</span>
             </button>
             <button
-              onClick={() => exportRun(run, usageMarkdown(run))}
+              onClick={() => exportRun(run, usageMarkdown(run), traceMarkdown(run))}
               aria-label={exportLabel}
               title={exportLabel}
             >
@@ -642,15 +646,23 @@ export function Results({
         )}
         {!active && <UsageSummary run={run} />}
       </div>
+      {unsaved && (
+        <p className="error" role="alert">
+          {t(
+            '最新进度未能保存。请在离开前导出结果，并在历史中清理不再需要的断点或释放本机空间。',
+            'Latest progress could not be saved. Export before leaving and clear unneeded checkpoints or free up local storage.',
+          )}
+        </p>
+      )}
       <EarlierTurns key={'turns-' + run.id} run={run} />
       <Prompt text={question(run)} />
-      {!active && <ResumeTask key={run.id} source={run} {...resumeProps} />}
-      {open && <AnswerDiff key={run.id} answers={answers} />}
+      {!active && !unsaved && <ResumeTask key={'resume-' + run.id} source={run} {...resumeProps} />}
+      {open && <AnswerDiff key={'diff-' + run.id} answers={answers} />}
 
       {run.team?.live ? (
-        <LiveDiscussion key={run.id} run={run} active={active} render={(i) => turn(rows[i], i)} />
+        <LiveDiscussion key={'live-' + run.id} run={run} active={active} render={(i) => turn(rows[i], i)} />
       ) : run.team?.rounds ? (
-        <Discussion key={run.id} run={run} active={active} render={(i) => turn(rows[i], i)} />
+        <Discussion key={'discussion-' + run.id} run={run} active={active} render={(i) => turn(rows[i], i)} />
       ) : collaborative ? (
         <>
           <details key={run.id} className="exchange" open={active || final < 0}>

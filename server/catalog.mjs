@@ -85,6 +85,13 @@ async function fetchAnalysis(fetchImpl, signal, key) {
 function readModels(items, local) {
   if (!Array.isArray(items) || items.length > 10000) throw Error()
   if (!items.length) return []
+  // Our cache and the backup store numeric USD per million. Division must
+  // not coerce empty strings, arrays or booleans into a free offer.
+  function perToken(n) {
+    if (!Number.isFinite(n) || n < 0) return null
+    const price = n / 1e6
+    return n > 0 && price === 0 ? null : price
+  }
   const models = parseRouter({
     data: items.map((m) => ({
       id: m.id,
@@ -95,8 +102,8 @@ function readModels(items, local) {
       top_provider: { max_completion_tokens: m.outputLimit },
       architecture: { input_modalities: ['text'], output_modalities: ['text'] },
       pricing: {
-        prompt: m.inputPrice == null ? null : m.inputPrice / 1e6,
-        completion: m.outputPrice == null ? null : m.outputPrice / 1e6,
+        prompt: perToken(m.inputPrice),
+        completion: perToken(m.outputPrice),
       },
       expiration_date: m.expires,
       is_open_weight: m.open,

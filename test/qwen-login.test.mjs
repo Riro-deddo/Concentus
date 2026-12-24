@@ -24,8 +24,10 @@ async function fixture(t, opts = {}) {
       async request(route, method = 'GET') {
         calls.push([route, method])
         if (route === path) return { enabled: true, signedIn: !!opts.signedIn }
-        if (route === path + '/model')
+        if (route === path + '/model') {
+          if (opts.modelGate) await opts.modelGate
           return opts.modelError ? { code: opts.modelError } : { modelId: opts.model ?? 'qwen-allowed' }
+        }
         if (method === 'POST') return { id, status: 'waiting' }
         if (method === 'DELETE') return {}
         if (opts.error) return { status: 'error', errorCode: opts.error }
@@ -101,6 +103,24 @@ async function fixture(t, opts = {}) {
     tasks,
   }
 }
+
+test('a confirmed Qwen session is distinct from a pending exact model check', async (t) => {
+  const gate = Promise.withResolvers()
+  const f = await fixture(t, { signedIn: true, modelGate: gate.promise })
+  try {
+    assert.equal((await f.post('start')).status, 200)
+    const pending = await f.until('starting')
+    assert.equal(pending.qwenModelCheck, true)
+    assert.equal(pending.qwenBlocked, true)
+    assert.deepEqual(pending.verifiedModels, [])
+    assert.deepEqual(f.tasks, [])
+  } finally {
+    gate.resolve()
+  }
+  const complete = await f.until('connected')
+  assert.equal(complete.qwenModelCheck, undefined)
+  assert.deepEqual(complete.verifiedModels, ['qwen-allowed'])
+})
 
 test('a Qwen login click opens only the provider page and verifies a model before Use', async (t) => {
   const f = await fixture(t)
@@ -293,6 +313,41 @@ test('restart remembers only the Qwen billing choice, never cached authorization
   assert.deepEqual(await readdir(dir), [])
   assert.equal(fresh().blocked(), false)
 })
+test('offline startup preserves a saved subscription until an explicit switch, without any auth calls', async (t) => {
+  const { mkdtemp, rm, writeFile, readdir } = await import('node:fs/promises')
+  const { join } = await import('node:path')
+  const { tmpdir } = await import('node:os')
+  const dir = await mkdtemp(join(tmpdir(), 'concentus-qwen-offline-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const choiceFile = join(dir, 'qwen-subscription')
+  await writeFile(choiceFile, 'subscription')
+  const launch = t.mock.fn(() => assert.fail('unexpected authorization'))
+  const qwenLogin = createQwenLogin({ choiceFile, offline: true, launch })
+  const native = {
+    discover: async () => [{ id: 'qwencli', status: 'installed', models: [] }],
+    openLogin: t.mock.fn(),
+    invoke: t.mock.fn(async () => 'existing configuration'),
+  }
+  const service = createConnections({ native, qwenLogin, discoverAccounts: () => false })
+  t.after(() => service.clear())
+  const [row] = await service.discover(true, true)
+  assert.equal(row.qwenLogin, 'offline')
+  assert.equal(row.qwenBlocked, true)
+  await qwenLogin.revalidate()
+  for (const action of ['start', 'open']) assert.equal(await service.qwenLogin({ action }), 409)
+  await assert.rejects(service.openLogin('qwencli'))
+  await assert.rejects(service.invoke(ask))
+  await assert.rejects(service.invoke({ ...ask, model: 'old-subscription' }))
+  assert.equal(
+    launch.mock.callCount() + native.openLogin.mock.callCount() + native.invoke.mock.callCount(),
+    0,
+  )
+  assert.equal(await service.qwenLogin({ action: 'default' }), 200)
+  assert.equal(await service.invoke(ask), 'existing configuration')
+  assert.equal(native.invoke.mock.callCount(), 1)
+  assert.deepEqual(await readdir(dir), [])
+})
+
 test('CLI authorization failure rechecks the session before a later Qwen task can run', async (t) => {
   const opts = {
     signedIn: true,

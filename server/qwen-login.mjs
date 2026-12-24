@@ -160,8 +160,14 @@ export async function launchQwen(signal) {
   }
 }
 
-export function createQwenLogin({ launch = launchQwen, open = openPage, interval = 900, choiceFile } = {}) {
-  let active, model, reason
+export function createQwenLogin({
+  launch = launchQwen,
+  open = openPage,
+  interval = 900,
+  choiceFile,
+  offline = false,
+} = {}) {
+  let active, model, reason, checkingModel
   // A failed or cancelled subscription must not silently redirect a saved
   // task to a metered API key configured separately in the CLI.
   // Remember the chosen billing route only. A previous process is never
@@ -222,6 +228,8 @@ export function createQwenLogin({ launch = launchQwen, open = openPage, interval
       job.url = undefined
       // The read-only default-model query does not set settingsScope. Leave the
       // user's other Qwen API and workspace configurations untouched.
+      signal.throwIfAborted()
+      checkingModel = true
       const data = await request(path + '/model', 'POST')
       if (data.code === 'subscription_required') throw fail('subscription')
       if (typeof data.modelId !== 'string' || !validModel.test(data.modelId)) throw fail('failed')
@@ -243,7 +251,7 @@ export function createQwenLogin({ launch = launchQwen, open = openPage, interval
   async function cancel() {
     const job = active
     active = undefined
-    model = reason = undefined
+    model = reason = checkingModel = undefined
     if (job) {
       job.abort.abort()
       await job.done
@@ -253,16 +261,17 @@ export function createQwenLogin({ launch = launchQwen, open = openPage, interval
     const job = { abort: new AbortController(), check, retry: !check && reason === 'subscription' }
     subscriptionSelected = true
     resume = false
-    reason = model = undefined
+    reason = model = checkingModel = undefined
     active = job
     job.done = flow(job)
     return job.done
   }
   return {
     cancel,
+    offline,
     blocked: () => subscriptionSelected && !model,
     async revalidate() {
-      if ((model || resume) && !active) await begin(true)
+      if (!offline && (model || resume) && !active) await begin(true)
     },
     model: () => model,
     decorate(row) {
@@ -271,6 +280,8 @@ export function createQwenLogin({ launch = launchQwen, open = openPage, interval
         return row
       }
       if (subscriptionSelected && !model) row = { ...row, qwenBlocked: true, verifiedModels: [] }
+      if (offline) return { ...row, qwenLogin: 'offline' }
+      if (checkingModel && !model) row = { ...row, qwenModelCheck: true }
       if (active)
         return {
           ...row,
@@ -303,6 +314,7 @@ export function createQwenLogin({ launch = launchQwen, open = openPage, interval
         }
         return 200
       }
+      if (offline) return 409
       if (body.action === 'open') {
         if (!active?.url) return 409
         const job = active

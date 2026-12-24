@@ -56,6 +56,20 @@ test('latest follows only newer releases of the same provider, publisher, tier a
   assert.throws(() => choose('latest', items, [{ ...ready('openai'), accountModels: [] }]), /同系列/)
 })
 
+test('latest handles calendar snapshots without downgrading to a late listing', () => {
+  const pinned = 'example-5-2026-02-12'
+  for (const older of ['example-5-2025-09-01', 'example-5-20260122', 'example-5-2026-02-30']) {
+    const items = [offer(pinned, 1), offer(older, 3)]
+    assert.equal(choose('latest', items, accounts, { model: pinned }).model, pinned)
+  }
+  const newer = 'example-5-2027-01-01'
+  const items = [offer(pinned, 1), offer(newer, 2), offer('example-5-2026-12-23', 3)]
+  assert.equal(choose('latest', items, accounts, { model: pinned }).model, newer)
+  const short = 'deepseek-v4.1-flash-1214'
+  const stale = 'deepseek-v4.1-flash-1017'
+  assert.equal(choose('latest', [offer(short, 1), offer(stale, 2)], accounts, { model: short }).model, short)
+})
+
 test('latest keeps ambiguous families, missing creation dates, and model sizes pinned', () => {
   for (const [from, to, expected, created = 10] of [
     ['claude-opus-5-5', 'claude-opus-5-6', 'claude-opus-5-6'],

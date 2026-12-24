@@ -6,6 +6,7 @@ import test from 'node:test'
 import { createCatalog } from '../server/catalog.mjs'
 import { parseRouter } from '../server/feeds.mjs'
 import { assemble, nextDirectory } from '../server/library.mjs'
+import { chooseModel } from '../shared/policy.mjs'
 import { planCatalog } from '../scripts/catalog.mjs'
 
 const router = 'https://openrouter.ai/api/v1/models'
@@ -100,6 +101,41 @@ test('cold start publishes a complete local catalog; restart uses it until the d
     [router, router],
   )
   assert.equal(next.snapshot().directoryAt, iso(f.time))
+})
+
+test('malformed backup and cached prices cannot turn a paid model into a zero-budget offer', async (t) => {
+  const f = await fixture(t)
+  const c = f.create()
+  await c.refresh(true)
+  const models = (await f.read()).directory.models
+  const bad = ['', false, [], '0', '   ', -1, null, {}]
+  for (const [i, invalid] of bad.entries()) {
+    models[i].inputPrice = invalid
+    models[i].outputPrice = 0
+  }
+  models[8].inputPrice = 0
+  models[8].outputPrice = false
+  models[9].inputPrice = models[9].outputPrice = 0
+  f.time += day
+  f.request = (url) =>
+    url === backup ? Response.json({ schema: 1, date: iso(f.time), models }) : failure(503)
+  await c.refresh(true)
+  const check = ({ items, source }) => {
+    assert.equal(source, 'github')
+    for (let i = 0; i < bad.length; i++)
+      assert.equal(items.find((m) => m.router === models[i].id).inputPrice, null)
+    assert.equal(items.find((m) => m.router === models[8].id).outputPrice, null)
+    const free = chooseModel({ policy: 'value', budget: 0 }, items, [{ id: 'openrouter', status: 'ready' }])
+    assert.equal(free.model, models[9].id)
+  }
+  check(c.snapshot())
+  c.close()
+  const state = await f.read()
+  state.directory.models = models
+  await writeFile(f.file, JSON.stringify(state))
+  const cached = f.create({ offline: true })
+  await cached.start()
+  check(cached.snapshot())
 })
 
 test('a running service retries after one hour, then checks daily without a user refresh', async (t) => {

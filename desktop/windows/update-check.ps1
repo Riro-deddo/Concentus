@@ -28,6 +28,19 @@ function Test-ConcentusUpdates {
     if ($LASTEXITCODE) { throw 'Failed to compile update fixture.' }
     $oldHash = (Get-FileHash -LiteralPath $hostExe).Hash
     $newHash = (Get-FileHash -LiteralPath "$Portable\Concentus.exe").Hash
+    if (!$LongPaths) {
+        $probe = Join-Path $fixture 'UpdateProbe.exe'
+        & $csc /nologo /target:winexe /platform:x64 /codepage:65001 /warnaserror+ "/out:$probe" "/win32manifest:$PSScriptRoot\Concentus.manifest" /r:System.Drawing.dll /r:System.Windows.Forms.dll "/r:$Portable\Microsoft.Web.WebView2.Core.dll" "/r:$Portable\Microsoft.Web.WebView2.WinForms.dll" "$PSScriptRoot\UpdateProbe.cs"
+        if ($LASTEXITCODE) { throw 'Failed to compile the update WebView probe.' }
+        # Keep local machine accounts out of both the success and failure cases.
+        $bin = (New-Item -ItemType Directory -Path "$fixture\bin").FullName
+        [IO.File]::WriteAllText("$fixture\Stub.cs", 'class Stub { static int Main() { return 1; } }')
+        & $csc /nologo /target:exe "/out:$bin\codex.exe" "$fixture\Stub.cs"
+        if ($LASTEXITCODE) { throw 'Could not create isolated CLI fixtures.' }
+        foreach ($cli in 'claude','agy','gemini','qwen','ollama') {
+            Copy-Item -LiteralPath "$bin\codex.exe" -Destination "$bin\$cli.exe"
+        }
+    }
     $clientKinds = @(@{ kind = 'portable'; path = $Portable; package = $Package })
     if ($Installation) {
         $clientKinds += @{ kind = 'installed'; path = $Installation; package = $Installer }
@@ -35,6 +48,11 @@ function Test-ConcentusUpdates {
     foreach ($kind in $clientKinds) {
         $folder = $kind.path
         $client = Join-Path $folder 'Concentus.exe'
+        if (!$LongPaths) {
+            $runner = Join-Path $folder 'UpdateProbe.exe'
+            if (Test-Path -LiteralPath $runner) { throw 'Unexpected update probe in client.' }
+            Copy-Item -LiteralPath $probe -Destination $runner
+        }
         if ($LongPaths) {
             # The original and new exe hashes alone cannot prove that data
             # files survived a failed launch. Mark a real, deeply nested asset.
@@ -68,6 +86,7 @@ function Test-ConcentusUpdates {
             $start.WindowStyle = 'Hidden'
             $start.Environment['CONCENTUS_TEST_CASE'] = $testCase
             $start.Environment['CONCENTUS_TEST_STATUS'] = $status
+            $start.Environment['CONCENTUS_TEST_LONG'] = if ($LongPaths) { '1' } else { '0' }
             $initial = [Diagnostics.Process]::Start($start)
             if (!$initial.WaitForExit(70000) -or $initial.ExitCode -ne 0) {
                 if (Test-Path -LiteralPath $status) { Write-Host ([IO.File]::ReadAllText($status)) }
@@ -76,6 +95,9 @@ function Test-ConcentusUpdates {
             for ($i=0; $i -lt 450 -and !(Test-Path -LiteralPath $status); $i++) { Start-Sleep -Milliseconds 200 }
             Start-Sleep -Milliseconds 500
             $actual = [IO.File]::ReadAllText($status)
+            if (!$LongPaths -and $testCase -ne 'rejected') {
+                Write-Host "WebView2 update $testCase $([IO.File]::ReadAllText($status + '.view'))"
+            }
             $expected = if ($testCase -eq 'upgrade') { $newHash } else { $oldHash }
             if ($actual -cne $testCase -or (Get-FileHash -LiteralPath $client).Hash -ne $expected) {
                 throw "Unexpected $($kind.kind) result for $testCase ($actual)."
@@ -93,6 +115,7 @@ function Test-ConcentusUpdates {
             }
             Write-Host "Windows $($kind.kind) update test passed ($testCase)."
         }
+        if (!$LongPaths) { Remove-Item -LiteralPath $runner }
     }
 }
 

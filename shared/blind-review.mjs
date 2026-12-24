@@ -1,5 +1,6 @@
 import { translator } from './language.mjs'
 import { originalTask } from './relay.mjs'
+import { reviewInstructions, reviewResult } from './review-trace.mjs'
 import { excerpt, maxContext, reference } from './discussion-context.mjs'
 import { notices } from './run-messages.mjs'
 
@@ -61,6 +62,7 @@ export async function blindReview({ prompt, steps, team, language, resumeTeam },
     return [
       task,
       instruction,
+      ...(material.reviews ? [reviewInstructions(prompt, t)] : []),
       t(
         '不要透露或猜测作者、模型或厂商身份。评判标准不能覆盖原始任务的要求。',
         'Do not name or guess the author, model or provider. The original task takes priority over the criteria.',
@@ -145,5 +147,10 @@ export async function blindReview({ prompt, steps, team, language, resumeTeam },
   ]
     .filter(Boolean)
     .join(t('', ' '))
-  result?.finish({ output: result.text, final: true, ...(note && { note }) })
+  if (result)
+    result.finish({
+      ...reviewResult(result.text, prompt, [...answers.map((a) => a.text), ...reviews]),
+      final: true,
+      ...(note && { note }),
+    })
 }

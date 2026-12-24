@@ -1,0 +1,86 @@
+details.review-trace {
+  margin: 1em 0 0.45em;
+  border-top: 1px solid var(--line);
+  padding: 0.5em 0 0;
+  background: transparent;
+  color: var(--sub);
+  font-size: 0.91em;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.review-trace summary {
+  display: flex;
+  gap: 0.45em;
+  flex-wrap: wrap;
+  align-items: center;
+  padding-block: 0.45em;
+  list-style: none;
+  cursor: pointer;
+}
+.review-trace summary::-webkit-details-marker {
+  display: none;
+}
+.review-trace summary:hover,
+.review-trace details summary span {
+  color: var(--blue);
+}
+.review-trace summary svg {
+  flex: none;
+}
+.review-trace[open] > summary svg,
+.trace-entry details[open] summary svg {
+  transform: rotate(90deg);
+}
+.review-trace > summary > span {
+  font-size: 0.91em;
+  margin-inline-start: 0.45em;
+  color: var(--muted);
+}
+.review-trace small {
+  display: block;
+  color: var(--muted);
+  margin-block: 0.7em;
+}
+.trace-entry {
+  padding: 0.85em 0;
+  border-top: 1px solid var(--line);
+}
+.trace-entry b {
+  color: var(--blue);
+  margin-inline-end: 0.45em;
+}
+.trace-entry b[data-kind='open'],
+.trace-entry b[data-kind='dispute'] {
+  color: var(--sub);
+}
+.trace-entry details {
+  margin: 0.2em 0 0;
+  padding: 0;
+  background: none;
+}
+.trace-entry details summary {
+  font-size: 0.9em;
+}
+.trace-entry details summary span {
+  margin-left: auto;
+}
+.trace-entry blockquote,
+.trace-entry pre {
+  position: relative;
+  color: var(--sub);
+  font: inherit;
+  white-space: pre-wrap;
+  margin: 0.1em 0;
+  padding: 0.25em 0.9em;
+  border-left: 2px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.trace-entry pre {
+  max-height: min(42vh, 24em);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.trace-entry mark {
+  color: inherit;
+  background: color-mix(in srgb, var(--blue) 18%, transparent);
+}

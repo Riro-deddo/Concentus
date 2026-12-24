@@ -1,5 +1,5 @@
 import { t, systemText, locale } from './i18n'
-import { modelAccess } from '../shared/policy.mjs'
+import { confirmedModels, modelAccess } from '../shared/policy.mjs'
 import { translateSystem } from '../shared/language.mjs'
 import providerInfo from '../shared/cloud.json'
 import { useState } from 'react'
@@ -92,11 +92,7 @@ export function Leaderboard(p: Props) {
     我的模型: t('我的模型', 'My models'),
     停用提醒: t('停用提醒', 'Retiring'),
   }
-  const confirmed = new Map(
-    clients
-      .filter((c) => c.status === 'ready' || c.status === 'configured')
-      .map((c) => [c.id, new Set(c.verifiedModels)]),
-  )
+  const confirmed = new Map(clients.map((c) => [c.id, new Set(confirmedModels(c))]))
   const seen = new Set<string>()
   const rows = items.map((m) => {
     const retired = inactive(m, today)

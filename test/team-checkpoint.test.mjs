@@ -218,6 +218,69 @@ test('a completely silent opening can retry proposals after explicit approval', 
   assert.equal(next.rows[5].final, true)
 })
 
+test('an interrupted duplicate proposal can still reply and confirm, without restoring votes', async () => {
+  const input = spec({ rounds: 2, live: true, callBudget: 8 })
+  const controller = new AbortController()
+  const prior = []
+  const pending = workflow(input, {
+    signal: controller.signal,
+    emit(event) {
+      prior[event.index] = event
+    },
+    call({ index }) {
+      if (!index) return 'fallback'
+      if (index > 2) return new Promise(() => {})
+      return 'same proposal'
+    },
+  })
+  await setImmediate()
+  controller.abort()
+  await assert.rejects(pending, { name: 'AbortError' })
+  const restored = await resume(input, prior, () => '<concentus-agree/>')
+  assert.deepEqual(restored.charged, [4, 3, 7])
+  assert.equal(prior[2].duplicateOf, 1)
+  assert.equal(restored.rows[2].duplicateOf, 1)
+  assert.equal(restored.rows[2].carried, true)
+  assert.equal(restored.rows[2].output, undefined)
+  const review = packet(restored.calls.at(-1))
+  assert.deepEqual(review.missing, [])
+  assert.equal(review.messages.length, 1)
+  assert.equal(review.unanimous, true)
+  const again = await resume(input, restored.rows.slice(0, -1))
+  assert.deepEqual(again.charged, [7])
+  assert.equal(packet(again.calls[0]).unanimous, false)
+  assert.deepEqual(packet(again.calls[0]).missing, [])
+  for (const note of ['已略过重复观点。', 'Skipped a repeated point.']) {
+    const legacy = prior.slice(0, 3)
+    legacy[2] = { status: 'skipped', attempted: true, note }
+    const restoredLegacy = await resume(input, legacy, () => '<concentus-pass/>')
+    assert.deepEqual(restoredLegacy.charged, [4, 7])
+    assert.equal(restoredLegacy.rows[2].duplicateOf, 1)
+    assert.equal(packet(restoredLegacy.calls.at(-1)).unanimous, false)
+  }
+  for (const duplicateOf of [0, -1, '1', 2, 1.5]) {
+    const invalid = { ...restored.resumeTeam, quiet: [{ index: 2, seenThrough: 0, duplicateOf }] }
+    assert.throws(() => validate({ ...input, resumeTeam: invalid }), /checkpoint/)
+  }
+})
+
+test('legacy repeated proposals remain eligible even when the source message is ambiguous', async () => {
+  const input = spec({ rounds: 1, live: true, callBudget: 8 }, 3)
+  const previous = [
+    opening(input),
+    { status: 'done', output: 'first', sequence: 1 },
+    { status: 'done', output: 'second', sequence: 2 },
+    { status: 'skipped', attempted: true, note: 'Skipped a repeated point.' },
+  ]
+  const restored = await resume(input, previous, () => '<concentus-pass/>')
+  assert.deepEqual(restored.charged, [4, 5, 6, 7])
+  assert.equal(restored.rows[3].duplicateOf, undefined)
+  const review = packet(restored.calls.at(-1))
+  assert.deepEqual(review.missing, [])
+  assert.equal(review.unanimous, false)
+  assert.equal(review.messages.length, 2)
+})
+
 test('a real abort during live discussion resumes the unfinished proposal and continues the transcript', async () => {
   const input = spec({ rounds: 1, live: true, callBudget: 6 })
   const controller = new AbortController()

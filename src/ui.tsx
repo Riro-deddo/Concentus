@@ -568,7 +568,11 @@ export function Shell(p: ShellProps) {
             <PanelLeft />
           </button>
           <b title={selected?.name}>{selected?.name ?? pages[p.view]}</b>
-          <span className="service" title={serviceStatus}>
+          <span
+            className="service"
+            title={serviceStatus}
+            data-desktop-ready={p.desktop && p.online ? 'true' : undefined}
+          >
             <i className={p.online ? 'on' : ''} />
             <span>{serviceStatus}</span>
           </span>

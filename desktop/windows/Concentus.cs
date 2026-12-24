@@ -299,14 +299,20 @@ namespace Concentus
             }
         }
 
+        bool clientsReady;
+
         async void CheckStartup(CoreWebView2 core)
         {
             if (!ClientUpdate.IsProbe) return;
             try
             {
-                for (int i = 0; i < 40 && !closing; i++)
+                // The shell renders even when the desktop API is unreachable.
+                // Observe the normal authenticated request instead of triggering another scan.
+                for (int i = 0; i < 60 && !closing; i++)
                 {
-                    if (await core.ExecuteScriptAsync("!!document.getElementById('root')?.firstElementChild") == "true")
+                    if (clientsReady &&
+                        await core.ExecuteScriptAsync("!!document.querySelector('[data-desktop-ready=true]')") == "true" &&
+                        !closing && !service.HasExited && core.Source == origin + "/")
                     {
                         ClientUpdate.Confirm();
                         return;
@@ -333,6 +339,15 @@ namespace Concentus
                 if (!closing && !service.HasExited && e.Request.Uri.StartsWith(origin + "/api/", StringComparison.Ordinal))
                     e.Request.Headers.SetHeader("X-Concentus-Desktop", key);
             };
+            if (ClientUpdate.IsProbe)
+            {
+                core.WebResourceResponseReceived += (sender, e) => {
+                    if (!closing && e.Request.Uri == origin + "/api/clients" && e.Request.Method == "GET")
+                        clientsReady = e.Response.StatusCode == 200 &&
+                            e.Request.Headers.Contains("X-Concentus-Desktop") &&
+                            e.Request.Headers.GetHeader("X-Concentus-Desktop") == key;
+                };
+            }
             core.NavigationStarting += (sender, e) => {
                 // The embedded view is reserved for this exact workspace.
                 if (e.Uri == origin + "/" && !closing && !service.HasExited) return;

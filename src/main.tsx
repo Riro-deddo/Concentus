@@ -5,6 +5,7 @@ import { carriedResults } from '../shared/relay-checkpoint.mjs'
 import {
   comparisonPlan,
   comparisonRequest,
+  overflowsCheckpoints,
   recordTask,
   removeTask,
   reopensCheckpoint,
@@ -164,6 +165,14 @@ function App() {
   }, [])
   const [current, setCurrent] = useState<Run | null>(null)
   const followDrafts = useRef(new Map<string, Draft>())
+  useEffect(() => {
+    const cleared = () => {
+      followDrafts.current.clear()
+      savedRevision.current = revisionDraft.current
+    }
+    window.addEventListener('concentus:drafts-cleared', cleared)
+    return () => window.removeEventListener('concentus:drafts-cleared', cleared)
+  }, [])
   function forgetFollowUp(id: string) {
     followDrafts.current.delete(id)
     dropLocalDraft('follow:' + id)
@@ -200,7 +209,9 @@ function App() {
   const [supportsBlind, setSupportsBlind] = useState(false)
   const [adaptive, setAdaptive] = useState(false)
   const [flowId, setFlowId] = useState<string>()
-  const [undo, setUndo] = useState<{ draft: Draft; flowId?: string }>()
+  const [undo, setUndo] = useState<{ draft: Draft; flowId?: string; source?: string }>()
+  const [pendingFlow, setPendingFlow] = useState<SavedFlow>()
+  const [unsaved, setUnsaved] = useState<string>()
   const notify = useCallback((msg: string) => {
     setUndo(undefined)
     setMessage(systemText(msg))
@@ -233,10 +244,7 @@ function App() {
   }, [notify])
   useEffect(() => {
     // Background model scans reconcile slots without extending a draft's lifetime.
-    if (!rememberDrafts) {
-      savedRevision.current = -1
-      return
-    }
+    if (!rememberDrafts) return
     if (unsent.current && savedRevision.current !== revisionDraft.current) {
       savedRevision.current = revisionDraft.current
       saveComposer(draft, composeSource.current)
@@ -575,6 +583,25 @@ function App() {
   }
   function confirmRemoval() {
     if (!removal) return
+    const busy = () => {
+      askRemoval(undefined)
+      notify(
+        t(
+          '任务结束后可删除历史，避免重新写入。',
+          'Wait for the running task to finish before deleting history.',
+        ),
+      )
+    }
+    if (removal.kind === 'recent') return removeStoredTask()
+    if (controller.current) return busy()
+    if (!navigator.locks) return removeStoredTask()
+    void navigator.locks.request('concentus:run', { ifAvailable: true }, (lock) => {
+      if (!lock) return busy()
+      removeStoredTask()
+    })
+  }
+  function removeStoredTask() {
+    if (!removal) return
     const all = readHistory()
     const next =
       removal.kind === 'recent'
@@ -583,6 +610,13 @@ function App() {
           ? removeTask(all, removal.run.id)
           : []
     askRemoval(undefined)
+    if (overflowsCheckpoints(all, next))
+      return notify(
+        t(
+          '删除这条续跑记录会重新打开上一个断点，超过 20 条上限。请先清理一个未完成任务。',
+          'Deleting this continuation would reopen a checkpoint beyond the 20-task limit. Remove another unfinished task first.',
+        ),
+      )
     try {
       setHistory(writeHistory(next))
     } catch {
@@ -685,7 +719,9 @@ function App() {
         // Synchronous at dispatch and completed step boundaries. A page
         // crash must not depend on beforeunload, timers, or an extra fetch.
         saveHistory(recordTask(readHistory(), taskSnapshot(task), source?.id))
+        setUnsaved(undefined)
       } catch {
+        setUnsaved(task.id)
         if (!warned)
           notify(t('断点保存失败，请导出重要结果。', 'Checkpoint unavailable. Export any important results.'))
         warned = true
@@ -768,6 +804,7 @@ function App() {
       setReplies({})
       task = taskSnapshot(task)
       const recorded = save(recordTask(readHistory(), task, source?.id))
+      setUnsaved(recorded ? undefined : task.id)
       if (recorded && !source && !task.interrupted) {
         if (followId) forgetFollowUp(followId)
         else if (submitted === revisionDraft.current) {
@@ -959,16 +996,29 @@ function App() {
     setCurrent(run)
     nav('results')
   }
-  function replaceDraft(next: Draft, id?: string) {
+  function replaceDraft(next: Draft, id?: string, source?: string) {
     changingDraft()
-    composeSource.current = undefined
+    composeSource.current = source
     setDraft({ ...next, slots: reconcileSlots(next.slots, next.selected, clients) })
     setFlowId(id)
     nav('compose')
   }
   function loadFlow(flow: SavedFlow) {
+    if (flow.prompt.trim() && unsent.current && (draft.prompt.trim() || draft.turns?.length)) {
+      setPendingFlow(flow)
+      return
+    }
+    applyFlow(flow, !flow.prompt.trim() && (unsent.current || view === 'compose'))
+  }
+  function applyFlow(flow: SavedFlow, keep: boolean) {
+    setPendingFlow(undefined)
+    const source = composeSource.current
     const next = restoreFlow(flow)
-    if (!next.prompt.trim() && view === 'compose') next.prompt = draft.prompt
+    if (keep) {
+      next.prompt = draft.prompt
+      next.turns = draft.turns
+      next.answerSelection = draft.answerSelection
+    }
     const unavailable =
       !next.demo &&
       next.slots.some(
@@ -979,7 +1029,7 @@ function App() {
             clients.find((c) => c.id === s.provider),
           ),
       )
-    replaceDraft(next, flow.id)
+    replaceDraft(next, flow.id, keep ? source : undefined)
     notify(
       unavailable
         ? t(
@@ -990,7 +1040,7 @@ function App() {
             (flow.id.startsWith('recent:') ? systemText(flow.name) : flow.name) +
             t('」', '”'),
     )
-    setUndo({ draft, flowId })
+    setUndo({ draft, flowId, source })
   }
   function newTask() {
     if (
@@ -998,16 +1048,18 @@ function App() {
       (unsent.current || view === 'guide' || view === 'connect' || view === 'workspace')
     )
       return nav('compose')
+    const source = composeSource.current
     replaceDraft({
       ...draft,
       prompt: '',
       turns: undefined,
+      answerSelection: undefined,
       demo: false,
       slots: draft.slots.map((s) => ({ ...s, instruction: '' })),
     })
     if (draft.prompt || draft.demo || draft.turns || flowId) {
       notify(t('已新建任务', 'New task created'))
-      setUndo({ draft, flowId })
+      setUndo({ draft, flowId, source })
     } else if (undo) {
       setMessage('')
       setUndo(undefined)
@@ -1100,6 +1152,7 @@ function App() {
       {view === 'results' && result && (
         <Results
           run={result}
+          unsaved={result.id === unsaved}
           resumeProps={{
             clients,
             native: supportsResume,
@@ -1120,7 +1173,7 @@ function App() {
           followUp={
             continueThread(result, display, t) && (
               <FollowUp
-                key={result.id}
+                key={'follow-' + result.id}
                 remember={(draft) => {
                   draftChanged()
                   const { turns: _history, ...pending } = draft
@@ -1405,6 +1458,27 @@ function App() {
           )}
         </Modal>
       )}
+      {pendingFlow && (
+        <Modal
+          title={t('要保留当前任务内容吗？', 'Keep the current task?')}
+          close={() => setPendingFlow(undefined)}
+        >
+          <p>
+            {t(
+              '这个组合带有任务内容。保留当前内容会沿用未发送的正文和追问上下文，只切换模型和执行设置。',
+              'This preset has its own prompt. Keep your draft and earlier turns to change just the models and execution settings.',
+            )}
+          </p>
+          <div className="actions">
+            <button className="outline" onClick={() => applyFlow(pendingFlow, false)}>
+              {t('使用组合内容', 'Use preset prompt')}
+            </button>
+            <button className="primary" onClick={() => applyFlow(pendingFlow, true)}>
+              {t('保留当前内容', 'Keep my draft')}
+            </button>
+          </div>
+        </Modal>
+      )}
       {removal && (
         <Modal
           title={
@@ -1474,7 +1548,7 @@ function App() {
           {undo && (
             <button
               onClick={() => {
-                replaceDraft(undo.draft, undo.flowId)
+                replaceDraft(undo.draft, undo.flowId, undo.source)
                 setUndo(undefined)
                 setMessage('')
               }}

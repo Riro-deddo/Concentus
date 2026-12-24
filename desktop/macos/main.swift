@@ -413,7 +413,7 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
     private func verifyRestart() {
         let script = """
         for (let i = 0; i < 150; i++) {
-            if (document.querySelector('.service .on')) return true
+            if (document.querySelector('[data-desktop-ready=true]')) return true
             await new Promise(done => setTimeout(done, 100))
         }
         return false

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Play } from 'lucide-react'
-import { joinedRelay, relayParts, validateResume, type CheckpointPart } from '../shared/relay-checkpoint.mjs'
+import { joinedRelay, validateResume, type CheckpointPart } from '../shared/relay-checkpoint.mjs'
 import { maxContext } from '../shared/discussion-context.mjs'
 import { display, isWeb, routeAvailable, type Client, type Run, type Spec, type Step } from './data'
 import { locale, systemText, t } from './i18n'
@@ -11,23 +11,28 @@ type ResumeProps = {
   source: Run
   clients: Client[]
   native: boolean
+  parts: CheckpointPart[]
   execute: (spec: Spec) => void
 }
 
 export function ResumeRelay(props: ResumeProps) {
   const [open, setOpen] = useState(false)
-  const parts = relayParts(props.source)
-  if (!parts.length) return null
+  const { parts } = props
+  const hasDraft = parts.some((part) => part.text.trim())
   return (
     <section className="resume-relay">
       <span>
-        {t('已保留前 ' + parts.length + ' 棒的正文。', 'Draft kept through step ' + parts.length + '.')}
+        {hasDraft
+          ? t('已保留前 ' + parts.length + ' 棒的正文。', 'Draft kept through step ' + parts.length + '.')
+          : parts.some((part) => part.handoff)
+            ? t('已保留交接说明，尚无正文。', 'Handoff notes saved. No draft text yet.')
+            : t('前面的模型已触及上限，尚无正文。', 'Token limit reached before any draft was written.')}
       </span>
       <button type="button" onClick={() => setOpen(true)}>
         <Play />
         {t('继续接力', 'Resume relay')}
       </button>
-      {open && <ResumeDialog {...props} parts={parts} close={() => setOpen(false)} />}
+      {open && <ResumeDialog {...props} close={() => setOpen(false)} />}
     </section>
   )
 }
@@ -39,7 +44,7 @@ function ResumeDialog({
   execute,
   parts,
   close,
-}: ResumeProps & { parts: CheckpointPart[]; close: () => void }) {
+}: ResumeProps & { close: () => void }) {
   const [selected, setSelected] = useState('remaining')
   const [error, setError] = useState('')
   const { prompt, tokenLimit, demo } = source
@@ -93,19 +98,34 @@ function ResumeDialog({
       <p>
         {t(
           '已完成的部分不会重跑。续写会另存一条记录。',
-          'Completed steps will not run again. The continuation is saved as a separate task.',
+          'Completed steps stay saved. This creates a new history entry.',
         )}
       </p>
       <div className="resume-preview">
         <small>
-          {t('正文末尾', 'End of draft')} · {content.length.toLocaleString(locale())}
-          {t(' 字符', ' characters')}
+          {content
+            ? t('正文末尾', 'End of draft') +
+              ' · ' +
+              content.length.toLocaleString(locale()) +
+              t(' 字符', ' characters')
+            : t('尚无正文，接手模型将从头撰写。', 'No draft yet. Start from the beginning.')}
         </small>
         <pre>
-          {content.length > 240 ? '…' : ''}
-          {content.slice(-240).replace(/^[\udc00-\udfff]/, '')}
+          {content
+            ? (content.length > 240 ? '…' : '') + content.slice(-240).replace(/^[\udc00-\udfff]/, '')
+            : prompt}
         </pre>
-        {last && (
+        {!content &&
+          parts.map(({ handoff }, i) =>
+            handoff ? (
+              <p key={i}>
+                <b>{t('第 ' + (i + 1) + ' 棒', 'Step ' + (i + 1))}</b> {handoff.progress}
+                <br />
+                <b>{t('下一步', 'Next step')}</b> {handoff.next}
+              </p>
+            ) : null,
+          )}
+        {content && last && (
           <p>
             <b>{t('下一步', 'Next step')}</b> {last.next}
           </p>
@@ -143,10 +163,15 @@ function ResumeDialog({
       ) : (
         <>
           <p>
-            {t(
-              '所选模型会收到原始任务、交接进度和已有正文。',
-              'Selected models receive the original task, progress notes and draft. ',
-            )}
+            {content
+              ? t(
+                  '所选模型会收到原始任务、交接进度和已有正文。',
+                  'Selected models receive the original task, progress notes and draft. ',
+                )
+              : t(
+                  '所选模型会收到原始任务和交接记录。上次请求可能已计费。',
+                  'The task and notes go to the selected models. Earlier calls may have been billed.',
+                )}
             {content.length > maxContext &&
               t(
                 '正文过长，只传递首尾节选。',
@@ -193,7 +218,7 @@ function ResumeDialog({
           {t('取消', 'Cancel')}
         </button>
         <button className="primary" onClick={start} disabled={!next.length || outdated}>
-          {t('确认续写', 'Confirm continuation')}
+          {content ? t('确认续写', 'Confirm continuation') : t('确认继续', 'Confirm and resume')}
         </button>
       </div>
     </Modal>

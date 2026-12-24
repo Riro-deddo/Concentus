@@ -387,6 +387,8 @@ export function createConnections({
       ]
     },
     async openLogin(id) {
+      if (id === 'qwencli' && qwenLogin?.offline && qwenLogin.blocked())
+        throw new ConnectionError('请重新验证 Qwen 订阅，或在客户端里明确选用已有配置。')
       await browserLogin?.cancel(id)
       // Prevent a pending browser flow from racing the terminal. A failed
       // terminal launch must preserve a verified subscription.

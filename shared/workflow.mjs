@@ -1,6 +1,7 @@
 import { joinedRelay, validateResume } from './relay-checkpoint.mjs'
 import { assignmentText, validateTeamCheckpoint } from './team-checkpoint.mjs'
 import { blindReview, validateBlind } from './blind-review.mjs'
+import { answerPreview, reviewInstructions, reviewResult, verifiedTrace } from './review-trace.mjs'
 import { excerpt, maxContext, reference } from './discussion-context.mjs'
 import { notices } from './run-messages.mjs'
 import { translator } from './language.mjs'
@@ -202,13 +203,15 @@ async function liveDiscussion(
       (a, b) => position(a) - position(b) || a.index - b.index,
     )
     for (const saved of turns) {
-      const { index, output, sequence, replyTo, seenThrough = 0 } = saved
+      const { index, output, sequence, duplicateOf, replyTo, seenThrough = 0 } = saved
+      const repeated = duplicateOf || saved.legacyDuplicate
       const opening = index <= speakers.length
       const speaker = speakers[(index - 1) % speakers.length]
       speaker.turns++
       speaker.seen = seenThrough
       if (opening) {
-        speaker.proposed = !!sequence
+        // A repeated proposal used a call and may still respond. No vote is restored.
+        speaker.proposed = !!(sequence || repeated)
         proposalsLeft--
       } else policy?.reserve()
       if (replyTo) speakers[replyTo - 1].addressed++
@@ -220,10 +223,15 @@ async function liveDiscussion(
         ...(replyTo && { replyTo }),
       }
       if (!sequence) {
-        emit({ ...base, status: 'skipped', note: t(...notices.priorTurn) })
+        emit({
+          ...base,
+          status: 'skipped',
+          note: t(...(repeated ? notices.duplicate : notices.priorTurn)),
+          ...(duplicateOf && { duplicateOf }),
+        })
         continue
       }
-      policy?.restore(output)
+      policy?.restore(output, sequence)
       const message = {
         id: speaker.id,
         sequence,
@@ -288,13 +296,13 @@ async function liveDiscussion(
       }
     }
     function publish(answer) {
-      const kind = policy?.filter(speaker, answer, complete && speaker.seen === messages.length)
+      const sequence = messages.length + 1
+      const kind = policy?.filter(speaker, answer, complete && speaker.seen === messages.length, sequence)
       if (opening) {
         speaker.proposed = kind !== 'silent'
         if (!speaker.proposed) speaker.failed = true
       }
       if (kind && kind !== 'publish') return
-      const sequence = messages.length + 1
       speaker.last = {
         id,
         sequence,
@@ -564,10 +572,26 @@ async function collaborate({ prompt, steps, team, language, demo, resumeTeam }, 
               : []),
           ]
         : []),
+      reviewInstructions(prompt, t),
       reference(t) + '\n' + JSON.stringify(material),
     ].join('\n\n'),
   })
-  reviewer?.finish({ output: reviewer.text, final: true, ...(note && { note }) })
+  if (reviewer) {
+    const reports = team.live
+      ? material.messages
+      : rounds
+        ? [...material.proposals, ...material.exchanges.flatMap((e) => e.replies)]
+        : material
+    reviewer.finish({
+      ...reviewResult(
+        reviewer.text,
+        prompt,
+        reports.map((r) => r.report),
+      ),
+      final: true,
+      ...(note && { note }),
+    })
+  }
 }
 
 const open = '<concentus-handoff>'
@@ -616,10 +640,15 @@ async function continueTask({ prompt, steps, tokenLimit, language, resume }, req
     ]
     if (i) {
       messages.push(
-        t(
-          '请从已有成果的末尾直接续写，若句子被截断则续完该句。只交新增正文，不要重复之前的内容或交接说明。',
-          'Continue directly from the end of the existing text, completing any unfinished sentence. Return only the new text without repeating earlier content or handoff notes.',
-        ),
+        content.trim()
+          ? t(
+              '请从已有成果的末尾直接续写，若句子被截断则续完该句。只交新增正文，不要重复之前的内容或交接说明。',
+              'Continue directly from the end of the existing text, completing any unfinished sentence. Return only the new text without repeating earlier content or handoff notes.',
+            )
+          : t(
+              '前面的模型尚未写出正文。请参考交接记录，从头完成原始任务，不要复述交接说明。',
+              'No draft text is available yet. Use any handoff notes and start the original task from the beginning. Do not repeat the notes.',
+            ),
         reference(t) + '\n' + JSON.stringify({ progress, content: excerpt(content, maxContext, t) }),
       )
     }
@@ -661,7 +690,7 @@ async function continueTask({ prompt, steps, tokenLimit, language, resume }, req
   }
 }
 
-export async function workflow(spec, { call, signal, emit, schedule = (_, run) => run() }) {
+export async function workflow(spec, { call, signal, emit: sendEvent, schedule = (_, run) => run() }) {
   const t = translator(spec.language)
   const { mode, steps, team, tokenLimit } = spec
   if (!Array.isArray(steps) || steps.length < 2) throw Error('请至少选择 2 个模型。')
@@ -673,6 +702,24 @@ export async function workflow(spec, { call, signal, emit, schedule = (_, run) =
 
   const resumed = validateTeamCheckpoint(spec.resumeTeam, spec)
   const saved = new Map(resumed?.rows.map((row) => [row.index, row.output]))
+  const transcript = []
+  function emit(event) {
+    // Resolve sources locally in dispatch order, including restored turns.
+    // Blind review aliases never have to reveal provider names to the judge.
+    if (team && event.status === 'done') {
+      if (event.final && !event.output?.trim()) {
+        const { trace, output, final, ...row } = event
+        return sendEvent({ ...row, status: 'error', error: t(...notices.empty) })
+      }
+      transcript[event.index] = event
+      if (event.final && event.trace) {
+        const trace = verifiedTrace(event.trace, transcript, true)
+        const { trace: raw, ...answer } = event
+        return sendEvent(trace.length ? { ...answer, trace } : answer)
+      }
+    }
+    return sendEvent(event)
+  }
 
   function skip(from, to, note) {
     for (let index = from; index <= to; index++) {
@@ -684,8 +731,14 @@ export async function workflow(spec, { call, signal, emit, schedule = (_, run) =
   async function liveCall(args, base) {
     let active = true
     const send = (delta) => emit({ ...base, status: 'running', delta })
-    const publish =
-      team.callBudget && args.index <= steps.length * (team.rounds + 1) ? publicStream(send) : send
+    const reviewing = args.index === steps.length * (team.rounds + 1) + 1
+    const publish = reviewing
+      ? reviewInstructions(spec.prompt, t)
+        ? answerPreview(send)
+        : send
+      : team.callBudget
+        ? publicStream(send)
+        : send
     function onDelta(delta) {
       if (active && !signal.aborted && typeof delta === 'string' && delta) publish(delta)
     }
