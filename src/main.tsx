@@ -303,7 +303,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   const [supportsBlind, setSupportsBlind] = useState(false)
   const [adaptive, setAdaptive] = useState(false)
   const [flowId, setFlowId] = useState<string>()
-  const [undo, setUndo] = useState<{ draft: Draft; flowId?: string; source?: string }>()
+  const [undo, setUndo] = useState<{ draft: Draft; flowId?: string; source?: string; roomId: string }>()
   const [pendingFlow, setPendingFlow] = useState<SavedFlow>()
   const [unsaved, setUnsaved] = useState<Run>()
   const unwritten = useRef<Run | undefined>(undefined)
@@ -1478,10 +1478,12 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     setCurrent(run)
     nav('results')
   }
-  function replaceDraft(next: Draft, id?: string, source?: string) {
+  function replaceDraft(next: Draft, id?: string, source?: string, roomId = '') {
     changingDraft()
     composeSource.current = source
-    if (!next.materials?.length) room.current = ''
+    // Board identity follows this draft, independently of files or the selected models.
+    // Keep it in memory only, including during undo.
+    room.current = roomId
     setDraft({ ...next, slots: reconcileSlots(next.slots, next.selected, clients) })
     setFlowId(id)
     nav('compose')
@@ -1489,8 +1491,8 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   function loadFlow(flow: SavedFlow) {
     if (
       flow.prompt.trim() &&
-      unsent.current &&
-      (draft.prompt.trim() || draft.turns?.length || draft.materials?.length)
+      ((unsent.current && (draft.prompt.trim() || draft.turns?.length || draft.materials?.length)) ||
+        ((unsent.current || view === 'compose') && room.current))
     ) {
       setPendingFlow(flow)
       return
@@ -1500,6 +1502,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   function applyFlow(flow: SavedFlow, keep: boolean) {
     setPendingFlow(undefined)
     const source = composeSource.current
+    const roomId = room.current
     const next = restoreFlow(flow)
     if (keep) {
       next.prompt = draft.prompt
@@ -1517,7 +1520,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
             clients.find((c) => c.id === s.provider),
           ),
       )
-    replaceDraft(next, flow.id, keep ? source : undefined)
+    replaceDraft(next, flow.id, keep ? source : undefined, keep ? roomId : '')
     notify(
       unavailable
         ? t(
@@ -1528,7 +1531,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
             (flow.id.startsWith('recent:') ? systemText(flow.name) : flow.name) +
             t('」', '”'),
     )
-    setUndo({ draft, flowId, source })
+    setUndo({ draft, flowId, source, roomId })
   }
   function newTask() {
     if (
@@ -1537,6 +1540,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     )
       return nav('compose')
     const source = composeSource.current
+    const roomId = room.current
     replaceDraft({
       ...draft,
       materials: undefined,
@@ -1546,9 +1550,9 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       demo: false,
       slots: draft.slots.map((s) => ({ ...s, instruction: '' })),
     })
-    if (draft.prompt || draft.demo || draft.turns || draft.materials?.length || flowId) {
+    if (draft.prompt || draft.demo || draft.turns || draft.materials?.length || flowId || roomId) {
       notify(t('已新建任务', 'New task created'))
-      setUndo({ draft, flowId, source })
+      setUndo({ draft, flowId, source, roomId })
     } else if (undo) {
       setMessage('')
       setUndo(undefined)
@@ -2335,7 +2339,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           {undo && (
             <button
               onClick={() => {
-                replaceDraft(undo.draft, undo.flowId, undo.source)
+                replaceDraft(undo.draft, undo.flowId, undo.source, undo.roomId)
                 setUndo(undefined)
                 setMessage('')
               }}

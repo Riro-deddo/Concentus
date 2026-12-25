@@ -87,6 +87,64 @@ test('mixed manual and automatic dispatch also isolates attachments', async () =
   assert.equal(automatic[0].steps[0].material, 'private B')
   assert.equal(automatic[0].sharedMaterial, 'common text')
 })
+test('resuming a relay with only web steps left includes only their assigned and shared material', async () => {
+  const prompts = []
+  await runMixed(
+    {
+      ...source,
+      mode: 'relay',
+      tokenLimit: 4096,
+      steps: [steps[0], { ...steps[1], provider: 'deepseekWeb', model: '' }],
+      resume: [{ text: 'saved draft' }],
+    },
+    new AbortController().signal,
+    () => {},
+    () => assert.fail('the automatic step was completed'),
+    async (index, prompt) => {
+      prompts.push({ index, prompt })
+      return 'answer'
+    },
+  )
+  assert.equal(prompts.length, 1)
+  assert.equal(prompts[0].index, 1)
+  assert.match(prompts[0].prompt, /saved draft/)
+  assert.match(prompts[0].prompt, /common text/)
+  assert.match(prompts[0].prompt, /private B/)
+  assert.doesNotMatch(prompts[0].prompt, /private A/)
+})
+test('browser-led discussion forwards shared material once and scopes directed material by speaker', async () => {
+  const automatic = [],
+    manual = []
+  await runMixed(
+    {
+      ...source,
+      team: { lead: 0, reviewer: 1, rounds: 1 },
+      steps: [steps[0], { ...steps[1], provider: 'deepseekWeb', model: '' }],
+    },
+    new AbortController().signal,
+    () => {},
+    async (spec, signal, emit) => {
+      automatic.push(spec)
+      emit(0, { status: 'done', output: 'answer' })
+    },
+    async (_, prompt) => {
+      manual.push(prompt)
+      return 'answer'
+    },
+    false,
+  )
+  assert.ok(automatic.length && manual.length)
+  for (const request of automatic) {
+    assert.equal(request.sharedMaterial, 'common text')
+    assert.equal(request.steps[0].material, 'private A')
+    assert.doesNotMatch(request.prompt, /private [AB]|common text/)
+  }
+  for (const prompt of manual) {
+    assert.match(prompt, /common text/)
+    assert.match(prompt, /private B/)
+    assert.doesNotMatch(prompt, /private A/)
+  }
+})
 test('malformed, oversized and unsupported attachments fail before dispatch', () => {
   for (const sharedMaterial of [[], null, 3, '\0', '  ', 'x'.repeat(12001)])
     assert.throws(() => validate({ ...source, sharedMaterial }))

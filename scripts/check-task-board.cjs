@@ -83,7 +83,6 @@ async function check() {
       assert.equal(await l('.task-board-scope b').innerText(), mode)
       await close()
     }
-    await l('.task-home textarea').fill('Give one independent answer')
     await open()
     assert.equal(await recipients.inputValue(), 'local')
     await l('.board-compose textarea').fill(privateNote)
@@ -92,6 +91,20 @@ async function check() {
     await click('.board-pin')
     await l('.board-byline [aria-label="已置顶"]').waitFor()
     await close()
+    // A private note can be the only work in an unsent draft.
+    const prompt = l('.task-home textarea')
+    for (const text of ['', 'Give one independent answer']) {
+      if (text) await prompt.fill(text)
+      await btn('新建任务').click()
+      assert.equal(await prompt.inputValue(), '')
+      await btn('撤销').click()
+      assert.equal(await prompt.inputValue(), text)
+      await open()
+      assert.equal(await l('.board-body').innerText(), privateNote)
+      assert.equal(await l('.board-byline span').innerText(), '仅自己')
+      assert.equal(await l('.board-byline [aria-label="已置顶"]').count(), 1)
+      await close()
+    }
     await click('button.send-task')
     await btn('确认执行').click()
     await open()
@@ -152,7 +165,7 @@ async function check() {
     assert.equal(discussions.length, 1)
     assert.deepEqual(errors, [])
     console.log(
-      'PASS four task-board modes, task continuity, private notes, opt-in comparison, reply approval, fresh task and offline demo',
+      'PASS four task-board modes, undo with and without a prompt, task continuity, private notes, opt-in comparison, reply approval, fresh task and offline demo',
     )
   } finally {
     finish.resolve()

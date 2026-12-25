@@ -1,5 +1,6 @@
 import web from './web.json' with { type: 'json' }
 import { createScheduler } from './concurrency.mjs'
+import { materialPrompt } from './materials.mjs'
 import { sampleTask } from './sample-task.mjs'
 import { workflow } from './workflow.mjs'
 import { sampleDiscussion } from './sample-discussion.mjs'
@@ -19,6 +20,7 @@ export function browserDiscussion(spec, signal, update, stream, handoff) {
         steps: [step],
         prompt,
         handoff: true,
+        ...(spec.sharedMaterial && { sharedMaterial: spec.sharedMaterial }),
         ...(spec.language && { language: spec.language }),
       },
       signal,
@@ -43,7 +45,7 @@ export function browserDiscussion(spec, signal, update, stream, handoff) {
         return spec.team?.rounds ? sampleDiscussion(spec, index, replyTo) : sampleTask(spec, index)
       }
       const step = steps[stepIndex]
-      if (Object.hasOwn(web, step.provider)) return handoff(index, prompt)
+      if (Object.hasOwn(web, step.provider)) return handoff(index, materialPrompt(spec, stepIndex, prompt))
       return automatic(step, prompt)
     },
   })
