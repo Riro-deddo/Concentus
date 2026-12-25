@@ -9,6 +9,7 @@ type Status = {
   phase: 'idle' | 'checking' | 'available' | 'downloading' | 'ready' | 'installing' | 'error'
   release?: { version: string; size: number; notes: string; notesEn: string }
   received?: number
+  clearing?: boolean
   retryAt?: number
   retryAttempt?: number
   maxRetries?: number
@@ -36,6 +37,7 @@ export function downloadPercent({ received, release }: Status) {
 }
 
 function notification(status: Status, queued: boolean, reminder?: Reminder) {
+  if (status.clearing) return t('正在清理更新文件', 'Removing update files')
   switch (status.phase) {
     case 'downloading':
       return (
@@ -48,6 +50,8 @@ function notification(status: Status, queued: boolean, reminder?: Reminder) {
     case 'installing':
       return t('正在安装', 'Installing')
     case 'error':
+      if (status.error === 'check' && status.received) return t('更新检查失败', 'Update check failed')
+      if (status.error === 'discard') return t('更新清理失败', 'Update cleanup failed')
       if (status.error !== 'check' && status.error !== 'offline') return t('更新失败', 'Update failed')
       break
     case 'available': {
@@ -77,6 +81,7 @@ export function useDesktopUpdates(
   const [requesting, setRequesting] = useState<Action>()
   // Installation consent is for this version and this session only.
   const [approved, approve] = useState<string>()
+  const skipAfterDiscard = useRef<string | undefined>(undefined)
   const sequence = useRef(0)
   useEffect(() => {
     if (!enabled) return
@@ -90,41 +95,69 @@ export function useDesktopUpdates(
     return () => window.removeEventListener('concentus:browser', sync)
   }, [enabled])
 
-  const request = useCallback(async (action?: Action, version?: string) => {
-    const id = ++sequence.current
-    if (action) setRequesting(action)
+  const remember = useCallback((version: string, until: number) => {
+    const next = { version, until }
+    setReminder(next)
     try {
-      const data: Status = await (await api('updates', action && { action, version })).json()
-      if (id !== sequence.current) return
-      setStatus(data)
-      if (
-        data.error === 'review' ||
-        data.error === 'login' ||
-        data.error === 'browser' ||
-        !data.canInstall ||
-        (data.phase !== 'downloading' && data.phase !== 'ready')
-      )
-        approve(undefined)
-      if (data.phase === 'installing') setOpen(true)
-      return data
+      localStorage.setItem(preference, JSON.stringify(next))
     } catch {
-      if (id !== sequence.current) return
-      approve(undefined)
-      setStatus((previous) => {
-        // A failed first read must leave Settings usable and schedule another check.
-        if (!previous) return { current: '', canInstall: false, phase: 'error', error: 'check' }
-        // The app normally exits during installation. A dropped connection isn't a failed update.
-        if (previous.phase === 'installing') return { ...previous }
-        return {
-          ...previous,
-          phase: 'error',
-          error: action ?? (previous.phase === 'downloading' ? 'download' : 'check'),
-        }
-      })
-    } finally {
-      if (id === sequence.current) setRequesting(undefined)
+      // Storage may be disabled by the host.
     }
+    setOpen(false)
   }, [])
+
+  const request = useCallback(
+    async (action?: Action, version?: string) => {
+      const id = ++sequence.current
+      if (action) setRequesting(action)
+      try {
+        const data: Status = await (await api('updates', action && { action, version })).json()
+        if (id !== sequence.current) return
+        setStatus(data)
+        // Only hide the version after the service confirms cleanup. Keep the
+        // intent through an interrupted poll or a retryable file lock.
+        const skipped = skipAfterDiscard.current
+        if (skipped && !data.clearing && data.error !== 'discard') {
+          skipAfterDiscard.current = undefined
+          if (skipped === data.release?.version && data.phase === 'available' && data.received === 0)
+            remember(skipped, 0)
+        }
+        if (
+          data.clearing ||
+          data.error === 'discard' ||
+          data.error === 'check' ||
+          data.error === 'review' ||
+          data.error === 'login' ||
+          data.error === 'browser' ||
+          !data.canInstall ||
+          (data.phase !== 'downloading' && data.phase !== 'ready')
+        )
+          approve(undefined)
+        if (data.phase === 'installing') setOpen(true)
+        return data
+      } catch {
+        if (id !== sequence.current) return
+        approve(undefined)
+        setStatus((previous) => {
+          // A failed first read must leave Settings usable and schedule another check.
+          if (!previous) return { current: '', canInstall: false, phase: 'error', error: 'check' }
+          // The app normally exits during installation. A dropped connection isn't a failed update.
+          if (previous.phase === 'installing') return { ...previous }
+          return {
+            ...previous,
+            phase: 'error',
+            clearing: false,
+            error:
+              action ??
+              (previous.clearing ? 'discard' : previous.phase === 'downloading' ? 'download' : 'check'),
+          }
+        })
+      } finally {
+        if (id === sequence.current) setRequesting(undefined)
+      }
+    },
+    [remember],
+  )
 
   useEffect(() => {
     if (!enabled) return
@@ -140,18 +173,21 @@ export function useDesktopUpdates(
   const version = status?.release?.version
   const queued = !!version && version === approved
   const phase = status?.phase
+  const clearing = !!status?.clearing || requesting === 'discard'
+  const retryDiscard = phase === 'error' && status?.error === 'discard' && !!version
   const canRetryDownload = phase === 'error' && status?.error === 'download' && !!version && status.canInstall
   useEffect(() => {
-    if (!enabled || !status || status.offline || requesting || (phase === 'ready' && queued)) return
+    if (!enabled || !status || status.offline || requesting || retryDiscard || (phase === 'ready' && queued))
+      return
     if (phase === 'error' && status.error === 'check')
       return retryUpdateCheck(window, () => void request('check'))
-    const poll = phase === 'checking' || phase === 'downloading' || phase === 'installing'
+    const poll = clearing || phase === 'checking' || phase === 'downloading' || phase === 'installing'
     const timeout = window.setTimeout(
       () => void request(poll ? undefined : 'check'),
       phase === 'installing' ? 1000 : poll ? 500 : 6 * hour,
     )
     return () => clearTimeout(timeout)
-  }, [enabled, phase, status, requesting, queued, request])
+  }, [enabled, phase, status, requesting, queued, request, clearing, retryDiscard])
 
   useEffect(() => {
     if (!enabled || !queued || requesting === 'install') return
@@ -170,26 +206,24 @@ export function useDesktopUpdates(
   }, [enabled, busy, blocked, queued, version, phase, status, requesting, request])
 
   function dismiss(skip: boolean) {
-    if (!version || requesting) return
-    if (skip && status?.received) void request('discard', version)
-    const next = { version, until: skip ? 0 : Date.now() + 24 * hour }
-    setReminder(next)
-    try {
-      localStorage.setItem(preference, JSON.stringify(next))
-    } catch {
-      // Storage may be disabled by the host.
+    if (!version || requesting || clearing || phase !== 'available') return
+    if (skip && status?.received) {
+      skipAfterDiscard.current = version
+      cancel()
+      return
     }
-    setOpen(false)
+    remember(version, skip ? 0 : Date.now() + 24 * hour)
   }
 
   function cancel() {
-    if (!version || requesting || (phase !== 'ready' && phase !== 'downloading' && !canRetryDownload)) return
+    if (!version || requesting || clearing) return
     approve(undefined)
     void request('discard', version)
   }
 
   function retry() {
-    if (requesting) return
+    if (requesting || clearing) return
+    if (retryDiscard) return cancel()
     // Retrying a failed transfer doesn't renew consent to restart.
     approve(undefined)
     if (canRetryDownload) void request('download', version)
@@ -197,7 +231,14 @@ export function useDesktopUpdates(
   }
 
   function update() {
-    if (!version || !status?.canInstall || requesting) return
+    if (
+      !version ||
+      !status?.canInstall ||
+      requesting ||
+      clearing ||
+      (phase !== 'available' && phase !== 'ready')
+    )
+      return
     approve(blocked ? undefined : version)
     if (phase !== 'ready') void request('download', version)
   }
@@ -206,6 +247,8 @@ export function useDesktopUpdates(
     setOpen(true)
     if (
       check &&
+      !clearing &&
+      !retryDiscard &&
       !status?.offline &&
       !requesting &&
       (phase === 'idle' || phase === 'available' || phase === 'error' || (phase === 'ready' && !queued))
@@ -227,6 +270,7 @@ export function useDesktopUpdates(
     unsaved,
     queued,
     requesting,
+    clearing,
     close: () => setOpen(false),
     later: () => dismiss(false),
     skip: () => dismiss(true),

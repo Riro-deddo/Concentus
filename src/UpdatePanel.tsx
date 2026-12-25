@@ -19,8 +19,8 @@ function failure(reason?: string) {
       )
     case 'discard':
       return t(
-        '未能确认取消结果，请重新检查更新。',
-        'Unable to confirm cancellation. Check for updates again.',
+        '未能确认更新文件已清理。请关闭占用文件的程序后重试。',
+        'Could not confirm removal of the update files. Close any apps using them and retry.',
       )
     case 'install':
       return t(
@@ -36,33 +36,41 @@ function failure(reason?: string) {
 }
 
 export default function UpdatePanel(props: UpdateControls) {
-  const { status, requesting, pending, busy, queued, cancel, update, retry, later, skip, close } = props
+  const { status, requesting, pending, busy, queued, clearing, cancel, update, retry, later, skip, close } =
+    props
   if (!status) return null
   const { phase, current, release, error, retryAt, retryAttempt, maxRetries } = status
   const offline = status.offline || error === 'offline'
   const checking = requesting === 'check' || phase === 'checking'
   const installing = requesting === 'install' || phase === 'installing'
-  const downloading = phase === 'downloading' || requesting === 'download'
-  const failed = phase === 'error' && !checking && !offline && !downloading
-  const offer = release && !offline && !failed && !checking
+  const downloading = !clearing && (phase === 'downloading' || requesting === 'download')
+  const failed = phase === 'error' && !checking && !offline && !downloading && !clearing
+  const offer = release && !offline && !failed && !checking && !clearing
   const percent = downloadPercent(status)
-  const saved = !!status.received && status.canInstall && (phase === 'available' || props.canRetryDownload)
-  const waiting = phase === 'downloading' && retryAt !== undefined
+  const retained = clearing || (failed && (error === 'discard' || error === 'check'))
+  const saved =
+    !!status.received && status.canInstall && (phase === 'available' || props.canRetryDownload || retained)
+  const waiting = downloading && retryAt !== undefined
   const seconds = waiting ? Math.max(0, Math.ceil((retryAt - Date.now()) / 1000)) : 0
   const notes = language() === 'en' ? release?.notesEn || release?.notes : release?.notes || release?.notesEn
-  const title = offline
-    ? t('离线模式', 'Offline mode')
-    : checking
-      ? t('正在检查更新…', 'Checking for updates…')
-      : failed
-        ? t('更新失败', 'Update failed')
-        : installing
-          ? t('正在安装并重启…', 'Installing and restarting…')
-          : downloading
-            ? (waiting ? t('等待重试', 'Retry pending') : t('下载中', 'Downloading')) + ' · ' + percent + '%'
-            : offer
-              ? 'Concentus v' + release.version
-              : t('已是最新版本', 'Up to date')
+  const title = clearing
+    ? t('正在清理更新文件…', 'Removing update files…')
+    : offline
+      ? t('离线模式', 'Offline mode')
+      : checking
+        ? t('正在检查更新…', 'Checking for updates…')
+        : failed
+          ? t('更新失败', 'Update failed')
+          : installing
+            ? t('正在安装并重启…', 'Installing and restarting…')
+            : downloading
+              ? (waiting ? t('等待重试', 'Retry pending') : t('下载中', 'Downloading')) +
+                ' · ' +
+                percent +
+                '%'
+              : offer
+                ? 'Concentus v' + release.version
+                : t('已是最新版本', 'Up to date')
   const restart = props.unsaved
     ? t(
         '最新结果尚未保存。请先保存或导出，再手动安装。',
@@ -99,7 +107,8 @@ export default function UpdatePanel(props: UpdateControls) {
           {current && (
             <small>
               {t('当前版本 ', 'Current version ')}v{current}
-              {release && (offer || (failed && saved)) && ' · ' + size(release.size)}
+              {release && retained && ' → v' + release.version}
+              {release && (offer || saved) && ' · ' + size(release.size)}
             </small>
           )}
         </div>
@@ -116,11 +125,17 @@ export default function UpdatePanel(props: UpdateControls) {
             </span>
           )}
           {!downloading && saved && (
-            <span>{t(`已下载 ${percent}%，可继续下载。`, `${percent}% downloaded. You can resume.`)}</span>
+            <span>
+              {retained
+                ? t(`上次下载进度 ${percent}%`, `Last download progress: ${percent}%`)
+                : t(`已下载 ${percent}%，可继续下载。`, `${percent}% downloaded. You can resume.`)}
+            </span>
           )}
         </div>
       )}
-      {checking || installing ? (
+      {clearing ? (
+        <p>{t('清理完成后可重新下载。', 'You can download again once cleanup finishes.')}</p>
+      ) : checking || installing ? (
         <progress aria-label={title} />
       ) : offline ? (
         <p>{t('离线模式下不检查更新。', 'Update checks are disabled in offline mode.')}</p>
@@ -203,7 +218,11 @@ export default function UpdatePanel(props: UpdateControls) {
               )}
               <button className="outline" disabled={!!requesting} onClick={retry}>
                 <RefreshCw />
-                {props.canRetryDownload ? t('重试下载', 'Retry download') : t('重试', 'Retry')}
+                {error === 'discard'
+                  ? t('重试清理', 'Retry cleanup')
+                  : props.canRetryDownload
+                    ? t('重试下载', 'Retry download')
+                    : t('重试', 'Retry')}
               </button>
             </>
           ) : offer && status.canInstall ? (
@@ -246,7 +265,7 @@ export default function UpdatePanel(props: UpdateControls) {
             )
           ) : (
             <button className="outline" onClick={close}>
-              {t('完成', 'Done')}
+              {clearing ? t('转到后台', 'Continue in background') : t('完成', 'Done')}
             </button>
           )}
         </div>

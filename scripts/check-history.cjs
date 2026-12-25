@@ -450,6 +450,333 @@ const assert = require('node:assert/strict')
       await context.close()
       console.log('PASS migration quota rollback, read-only export and clean retry')
     }
+    const readDownload = async (page, launch) => {
+      const [file] = await Promise.all([page.waitForEvent('download'), launch()])
+      return require('node:fs/promises').readFile(await file.path(), 'utf8')
+    }
+    const backupRows = async (page) => {
+      const raw = await readDownload(page, () => button(page, '导出全部历史').click())
+      return JSON.parse(raw).runs
+    }
+    {
+      const { context, page } = await open('localstorage-migration', [seeded])
+      await page.addInitScript(() => {
+        const put = IDBObjectStore.prototype.put
+        window.rejectedMigrations = 0
+        IDBObjectStore.prototype.put = function (v, k) {
+          if (k === 'index:v2') {
+            window.rejectedMigrations++
+            throw new DOMException('quota', 'QuotaExceededError')
+          }
+          return put.call(this, v, k)
+        }
+      })
+      await load(page)
+      await settings(page)
+      const attempts = await page.evaluate(() => window.rejectedMigrations)
+      assert.ok(attempts > 0)
+      assert.deepEqual(await backupRows(page), [seeded])
+      assert.equal(await page.evaluate(() => window.rejectedMigrations), attempts)
+      assert.deepEqual(await page.evaluate(stored), [seeded])
+      await context.close()
+      console.log('PASS localStorage-only migration failure still allows a read-only verified export')
+    }
+    {
+      const { context, page } = await open('unavailable-database', [seeded])
+      await page.addInitScript(() =>
+        Object.defineProperty(window, 'indexedDB', {
+          get() {
+            throw new DOMException('blocked', 'SecurityError')
+          },
+        }),
+      )
+      await load(page)
+      await settings(page)
+      assert.deepEqual(await backupRows(page), [seeded])
+      await page.locator('.local-store [role=status]').filter({ hasText: '可能不完整' }).waitFor()
+      assert.deepEqual(await page.evaluate(stored), [seeded])
+      await context.close()
+      console.log('PASS unavailable IndexedDB exports only the visible legacy copy with a warning')
+    }
+    const parent = {
+      ...seeded,
+      id: 'parent',
+      mode: 'parallel',
+      prompt: 'parent-task',
+      steps: clients.map((c) => ({ provider: c.id, model: '' })),
+      results: [{ status: 'done', output: 'first result retained' }, { status: 'stopped' }],
+      interrupted: true,
+      resumedBy: 'child',
+    }
+    const child = {
+      ...parent,
+      id: 'child',
+      prompt: 'child-task',
+      interrupted: false,
+      resumedBy: undefined,
+      time: Date.now() + 1000,
+      results: [
+        { ...parent.results[0], carried: true },
+        { status: 'done', output: 'child output' },
+      ],
+    }
+    const large = { ...seeded, id: 'large', results: [{ status: 'done', output: 'z'.repeat(350000) }] }
+    const entry = (page, prompt) => page.locator('.history-entry').filter({ hasText: prompt })
+    {
+      const { context, page } = await open('parent-details', [child, parent, large])
+      await load(page)
+      await entry(page, parent.prompt).locator('button').first().click()
+      const answerText = page.getByText(parent.results[0].output, { exact: true }).first()
+      await answerText.waitFor()
+      await entry(page, child.prompt).hover()
+      await entry(page, child.prompt).locator('.side-remove').click()
+      await page.locator('dialog[open] .danger').click()
+      await entry(page, child.prompt).waitFor({ state: 'detached' })
+      const download = await readDownload(page, () =>
+        page.locator('.conversation .tools > button').last().click(),
+      )
+      assert.ok(download.includes(parent.results[0].output))
+      assert.ok(await answerText.isVisible())
+      await load(page)
+      await entry(page, parent.prompt).locator('button').first().click()
+      await answerText.waitFor()
+      await context.close()
+      console.log('PASS removing a continuation keeps parent details and Markdown export intact')
+    }
+    const database = async (options = {}) => {
+      const db = await new Promise((resolve, reject) => {
+        const req = indexedDB.open('concentus-history', 1)
+        req.onsuccess = () => resolve(req.result)
+        req.onerror = () => reject(req.error)
+      })
+      const tx = db.transaction('history', options.damage || options.old ? 'readwrite' : 'readonly')
+      const table = tx.objectStore('history')
+      const index = table.get('index:v2')
+      const rows = []
+      const versions = []
+      index.onsuccess = () => {
+        if (options.old) {
+          const raw = JSON.stringify([options.old])
+          const version = 'v303'
+          table.clear()
+          table.put(raw, 'task:' + version + ':0')
+          table.put(
+            {
+              revision: version,
+              rows: [
+                {
+                  head: { ...options.old, results: [{ status: 'done' }] },
+                  version,
+                  parts: 1,
+                  bytes: new Blob([raw]).size - 2,
+                },
+              ],
+            },
+            'index:v2',
+          )
+          return
+        }
+        for (const row of index.result.rows) {
+          versions.push(row.version)
+          if (row.head.id === options.damage) {
+            table.delete('task:' + row.version + ':0')
+            continue
+          }
+          const pieces = []
+          for (let i = 0; i < row.parts; i++) {
+            const req = table.get('task:' + row.version + ':' + i)
+            req.onsuccess = () => {
+              pieces.push(req.result)
+              if (i + 1 === row.parts) rows.push(JSON.parse(pieces.join(''))[0])
+            }
+          }
+        }
+      }
+      await new Promise((resolve, reject) => {
+        tx.oncomplete = resolve
+        tx.onabort = () => reject(tx.error)
+      })
+      db.close()
+      return { rows, versions }
+    }
+    {
+      const { context, page } = await open('v303-index')
+      await load(page)
+      await page.evaluate(database, { old: large })
+      await load(page)
+      await settings(page)
+      assert.deepEqual(await backupRows(page), [large])
+      assert.deepEqual((await page.evaluate(database)).versions, ['v303'])
+      await context.close()
+      console.log('PASS reading a v0.30.3 task index without rewriting the body')
+    }
+    {
+      const { context, page } = await open('missing-child', [child, parent, seeded])
+      await load(page)
+      await page.evaluate(database, { damage: child.id })
+      await load(page)
+      await settings(page)
+      const rows = await backupRows(page)
+      assert.deepEqual(
+        rows.map((r) => r.id),
+        [parent.id, seeded.id],
+      )
+      assert.equal(rows[0].resumedBy, undefined)
+      assert.deepEqual(rows[0].results, parent.results)
+      assert.equal(await page.locator('.local-store dd').nth(1).textContent(), '1 / 20')
+      const restore = async (runs) =>
+        page.locator('.local-store input[type=file]').setInputFiles({
+          name: 'test.json',
+          mimeType: 'application/json',
+          buffer: Buffer.from(JSON.stringify({ format: 'concentus-history-v1', runs })),
+        })
+      await restore([parent])
+      await page.locator('.local-store [role=status]').filter({ hasText: '未导入' }).waitFor()
+      await restore([{ ...seeded, id: 'unrelated' }])
+      await button(page, '确认导入').click()
+      await page.locator('.local-store [role=status]').filter({ hasText: '新增 1' }).waitFor()
+      await context.close()
+      console.log('PASS a damaged child does not block healthy exports or unrelated imports')
+    }
+    {
+      // The broken reference is discovered lazily during this very export.
+      // Keep the intact parent body and never export its lightweight summary.
+      const { context, page } = await open('lazy-repair', [child, parent, large])
+      await load(page)
+      await page.evaluate(database, { damage: child.id })
+      await settings(page)
+      const rows = await backupRows(page)
+      assert.equal(rows.length, 2)
+      assert.deepEqual(rows[0].results, parent.results)
+      assert.equal(rows[0].resumedBy, undefined)
+      assert.deepEqual(rows[1], large)
+      assert.equal(await page.locator('.local-store dd').nth(1).textContent(), '1 / 20')
+      await context.close()
+      console.log('PASS first backup can repair a lazily discovered broken continuation')
+    }
+    {
+      // With all 20 slots occupied an orphan cannot quietly push an open
+      // checkpoint out of the store. Its intact source belongs in isolation.
+      const pending = Array.from({ length: 20 }, (_, i) => ({
+        ...seeded,
+        id: 'pending-' + i,
+        interrupted: true,
+        results: [{ status: 'stopped' }],
+      }))
+      const { context, page } = await open('repair-overflow', [child, parent, seeded, ...pending])
+      await load(page)
+      await page.evaluate(database, { damage: child.id })
+      await load(page)
+      await settings(page)
+      assert.deepEqual(await backupRows(page), [seeded, ...pending])
+      const raw = await readDownload(page, () => button(page, '导出隔离记录').click())
+      assert.deepEqual(
+        JSON.parse(raw).isolated.find((r) => r.id === parent.id),
+        parent,
+      )
+      await context.close()
+      console.log('PASS broken chains preserve all 20 open checkpoints and export the excess parent')
+    }
+    {
+      const { context, page } = await open('step-writes')
+      const models = Array.from({ length: 16 }, (_, i) => 'fixture' + i)
+      clients[0].models = clients[0].verifiedModels = models
+      const before = calls
+      answer = 'x'.repeat(90000)
+      await load(page)
+      await page.evaluate((models) => {
+        const key = 'concentus:flows:v1'
+        localStorage.setItem(
+          key,
+          JSON.stringify([
+            {
+              id: 'steps',
+              updatedAt: Date.now(),
+              name: '分步验收',
+              steps: models.map((model) => ({ provider: 'codex', model })),
+              mode: 'parallel',
+              compare: true,
+              prompt: '验收',
+              demo: false,
+            },
+          ]),
+        )
+        window.dispatchEvent(new StorageEvent('storage', { key }))
+        const put = IDBObjectStore.prototype.put
+        window.characters = 0
+        IDBObjectStore.prototype.put = function (v, k) {
+          if (typeof v === 'string' && k.startsWith('task:')) window.characters += v.length
+          return put.call(this, v, k)
+        }
+      }, models)
+      await page.getByTitle('分步验收', { exact: true }).click()
+      await page.locator('button.send-task').click()
+      await page.locator('dialog[open] .primary').click()
+      await page.locator('.follow-up').waitFor()
+      assert.equal(await page.evaluate(() => window.concentusFlushHistory()), true)
+      assert.equal(calls - before, models.length)
+      const chars = await page.evaluate(() => window.characters)
+      assert.ok(
+        chars >= models.length * answer.length && chars < 2 * models.length * answer.length,
+        String(chars),
+      )
+      const { rows } = await page.evaluate(database)
+      assert.equal(rows[0].results.length, models.length)
+      assert.ok(rows[0].results.every((r) => r.output === answer))
+      await load(page)
+      await settings(page)
+      assert.deepEqual(await backupRows(page), rows)
+      await context.close()
+      console.log('PASS incremental step writes and cold-start readback with v0.30.3-compatible chunks')
+    }
+    {
+      const { context, page } = await open('step-abort')
+      const attempts = calls
+      await load(page)
+      await page.evaluate(() => {
+        const key = 'concentus:flows:v1'
+        localStorage.setItem(
+          key,
+          JSON.stringify([
+            {
+              id: 'failure',
+              updatedAt: Date.now(),
+              name: '写入中断',
+              steps: ['fixture0', 'fixture1'].map((model) => ({ provider: 'codex', model })),
+              mode: 'parallel',
+              compare: true,
+              prompt: '模拟写入失败',
+              demo: false,
+            },
+          ]),
+        )
+        window.dispatchEvent(new StorageEvent('storage', { key }))
+        const put = IDBObjectStore.prototype.put
+        IDBObjectStore.prototype.put = function (v, k) {
+          if (k === 'index:v2' && v.rows[0].head.results.some((row) => row.status === 'done'))
+            throw new DOMException('quota', 'QuotaExceededError')
+          return put.call(this, v, k)
+        }
+        window.restoreStorage = () => {
+          IDBObjectStore.prototype.put = put
+        }
+      })
+      await page.getByTitle('写入中断', { exact: true }).click()
+      await page.locator('button.send-task').click()
+      await page.locator('dialog[open] .primary').click()
+      await page.locator('[data-result-unsaved] .save-warning').waitFor()
+      const prior = await page.evaluate(database)
+      assert.equal(prior.rows.length, 1)
+      assert.ok(prior.rows[0].results.every((r) => r.status === 'stopped' && !r.output))
+      await page.evaluate(() => window.restoreStorage())
+      await button(page, '重试保存').click()
+      await page.locator('[data-result-unsaved]').waitFor({ state: 'detached' })
+      const saved = await page.evaluate(database)
+      assert.ok(saved.rows[0].results.every((r) => r.status === 'done' && r.output === answer))
+      assert.equal(calls - attempts, 2)
+      await context.close()
+      console.log('PASS aborted partial step writes roll back and retry without further model calls')
+    }
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()

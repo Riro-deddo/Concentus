@@ -80,6 +80,59 @@ async function prepare(client) {
   return waitFor(client, 'ready')
 }
 
+test('an offline check preserves the local cache but cannot authorize a restart', async (t) => {
+  let offline = false
+  const { client, sent } = await fixture(t, {
+    fetch(url, opts, doc) {
+      if (offline) throw Error('offline')
+      return new Response(url === feedURL ? doc : content(targets.macos))
+    },
+  })
+  const cached = await prepare(client)
+  offline = true
+  client.request(check)
+  const interrupted = await waitFor(client, 'error')
+  assert.equal(interrupted.error, 'check')
+  assert.deepEqual(interrupted.release, cached.release)
+  assert.equal(interrupted.received, cached.received)
+  assert.throws(() => client.request(install))
+  assert.throws(() => client.request(download))
+  offline = false
+  client.request(check)
+  await waitFor(client, 'ready')
+  assert.deepEqual(sent, [])
+})
+
+test('discard reports a locked package, blocks reuse and confirms cleanup only after unlink', async (t) => {
+  let locked = true,
+    attempts = 0
+  const { client, dataDir, sent } = await fixture(t, {
+    remove: async (path) => {
+      attempts++
+      if (locked) throw Object.assign(Error('busy'), { code: 'EBUSY' })
+      await rm(path)
+    },
+  })
+  const cached = await prepare(client)
+  const clearing = client.request({ action: 'discard', version })
+  assert.equal(clearing.clearing, true)
+  assert.equal(clearing.received, cached.received)
+  const failed = await waitFor(client, 'error')
+  assert.equal(failed.error, 'discard')
+  assert.ok(attempts > 1 && attempts <= 4)
+  assert.equal(failed.received, cached.received)
+  assert.throws(() => client.request(install))
+  assert.throws(() => client.request(download))
+  assert.equal(client.request(check).error, 'discard')
+  locked = false
+  client.request({ action: 'discard', version })
+  for (let i = 0; i < 100 && client.snapshot().clearing; i++) await delay(10)
+  assert.equal(client.snapshot().phase, 'available')
+  assert.equal(client.snapshot().received, 0)
+  assert.deepEqual(await readdir(join(dataDir, 'updates')), [])
+  assert.deepEqual(sent, [])
+})
+
 test('active transfers have no hard deadline and pausing for a side browser keeps the verified package', async (t) => {
   const { client, sent } = await fixture(t)
   const timeout = AbortSignal.timeout.bind(AbortSignal)
@@ -509,7 +562,9 @@ test('discard during backoff cancels the retry and serializes immediate redownlo
   for (let i = 0; i < 50 && !client.snapshot().retryAt; i++) await delay(5)
   assert.equal(client.snapshot().retryAttempt, 1)
   assert.equal(client.snapshot().received, 6)
-  assert.equal(client.request(discard).received, 0)
+  const clearing = client.request(discard)
+  assert.equal(clearing.clearing, true)
+  assert.equal(clearing.received, 6)
   client.request(download)
   await waitFor(client, 'ready')
   assert.deepEqual(seen, [null, null])

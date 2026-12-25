@@ -843,7 +843,16 @@ export function ClientList({ clients, canLogin, use: select, notify, refresh }: 
                     <div>{setupFailure(client)}</div>
                   )}
                   {desktopOnly(client) && t('需补装命令行组件。', 'The command-line component is required. ')}
-                  {setupAction ? (
+                  {client.rechecking ? (
+                    t('正在重新确认登录状态…', 'Rechecking sign-in…')
+                  ) : client.modelScan ? (
+                    t('已登录，正在获取模型列表…', 'Signed in. Loading models…')
+                  ) : client.probeReason ? (
+                    t(
+                      '暂时无法确认登录状态，请在客户端核对后刷新。',
+                      'Sign-in could not be verified. Check the client and refresh.',
+                    )
+                  ) : setupAction ? (
                     <>
                       {(id === 'gemini' || id === 'qwencli') && <div>{source.hint}</div>}
                       {starting

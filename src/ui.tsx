@@ -3,6 +3,7 @@ import { language, locale, setLanguage, systemText, t } from './i18n'
 import { useEffect, useLayoutEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   BookOpen,
+  Activity,
   HardDrive,
   Download,
   ExternalLink,
@@ -38,6 +39,7 @@ import {
   sideBrowser,
   sources,
   type Provider,
+  type Client,
   type Run,
   type View,
 } from './data'
@@ -46,6 +48,7 @@ import { setDraftPreference, useDraftPreference } from './draftStorage'
 import { onDemand } from './onDemand'
 
 const UpdatePanel = onDemand(() => import('./UpdatePanel').then((m) => m.default))
+const HealthPanel = onDemand(() => import('./HealthPanel').then((m) => m.default))
 
 function DraftSetting() {
   const enabled = useDraftPreference()
@@ -166,6 +169,9 @@ function DesktopDownloads({ desktop }: { desktop: boolean }) {
 }
 
 type ShellProps = {
+  clients: Client[]
+  watching: boolean
+  checkHealth: () => Promise<void>
   view: View
   desktop: boolean
   desktopUpdates: boolean
@@ -276,6 +282,7 @@ export function Shell(p: ShellProps) {
     return () => button?.focus({ preventScroll: true })
   }, [drawer])
   const [settings, setSettings] = useState(false)
+  const [health, setHealth] = useState(false)
   const updates = useDesktopUpdates(
     p.desktopUpdates,
     p.active || p.workspaceBusy,
@@ -541,6 +548,18 @@ export function Shell(p: ShellProps) {
               <ChevronRight />
             </button>
             <button
+              className="health-setting"
+              aria-haspopup="dialog"
+              onClick={() => {
+                setSettings(false)
+                setHealth(true)
+              }}
+            >
+              <Activity />
+              {t('健康检查与诊断', 'Health & diagnostics')}
+              <ChevronRight />
+            </button>
+            <button
               onClick={() => {
                 setSettings(false)
                 p.nav('guide')
@@ -570,6 +589,18 @@ export function Shell(p: ShellProps) {
               Riro-deddo / Concentus <ChevronRight />
             </a>
           </div>
+        </Modal>
+      )}
+      {health && (
+        <Modal title={t('健康检查与诊断', 'Health & diagnostics')} close={() => setHealth(false)}>
+          <HealthPanel
+            clients={p.clients}
+            watching={p.watching}
+            desktop={p.desktop}
+            online={p.online}
+            status={updates.status}
+            onRefresh={p.checkHealth}
+          />
         </Modal>
       )}
       {p.desktopUpdates && updates.open && updates.status && (

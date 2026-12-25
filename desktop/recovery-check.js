@@ -1,7 +1,7 @@
 // Disposable offline WebView2 and WebKit profiles only. The native host keeps
 // independent evidence of completed work across all three launches. On the
 // first interruption only, replay an older, observed localStorage mirror.
-async function checkRecovery(again, root, inspectClient = false, prior = '', finish = false) {
+async function checkRecovery(again, root, inspectClient = false, prior = '', finish = false, refreshed = false) {
   const query = (selector) => document.querySelector(selector)
   const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
   const historyKey = 'concentus:history:v1'
@@ -92,7 +92,7 @@ async function checkRecovery(again, root, inspectClient = false, prior = '', fin
         // The host advances only the temporary fixture. Never open a real account prompt.
         return 'login'
       }
-      await click('.model-refresh button')
+      if (!refreshed) await click('.model-refresh button')
       await element(row + ' .status.ready')
       const select = await element(row + ' .connect-actions button')
       assert(!select.disabled && /^(选用|Use)$/.test(select.textContent.trim()), 'missing use action')
@@ -249,4 +249,69 @@ async function checkRecovery(again, root, inspectClient = false, prior = '', fin
   } catch (error) {
     return 'failed: ' + error.message
   }
+}
+
+// Called only by the offline macOS host, after it advances the CLI fixture.
+// A ready badge from a previous scan must never count as a successful refresh.
+async function checkLoginRefresh() {
+  const row = '.connection-list article[aria-label="Antigravity"]'
+  const button = () => document.querySelector('.model-refresh button')
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 40))
+  const number = (value) => (Number.isFinite(value) && value >= 0 ? Math.round(value) : 0)
+  const label = (value, allowed) => (allowed.includes(value) ? value : 'unknown')
+  const issue = (value) => (['unavailable', 'timeout', 'unknown'].includes(value) ? value : undefined)
+  function scans() {
+    const entries = window.concentusScanTrace?.()
+    if (!Array.isArray(entries)) return []
+    return entries.slice(-20).map((entry) => {
+      const agy = entry.clients?.find((client) => client.id === 'agy')
+      return {
+        id: number(entry.id),
+        reason: label(entry.reason, ['manual', 'return', 'normal', 'change']),
+        outcome: label(entry.outcome, ['running', 'applied', 'stale', 'failed']),
+        elapsedMs: number(entry.elapsedMs),
+        status: label(agy?.status, ['ready', 'login', 'installed', 'missing']),
+        attempts: number(agy?.attempts),
+        probeMs: number(agy?.elapsedMs),
+        issue: issue(agy?.issue),
+        retryCause: issue(agy?.retryCause),
+      }
+    })
+  }
+  const times = []
+  let retries = 0
+  for (let i = 0; i < 20; i++) {
+    const start = performance.now()
+    const elapsed = () => number(performance.now() - start)
+    const failure = (stage) =>
+      'WebKit login refresh failed ' +
+      JSON.stringify({ round: i + 1, stage, elapsedMs: elapsed(), scans: scans().slice(-5) })
+    while (button()?.disabled !== false && elapsed() < 15000) await pause()
+    if (button()?.disabled !== false || elapsed() >= 15000) return failure('button')
+    const before = Math.max(0, ...scans().map((scan) => scan.id))
+    // Compete with the debounced return-to-app scan, in both event orders.
+    if (i % 2) window.dispatchEvent(new Event('focus'))
+    button().click()
+    if (!(i % 2)) window.dispatchEvent(new Event('focus'))
+    let stage = 'manual'
+    while (elapsed() < 15000) {
+      const scan = scans().find((item) => item.id > before && item.reason === 'manual')
+      if (scan && scan.outcome !== 'running') {
+        if (scan.outcome !== 'applied' || scan.status !== 'ready') return failure('result')
+        stage = 'ready badge'
+        if (document.querySelector(row + ' .status.ready') && button()?.disabled === false) {
+          times.push(elapsed())
+          if (scan.attempts > 1) retries++
+          break
+        }
+      }
+      await pause()
+    }
+    if (times.length !== i + 1) return failure(stage)
+  }
+  times.sort((a, b) => a - b)
+  return (
+    'WebKit login refresh 20/20 ' +
+    JSON.stringify({ p50Ms: times[9], p95Ms: times[18], maxMs: times[19], retries })
+  )
 }

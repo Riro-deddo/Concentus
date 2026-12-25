@@ -132,19 +132,20 @@ export function createConnections({
       if (!local.some((c) => c.id === id && c.status === 'installed')) cliConfirmed.set(id, undefined)
       else if (!confirmed) cliConfirmed.set(id, new Set())
     }
-    return local.map((row) => {
-      const client =
-        row.id === 'qwencli' && qwenLogin ? qwenLogin.decorate(row) : (browserLogin?.decorate(row) ?? row)
-      if (client.id !== 'ollama' && !discoverAccounts()) return { ...client, verifiedModels: [] }
-      if (client.qwenLogin === 'connected' || client.qwenBlocked) return client
-      const confirmed = cliConfirmed.get(client.id)
-      if (!confirmed) return client
-      return {
-        ...client,
-        verifiedModels: [...confirmed].filter(Boolean),
-        ...(confirmed.has('') && { workspaceDefault: true }),
-      }
-    })
+    return local.map(decorateLocal)
+  }
+  function decorateLocal(row) {
+    const client =
+      row.id === 'qwencli' && qwenLogin ? qwenLogin.decorate(row) : (browserLogin?.decorate(row) ?? row)
+    if (client.id !== 'ollama' && !discoverAccounts()) return { ...client, verifiedModels: [] }
+    if (client.qwenLogin === 'connected' || client.qwenBlocked) return client
+    const confirmed = cliConfirmed.get(client.id)
+    if (!confirmed) return client
+    return {
+      ...client,
+      verifiedModels: [...confirmed].filter(Boolean),
+      ...(confirmed.has('') && { workspaceDefault: true }),
+    }
   }
   async function invokeNative(step) {
     const { provider, model = '', signal } = step
@@ -188,7 +189,7 @@ export function createConnections({
     native.probeClients &&
     native.probeOllama &&
     createModelWatch({
-      probeClients: () => native.probeClients(discoverAccounts()),
+      probeClients: (force, report) => native.probeClients(discoverAccounts(), report, force),
       probeOllama: native.probeOllama,
     })
   const accounts = new Map([
@@ -373,6 +374,7 @@ export function createConnections({
     return answer
   }
   return {
+    supportsScanProgress: true,
     loginPending: () => !!(browserLogin?.busy?.() || qwenLogin?.busy?.()),
     async clientChanged(id) {
       if (cliConfirmed.has(id)) cliConfirmed.set(id, new Set())
@@ -408,9 +410,15 @@ export function createConnections({
         ...Array.from(accounts.values(), (a) => a.disconnect()),
       ])
     },
-    async discover(force = false, manual = false) {
+    async discover(force = false, manual = false, report, refreshAccounts) {
+      const progress =
+        report &&
+        ((row) => {
+          if (row.id !== 'qwencli' || !qwenLogin) report(decorateLocal(row))
+        })
       const [local] = await Promise.all([
-        watch ? watch.read(force) : native.discover(),
+        watch ? watch.read(force, progress) : native.discover(),
+        refreshAccounts?.(),
         webui.refreshModels?.(force),
         manual && discoverAccounts() && qwenLogin?.revalidate(),
       ])

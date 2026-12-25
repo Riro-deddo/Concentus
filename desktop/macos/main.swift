@@ -642,10 +642,27 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
         }
     }
 
+    private func checkLoginRefresh() {
+        let script = recoveryCheck + "\nreturn await checkLoginRefresh()"
+        view.callAsyncJavaScript(script, arguments: [:], in: nil, in: .page) { [weak self] result in
+            guard let self = self else { return }
+            guard case let .success(value) = result, let text = value as? String else {
+                self.fail("WebKit login refresh diagnostics unavailable")
+                return
+            }
+            guard text.hasPrefix("WebKit login refresh 20/20 ") else {
+                self.fail(text.hasPrefix("WebKit login refresh failed ") ? text : "Unexpected refresh result")
+                return
+            }
+            print(text)
+            self.checkRecovery(false)
+        }
+    }
+
     // Only the disposable offline smoke profile exits with a demo in flight.
     // Keep the normal close confirmation and update probes independent.
     private func checkRecovery(_ again: Bool, inspectClient: Bool = false) {
-        let script = recoveryCheck + "\nreturn await checkRecovery(again, root, inspectClient, prior, finish)"
+        let script = recoveryCheck + "\nreturn await checkRecovery(again, root, inspectClient, prior, finish, true)"
         let root = FileManager.default.currentDirectoryPath
         let finish = CommandLine.arguments.contains("--verify-final")
         let fixture = URL(fileURLWithPath: root).appendingPathComponent("CLI fixture")
@@ -671,9 +688,11 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
             }
             if inspectClient {
                 let marker = fixture.appendingPathComponent("signed-in")
-                do { try Data("fixture".utf8).write(to: marker, options: .withoutOverwriting) }
-                catch { self.fail("Cannot advance the offline CLI fixture"); return }
-                self.checkRecovery(false)
+                do {
+                    try Data().write(to: fixture.appendingPathComponent("smoke-refresh"), options: .withoutOverwriting)
+                    try Data("fixture".utf8).write(to: marker, options: .withoutOverwriting)
+                } catch { self.fail("Cannot advance the offline CLI fixture"); return }
+                self.checkLoginRefresh()
                 return
             }
             if finish {

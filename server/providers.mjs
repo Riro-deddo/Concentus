@@ -238,7 +238,7 @@ async function clientModels(id, command, chatgpt) {
   return []
 }
 
-async function probe(id, discoverModels) {
+async function probe(id, discoverModels, early) {
   const { name, status } = clients[id]
   const { command, ...details } = await inspectClient(id)
   const info = { id, name, models: [], ...details }
@@ -249,12 +249,21 @@ async function probe(id, discoverModels) {
         run(command, status, '', cwd, AbortSignal.timeout(5000), { loginType: id === 'codex' }),
       )
       if (code === 0) {
+        if (discoverModels && (id === 'agy' || (id === 'codex' && chatgpt)))
+          early?.({
+            ...info,
+            status: 'ready',
+            modelScan: true,
+            verifiedModels: [],
+            detail: '已检测到客户端登录状态',
+          })
         const verifiedModels = discoverModels ? await clientModels(id, command, chatgpt) : []
         return { ...info, status: 'ready', detail: '已检测到客户端登录状态', verifiedModels }
       }
       if (code === 1) return { ...info, status: 'login', detail: '请在「模型连接」中登录 ' + name }
-    } catch {
-      /* An older or slow CLI may not support status checks. */
+      info.probeReason = 'unknown'
+    } catch (error) {
+      info.probeReason = error?.name === 'TimeoutError' ? 'timeout' : 'unavailable'
     }
   }
   return { ...info, status: 'installed', detail: '已安装，登录状态待确认。' }
@@ -379,8 +388,50 @@ export async function probeOllama() {
   }
 }
 
-export async function probeClients(discoverModels = true) {
-  return Promise.all(Object.keys(clients).map((id) => probe(id, discoverModels)))
+// A negative login check is definitive. Only transient probe failures
+// qualify for a single status recheck, never a second authorization.
+export async function scanClients(ids, read, report, retry = false, waitMs = 350) {
+  return Promise.all(
+    ids.map(async (id) => {
+      const started = performance.now()
+      let attempts = 0,
+        previous
+      function publish(row) {
+        const result = {
+          ...row,
+          probeAttempts: attempts,
+          probeMs: Math.round(performance.now() - started),
+          ...(previous && { previousProbe: previous }),
+        }
+        report?.(result)
+        return result
+      }
+      while (true) {
+        attempts++
+        let row
+        try {
+          row = await read(id, publish)
+        } catch {
+          row = {
+            id,
+            name: clients[id]?.name,
+            models: [],
+            status: 'missing',
+            probeReason: 'unavailable',
+            detail: '暂时无法检测客户端',
+          }
+        }
+        if (!retry || !row.probeReason || attempts >= 2) return publish(row)
+        publish({ ...row, rechecking: true })
+        previous = row.probeReason
+        await new Promise((resolve) => setTimeout(resolve, waitMs))
+      }
+    }),
+  )
+}
+
+export async function probeClients(discoverModels = true, report, retry = false) {
+  return scanClients(Object.keys(clients), (id, early) => probe(id, discoverModels, early), report, retry)
 }
 
 export async function discover() {

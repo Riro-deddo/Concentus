@@ -5,6 +5,7 @@ export type BudgetSummary = {
   relayLimits?: number[]
   calls: number
   reservedUsd: number
+  exposureUsd?: number
   unpricedCalls: number
   reportedUsd?: number
   estimatedUsd?: number

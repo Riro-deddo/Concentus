@@ -133,6 +133,9 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/qa" --ignore-scripts --no-audit --no-fund playwright-core@1.62.1
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-workbench.cjs
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-planning.cjs
+          NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-client-refresh.cjs
+          NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-health.cjs
+          NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-updates.cjs
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-recovery.cjs
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-history.cjs
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-model-limits.cjs
@@ -150,7 +153,7 @@ jobs:
           cd "$RUNNER_TEMP/check/Concentus"
           test -s dist/index.html
           test -s start.cmd
-          node --test test/workspace*.test.mjs test/*budget*.test.mjs test/cli-verified.test.mjs test/review-trace.test.mjs test/history-retention.test.mjs test/history-archive.test.mjs test/release-health.test.mjs test/client-diagnostics.test.mjs
+          node --test test/workspace*.test.mjs test/*budget*.test.mjs test/cli-verified.test.mjs test/review-trace.test.mjs test/history-retention.test.mjs test/history-archive.test.mjs test/release-health.test.mjs test/client-diagnostics.test.mjs test/client-refresh.test.mjs
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22.12.0'

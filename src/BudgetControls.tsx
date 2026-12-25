@@ -228,7 +228,7 @@ export function RelayLimitPreview({ spec, budget, items = [] }: RelayPreviewProp
 
 export function BudgetReport({ summary, limits }: { summary?: BudgetSummary; limits?: BudgetLimits }) {
   if (!summary) return null
-  const { calls, reportedUsd, estimatedUsd, reservedUsd, unpricedCalls } = summary
+  const { calls, reportedUsd, estimatedUsd, reservedUsd, exposureUsd, unpricedCalls } = summary
   return (
     <div className="budget-report">
       <strong>
@@ -250,7 +250,15 @@ export function BudgetReport({ summary, limits }: { summary?: BudgetSummary; lim
       {limits?.usd !== undefined && (
         <span>
           {t('可再预留 ', 'Available to reserve · ')}
-          {money(Math.max(0, Math.round((limits.usd - reservedUsd) * 1e9) / 1e9))}
+          {money(Math.max(0, Math.round((limits.usd - (exposureUsd ?? reservedUsd)) * 1e9) / 1e9))}
+        </span>
+      )}
+      {exposureUsd !== undefined && exposureUsd > reservedUsd && (
+        <span className="budget-warning" role="alert">
+          {t(
+            '部分费用高于预留，已扣减可用预算。请核对服务商账单。',
+            'Some costs exceeded their reservation. The available budget was reduced. Check the provider bill.',
+          )}
         </span>
       )}
       {reportedUsd != null && (

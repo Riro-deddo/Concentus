@@ -1,0 +1,116 @@
+dialog:has(.health-panel) {
+  width: min(560px, 94%);
+}
+.health-panel {
+  font-size: 0.92em;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.health-panel section {
+  margin-top: 0;
+  padding-block: 0.9em;
+  border-bottom: 1px solid var(--line);
+}
+.health-panel section:first-child {
+  margin-top: 1.2em;
+  padding-top: 0;
+}
+.health-panel h3 {
+  display: flex;
+  align-items: center;
+  gap: 0.56em;
+  font-size: 1em;
+  margin: 0 0 0.2em;
+}
+.health-panel h3 svg {
+  color: var(--muted);
+  width: 1.2em;
+  height: 1.2em;
+}
+.health-panel h3 span {
+  margin-left: auto;
+  color: var(--sub);
+  font-size: 0.93em;
+  font-weight: 500;
+}
+.health-panel p {
+  line-height: 1.6;
+  color: var(--muted);
+  font-size: 0.91em;
+  margin: 0;
+}
+.health-panel section p {
+  padding-left: 1.92em;
+}
+.health-panel [data-client] {
+  display: grid;
+  align-items: baseline;
+  grid-template-columns: 1.2fr 1fr 1fr 0.8fr;
+  gap: 0.4em;
+  margin-left: 1.76em;
+  padding-block: 0.29em;
+}
+.health-panel [data-client] strong {
+  font-size: 0.93em;
+  font-weight: 500;
+}
+.health-panel [data-client] small,
+.health-panel [data-client] span {
+  font-size: 0.88em;
+  color: var(--muted);
+}
+.health-panel [data-client] small:last-child {
+  text-align: right;
+}
+.health-panel [data-client] + p {
+  margin-top: 0.25em;
+}
+.health-panel :is([data-tone='ok'], [data-tone='online']),
+.health-panel [data-status='ready'] span {
+  color: var(--good);
+}
+.health-panel :is([data-tone='available'], [data-tone='ready'], [data-tone='checking']),
+.health-panel [data-status='checking'] span {
+  color: var(--blue);
+}
+.health-panel
+  :is(
+    [data-tone='offline'],
+    [data-tone='attention'],
+    [data-tone='unavailable'],
+    [data-tone='error'],
+    [role='alert']
+  ),
+.health-panel :is([data-status='timeout'], [data-status='failed']) span {
+  color: var(--red);
+}
+.health-panel footer {
+  padding-top: 0.9em;
+}
+.health-panel footer div {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 0.65em;
+  margin-top: 0.85em;
+}
+.health-panel button {
+  min-height: 2.55em;
+  gap: 0.5em;
+}
+@media (max-width: 490px) {
+  .health-panel [data-client] {
+    grid-template-columns: 1fr 1fr;
+    gap: 0 0.5em;
+    padding-block: 0.35em;
+  }
+  .health-panel [data-client] span {
+    grid-column: 2;
+    grid-row: 1;
+    text-align: right;
+  }
+  .health-panel footer button {
+    flex: 1 0 auto;
+  }
+}

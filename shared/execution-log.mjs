@@ -55,11 +55,15 @@ export function runTotals(run, rows) {
     if (validAmount(budget.reportedUsd)) reportedUsd = budget.reportedUsd
     if (validAmount(budget.estimatedUsd)) estimatedUsd = budget.estimatedUsd
   }
-  const partial = run.results.some(
-    (r) =>
-      (r.carried && !run.prior) ||
-      (!budget && r.status === 'stopped' && r.attempted === undefined && !r.carried),
-  )
+  const partial = run.results.some((r, index) => {
+    if (r.carried) return !run.prior
+    if (budget || r.status !== 'stopped') return false
+    if (r.attempted === undefined) return true
+    // A crash can leave only the initial snapshot. It cannot prove the
+    // provider received no requests before dispatch was acknowledged.
+    const step = rows[index]
+    return !attempts && run.interrupted && !run.demo && step && !Object.hasOwn(web, step.provider)
+  })
   return { runs: 1, attempts, unknown, reportedUsd, estimatedUsd, partial }
 }
 

@@ -9,6 +9,15 @@ let database: Promise<IDBDatabase> | undefined
 let committed: Run[] | undefined
 let isolated: unknown[] = []
 export const unreadableHistory = () => isolated
+// Diagnostics may inspect counts from a failed migration, but must never
+// attempt migration, open a task or read the legacy localStorage mirror.
+export function cachedCounts() {
+  return {
+    records: committed?.length ?? 0,
+    isolated: isolated.length,
+    pending: committed?.filter((r) => r.interrupted && !r.resumedBy).length ?? 0,
+  }
+}
 let notifications: BroadcastChannel | undefined
 type Edit = (runs: Run[]) => Run[]
 export class HistoryConflict extends Error {}
@@ -88,16 +97,48 @@ function mirror(raw: string) {
 const indexKey = 'index:v2'
 const partChars = 2 * 1024 * 1024
 const mirrorLimit = 256 * 1024
-type Entry = { head: Run; version: string; parts: number; bytes: number }
-type Index = { revision: string; rows: Entry[] }
+// Keep version and ordered JSON chunks readable by 0.30.3 after a rollback.
+// Generation invalidates readers when a checkpoint replaced only some chunks.
+type Entry = { head: Run; version: string; generation?: string; parts: number; bytes: number }
+export type HistoryIndex = { revision: string; rows: Entry[]; isolated?: number }
 type Need = 'all' | string[]
 const summaries = new WeakSet<Run>()
 const entries = new WeakMap<Run, Entry>()
 const versions = new WeakMap<Run[], string>()
+const repairs = new WeakMap<Run[], string>()
 export const isSummary = (r: Run) => summaries.has(r)
+export function repairedPreview(rows: Run[], preview: Run[]) {
+  return repairs.has(rows) && repairs.get(rows) === versions.get(preview)
+}
+export const legacyBackup = (rows: Run[]) => !versions.has(rows)
+export async function backupHistory(preview: Run[]): Promise<Run[]> {
+  if (versions.has(preview)) return changeHistory(undefined, false, 'all')
+  // With IndexedDB blocked from the start, only the visible, possibly
+  // incomplete compatibility copy can be checked twice and exported.
+  if (!database && !committed) return legacy().valid
+  // When migration hit quota, do not attempt it again while trying to
+  // rescue the old data. Re-read the same source under an IDB read lock.
+  const db = await connect()
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(store)
+    const table = tx.objectStore(store)
+    const prior = table.get(key)
+    const index = table.get(indexKey)
+    tx.onabort = () => reject(tx.error)
+    tx.oncomplete = () => {
+      try {
+        if (index.result !== undefined) throw new HistoryConflict()
+        const source = prior.result === undefined ? legacy() : unpack(prior.result)
+        resolve(recoverLinks(source.valid, []))
+      } catch (error) {
+        reject(error)
+      }
+    }
+  })
+}
 export async function backupIsCurrent(rows: Run[]) {
   // Versioned records can be compared using the index alone.
-  return sameHistory(rows, await changeHistory(undefined, false, versions.has(rows) ? [] : 'all'))
+  return sameHistory(rows, versions.has(rows) ? await changeHistory() : await backupHistory(rows))
 }
 export function historySize(rows: Run[]) {
   return rows.reduce(
@@ -111,9 +152,11 @@ export function sameHistory(a: Run[], b: Run[]) {
     a === b || (rev ? rev === versions.get(b) : !versions.has(b) && JSON.stringify(a) === JSON.stringify(b))
   )
 }
+function sameEntry(a?: Entry, b?: Entry) {
+  return !!a && !!b && a.version === b.version && a.generation === b.generation
+}
 export function sameRun(a: Run, b: Run) {
-  const item = entries.get(a)
-  return a === b || (!!item && item.version === entries.get(b)?.version)
+  return a === b || sameEntry(entries.get(a), entries.get(b))
 }
 function overview(rows: Run[], need: Need) {
   const result = rows.map((run) => {
@@ -132,6 +175,8 @@ function headline(run: Run): Run {
   const { thread, results, ...base } = run
   return {
     ...base,
+    // Summaries must not keep a finished writer's large step cache alive.
+    steps: [...run.steps],
     ...(thread && { thread: { question: thread.question, turns: [] } }),
     results: results.map(({ status, final, note }) => ({ status, final, ...(note && { note: '…' }) })),
   }
@@ -139,22 +184,110 @@ function headline(run: Run): Run {
 function bodyKey(record: Entry, i: number) {
   return 'task:' + record.version + ':' + i
 }
-function saveRow(table: IDBObjectStore, run: Run) {
+type Piece = { raw: string; bytes: number }
+type Write = { row: Entry; results: Run['results']; segments: Piece[][] }
+// Every checkpoint of the same in-flight task keeps its steps array.
+// A new page, a new task or an aborted transaction cannot reuse a stale write.
+const writes = new WeakMap<Run['steps'], Write>()
+function splitBody(raw: string) {
+  const pieces: Piece[] = []
+  let at = 0
+  while (at < raw.length) {
+    let end = at + partChars
+    if (end < raw.length && /[\uD800-\uDBFF]/.test(raw[end - 1])) end--
+    const part = raw.slice(at, end)
+    pieces.push({ raw: part, bytes: new Blob([part]).size })
+    at = end
+  }
+  return pieces
+}
+function unchangedStep(previous: Run['results'][number], next: Run['results'][number]) {
+  const keys = Object.keys(next) as (keyof typeof next)[]
+  return keys.length === Object.keys(previous).length && keys.every((k) => previous[k] === next[k])
+}
+function encodeRun(run: Run, previous?: Write) {
+  if (run.results.length === 1) return [splitBody(JSON.stringify([run]))]
+  // Keep each result on its own boundary. Preserve field order because a
+  // continuation compares the exact saved JSON with the confirmed task.
+  const keys = Object.keys(run) as (keyof Run)[]
+  const at = keys.indexOf('results')
+  const fields = (names: (keyof Run)[]) =>
+    JSON.stringify(Object.fromEntries(names.map((key) => [key, run[key]]))).slice(1, -1)
+  const prefix = fields(keys.slice(0, at))
+  const suffix = fields(keys.slice(at + 1))
+  const parts = [
+    splitBody('[{' + (prefix ? prefix + ',' : '') + '"results":['),
+    ...run.results.map((step, i) => {
+      if (previous?.results[i] && unchangedStep(previous.results[i], step)) return previous.segments[i + 1]
+      return splitBody((i ? ',' : '') + JSON.stringify(step))
+    }),
+    splitBody(']' + (suffix ? ',' + suffix : '') + '}]'),
+  ]
+  // Legacy readers cap part counts regardless of the number of models.
+  return parts.reduce((n, part) => n + part.length, 0) > 2048 ? [splitBody(JSON.stringify([run]))] : parts
+}
+function saveRow(table: IDBObjectStore, run: Run, old?: Entry) {
   if (isSummary(run)) throw new HistoryConflict()
-  const raw = JSON.stringify([run])
+  const cached = writes.get(run.steps)
+  const previous = sameEntry(cached?.row, old) ? cached : undefined
+  const segments = encodeRun(run, previous)
+  const pieces = segments.flat()
+  const prior = previous?.segments.flat()
   const row = {
     head: headline(run),
-    version: crypto.randomUUID(),
-    parts: Math.ceil(raw.length / partChars),
-    bytes: new Blob([raw]).size - 2,
+    version: previous?.row.version ?? crypto.randomUUID(),
+    generation: crypto.randomUUID(),
+    parts: pieces.length,
+    bytes: pieces.reduce((n, part) => n + part.bytes, 0) - 2,
   }
-  for (let i = 0; i < row.parts; i++)
-    table.put(raw.slice(i * partChars, (i + 1) * partChars), bodyKey(row, i))
+  if (row.parts > 2048) throw Error('Task too large')
+  for (const [i, part] of pieces.entries()) {
+    if (prior?.[i]?.raw !== part.raw) table.put(part.raw, bodyKey(row, i))
+  }
+  if (previous) {
+    for (let i = row.parts; i < previous.row.parts; i++) table.delete(bodyKey(row, i))
+  } else if (old) removeBody(table, old)
+  // The final completed step is immediately followed by a final checkpoint.
+  // Reuse its body for that last commit as well.
+  if ((run.interrupted || previous?.row.head.interrupted) && !run.resumedBy && segments.length > 1)
+    writes.set(run.steps, { row, results: run.results, segments })
+  else writes.delete(run.steps)
   entries.set(run, row)
   return row
 }
 function removeBody(table: IDBObjectStore, row: Entry) {
-  for (let i = 0; i < row.parts; i++) table.delete(bodyKey(row, i))
+  if (Number.isSafeInteger(row.parts) && row.parts <= 2048)
+    for (let i = 0; i < row.parts; i++) table.delete(bodyKey(row, i))
+}
+
+// Only repair the local store. Backups supplied by the user must still pass
+// the strict merge checks. A broken link must never dispatch another call.
+function brokenLink(rows: Run[]) {
+  const byId = new Map(rows.map((r) => [r.id, r]))
+  for (const row of rows) {
+    const visited = new Set<string>()
+    for (let node: Run | undefined = row; node?.resumedBy; node = byId.get(node.resumedBy)) {
+      if (!byId.has(node.resumedBy) || visited.has(node.id)) return node
+      visited.add(node.id)
+    }
+  }
+}
+function recoverLinks(rows: Run[], damaged: unknown[]) {
+  let broken: Run | undefined
+  while ((broken = brokenLink(rows))) {
+    const { resumedBy, ...parent } = broken
+    const pending = rows.filter((r) => r.interrupted && !r.resumedBy).length
+    if (parent.interrupted && pending >= 20) {
+      // Keep all currently open checkpoints. Export overflow parents in
+      // their entirety alongside the damaged record.
+      damaged.push(broken)
+      rows = rows.filter((r) => r !== broken)
+    } else {
+      damaged.push({ id: parent.id, resumedBy })
+      rows = rows.map((r) => (r === broken ? parent : r))
+    }
+  }
+  return rows
 }
 
 async function transact(edit?: Edit, clearIsolated = false, need: Need = []): Promise<Run[]> {
@@ -189,13 +322,15 @@ async function transact(edit?: Edit, clearIsolated = false, need: Need = []): Pr
     }
     index.onsuccess = () =>
       guard(() => {
-        const book = index.result as Index | undefined
+        const book = index.result as HistoryIndex | undefined
         initialized = !!book
         const saved = previous.result
         const original = prior.result
         const before = book?.rows ?? []
         const damaged: unknown[] = []
-        const finish = (rows: Run[]) => {
+        const finish = (input: Run[]) => {
+          const rows = recoverLinks(input, damaged)
+          if (!book && !edit && !clearIsolated) legacyRows = rows
           if (clearIsolated && damaged.length) throw new HistoryConflict()
           if (book) versions.set(rows, book.revision)
           rejected = clearIsolated ? [] : [...(Array.isArray(saved) ? saved : []), ...damaged]
@@ -205,11 +340,9 @@ async function transact(edit?: Edit, clearIsolated = false, need: Need = []): Pr
             const old = new Map(before.map((row) => [row.head.id, row]))
             const written = next.map((run) => {
               const row = old.get(run.id)
-              if (row && entries.get(run)?.version === row.version) {
-                old.delete(run.id)
-                return row
-              }
-              return saveRow(table, run)
+              old.delete(run.id)
+              if (row && sameEntry(entries.get(run), row)) return row
+              return saveRow(table, run, row)
             })
             for (const row of old.values()) removeBody(table, row)
             if (clearIsolated) table.delete('unreadable')
@@ -217,13 +350,13 @@ async function transact(edit?: Edit, clearIsolated = false, need: Need = []): Pr
             if (original !== undefined) table.delete(key)
             const revision = crypto.randomUUID()
             versions.set(next, revision)
-            table.put({ revision, rows: written }, indexKey)
+            if (book && damaged.length && !edit) repairs.set(next, book.revision)
+            table.put({ revision, rows: written, isolated: rejected.length }, indexKey)
           }
           total = historySize(next)
         }
         if (!book) {
           const decoded = original === undefined ? legacy() : unpack(original)
-          if (!edit && !clearIsolated && original !== undefined) legacyRows = decoded.valid
           damaged.push(...decoded.rejected)
           return finish(decoded.valid)
         }
@@ -231,51 +364,66 @@ async function transact(edit?: Edit, clearIsolated = false, need: Need = []): Pr
         if (original !== undefined) damaged.push(original)
         const cache = new Map((committed ?? []).filter((r) => !isSummary(r)).map((r) => [r.id, r]))
         const small = before.reduce((sum, row) => sum + row.bytes, 0) <= mirrorLimit
-        const loaded: Run[] = []
-        let pending = 0
-        for (const row of before) {
-          const id = row.head.id
-          if (!small && need !== 'all' && !need.includes(id)) {
-            summaries.add(row.head)
-            entries.set(row.head, row)
-            loaded.push(row.head)
-            continue
+        const readRows = (full: boolean) => {
+          const loaded: Run[] = []
+          let pending = 0
+          const beforeLoad = damaged.length
+          function done() {
+            const valid = loaded.filter(Boolean)
+            if (!full && valid.some(isSummary) && brokenLink(valid)) {
+              // Hydrate before editing a parent or isolating an overflow.
+              // This second pass is only needed for damaged local chains.
+              damaged.length = beforeLoad
+              readRows(true)
+            } else finish(valid)
           }
-          const known = cache.get(id)
-          if (known && entries.get(known)?.version === row.version) {
-            loaded.push(known)
-            continue
+          for (const row of before) {
+            const id = row.head.id
+            if (!full && need !== 'all' && !need.includes(id)) {
+              summaries.add(row.head)
+              entries.set(row.head, row)
+              loaded.push(row.head)
+              continue
+            }
+            const known = cache.get(id)
+            if (known && sameEntry(entries.get(known), row)) {
+              loaded.push(known)
+              continue
+            }
+            const slot = loaded.length
+            loaded.length++
+            if (!Number.isSafeInteger(row.parts) || row.parts < 1 || row.parts > 2048) {
+              damaged.push(row)
+              continue
+            }
+            const chunks: string[] = []
+            for (let i = 0; i < row.parts; i++) {
+              pending++
+              const read = table.get(bodyKey(row, i))
+              read.onsuccess = () =>
+                guard(() => {
+                  chunks[i] = read.result
+                  if (i === row.parts - 1) {
+                    const raw = chunks.join('')
+                    const decoded = unpack(raw)
+                    const run = decoded.valid[0]
+                    if (
+                      decoded.valid.length === 1 &&
+                      !decoded.rejected.length &&
+                      run.id === id &&
+                      chunks.every((s) => typeof s === 'string')
+                    ) {
+                      entries.set(run, row)
+                      loaded[slot] = run
+                    } else damaged.push({ id, raw })
+                  }
+                  if (--pending === 0) done()
+                })
+            }
           }
-          const slot = loaded.length
-          loaded.length++
-          if (!Number.isSafeInteger(row.parts) || row.parts < 1 || row.parts > 2048)
-            throw Error('Invalid task index')
-          const chunks: string[] = []
-          for (let i = 0; i < row.parts; i++) {
-            pending++
-            const read = table.get(bodyKey(row, i))
-            read.onsuccess = () =>
-              guard(() => {
-                chunks[i] = read.result
-                if (i === row.parts - 1) {
-                  const raw = chunks.join('')
-                  const decoded = unpack(raw)
-                  const run = decoded.valid[0]
-                  if (
-                    decoded.valid.length === 1 &&
-                    !decoded.rejected.length &&
-                    run.id === id &&
-                    chunks.every((s) => typeof s === 'string')
-                  ) {
-                    entries.set(run, row)
-                    loaded[slot] = run
-                  } else damaged.push({ id, raw })
-                }
-                if (--pending === 0) finish(loaded.filter(Boolean))
-              })
-          }
+          if (!pending) done()
         }
-        if (!pending) finish(loaded)
+        readRows(small || need === 'all')
       })
     tx.onabort = () => {
       clearTimeout(timer)
@@ -312,6 +460,7 @@ async function transact(edit?: Edit, clearIsolated = false, need: Need = []): Pr
         } catch {
           /* already committed */
         }
+      if (repairs.has(next)) window.dispatchEvent(new Event('concentus:history-repaired'))
       resolve(need === 'all' && !edit ? next : committed)
     }
   })
@@ -343,6 +492,7 @@ export async function flushHistory() {
 }
 
 export function watchHistory(sync: (runs: Run[]) => void) {
+  const repaired = () => sync(readHistory())
   const reload = () => {
     void changeHistory().then(sync, () => {})
   }
@@ -356,11 +506,13 @@ export function watchHistory(sync: (runs: Run[]) => void) {
     /* Storage events also cover browsers without BroadcastChannel. */
   }
   window.addEventListener('storage', storage)
+  window.addEventListener('concentus:history-repaired', repaired)
   window.addEventListener('pageshow', reload)
   return () => {
     notifications?.close()
     notifications = undefined
     window.removeEventListener('storage', storage)
+    window.removeEventListener('concentus:history-repaired', repaired)
     window.removeEventListener('pageshow', reload)
   }
 }

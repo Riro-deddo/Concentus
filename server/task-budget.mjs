@@ -44,6 +44,7 @@ export function createTaskBudget(spec) {
   const allowed = new Set(remaining.map((step) => JSON.stringify([step.provider, step.model])))
   let calls = 0,
     reserved = 0n,
+    overage = 0n,
     reported = 0,
     estimated = 0n,
     reportedCalls = 0,
@@ -74,7 +75,7 @@ export function createTaskBudget(spec) {
         ),
       )
     let limit = perCall
-    if (strict || (tokenLimit && rate?.model === step.model))
+    if (strict || (Number.isFinite(limit) && rate?.model === step.model))
       limit = relayOutputLimit(Number.isFinite(limit) ? limit : 4096, rate)
     if (step.provider === 'openrouter') {
       const offer = JSON.stringify([
@@ -158,6 +159,7 @@ export function createTaskBudget(spec) {
     return {
       calls,
       reservedUsd: dollars(reserved),
+      ...(overage > 0n && { exposureUsd: dollars(reserved + overage) }),
       unpricedCalls: calls - local - reportedCalls - estimatedCalls,
       ...(reportedCalls && { reportedCalls, reportedUsd: reported }),
       ...(estimatedCalls && { estimatedCalls, estimatedUsd: dollars(estimated) }),
@@ -174,6 +176,15 @@ export function createTaskBudget(spec) {
           'Model output limits changed. Review the relay budget again.',
         ),
       )
+    // Preserve every unsettled reservation. An unusually large bill for one
+    // request must not borrow another request's allowance, including on failure.
+    if (strict && overage > 0n && reserved + overage + reserve > cap)
+      throw new BudgetError(
+        t(
+          '已知费用超过原预留，继续调用将超出任务预算。此步骤未发送，请核对服务商账单。',
+          'Costs exceeded the original reservation. This request would exceed your budget and was not sent. Check the provider bill.',
+        ),
+      )
     check(calls + 1, reserved + reserve)
     // Synchronous admission before the first await. Keep reservations even
     // on timeout or cancellation: the provider may have accepted the request.
@@ -182,6 +193,15 @@ export function createTaskBudget(spec) {
     if (isLocal) local++
     onReserved?.(summary())
     let cost, input, output
+    let covered = reserve
+    // A usage event may arrive before the stream closes or repeat in a
+    // trailer. Account for the peak once, before another slot can open.
+    function cover(amount) {
+      if (strict && amount > covered) {
+        overage += amount - covered
+        covered = amount
+      }
+    }
     try {
       const { provider, model, prompt, language, signal, onDelta, onUsage } = step
       return await invoke({
@@ -196,7 +216,11 @@ export function createTaskBudget(spec) {
         ...(strict && { maxPrice: { prompt: rate.inputPrice, completion: rate.outputPrice, request: 0 } }),
         ...(step.provider === 'openrouter' && {
           onCost(value) {
-            if (Number.isFinite(value) && value >= 0 && value <= 1000000) cost = value
+            if (Number.isFinite(value) && value >= 0 && value <= 1000000) {
+              cost = value
+              // Convert exact decimal dollars to whole nanodollars.
+              if (strict) cover(charge(1_000_000, value))
+            }
           },
           onUsage(usage) {
             if (Number.isSafeInteger(usage?.inputTokens) && usage.inputTokens >= 0) input = usage.inputTokens
@@ -213,6 +237,7 @@ export function createTaskBudget(spec) {
         onBilled?.({ reportedUsd: cost })
       } else if (rate && input !== undefined && output !== undefined) {
         const amount = charge(input, rate.inputPrice) + charge(output, rate.outputPrice)
+        cover(amount)
         estimated += amount
         estimatedCalls++
         onBilled?.({ estimatedUsd: dollars(amount) })

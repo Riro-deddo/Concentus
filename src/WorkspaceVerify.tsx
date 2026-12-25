@@ -9,11 +9,13 @@ type Step = {
   command: string
   output: string
   exitCode: number | null
-  reason?: 'missing' | 'timeout' | 'output' | 'empty' | 'unconfirmed' | 'reduced'
+  reason?: 'missing' | 'timeout' | 'output' | 'empty' | 'unconfirmed' | 'reduced' | 'regression'
   counts?: { passed: number; failed: number; skipped: number; todo: number; cancelled: number }
 }
 export type VerificationSummary = { status: 'passed' | 'failed' | 'interrupted' }
-export type Verification = VerificationSummary & { results: { baseline: Step; candidate: Step }[] }
+export type Verification = VerificationSummary & {
+  results: { baseline: Step; candidate: Step; originalTests?: Step }[]
+}
 type Request = { checks: Check[]; paths: string[]; confirm: true }
 export type VerificationPlan = Pick<Request, 'checks' | 'paths'>
 type Props = {
@@ -38,8 +40,14 @@ function command({ kind, path }: Check) {
 
 function outcome(step: Step) {
   if (step.reason === 'empty') return t('未有效验证，无实际通过的测试', 'No tests actually passed')
-  if (step.reason === 'unconfirmed') return t('无法确认测试结果', 'Test results unavailable')
-  if (step.reason === 'reduced') return t('实际执行的测试减少，请检查', 'Fewer tests ran. Check the changes.')
+  if (step.reason === 'unconfirmed')
+    return t(
+      '无法确认测试结果，请使用 node:test 注册测试',
+      'Unconfirmed result. Register tests with node:test',
+    )
+  if (step.reason === 'reduced') return t('原有测试缺失或被替换', 'Original tests are missing or replaced')
+  if (step.reason === 'regression')
+    return t('修改版未通过原有测试', 'The proposed code failed the original tests')
   if (step.reason === 'missing') return t('原版没有此文件', 'New file, no baseline')
   if (step.reason === 'timeout') return t('超时', 'Timed out')
   if (step.reason === 'output') return t('输出过长', 'Output limit reached')
@@ -121,7 +129,7 @@ export default function WorkspaceVerify({
       </div>
       {!running &&
         status === report?.status &&
-        report?.results.map(({ baseline, candidate }) => (
+        report?.results.map(({ baseline, candidate, originalTests }) => (
           <details key={candidate.command} className="ws-verification-log">
             <summary>
               <code>{candidate.command}</code>
@@ -129,9 +137,16 @@ export default function WorkspaceVerify({
                 {t('原版', 'Original')} {outcome(baseline)} → {t('修改版', 'Proposed')} {outcome(candidate)}
               </small>
             </summary>
-            {[baseline, candidate].map((step, index) => (
+            {[baseline, candidate, ...(originalTests ? [originalTests] : [])].map((step, index) => (
               <div key={index}>
-                <b>{index ? t('修改版', 'Proposed') : t('原版', 'Original')}</b> · {outcome(step)}
+                <b>
+                  {index === 2
+                    ? t('修改版运行原有测试', 'Proposed code with original tests')
+                    : index
+                      ? t('修改版', 'Proposed')
+                      : t('原版', 'Original')}
+                </b>{' '}
+                · {outcome(step)}
                 {step.counts && (
                   <p>
                     {t('通过 ', 'Passed ')}
@@ -158,8 +173,8 @@ export default function WorkspaceVerify({
           <div className="ws-verification-plan">
             <p>
               {t(
-                '分别在原版和修改版运行以下检查。新增脚本仅在修改版运行。每条最多 15 秒，结束后删除副本。',
-                'Run these checks on both versions. New scripts run only on the proposed version. Each command has 15 seconds. Copies are deleted afterwards.',
+                '分别检查原版和修改版。若测试文件有改动，还会用原有测试检查修改版。新增脚本仅在修改版运行。每条最多 15 秒，结束后删除副本。',
+                'Check both versions. If tests change, also run the original tests on the proposed code. New scripts run only on the proposed version. Each command has 15 seconds. Copies are deleted afterwards.',
               )}
             </p>
             {priorPlan && (

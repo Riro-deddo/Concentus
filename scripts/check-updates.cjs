@@ -1,0 +1,162 @@
+// Run the production UI against the desktop HTTP API, controlling only the
+// transfer states. No update service, installer, model or account is contacted.
+const assert = require('node:assert/strict')
+const { once } = require('node:events')
+const { mkdtemp, rm } = require('node:fs/promises')
+const { join } = require('node:path')
+const { tmpdir } = require('node:os')
+const { chromium } = require('playwright-core')
+
+async function check() {
+  const { createApp } = await import('../server/http.mjs')
+  const dataDir = await mkdtemp(join(tmpdir(), 'Concentus update UI '))
+  const desktopSecret = 'ab'.repeat(32)
+  const version = '1.2.3'
+  const offer = {
+    phase: 'available',
+    current: '1.2.2',
+    canInstall: true,
+    release: { version, size: 10000000, notes: '测试' },
+    received: 4200000,
+  }
+  const ready = { ...offer, phase: 'ready', received: offer.release.size }
+  let state = offer
+  const requests = []
+  const updates = {
+    installing: () => false,
+    snapshot: () => state,
+    close: () => {},
+    request(body) {
+      requests.push(body)
+      if (body.action === 'discard')
+        return (state = { ...state, phase: 'available', clearing: true, error: undefined })
+      if (body.action === 'download') return (state = { ...offer, phase: 'downloading' })
+      if (body.action === 'check') return (state = { ...ready, phase: 'checking' })
+      if (body.action === 'install') return (state = { ...ready, phase: 'installing' })
+      return state
+    },
+  }
+  const app = createApp({ discover: async () => [] }, undefined, { desktopSecret, dataDir, updates })
+  const browser = await chromium.launch({ channel: 'chrome' })
+  try {
+    app.listen(0, '127.0.0.1')
+    await once(app, 'listening')
+    const url = 'http://127.0.0.1:' + app.address().port + '/'
+    const page = await browser.newPage({ locale: 'zh-CN', reducedMotion: 'reduce', serviceWorkers: 'block' })
+    page.setDefaultTimeout(6000)
+    const errors = []
+    page.on('pageerror', (error) => errors.push(error.message))
+    await page.route('**/*', (route) => {
+      if (route.request().url().startsWith(url))
+        return route.continue({
+          headers: { ...route.request().headers(), 'x-concentus-desktop': desktopSecret },
+        })
+      errors.push('Unexpected external request')
+      return route.abort()
+    })
+    const notice = page.locator('.update-notice')
+    const panel = page.locator('.update-panel')
+    const button = (name) => panel.getByRole('button', { name, exact: true })
+    const posted = () =>
+      page.waitForResponse((r) => r.url() === url + 'api/updates' && r.request().method() === 'POST')
+    const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('concentus:update-reminder')))
+    const progress = () => panel.locator('.update-progress progress').getAttribute('value')
+    const settings = async () => {
+      await page.locator('aside .bottom > button').click()
+      await page.locator('.update-setting').click()
+    }
+    await page.clock.install()
+    await page.goto(url)
+    // Skip only takes effect after deletion is confirmed, even when the user
+    // closes the panel and opens Settings while a Windows file lock persists.
+    await notice.click()
+    await Promise.all([posted(), button('跳过此版本').click()])
+    assert.equal(state.clearing, true)
+    await panel.getByRole('status').filter({ hasText: '正在清理' }).waitFor()
+    assert.equal(await progress(), '42')
+    assert.equal(await panel.locator('button.primary').count(), 0)
+    assert.equal(await saved(), null)
+    await page.keyboard.press('Escape')
+    await settings()
+    await panel.getByRole('status').filter({ hasText: '正在清理' }).waitFor()
+    state = { ...offer, phase: 'error', error: 'discard' }
+    await button('重试清理').waitFor()
+    assert.equal(await progress(), '42')
+    assert.equal(await saved(), null)
+    assert.equal(await panel.locator('button').count(), 1)
+    await page.keyboard.press('Escape')
+    await notice.waitFor()
+    await settings()
+    await button('重试清理').click()
+    await panel.getByRole('status').filter({ hasText: '正在清理' }).waitFor()
+    state = { ...offer, received: 0 }
+    await panel.waitFor({ state: 'detached' })
+    assert.deepEqual(await saved(), { version, until: 0 })
+    assert.deepEqual(requests.splice(0), Array(2).fill({ action: 'discard', version }))
+    assert.equal(await notice.count(), 0)
+
+    // A cached package survives a failed check, but the prior skip cannot
+    // hide this error and an online retry never grants permission to restart.
+    state = ready
+    await Promise.all([posted(), page.reload()])
+    state = { ...ready, phase: 'error', error: 'check' }
+    await notice.filter({ hasText: '检查失败' }).click()
+    assert.equal(await progress(), '100')
+    assert.equal(await panel.locator('button.primary').count(), 0)
+    await page.evaluate(() => window.dispatchEvent(new Event('online')))
+    await panel.getByRole('status').filter({ hasText: '正在检查' }).waitFor()
+    state = ready
+    await button('安装并重启').waitFor()
+    await page.clock.fastForward(1000)
+    assert.deepEqual(requests.splice(0), [{ action: 'check' }, { action: 'check' }])
+
+    // Retrying a partial download is allowed after a transfer failure only.
+    state = { ...offer, phase: 'error', error: 'download' }
+    await page.reload()
+    await notice.click()
+    await button('重试下载').click()
+    await button('取消更新').waitFor()
+    state = ready
+    await button('安装并重启').waitFor()
+    await page.clock.fastForward(1000)
+    assert.deepEqual(requests.splice(0), [{ action: 'download', version }])
+
+    // A lost cleanup poll is not an invitation to download over files still
+    // being removed. A deliberate new download requires another click.
+    await page.route('**/api/updates', (route) =>
+      route.request().method() === 'GET' ? route.abort() : route.fallback(),
+    )
+    await button('取消更新').click()
+    await button('重试清理').waitFor()
+    assert.equal(await progress(), '100')
+    await page.unroute('**/api/updates')
+    await button('重试清理').click()
+    await panel.getByRole('status').filter({ hasText: '正在清理' }).waitFor()
+    state = { ...offer, received: 0 }
+    await button('立即更新').waitFor()
+    assert.equal(await panel.locator('.update-progress').count(), 0)
+    assert.deepEqual(requests.splice(0), Array(2).fill({ action: 'discard', version }))
+    await button('立即更新').click()
+    await button('取消更新').waitFor()
+    state = ready
+    await panel.getByRole('status').filter({ hasText: '正在安装' }).waitFor()
+    assert.deepEqual(requests, [
+      { action: 'download', version },
+      { action: 'install', version },
+    ])
+    assert.deepEqual(errors, [])
+    console.log(
+      'PASS desktop UI cleanup, skip confirmation, offline progress, reconnection and restart consent',
+    )
+  } finally {
+    await browser.close()
+    app.emit('shutdown')
+    app.closeAllConnections()
+    app.close()
+    await rm(dataDir, { recursive: true, force: true, maxRetries: 3 })
+  }
+}
+check().catch((error) => {
+  console.error(error)
+  process.exitCode = 1
+})

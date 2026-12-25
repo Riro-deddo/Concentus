@@ -180,25 +180,32 @@ export async function readCloudStream(body, provider, key, onDelta, signal, onUs
   let usage,
     reason,
     assistant = true
-  for await (const payload of events(chunks(), signal)) {
-    if (terminalError && (++trailers > 16 || (trailerBytes += Buffer.byteLength(payload)) > 65536)) break
-    if (!payload) continue
-    if (payload === '[DONE]') {
-      if (provider === 'anthropic' || provider === 'openai') throw Error(interrupted)
-      reason ??= 'stop'
-      break
-    }
-    if (terminalError) {
-      let trailer
-      try {
-        trailer = parse(payload)
-      } catch {
-        break
+  // An interrupted trailer cannot make an answer successful, erase a
+  // refusal or discard counters attached to a confirmed terminal choice.
+  // Never promote provisional counters from an unfinished stream.
+  async function* payloads() {
+    try {
+      for await (const payload of events(chunks(), signal)) {
+        if (terminalError && (++trailers > 16 || (trailerBytes += Buffer.byteLength(payload)) > 65536)) break
+        if (!payload) continue
+        if (payload === '[DONE]') {
+          if (provider === 'anthropic' || provider === 'openai') throw Error(interrupted)
+          reason ??= 'stop'
+          break
+        }
+        yield parse(payload)
       }
-      readTrailer(trailer.usage)
+    } catch (error) {
+      if (terminalError || reason) apiUsage(provider, usage, key, onUsage)
+      signal?.throwIfAborted()
+      throw terminalError ?? error
+    }
+  }
+  for await (const data of payloads()) {
+    if (terminalError) {
+      readTrailer(data.usage)
       continue
     }
-    const data = parse(payload)
     if (rateLimited(data) || rateLimited(data.response))
       throw Object.assign(Error('请求过于频繁或额度已用完，请在服务商控制台查看。'), { status: 429 })
     if (data.error || data.error_code || data.base_resp?.status_code || data.type === 'error')

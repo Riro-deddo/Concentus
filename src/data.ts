@@ -256,6 +256,12 @@ export const sources = {
 export const sideBrowser = 'https://side-browser.concentus.invalid/'
 export type Provider = keyof typeof sources
 export type Client = {
+  probeAttempts?: number
+  probeMs?: number
+  probeReason?: 'unknown' | 'timeout' | 'unavailable'
+  previousProbe?: 'unknown' | 'timeout' | 'unavailable'
+  rechecking?: boolean
+  modelScan?: boolean
   cliSource?: 'managed' | 'system'
   cliVersion?: string
   cliAlternative?: 'managed' | 'system'
@@ -771,9 +777,11 @@ export function continuationTotals(run: Run) {
 const usd = (amount: number) => '$' + Number(amount.toPrecision(10))
 function describeTotals(total: ExecutionTotals) {
   return [
-    (total.partial ? t('至少 ', 'At least ') : '') +
-      total.attempts +
-      t(' 次尝试', total.attempts === 1 ? ' attempt' : ' attempts'),
+    total.partial && !total.attempts
+      ? t('调用次数待核对', 'Call count unconfirmed')
+      : (total.partial ? t('至少 ', 'At least ') : '') +
+        total.attempts +
+        t(' 次尝试', total.attempts === 1 ? ' attempt' : ' attempts'),
     total.reportedUsd > 0 && t('服务商回报 ', 'Reported ') + usd(total.reportedUsd),
     total.estimatedUsd > 0 && t('另估算 ', 'Estimated separately ') + usd(total.estimatedUsd),
     total.unknown > 0 && total.unknown + t(' 次费用未知', ' with unknown cost'),
@@ -789,7 +797,8 @@ export function executionSummary(run: Run) {
     t('本次自动调用 · ', 'This run · ') + describeTotals(current),
     reused > 0 && t('沿用 ', 'Reused ') + reused + t(' 步，本次未调用', ' steps without a new call'),
     (run.prior || all.partial) && t('历次累计 · ', 'Across runs · ') + describeTotals(all),
-    all.partial && t('旧记录缺少部分历史调用。', 'Earlier records lack some call details.'),
+    all.partial &&
+      t('部分调用未能确认，请核对服务商记录。', 'Some calls are unconfirmed. Check the provider records.'),
   ].filter((v): v is string => typeof v === 'string')
 }
 export function executionStep(run: Run, step: Step, row: Result) {

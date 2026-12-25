@@ -6,6 +6,7 @@ import {
   WorkspaceFileError,
   openFolder,
   pickFolder,
+  reverseChange,
   snapshotFiles,
   validateChanges,
 } from './workspace-files.mjs'
@@ -354,6 +355,15 @@ export function createWorkspace(clients, resources, dataDir, { canPark = !!dataD
       if (action === 'recover' && body.receiptId) {
         const receipt = session.receipts?.get(body.receiptId)
         if (receipt?.status === 'confirmed') {
+          if (receipt.result.status === 'answered' && !session.pending) {
+            const folder = await openFolder(root)
+            return {
+              folder: { id: body.id, projectKey: session.projectKey, ...folder, ...features },
+              selected: [],
+              conflict: false,
+              result: { ...receipt.result, durationMs: 0 },
+            }
+          }
           if (receipt.token === session.pending?.token && session.pending)
             return execute({ action, id: body.id, token: receipt.token, language: body.language }, signal)
           if (receipt.token === session.undo?.token && session.undo) {
@@ -461,11 +471,11 @@ export function createWorkspace(clients, resources, dataDir, { canPark = !!dataD
         await checkVerification(session, body, identity)
         if ((await identity(root)) !== session.projectKey) expired()
         signal.throwIfAborted()
-        await commit(session.pending.changes, 'apply', signal, async () => {
+        const changes = await commit(session.pending.changes, 'apply', signal, async () => {
           if (session.pending.inputs.length) await checkInputs(root, session.pending.inputs)
           await checkVerification(session, body, identity)
         })
-        const { changes, stats, summary } = session.pending
+        const { stats, summary } = session.pending
         session.undo = { token, changes, stats, summary }
       }
       session.pending = undefined
@@ -473,10 +483,7 @@ export function createWorkspace(clients, resources, dataDir, { canPark = !!dataD
     }
     if (action === 'undo') {
       if (!session.undo || session.undo.token !== token) stale()
-      await commit(
-        session.undo.changes.map(({ path, before, after }) => ({ path, before: after, after: before })),
-        'undo',
-      )
+      await commit(session.undo.changes.map(reverseChange), 'undo')
       session.undo = undefined
       return { ok: true }
     }

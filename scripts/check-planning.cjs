@@ -200,6 +200,8 @@ async function check() {
       await click('删除暂存')
       await click('删除')
       await button('恢复审阅').waitFor({ state: 'detached' })
+      await label('选择 sum.mjs').uncheck()
+      await label('选择 values.json').check()
       await page.setViewportSize({ width: 390, height: 844 })
       await click('项目快照')
       await l('.ws-snap-row .text').first().click()
@@ -212,6 +214,12 @@ async function check() {
       assert.equal(await readFile(file, 'utf8'), original)
       assert.equal(await button('撤销修改').count(), 0)
       await page.setViewportSize({ width: 1366, height: 920 })
+      await label('选择 sum.mjs').waitFor()
+      await page.waitForFunction(() => !document.querySelector('[aria-label="选择 sum.mjs"]')?.disabled)
+      assert.equal(await label('选择 sum.mjs').isChecked(), false)
+      assert.equal(await label('选择 values.json').isChecked(), true)
+      await label('选择 sum.mjs').check()
+      await label('选择 values.json').uncheck()
       await label('执行权限').selectOption('review')
       await click('选择模型')
       await l('.ws-options input').first().check()
@@ -303,6 +311,53 @@ async function check() {
         ),
       )
       assert.equal(calls.length, 5)
+      // A truncated final frame and a stalled receipt lookup are independent.
+      // Pause polling, then recover the existing proposal without a second call.
+      for (const reload of [false, true]) {
+        const fresh = await context.newPage()
+        const press = (name) => fresh.getByRole('button', { name, exact: true }).click()
+        const before = calls.length
+        let hold = true
+        await fresh.route('**/api/workspace', async (route) => {
+          const request = route.request()
+          const { action } = request.postDataJSON()
+          if (action === 'receipt' && hold) return route.fulfill({ json: { status: 'running' } })
+          if (action !== 'develop-v2') return route.fallback()
+          const reply = await route.fetch({
+            headers: { ...request.headers(), 'x-concentus-desktop': desktopSecret },
+          })
+          assert.match(await reply.text(), /"status":"pending"/)
+          return route.fulfill({ response: reply, body: '' })
+        })
+        await fresh.goto(url)
+        await press('工作区')
+        await fresh.getByLabel('工作目录', { exact: true }).fill(root)
+        await press('打开')
+        await fresh.getByLabel('选择 sum.mjs', { exact: true }).check()
+        await press('选择模型')
+        await fresh.locator('.ws-options input').first().check()
+        await press('完成')
+        await fresh.getByLabel('工作区任务', { exact: true }).fill('recover proposal')
+        await press('开始执行')
+        await press('停止查询')
+        await fresh.getByRole('button', { name: '重试恢复待审修改' }).waitFor()
+        hold = false
+        if (reload) {
+          await fresh.reload()
+          await press('工作区')
+        } else await press('重试恢复待审修改')
+        await fresh.locator('.ws-result .ws-diff').waitFor()
+        assert.match(await fresh.locator('.ws-result .ws-diff').innerText(), /total = 2/)
+        await press('放弃修改')
+        await press('确认放弃')
+        await fresh.locator('.ws-result').waitFor({ state: 'detached' })
+        await press('切换目录')
+        await press('打开')
+        await fresh.locator('.ws-open').waitFor({ state: 'detached' })
+        assert.equal(calls.length, before + 1)
+        assert.equal(await readFile(file, 'utf8'), original)
+        await fresh.close()
+      }
       assert.match(await l('.budget-report:visible').first().innerText(), /费用未知/)
       await l('.language-switch').click()
       await page.setViewportSize({ width: 390, height: 844 })

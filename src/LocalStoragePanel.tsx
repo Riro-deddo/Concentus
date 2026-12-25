@@ -2,12 +2,15 @@ import { useRef, useState } from 'react'
 import { Download, Upload, Trash2 } from 'lucide-react'
 import { decodeHistory, type Run } from './data'
 import {
+  backupHistory,
   backupIsCurrent,
   changeHistory,
   HistoryConflict,
   unreadableHistory,
   historySize,
+  legacyBackup,
   sameHistory,
+  repairedPreview,
 } from './historyStore'
 import { packHistory, unpackHistory } from '../shared/history-archive.mjs'
 import { mergeArchive } from '../shared/task-checkpoint.mjs'
@@ -67,12 +70,20 @@ export default function LocalStoragePanel({ runs, changed, busy, protectedId }: 
     wait(true)
     message(t('正在准备并校验备份…', 'Preparing and verifying the backup…'))
     try {
-      const rows = await changeHistory(undefined, false, 'all')
-      if (!sameHistory(rows, runs) || !rows.length) throw new HistoryConflict()
+      const rows = await backupHistory(runs)
+      if ((!sameHistory(rows, runs) && !repairedPreview(rows, runs)) || !rows.length)
+        throw new HistoryConflict()
       mergeArchive([], rows)
       const { blob, volumes } = await packHistory(rows)
       if (!(await backupIsCurrent(rows))) throw new HistoryConflict()
       download(blob)
+      if (legacyBackup(rows))
+        return message(
+          t(
+            '已校验并导出当前可读的旧版副本。由于存储故障，记录可能不完整，请保留本机数据。',
+            'The readable legacy copy was verified and exported. Storage issues may leave it incomplete. Keep your local data.',
+          ),
+        )
       message(
         t(
           '已校验 ' +

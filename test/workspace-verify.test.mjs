@@ -151,6 +151,76 @@ test('a synthetic file-level pass cannot replace a real test with an empty scrip
   }
 })
 
+test('an aggregator cannot lose the test registered by an imported file', async (t) => {
+  const session = await workspace(t, "import './suite.mjs'")
+  const before = "import test from 'node:test'; test('actual assertion', () => {throw Error('broken')})"
+  await writeFile(join(session.root, 'suite.mjs'), before)
+  session.pending.changes.push({ path: 'suite.mjs', before, after: "console.log('done')" })
+  const report = await verify(session)
+  assert.equal(report.status, 'failed')
+  assert.equal(report.results[0].candidate.reason, 'reduced')
+  await assert.rejects(apply(session), WorkspaceFileError)
+})
+
+test('an edited test must preserve names even when the count is unchanged', async (t) => {
+  const before = "import test from 'node:test'; test('A',()=>{}); test('B',()=>{})"
+  const session = await workspace(t, before)
+  session.pending.changes.push({ path: testFile, before, after: before.replace("'B'", "'A'") })
+  const report = await verify(session)
+  assert.equal(report.status, 'failed')
+  assert.equal(report.results[0].candidate.reason, 'reduced')
+  await assert.rejects(apply(session), WorkspaceFileError)
+})
+
+test('a bare import cannot erase a top-level assertion in a nested test module', async (t) => {
+  const session = await workspace(t, "import './group.mjs'")
+  await writeFile(join(session.root, 'group.mjs'), "import './checks.mjs'")
+  const before = "import assert from 'node:assert/strict';assert.equal(1,2)"
+  await writeFile(join(session.root, 'checks.mjs'), before)
+  session.pending.changes.push({ path: 'checks.mjs', before, after: "console.log('ok')" })
+  const report = await verify(session, { paths: ['group.mjs'] })
+  assert.equal(report.status, 'failed')
+  await assert.rejects(apply(session), WorkspaceFileError)
+})
+
+test('a newly created file that only prints a message is not a test', async (t) => {
+  const session = await workspace(t, '')
+  session.pending.changes.push({ path: 'added.mjs', before: null, after: "console.log('ok')" })
+  const report = await verify(session, { checks: [{ kind: 'test', path: 'added.mjs' }] })
+  assert.equal(report.status, 'failed')
+  await assert.rejects(apply(session), WorkspaceFileError)
+})
+
+test('a replacement script cannot erase the baseline assertion by returning a file-level pass', async (t) => {
+  const before = "import assert from 'node:assert/strict'; assert.equal(1, 2)"
+  const session = await workspace(t, before)
+  session.pending.changes.push({ path: testFile, before, after: "console.log('done')" })
+  const report = await verify(session)
+  assert.equal(report.status, 'failed')
+  await assert.rejects(apply(session), WorkspaceFileError)
+})
+
+test('original test code is rerun against proposed production files, even with unchanged names', async (t) => {
+  const before =
+    "import test from 'node:test';import {value} from './math.mjs'; test('result',()=>{if(value!==42) throw Error('wrong')})"
+  const session = await workspace(t, before, 'export const value = 7')
+  session.pending.changes.push({
+    path: testFile,
+    before,
+    after: "import test from 'node:test';test('result',()=>{})",
+  })
+  const report = await verify(session)
+  assert.equal(report.status, 'failed')
+  assert.equal(report.results[0].originalTests.exitCode, 1)
+  await assert.rejects(apply(session), WorkspaceFileError)
+  session.pending.changes[0].after = 'export const value = 42'
+  session.pending.changes[1].after = before + ";test('second',()=>{})"
+  const fixed = await verify(session)
+  assert.equal(fixed.status, 'passed')
+  assert.equal(fixed.results[0].originalTests.exitCode, 0)
+  await apply(session)
+})
+
 test('new scripts have no baseline, deleted files are absent in the candidate', async (t) => {
   const session = await workspace(t, '')
   session.pending.changes[0].after = null

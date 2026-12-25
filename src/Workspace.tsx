@@ -72,7 +72,8 @@ type Recovery = {
   parked?: boolean
 }
 const reviewKey = 'concentus:review'
-function activeReview(): { id: string; token: string; receiptId?: string } | undefined {
+type ReviewRef = { id: string; token: string; receiptId?: string }
+function activeReview(): ReviewRef | undefined {
   try {
     const value = JSON.parse(sessionStorage.getItem(reviewKey) || 'null')
     if (typeof value?.id === 'string' && typeof value?.token === 'string') return value
@@ -193,7 +194,7 @@ export default function Workspace({
   const [ticket, setTicket] = useState<string>()
   const [conflict, setConflict] = useState(false)
   const [restoring, setRestoring] = useState(activeReview)
-  const [unavailable, setUnavailable] = useState(false)
+  const [unavailable, setUnavailable] = useState<ReviewRef>()
   const restored = useRef(false)
   function changePrompt(next: string) {
     draftChanged()
@@ -250,7 +251,7 @@ export default function Workspace({
   const controller = useRef<AbortController | null>(null)
   const pending = result?.status === 'pending'
   const expired = pending && expiry === 'expired'
-  const locked = !!operation || busy || !!restoring
+  const locked = !!operation || busy || !!restoring || !!unavailable?.receiptId
   // Read the server's remaining lease without extending it. Sleeping tabs
   // recheck when foregrounded. A transient network error never discards work.
   useEffect(() => {
@@ -349,13 +350,12 @@ export default function Workspace({
       requestId = crypto.randomUUID()
     let previous: string | null = null
     const remember = ['develop-v2', 'apply', 'restore'].includes(action)
+    const resume = { id, token: result?.token ?? '', receiptId: requestId }
+    let paused = false
     if (remember)
       try {
         previous = sessionStorage.getItem(reviewKey)
-        sessionStorage.setItem(
-          reviewKey,
-          JSON.stringify({ id, token: result?.token ?? '', receiptId: requestId }),
-        )
+        sessionStorage.setItem(reviewKey, JSON.stringify(resume))
       } catch {
         /* In-window recovery still works without storage. */
       }
@@ -397,6 +397,19 @@ export default function Workspace({
         if (state?.status === 'unknown') break
         if (!monitor.signal.aborted) await new Promise((resolve) => setTimeout(resolve, 1000))
       }
+      if (remember && monitor.signal.aborted) {
+        // Stopping the lookup does not cancel a committed proposal. Keep
+        // its session-scoped receipt and block another send until reconciled.
+        paused = true
+        setUnavailable(resume)
+        onPending?.(true)
+        throw Error(
+          t(
+            '查询已暂停。可重试恢复，核对后再应用或放弃，无需重新调用模型。',
+            'Lookup paused. Retry to recover the result, then apply or discard it without another model call.',
+          ),
+        )
+      }
       throw Error(
         t(
           '无法确认结果。请先核对项目文件和本地快照，再决定是否重新执行。',
@@ -406,7 +419,7 @@ export default function Workspace({
     } finally {
       lookup.current = null
       setReconciling(false)
-      if (remember)
+      if (remember && !paused)
         try {
           if (activeReview()?.receiptId === requestId) {
             if (previous) sessionStorage.setItem(reviewKey, previous)
@@ -452,6 +465,7 @@ export default function Workspace({
     }
   }
   function loadFolder(next: Folder) {
+    setUnavailable(undefined)
     setRestoredFiles(undefined)
     setExposure(undefined)
     setContext({ mode: 'smart' })
@@ -466,8 +480,12 @@ export default function Workspace({
     setTestAfterApply(false)
   }
   function showReview(saved: Recovery) {
+    setError('')
+    setExposure(undefined)
+    setUnavailable(undefined)
     restored.current = !!saved.parked
     loadFolder(saved.folder)
+    if (folder?.id === saved.folder.id) setPrompt(prompt)
     setContext(saved.context ?? { mode: 'smart' })
     setLimits(saved.limits)
     models.change({ steps: [], lead: 0, reviewer: 0 })
@@ -482,13 +500,16 @@ export default function Workspace({
   useEffect(() => {
     if (!restoring || busy) return
     let live = true
+    if (restoring.receiptId) onPending?.(true)
     void request<Recovery>('recover', restoring)
       .then((saved) => {
         if (live) showReview(saved)
       })
       .catch((error) => {
         if (!live) return
-        setUnavailable(true)
+        const expired = error?.status === 400
+        if (expired) onPending?.(!!pending)
+        setUnavailable(expired ? { id: restoring.id, token: restoring.token } : restoring)
         setError(error.message)
       })
       .finally(() => {
@@ -775,6 +796,23 @@ export default function Workspace({
       {error}
     </p>
   )
+  const recoverReview = (
+    <>
+      {restoring && <small>{t('正在恢复待审修改…', 'Restoring review…')}</small>}
+      {unavailable && (
+        <button
+          className="outline"
+          disabled={busy || !!operation || !!restoring}
+          onClick={() => {
+            setUnavailable(undefined)
+            setRestoring(unavailable)
+          }}
+        >
+          {t('重试恢复待审修改', 'Retry review recovery')}
+        </button>
+      )}
+    </>
+  )
   const openForm = (
     <form
       className="ws-open"
@@ -813,19 +851,7 @@ export default function Workspace({
             'Choose project files, work with one or more models and review changes before saving.',
           )}
         </p>
-        {restoring && <small>{t('正在恢复待审修改…', 'Restoring review…')}</small>}
-        {unavailable && (
-          <button
-            className="outline"
-            disabled={locked}
-            onClick={() => {
-              setUnavailable(false)
-              setRestoring(activeReview())
-            }}
-          >
-            {t('重试恢复待审修改', 'Retry review recovery')}
-          </button>
-        )}
+        {recoverReview}
         {openForm}
       </div>
     )
@@ -854,7 +880,9 @@ export default function Workspace({
               setOutput(undefined)
               setResult(undefined)
               setPreviousDiff(undefined)
-              void perform('list', () => refresh(changes))
+              // Recovering a file is local. Keep the current model audience
+              // unchanged unless the user explicitly selects another file.
+              void perform('list', () => refresh())
             }}
           />
         )}
@@ -1190,6 +1218,7 @@ export default function Workspace({
             )
           )}
           {!editing && errorMessage}
+          {recoverReview}
           {reconciling && (
             <div role="status" className="ws-row">
               {t(

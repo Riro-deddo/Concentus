@@ -44,7 +44,7 @@ mkdir "$stage/test" "$stage/scripts"
 cp scripts/update-feed.mjs "$stage/scripts/"
 cp test/workspace*.test.mjs test/*budget*.test.mjs test/cli-verified.test.mjs test/update-resume.test.mjs \
   test/draft-cache.test.mjs test/desktop-updates.test.mjs test/review-trace.test.mjs \
-  test/history-retention.test.mjs test/history-archive.test.mjs test/release-health.test.mjs test/client-diagnostics.test.mjs \
+  test/history-retention.test.mjs test/history-archive.test.mjs test/release-health.test.mjs test/client-diagnostics.test.mjs test/client-refresh.test.mjs \
   test/team-checkpoint.test.mjs test/relay-checkpoint.test.mjs "$stage/test/"
 ln -s "$resources/server" "$stage/server"
 ln -s "$resources/shared" "$stage/shared"
@@ -77,6 +77,9 @@ for pass in first second third; do
   grep -q "Concentus WebKit OK" "$pass.log"
   if [[ $pass == first ]]; then
     grep -q 'WebKit preview and selection check passed' "$pass.log"
+    grep -q 'WebKit login refresh 20/20 ' "$pass.log"
+    [[ $(grep -c '^2$' 'CLI fixture/smoke-status') == 1 ]]
+    [[ $(grep -c '^0$' 'CLI fixture/smoke-status') -ge 20 ]]
     grep -q 'WebKit verified client sign-in and refresh' "$pass.log"
     grep -q 'WebKit saved notes and interrupted a running demo' "$pass.log"
   elif [[ $pass == second ]]; then

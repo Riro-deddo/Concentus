@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { dirname, isAbsolute, join, posix, relative, sep } from 'node:path'
 import { snapshotFiles, validateChanges, WorkspaceFileError } from './workspace-files.mjs'
 import { runTerminal, terminalCommand, terminalPath } from './workspace-terminal.mjs'
 
@@ -75,11 +75,13 @@ async function copyFiles(root, files, side, signal) {
   return readable
 }
 
-async function runCopy(root, files, side, checks, language, signal) {
+async function runCopy(root, files, side, checks, language, signal, evidence) {
   const paths = await copyFiles(root, files, side, signal)
   const results = []
   for (const { kind, path } of checks) {
     signal?.throwIfAborted()
+    const trace = {}
+    evidence.push(trace)
     if (!paths.includes(path)) {
       // A new script has no original. Do not run candidate code as if it were the baseline.
       results.push({
@@ -90,9 +92,53 @@ async function runCopy(root, files, side, checks, language, signal) {
       })
       continue
     }
-    results.push(await runTerminal(root, { kind, path, paths, confirm: true, language }, signal))
+    results.push(await runTerminal(root, { kind, path, paths, confirm: true, language }, signal, trace))
   }
   return results
+}
+
+// The same count can hide a skipped, renamed or replaced test. Match the
+// original multiset of source, parent names and test name in every copy.
+function retainsTests(before, after) {
+  const remaining = new Map()
+  for (const name of after) remaining.set(name, (remaining.get(name) ?? 0) + 1)
+  return before.every((name) => {
+    const count = remaining.get(name)
+    if (!count) return false
+    remaining.set(name, count - 1)
+    return true
+  })
+}
+
+function assess(before, after, baseline, trace, source, edited) {
+  if (after.exitCode !== 0) return
+  const stats = before.counts
+  if (!after.counts || !trace.names || (before.reason !== 'missing' && (!stats || !baseline.names)))
+    after.reason = 'unconfirmed'
+  else if (!after.counts.passed || noStatements(source)) after.reason = 'empty'
+  else if (stats && !stats.fileOnly && !retainsTests(baseline.names, trace.names)) after.reason = 'reduced'
+  else if (edited && after.counts.fileOnly)
+    // Node cannot distinguish a new top-level assertion from a mere print.
+    after.reason = 'unconfirmed'
+}
+
+function originalTestFiles(files, checks, traces) {
+  const tests = new Set(checks.filter((c) => c.kind === 'test').map((c) => c.path))
+  for (const trace of traces) for (const source of trace.files ?? []) tests.add(source)
+  const sources = new Map(files.map((file) => [file.path, file.before]))
+  // Bare imports of top-level assertion scripts do not emit node:test
+  // events. Conservatively protect these modules too, including nested
+  // suites. Only match imports inside the existing approved file set.
+  for (const path of tests) {
+    const source = sources.get(path)
+    if (!source) continue
+    const imports = /(?:^|[;\r\n])[ \t]*(?:import\s*|require\s*\(\s*)['"](\.{1,2}\/[^'"\r\n]+)['"]/g
+    for (const [, name] of source.matchAll(imports)) {
+      const relativePath = posix.join(posix.dirname(path), name)
+      if (sources.has(relativePath)) tests.add(relativePath)
+    }
+  }
+  return tests
 }
 
 export function verificationSummary(pending) {
@@ -147,7 +193,18 @@ export async function verifyWorkspace(session, body, signal, identity, begin) {
   const dir = await mkdtemp(join(temp, 'concentus-verify-'))
   let results
   try {
-    const baseline = await runCopy(join(dir, 'baseline'), files, 'before', plan.checks, body.language, signal)
+    const originals = [],
+      proposals = [],
+      replays = []
+    const baseline = await runCopy(
+      join(dir, 'baseline'),
+      files,
+      'before',
+      plan.checks,
+      body.language,
+      signal,
+      originals,
+    )
     await current()
     const candidate = await runCopy(
       join(dir, 'candidate'),
@@ -156,27 +213,53 @@ export async function verifyWorkspace(session, body, signal, identity, begin) {
       plan.checks,
       body.language,
       signal,
+      proposals,
     )
+    // If the proposal edits tests, also run the unmodified tests against
+    // proposed production code. Only already-approved files can be copied.
+    const testFiles = originalTestFiles(files, plan.checks, originals)
+    let changedTests = false
+    const protectedFiles = files.map((file) => {
+      if (
+        file.before === null ||
+        file.before === file.after ||
+        (!testFiles.has(file.path) &&
+          !/(?:^|\/)(?:tests?|__tests__)\/|\.(?:test|spec)\.[cm]?js$/i.test(file.path))
+      )
+        return file
+      changedTests = true
+      return { ...file, after: file.before }
+    })
+    const replayChecks = plan.checks.filter(
+      (c) => c.kind === 'test' && files.some((f) => f.path === c.path && f.before !== null),
+    )
+    let rerun = []
+    if (changedTests && replayChecks.length) {
+      await current()
+      rerun = await runCopy(
+        join(dir, 'original-tests'),
+        protectedFiles,
+        'after',
+        replayChecks,
+        body.language,
+        signal,
+        replays,
+      )
+    }
     results = plan.checks.map(({ kind, path }, i) => {
       const before = baseline[i]
       const after = candidate[i]
-      if (kind === 'test' && after.exitCode === 0) {
-        // Node exits successfully for a file containing only skip/todo tests.
-        // A file with only top-level assertions is counted by Node as one test.
-        const stats = before.counts
-        const executed = stats ? stats.passed + stats.failed + stats.cancelled : 0
-        if (!after.counts) after.reason = 'unconfirmed'
-        else if (!after.counts.passed || noStatements(files.find((f) => f.path === path).after))
-          after.reason = 'empty'
-        else if (
-          after.counts.passed < executed ||
-          (stats &&
-            !stats.fileOnly &&
-            executed &&
-            after.counts.fileOnly &&
-            pending.changes.some((c) => c.path === path))
-        )
-          after.reason = 'reduced'
+      if (kind === 'test') {
+        const file = files.find((f) => f.path === path)
+        assess(before, after, originals[i], proposals[i], file.after, file.before !== file.after)
+        const index = replayChecks.indexOf(plan.checks[i])
+        const originalTests = rerun[index]
+        if (originalTests) {
+          assess(before, originalTests, originals[i], replays[index], file.before, false)
+          if (!after.reason && after.exitCode === 0 && (originalTests.reason || originalTests.exitCode !== 0))
+            after.reason = 'regression'
+          return { baseline: before, candidate: after, originalTests }
+        }
       }
       return { baseline: before, candidate: after }
     })

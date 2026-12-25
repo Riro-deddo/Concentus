@@ -1,4 +1,5 @@
 import { unlink } from 'node:fs/promises'
+import { setTimeout as delay } from 'node:timers/promises'
 import { join } from 'node:path'
 import { feed, newer, targets, validVersion, verifiedManifest } from './update-manifest.mjs'
 import {
@@ -39,6 +40,7 @@ export function createUpdates({
   fetchImpl = fetch,
   key,
   retryDelays = [1000, 3000, 8000],
+  remove = unlink,
 }) {
   const readOnly = target === 'macos-readonly'
   const platform = readOnly ? 'macos' : target
@@ -64,6 +66,9 @@ export function createUpdates({
     const response = await getFile(origin + 'latest/download/' + feed, signal, fetchImpl)
     const manifest = await readFeed(response, key)
     const { version, notes, notesEn } = manifest
+    staged = asset = undefined
+    delete state.release
+    state.received = 0
     state.checkedAt = Date.now()
     if (newer(version, current)) {
       asset = candidate(dir, name, version, manifest.files[name])
@@ -110,12 +115,31 @@ export function createUpdates({
     state.phase = 'error'
     state.error = error instanceof IntegrityError ? 'verify' : action
     resetRetry()
-    if (state.error !== 'download') state.received = 0
+    if (!['download', 'check'].includes(state.error)) state.received = 0
     if (action === 'install' || error instanceof IntegrityError) {
       if (staged) void unlink(staged.path).catch(() => {})
       staged = undefined
       asset = undefined
       delete state.release
+    }
+  }
+  async function clearCache(selected) {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await remove(selected.ready).catch((e) => {
+          if (e.code !== 'ENOENT') throw e
+        })
+        await discardPartial(selected)
+        state.received = 0
+        return
+      } catch (e) {
+        if (attempt >= 3 || !['EBUSY', 'EACCES', 'EPERM'].includes(e?.code)) {
+          state.phase = 'error'
+          state.error = 'discard'
+          return
+        }
+        await delay(80 * 2 ** attempt)
+      }
     }
   }
   function request(body, busy = false) {
@@ -127,26 +151,28 @@ export function createUpdates({
       throw Error('Invalid action')
     if (offline) return { ...snapshot(), error: 'offline' }
     if (shutdown.signal.aborted) throw Error('Closed')
+    if (state.clearing && action === 'install') throw Error('Not verified')
+    if (state.clearing && action !== 'download') return snapshot()
+    if (state.error === 'discard' && action === 'check') return snapshot()
     if (action === 'discard') {
       if (
         asset &&
         version === state.release?.version &&
-        (['available', 'ready', 'downloading'].includes(state.phase) || state.error === 'download')
+        (['available', 'ready', 'downloading'].includes(state.phase) ||
+          ['download', 'discard'].includes(state.error))
       ) {
         const selected = asset
-        const previous = staged
+        state.clearing = true
         pending = pending
-          .then(async () => {
-            if (previous) await unlink(previous.path).catch(() => {})
-            await discardPartial(selected)
+          .then(() => clearCache(selected))
+          .finally(() => {
+            delete state.clearing
           })
-          .catch(() => {})
         transfer?.abort()
         transfer = undefined
         resetRetry()
         delete state.error
         staged = undefined
-        state.received = 0
         state.phase = 'available'
       }
       return snapshot()
@@ -154,13 +180,11 @@ export function createUpdates({
     if (['checking', 'downloading', 'installing'].includes(state.phase)) return snapshot()
     if (action === 'check') {
       staged = undefined
-      delete state.release
       delete state.error
-      asset = undefined
-      state.received = 0
       state.phase = 'checking'
       pending = pending.then(check).catch((error) => failed('check', error))
     } else {
+      if (state.error === 'discard' || state.error === 'check') throw Error('Update unavailable')
       if (!state.canInstall || !asset || version !== state.release?.version || !newer(version, current))
         throw Error('Invalid version')
       if (action === 'download') {
@@ -171,7 +195,7 @@ export function createUpdates({
         transfer = controller
         const selected = asset
         pending = pending
-          .then(() => download(version, controller, selected))
+          .then(() => (state.error === 'discard' ? undefined : download(version, controller, selected)))
           .catch((error) => {
             if (transfer === controller && !shutdown.signal.aborted) failed('download', error)
           })

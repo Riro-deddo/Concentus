@@ -106,9 +106,19 @@ export function createApp(
     probing,
     forcing,
     lastLogin = 0
-  async function snapshot(force = false, manual = false) {
+  async function snapshot(force = false, manual = false, progress) {
     if (!busy && !manual && !updates?.installing()) clients.retryLogin?.()
-    const read = async () => clients.discover(force, manual && !busy)
+    const read = async () => {
+      const refresh =
+        manual && library?.discoverAccounts?.() ? () => clients.refreshModels(undefined, true) : undefined
+      if (refresh && !clients.supportsScanProgress) await refresh()
+      return clients.discover(
+        force,
+        manual && !busy,
+        progress,
+        clients.supportsScanProgress ? refresh : undefined,
+      )
+    }
     // A focus or background probe can already have sampled the previous
     // account. Coalesce waiters into one fresh scan after that probe settles.
     if (force && (forcing || probing)) await Promise.allSettled([forcing, probing])
@@ -122,7 +132,9 @@ export function createApp(
       })
     const rows = await (forcing ?? probing)
     const list = setup ? rows.map(setup.decorate) : rows
-    const revision = createHash('sha256').update(JSON.stringify(list)).digest('hex')
+    // A slower scan alone doesn't change the available accounts or models.
+    const stable = list.map(({ probeMs, probeAttempts, previousProbe, ...row }) => row)
+    const revision = createHash('sha256').update(JSON.stringify(stable)).digest('hex')
     return { clients: list, revision }
   }
   const state = (data) => ({
@@ -160,6 +172,22 @@ export function createApp(
     function json(code, data) {
       res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' })
       res.end(JSON.stringify(data))
+    }
+    async function clientList(force, manual) {
+      const stream = headers.accept === 'application/x-ndjson'
+      const send = (event) => {
+        if (!res.destroyed && !res.writableEnded) res.write(JSON.stringify(event) + '\n')
+      }
+      if (stream) res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8' })
+      try {
+        const data = state(await snapshot(force, manual, stream ? (client) => send({ client }) : undefined))
+        if (!stream) return json(200, data)
+        send(data)
+      } catch {
+        if (!stream) return json(503, { error: '检测失败，请稍后刷新。' })
+        send({ error: 'scan' })
+      }
+      if (!res.destroyed) res.end()
     }
     if (
       headers.host !== host ||
@@ -203,9 +231,10 @@ export function createApp(
     if (library && method === 'GET' && url === '/api/catalog') return json(200, library.snapshot())
     if (updates && method === 'GET' && url === '/api/updates') return json(200, updates.snapshot())
     if (method === 'GET' && (url === '/api/clients' || url === '/api/watch')) {
+      if (url === '/api/clients') return clientList(false, false)
       try {
         const data = await snapshot()
-        return json(200, url === '/api/watch' ? { revision: data.revision } : state(data))
+        return json(200, { revision: data.revision })
       } catch {
         return json(503, { error: '检测失败，请稍后刷新。' })
       }
@@ -310,12 +339,7 @@ export function createApp(
     if (url === '/api/clients/refresh') {
       if (typeof body?.accounts !== 'boolean' || Object.keys(body).length !== 1)
         return json(400, { error: '刷新参数无效。' })
-      try {
-        if (body.accounts && library?.discoverAccounts?.()) await clients.refreshModels(undefined, true)
-        return json(200, state(await snapshot(true, body.accounts)))
-      } catch {
-        return json(503, { error: '检测失败，请稍后刷新。' })
-      }
+      return clientList(true, body.accounts)
     }
     if (url === '/api/clients/setup') {
       try {

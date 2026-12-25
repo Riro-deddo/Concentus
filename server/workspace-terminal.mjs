@@ -13,17 +13,29 @@ const permission = flags.has('--permission') ? '--permission' : '--experimental-
 const singleTest = `
 const { run } = require('node:test')
 const { spec } = require('node:test/reporters')
+const { relative, sep } = require('node:path')
+const { createHash } = require('node:crypto')
 const tests = run({ files: [process.argv[1]], isolation: 'none' })
 tests.on('test:fail', () => { process.exitCode = 1 })
 // Reporter output can contain arbitrary test text and varies between Node
 // releases. Keep the runner's structured summary on a separate channel.
 let fileOnly = false
-const fileTest = ({ name, nesting }) => {
+const names = []
+const files = new Set()
+const parents = []
+tests.on('test:start', ({ name, nesting }) => { parents[nesting] = name })
+const fileTest = ({ name, nesting, file, details, skip, todo }) => {
   if (nesting === 0 && name === process.argv[1]) fileOnly = true
+  if (details?.type === 'suite' || skip || todo) return
+  const source = file ? relative(process.cwd(), file).split(sep).join('/') : ''
+  if (source) files.add(source)
+  // Count repeated names separately. Ignore line numbers and temporary roots.
+  const id = JSON.stringify([source, ...parents.slice(0, nesting), name])
+  names.push(createHash('sha256').update(id).digest('hex'))
 }
 tests.on('test:pass',fileTest)
 tests.on('test:fail',fileTest)
-tests.on('test:summary', ({ counts }) => process.send({ ...counts, fileOnly }))
+tests.on('test:summary', ({ counts }) => process.send({ ...counts, fileOnly, names, files: [...files] }))
 tests.compose(spec).pipe(process.stdout)
 `
 
@@ -64,7 +76,7 @@ export function terminalCommand(kind, path) {
 
 // Only run code explicitly chosen by the user. Node permissions limit accidental
 // local access but are not an OS sandbox and may still permit network traffic.
-export async function runTerminal(root, request, signal) {
+export async function runTerminal(root, request, signal, evidence) {
   const { kind, path, paths = [], confirm, language } = request ?? {}
   if (confirm !== true || !['check', 'run', 'test'].includes(kind)) {
     throw new WorkspaceFileError('请确认要执行的 Node 命令。', 'Confirm the Node command to run.')
@@ -120,6 +132,16 @@ export async function runTerminal(root, request, signal) {
     if (kind === 'test')
       child.on('message', (message) => {
         counts = received ? undefined : testCounts(message)
+        if (
+          counts &&
+          evidence &&
+          Array.isArray(message.names) &&
+          Array.isArray(message.files) &&
+          message.names.length === counts.passed + counts.failed + counts.cancelled
+        ) {
+          evidence.names = message.names
+          evidence.files = message.files
+        }
         received = true
       })
     let size = 0

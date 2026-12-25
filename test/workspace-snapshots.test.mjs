@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -173,6 +184,58 @@ test('automatic mode always requires review to clear a populated file', async (t
     await call('discard', { token })
   }
   assert.deepEqual((await call('snapshots')).entries, [])
+})
+
+test('undo and persisted snapshots recreate a deleted script with its original executable mode', async (t) => {
+  const { root, invoke, call, ws, launch } = await fixture(t)
+  const path = 'run.sh'
+  const full = join(root, path)
+  const body = '#!/bin/sh\necho ok\n'
+  await writeFile(full, body)
+  if (process.platform !== 'win32') await chmod(full, 0o755)
+  const orig = (await stat(full)).mode & 0o777
+  if (process.platform !== 'win32') assert.equal(orig, 0o755)
+  invoke.mock.mockImplementation(async () =>
+    JSON.stringify({ summary: 'remove', files: [{ path, content: null }] }),
+  )
+  const remove = async () => {
+    const { token } = await call('run', { ...spec, paths: [path] })
+    await call('apply', { token })
+    await assert.rejects(stat(full), { code: 'ENOENT' })
+    return token
+  }
+  async function restored() {
+    assert.equal(await readFile(full, 'utf8'), body)
+    assert.equal((await stat(full)).mode & 0o777, orig)
+  }
+  await call('undo', { token: await remove() })
+  await restored()
+  await remove()
+  ws.close()
+  const { call: reopen } = await launch()
+  const snapshot = (await reopen('snapshots')).entries[0].id
+  await reopen('snapshot-restore', { snapshot, paths: [path], confirm: true })
+  await restored()
+})
+
+test('a completed read-only response can be recovered from its receipt without a pending edit', async (t) => {
+  const { call, invoke, source } = await fixture(t)
+  invoke.mock.mockImplementation(async () => 'No changes needed.')
+  const plan = {
+    prompt: 'review',
+    mode: 'read',
+    paths: [file],
+    steps: [{ provider: 'codex', model: 'verified' }],
+    context: { mode: 'smart' },
+  }
+  const { stamp } = await call('preview', plan)
+  const requestId = randomUUID()
+  await call('develop-v2', { ...plan, stamp, requestId })
+  const { result } = await call('recover', { receiptId: requestId })
+  assert.equal(result.status, 'answered')
+  assert.equal(result.summary, 'No changes needed.')
+  assert.equal(invoke.mock.callCount(), 1)
+  assert.equal(await readFile(source, 'utf8'), original)
 })
 
 test('receipt lookup restores review and undo credentials without executing the request twice', async (t) => {

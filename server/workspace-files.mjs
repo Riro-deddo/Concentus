@@ -197,7 +197,7 @@ async function checkHandle(file, stat, current) {
   }
 }
 
-async function read(root, path) {
+async function read(root, path, onMode) {
   if (!(await parents(root, path))) return null
   const file = join(root, path)
   const stat = await entry(file)
@@ -206,7 +206,9 @@ async function read(root, path) {
   if (stat.size > fileBytes) tooLarge()
   const handle = await open(file, readFlags)
   try {
-    await checkHandle(file, stat, await handle.stat({ bigint: true }))
+    const current = await handle.stat({ bigint: true })
+    await checkHandle(file, stat, current)
+    onMode?.(Number(current.mode & 0o777n))
     const size = Number(stat.size)
     const data = Buffer.alloc(size + 1)
     const { bytesRead } = await handle.read(data)
@@ -281,10 +283,54 @@ export async function snapshotFiles(root, paths) {
   }
 }
 
-async function changeFile(root, { path, before, after }, created) {
+// Capture only regular permission bits from the same checked handle that
+// supplied the bytes. Never accept mode information from a model proposal.
+export async function captureDeletionModes(root, changes) {
+  if (windows || !changes.some((c) => c.after === null)) return changes
+  validateChanges(changes)
+  root = await folder(root)
+  const result = []
+  for (const c of changes) {
+    if (c.after !== null) {
+      result.push(c)
+      continue
+    }
+    let beforeMode
+    if (
+      (await read(root, c.path, (mode) => {
+        beforeMode = mode
+      })) !== c.before
+    )
+      conflict()
+    result.push({ ...c, beforeMode })
+  }
+  return result
+}
+
+export function reverseChange({ path, before, after, beforeMode }) {
+  return {
+    path,
+    before: after,
+    after: before,
+    ...(after === null && beforeMode !== undefined && { afterMode: beforeMode }),
+  }
+}
+
+async function changeFile(root, { path, before, after, beforeMode, afterMode }, created) {
   const target = join(root, path)
-  if ((await folder(root)) !== root || (await read(root, path)) !== before) conflict()
-  if (after === null) return unlink(target)
+  let mode
+  if (
+    (await folder(root)) !== root ||
+    (await read(root, path, (value) => {
+      mode = value
+    })) !== before
+  )
+    conflict()
+  if (beforeMode !== undefined && mode !== beforeMode) conflict()
+  if (after === null) {
+    await unlink(target)
+    return windows ? undefined : mode
+  }
   await parents(root, path, created)
   const temp = join(dirname(target), '.concentus-' + randomUUID())
   const handle = await open(temp, 'wx', 0o600)
@@ -292,6 +338,7 @@ async function changeFile(root, { path, before, after }, created) {
     try {
       await handle.writeFile(after)
       if (before !== null && !windows) await handle.chmod((await lstat(target)).mode & 0o777)
+      if (before === null && !windows && Number.isInteger(afterMode)) await handle.chmod(afterMode & 0o777)
       await handle.sync()
     } finally {
       await handle.close()
@@ -341,16 +388,16 @@ export async function applyChanges(root, changes, signal) {
     for (const change of changes) {
       signal?.throwIfAborted()
       if (change.before === change.after) continue
-      await changeFile(root, change, created)
-      completed.push(change)
+      const beforeMode = await changeFile(root, change, created)
+      completed.push(beforeMode === undefined ? change : { ...change, beforeMode })
       signal?.throwIfAborted()
     }
   } catch (e) {
     // Never overwrite a subsequent external edit during compensation.
     let incomplete = false
-    for (const { path, before, after } of completed.reverse()) {
+    for (const change of completed.reverse()) {
       try {
-        await changeFile(root, { path, before: after, after: before }, [])
+        await changeFile(root, reverseChange(change), [])
       } catch {
         incomplete = true
       }

@@ -77,7 +77,16 @@ case "$*" in
     else
       printf fixture > signed-in
     fi ;;
-  'login --status') test -f signed-in ;;
+  'login --status')
+    test -f signed-in || exit 1
+    if [ -f smoke-refresh ]; then
+      # A transient status error, once only, even if two scans overlap.
+      if [ ! -d smoke-once ] && /bin/mkdir smoke-once 2>/dev/null; then
+        echo 2 >> smoke-status
+        exit 2
+      fi
+      echo 0 >> smoke-status
+    fi ;;
   'login status'|'auth status') [ "\${CONCENTUS_TEST_AUTH:-}" = 1 ] || exit 2; test -f signed-in ;;
   '--output-format json models') test -f signed-in && printf '%s\\n' '${catalog}' ;;
   *) exit 2 ;;

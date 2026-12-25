@@ -4,10 +4,18 @@ export function createModelWatch({ probeClients, probeOllama, now = Date.now }) 
   let closed = false
   const sources = [
     { probe: probeClients, interval: 20_000, rows: [] },
-    { probe: async () => [await probeOllama()], interval: 4_500, rows: [] },
+    {
+      probe: async (_force, report) => {
+        const row = await probeOllama()
+        report?.(row)
+        return [row]
+      },
+      interval: 4_500,
+      rows: [],
+    },
   ]
 
-  function refresh(source, time, force) {
+  function refresh(source, time, force, report) {
     if (source.pending) return source.pending
     const age = time - source.started
     if (!force && age >= 0 && age < source.interval) return
@@ -16,7 +24,7 @@ export function createModelWatch({ probeClients, probeOllama, now = Date.now }) 
     source.started = time
     source.rows = []
     source.pending = Promise.resolve()
-      .then(() => !closed && source.probe(force))
+      .then(() => !closed && (report ? source.probe(force, report) : source.probe(force)))
       .then((rows) => {
         if (closed || !Array.isArray(rows)) return
         source.rows = rows.filter(
@@ -41,10 +49,10 @@ export function createModelWatch({ probeClients, probeOllama, now = Date.now }) 
       await refresh(sources[0], now(), true)
       return sources[0].rows
     },
-    async read(force = false) {
+    async read(force = false, report) {
       if (closed) return []
       const time = now()
-      await Promise.all(sources.map((source) => refresh(source, time, force)))
+      await Promise.all(sources.map((source) => refresh(source, time, force, report)))
       return structuredClone(sources.flatMap((source) => source.rows))
     },
     close() {

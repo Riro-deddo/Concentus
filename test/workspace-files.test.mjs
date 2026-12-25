@@ -37,6 +37,10 @@ test('a stopped auto-write compensates writes already completed in this batch', 
   const root = await fixture(t)
   const path = 'selected.txt'
   await writeFile(join(root, path), 'original')
+  const script = join(root, 'build.sh')
+  const body = '#!/bin/sh\necho build\n'
+  await writeFile(script, body)
+  if (process.platform !== 'win32') await fs.chmod(script, 0o750)
   const controller = new AbortController()
   const rename = fs.rename
   const mock = t.mock.method(fs, 'rename', async (...args) => {
@@ -46,7 +50,14 @@ test('a stopped auto-write compensates writes already completed in this batch', 
   syncBuiltinESMExports()
   try {
     await assert.rejects(
-      applyChanges(root, [{ path, before: 'original', after: 'auto' }], controller.signal),
+      applyChanges(
+        root,
+        [
+          { path: 'build.sh', before: body, after: null },
+          { path, before: 'original', after: 'auto' },
+        ],
+        controller.signal,
+      ),
       { name: 'AbortError' },
     )
   } finally {
@@ -54,6 +65,8 @@ test('a stopped auto-write compensates writes already completed in this batch', 
     syncBuiltinESMExports()
   }
   assert.equal(await readFile(join(root, path), 'utf8'), 'original')
+  assert.equal(await readFile(script, 'utf8'), body)
+  if (process.platform !== 'win32') assert.equal((await fs.stat(script)).mode & 0o777, 0o750)
 })
 
 test('workspace lists only eligible UTF-8 project files and returns null for missing paths', async (t) => {

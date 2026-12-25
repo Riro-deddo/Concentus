@@ -327,10 +327,157 @@ async function run(browser, locale) {
   }
 }
 
+async function checkAdmission(browser, locale) {
+  const { createApp } = await import('../server/http.mjs')
+  const zh = locale === 'zh-CN'
+  const cli = { provider: 'codex', model: '' }
+  const peers = [router, local, cli]
+  let connected = peers.map(client)
+  const requests = []
+  const app = createApp({
+    discover: async () => connected,
+    quote: (model) => ({ model, context: 1000, inputPrice: 1, outputPrice: 1, outputLimit: 512 }),
+    async invoke({ outputLimit, tokenLimit, prompt, onCost, signal }) {
+      requests.push({ outputLimit, tokenLimit })
+      if (prompt === 'Hold')
+        return new Promise((_, reject) =>
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true }),
+        )
+      if (tokenLimit) {
+        onCost?.(0.004)
+        return { text: 'start', limited: true }
+      }
+      return 'ok'
+    },
+  })
+  const context = await browser.newContext({ locale, serviceWorkers: 'block', reducedMotion: 'reduce' })
+  context.setDefaultTimeout(12000)
+  const problems = []
+  context.on('weberror', (error) => problems.push(error.error().message))
+  try {
+    app.listen(0, '127.0.0.1')
+    await once(app, 'listening')
+    const base = 'http://127.0.0.1:' + app.address().port + '/'
+    await context.route('**/*', (r) => (r.request().url().startsWith(base) ? r.continue() : r.abort()))
+    const open = async () => {
+      const page = await context.newPage()
+      await page.goto(base)
+      await page.locator('.service .on').waitFor({ state: 'attached' })
+      return page
+    }
+    const page = await open()
+    const l = (selector) => page.locator(selector)
+    const approve = l('dialog[open] .primary:enabled')
+    async function prepare(steps, name, tokenLimit = 256) {
+      connected = peers.map(client)
+      await page.reload()
+      await l('.service .on').waitFor({ state: 'attached' })
+      await page.evaluate(
+        ({ steps, name, tokenLimit }) => {
+          const key = 'concentus:flows:v1'
+          localStorage.setItem(
+            key,
+            JSON.stringify([
+              {
+                id: 'cap',
+                name,
+                mode: steps.length === 1 ? 'single' : 'relay',
+                demo: false,
+                ...(steps.length > 1 && { tokenLimit }),
+                prompt: name,
+                updatedAt: Date.now(),
+                steps,
+              },
+            ]),
+          )
+          window.dispatchEvent(new StorageEvent('storage', { key }))
+        },
+        { steps, name, tokenLimit },
+      )
+      await page.getByTitle(name, { exact: true }).click()
+      await l('button.send-task').click()
+      await approve.waitFor()
+    }
+    async function drop(step) {
+      connected = [client(step)]
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+      await l('dialog[open] .text')
+        .filter({ hasText: zh ? '仅用' : 'Run with' })
+        .click()
+      await l('dialog[open] .budget-control').waitFor()
+    }
+    const output = page.getByLabel(zh ? '每次输出 Token' : 'Output tokens per call', { exact: true })
+    for (const [relayCap, configured] of [
+      [256, ''],
+      [256, '1024'],
+      [1024, '384'],
+    ]) {
+      await prepare([router, local], 'Keep cap ' + (configured || 'default'), relayCap)
+      if (configured) {
+        await l('dialog .budget-control summary').click()
+        await output.fill(configured)
+      }
+      await drop(router)
+      await approve.waitFor()
+      const limit = Math.min(relayCap, Number(configured) || Infinity)
+      assert.equal(await output.inputValue(), String(limit))
+      await approve.click()
+      await l('.follow-up').waitFor()
+      assert.deepEqual(requests.at(-1), { outputLimit: limit, tokenLimit: undefined })
+    }
+    await prepare([cli, local], 'Unsupported limit')
+    await drop(cli)
+    await l('dialog .budget-warning').waitFor()
+    assert.equal(await l('dialog[open] .primary').isDisabled(), true)
+    assert.equal(await output.inputValue(), '256')
+    assert.equal(requests.length, 3)
+    await prepare([router, local], 'Overage')
+    await l('dialog .budget-control summary').click()
+    await page.getByLabel(zh ? '任务总额 (USD)' : 'Task total (USD)', { exact: true }).fill('0.003')
+    await approve.click()
+    const report = l('.budget-report')
+      .filter({ hasText: zh ? '服务商回报' : 'Provider reported' })
+      .first()
+    await report.waitFor()
+    assert.match(await report.innerText(), zh ? /可再预留 \$0(?!\.)/ : /Available to reserve · \$0(?!\.)/)
+    await page.waitForFunction(() => !document.querySelector('[data-task-active]'))
+    await prepare([router], 'Hold')
+    const before = requests.length
+    await approve.click()
+    await page.waitForFunction(() => {
+      const row = JSON.parse(localStorage.getItem('concentus:history:v1'))?.[0]
+      return row?.prompt === 'Hold' && row.results[0].attempted
+    })
+    assert.equal(requests.length, before + 1)
+    await page.close({ runBeforeUnload: false })
+    const next = await open()
+    await next.locator('.history-entry > button:first-child').first().click()
+    await next.locator('.execution-log summary').click()
+    const text = await next.locator('.execution-totals').innerText()
+    assert.match(text, zh ? /本次自动调用 · 1 次尝试/ : /This run · 1 attempt/)
+    assert.match(text, zh ? /1 次费用未知/ : /1 with unknown cost/)
+    assert.equal(requests.length, before + 1)
+    assert.deepEqual(problems, [])
+    console.log(
+      'PASS',
+      locale,
+      'relay fallback caps, unsupported routes, overage and uncapped dispatch after forced close',
+    )
+  } finally {
+    await context.close()
+    app.emit('shutdown')
+    app.closeAllConnections()
+    app.close()
+  }
+}
+
 async function main() {
   const browser = await chromium.launch({ channel: 'chrome' })
   try {
-    for (const locale of ['zh-CN', 'en-US']) await run(browser, locale)
+    for (const locale of ['zh-CN', 'en-US']) {
+      await checkAdmission(browser, locale)
+      await run(browser, locale)
+    }
   } finally {
     await browser.close()
   }

@@ -25,6 +25,8 @@ Both desktop editions share `%LOCALAPPDATA%\Concentus\Data`. Uninstalling preser
 
 ## In-app updates
 
+If a check fails, the app keeps the last known download progress. Reconnect and verify the update before installing. If another process is holding a file, retry cleanup once it is free. Progress clears after cleanup succeeds.
+
 From v0.30.3, an open browser pane pauses automatic restarts. Save any web form edits before installing. A download making progress can continue. A 30-second stall triggers a retry. After restart, the local service and main UI are checked independently of third-party client scans.
 
 From v0.30.2, browser sign-in and unsaved answers pause restart. Finish or cancel sign-in, handle the unsaved answer and approve installation again. Third-party client downloads can also resume. After 30 seconds without progress, the downloader retries up to three times. Retry manually to continue, or cancel to remove progress. Downloads with different versions or digests are kept separate.
@@ -69,7 +71,15 @@ On the desktop app, open the browser at the top right. Select up to 4,000 charac
 
 For manual web steps, choose the destination if multiple replies are waiting. Only the selected text goes into a reply. Check the full response, especially JSON, before submitting it. Pasting the task itself or a repeated contribution to a budgeted discussion triggers a warning. Use copy and paste for longer answers or exact formatting.
 
+## Health & diagnostics
+
+Open **Settings → Health & diagnostics** for local service, six client checks, history storage and update status. A recheck may contact configured account services. Login results can appear before the model list finishes. Manual refresh retries an inconclusive sign-in check once. A confirmed sign-out requires signing in again.
+
+**Export report** saves a local JSON file with platform, version, states, counts and timing and retry information for up to 20 recent scans in this page session. It omits account names, keys, model names, command output, project paths and conversation text. Nothing is uploaded automatically. Inspect the file before sharing.
+
 ## Local storage and recovery
+
+Long tasks reuse unchanged step content. Broken continuation links are flagged separately so readable records remain exportable. If migration fails, export readable records before freeing space. Keep the original app data until you have a backup.
 
 The first upgrade migrates the index and per-task content in a single transaction. Large histories load summaries first and fetch bodies for details, full-text searches or exports. A failed migration keeps the old records. If space runs out, export readable history, free space and reload. Close older windows before upgrading to avoid simultaneous writes across versions.
 
@@ -99,6 +109,10 @@ Workspace records the last task’s time, status, file and model counts, and exe
 Reload the same window to return to a pending review while the session is valid. The update panel also links back to the workspace. On desktop, enable local drafts and separately confirm **Save review locally** to encrypt the proposal, original files and selected dependencies for up to seven days. The local profile holds the recovery key. Reopen the same folder to review or delete it. Applying changes requires a file check and your confirmation. Disabling local drafts removes the key. The service cleans up expired files.
 
 ## Develop a local project with one or more models
+
+Check the selected files after restoring a snapshot. Verification flags test changes and can run the original tests in another copy. Missing or unverifiable checks cannot earn a pass. On macOS, undoing a deletion or restoring a new snapshot preserves recorded executable permissions.
+
+If the final response is interrupted, pause the lookup and keep the receipt. Check again, review or discard the result in the same session without another model call. After a service restart or an expired receipt, check the actual files before running the task again.
 
 **Snapshots** capture affected files before applying, undoing or restoring workspace changes. Reopen the same path, preview a snapshot, select files and confirm. Restore removes newly added files and recreates deleted ones. Conflicting later edits block restoration of those files. If the snapshot cannot be saved, writing stops. Terminal command effects are outside this protection.
 
@@ -156,6 +170,8 @@ Choose **English** or **中文** at the top right, or open **Settings → Langua
 A task keeps the coordination instructions it started with. For team discussions and relays, models are asked to answer in the requested language, or in the language of the original prompt if you do not specify one. Changing the interface leaves user text and model replies untouched. Markdown exports use the current interface language for headings and system labels.
 
 ## Choose how to work
+
+For a spending limit, each call counts at the higher of its reservation and its known reported cost. An overrun blocks further paid calls. Requests already dispatched can still incur charges. Switching a relay to a single model retains applicable output limits. After disconnection, check the execution log for attempted calls and unknown usage.
 
 Expand **Execution log** in an answer to see model steps, calls, retries, time and usage. Reported, estimated and unknown values are distinguished. Failed or stopped calls may incur charges. Check your provider’s bill for actual costs. A reused answer does not count as a new call. Logs stay with the task and appear in Markdown exports. Changed rates or effective limits require fresh approval before execution.
 

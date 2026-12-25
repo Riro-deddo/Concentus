@@ -1,6 +1,7 @@
 import { language, systemText, t, useLanguage } from './i18n'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { fetchClients, startScan } from './clientRefresh'
 import { carriedResults } from '../shared/relay-checkpoint.mjs'
 import {
   comparisonPlan,
@@ -248,6 +249,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   const revision = useRef<string | undefined>(undefined)
   const scan = useRef(0)
   const scanning = useRef(false)
+  const manualScan = useRef(false)
   const [watching, setWatching] = useState(false)
   const [supportsWorkflows, setSupportsWorkflows] = useState(false)
   const [supportsDiscussions, setSupportsDiscussions] = useState(false)
@@ -379,15 +381,26 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   const refresh = useCallback(
     async (reason: 'normal' | 'return' | 'manual' | 'change' = 'normal') => {
       const ticket = ++scan.current
+      const trace = startScan(ticket, reason)
       scanning.current = true
       const manual = reason === 'manual'
+      manualScan.current = manual
       if (manual || !seeded.current) setLoading(true)
       try {
         const force = (manual || reason === 'return') && !!revision.current
-        const data = await (
-          await (force ? api('clients/refresh', { accounts: manual }) : api('clients'))
-        ).json()
-        if (ticket !== scan.current) return
+        const data = await fetchClients(force, manual, (row) => {
+          trace.record(row, true)
+          if (ticket !== scan.current) return
+          setClients((previous) => {
+            if (ticket !== scan.current) return previous
+            return previous.some((c) => c.id === row.id)
+              ? previous.map((c) => (c.id === row.id ? row : c))
+              : [...previous, row]
+          })
+        })
+        if (ticket !== scan.current) return trace.finish('stale')
+        for (const row of data.clients) trace.record(row)
+        trace.finish('applied')
         revision.current = data.revision
         setDesktop(data.desktop === true)
         setDesktopUpdates(data.desktop === true && data.desktopUpdates === true)
@@ -410,7 +423,8 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         if (manual)
           notify(
             list.some(
-              (c: Client) => c.discoveryError || c.qwenLogin === 'failed' || c.browserLogin === 'failed',
+              (c: Client) =>
+                c.probeReason || c.discoveryError || c.qwenLogin === 'failed' || c.browserLogin === 'failed',
             )
               ? t(
                   '已刷新，部分账号清单暂时不可用。',
@@ -431,7 +445,8 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           }
         })
       } catch {
-        if (ticket !== scan.current) return
+        if (ticket !== scan.current) return trace.finish('stale')
+        trace.finish('failed')
         setOnline(false)
         setWatching(false)
         revision.current = undefined
@@ -446,6 +461,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       } finally {
         if (ticket === scan.current) {
           scanning.current = false
+          manualScan.current = false
           setLoading(false)
         }
       }
@@ -515,9 +531,13 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     }
     function onReturn() {
       window.clearTimeout(focusTimer)
+      // A pending focus timer must never supersede the user's newer check.
+      if (manualScan.current) return
+      const generation = scan.current
       if (!document.hidden)
         focusTimer = window.setTimeout(() => {
-          if (!disposed && !document.hidden) void refresh('return')
+          if (!disposed && !document.hidden && generation === scan.current && !manualScan.current)
+            void refresh('return')
         }, 180)
     }
     const id = window.setInterval(check, settingUp ? 1200 : watching ? 5000 : 20000)
@@ -699,6 +719,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     if (unsaved && removal.kind === 'history' && (!removal.run || removal.run.id === unsaved.id))
       return notify(t('请先保存或放弃未保存的结果。', 'Save or discard the unsaved result first.'))
     let next: Run[]
+    let reopened: Run | undefined
     try {
       next = await changeHistory(
         (all) => {
@@ -710,6 +731,10 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
                 ? removeTask(all, removal.run.id)
                 : []
           if (overflowsCheckpoints(all, updated)) throw new CheckpointLimit()
+          // The transaction has hydrated the bodies. Its return value may
+          // contain only summaries, which must never feed detail or export.
+          if (removal.kind === 'history' && removal.run && current?.resumedBy === removal.run.id)
+            reopened = updated.find((run) => run.id === current.id)
           return updated
         },
         removal.kind === 'history' && !removal.run,
@@ -734,8 +759,10 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         t('无法更新浏览器历史，未保存更改。', 'Unable to update history. Your changes were not saved.'),
       )
     }
-    if (removal.kind === 'history' && removal.run && current?.resumedBy === removal.run.id)
-      setCurrent(next.find((run) => run.id === current.id) ?? current)
+    if (reopened) {
+      const parent = reopened
+      setCurrent((shown) => (shown?.id === parent.id ? parent : shown))
+    }
     if (removal.kind === 'history' && current && (!removal.run || current.id === removal.run.id)) {
       setCurrent(null)
       if (!active && view === 'results') nav('history')
@@ -911,7 +938,9 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         !result.carried &&
         (result.status === 'done' ||
           result.status === 'error' ||
-          (result.status === 'running' && task.budget) ||
+          // A provider can bill an uncapped request before any answer arrives.
+          // Only the first dispatch event is durable, never streaming deltas.
+          (result.status === 'running' && old.status !== 'running' && !task.demo) ||
           (result.status === 'skipped' && result.attempted))
       )
         void checkpoint(taskSnapshot(task))
@@ -1162,6 +1191,12 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         team.callBudget = Math.min(team.callBudget, maxCalls(only.length, team.rounds ?? 0))
     }
     const mode = only.length === 1 ? 'single' : review.mode
+    // A single model has no relay prompt. Carry its cap into the ordinary
+    // budget so an unsupported route stays blocked until the user edits it.
+    const relayCap =
+      mode === 'single' && review.tokenLimit !== undefined
+        ? Math.min(review.tokenLimit, review.limits?.outputTokens ?? Infinity)
+        : undefined
     const change = {
       mode,
       selected,
@@ -1186,12 +1221,21 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         ? [t('同一模型将被多次调用，分别计费。', 'Duplicate models will be called and charged separately.')]
         : []),
       t('已移除不可用模型，请核对分工和预算。', 'Unavailable models removed. Review the roles and budget.'),
+      ...(relayCap !== undefined
+        ? [
+            t(
+              '已将接力上限转为单次输出上限。清空此项后，模型输出将不再受此限制。',
+              'The relay limit is now a per-call cap. Clearing it removes that output limit.',
+            ),
+          ]
+        : []),
     ])
     setReview({
       ...review,
       mode,
       steps: only,
       team,
+      ...(relayCap !== undefined && { limits: { ...review.limits, outputTokens: relayCap } }),
       tokenLimit: mode === 'relay' ? review.tokenLimit : undefined,
     })
   }
@@ -1496,6 +1540,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           update={(c) => {
             ++scan.current
             scanning.current = false
+            manualScan.current = false
             setLoading(false)
             setClients((list) => list.map((item) => (item.id === c.id ? c : item)))
           }}
@@ -1999,6 +2044,9 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       online={online}
       desktop={desktop}
       desktopUpdates={desktopUpdates}
+      clients={clients}
+      watching={watching}
+      checkHealth={() => refresh('manual')}
       loginPending={loginPending}
       unsaved={!!unsaved}
       manageStorage={() => setStorageOpen(true)}

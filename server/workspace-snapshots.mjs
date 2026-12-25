@@ -3,7 +3,14 @@
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto'
 import { lstat, mkdir, readFile, readdir, realpath, rename, unlink, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { applyChanges, snapshotFiles, validateChanges, WorkspaceFileError } from './workspace-files.mjs'
+import {
+  applyChanges,
+  captureDeletionModes,
+  reverseChange,
+  snapshotFiles,
+  validateChanges,
+  WorkspaceFileError,
+} from './workspace-files.mjs'
 
 const days = 30
 const lifetime = days * 86400000
@@ -202,9 +209,9 @@ export async function snapshotAction(dataDir, session, body, commit) {
     paths.length > changes.length
   )
     invalid()
-  const approved = changes
-    .filter((c) => paths.includes(c.path) && c.state === 'ready')
-    .map(({ path, before, after }) => ({ path, before, after }))
+  const approved = record.changes
+    .filter((c, i) => paths.includes(c.path) && changes[i].state === 'ready')
+    .map(reverseChange)
   if (approved.length !== paths.length)
     throw new WorkspaceFileError(
       '所选文件在快照之后有变更，未覆盖。请重新检查。',
@@ -219,6 +226,7 @@ export async function snapshotAction(dataDir, session, body, commit) {
 // still be inspected. Only remove an unused receipt if all originals remain.
 export async function writeWithSnapshot(dataDir, session, changes, kind, signal, check) {
   signal?.throwIfAborted()
+  changes = await captureDeletionModes(session.root, changes)
   let saved
   if (dataDir) {
     try {
@@ -244,4 +252,5 @@ export async function writeWithSnapshot(dataDir, session, changes, kind, signal,
     throw error
   }
   if (saved) await records(saved.dir).catch(() => {})
+  return changes
 }

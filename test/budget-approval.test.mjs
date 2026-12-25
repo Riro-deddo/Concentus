@@ -164,6 +164,175 @@ test('content filtering and tool stops keep valid token counters and billing wit
     }
 })
 
+test('an initial checkpoint interrupted before dispatch acknowledgement has uncertain call counts', () => {
+  const run = taskSnapshot({
+    ...task,
+    limits: undefined,
+    results: [{ status: 'waiting' }, { status: 'waiting' }],
+  })
+  assert.equal(runTotals(run, task.steps).partial, true)
+  assert.equal(runTotals({ ...run, budget: { calls: 0 } }, task.steps).partial, false)
+})
+
+test('a reported overage blocks later paid relay calls without erasing the first answer', async (t) => {
+  const steps = [paid, { ...paid, model: 'sample/second' }]
+  const spec = validate({ ...task, steps, limits: { usd: 0.025, calls: 2 } })
+  for (const cost of [0.001, 0.014, 0.035]) {
+    let sent = 0
+    const clients = createConnections({
+      quote,
+      async fetchImpl() {
+        sent++
+        return Response.json({
+          choices: [{ message: { content: 'body' + sent }, finish_reason: sent === 1 ? 'length' : 'stop' }],
+          usage: { prompt_tokens: 123, completion_tokens: 8, cost: sent === 1 ? cost : 0.0001 },
+        })
+      },
+    })
+    t.after(() => clients.clear())
+    await clients.connect({ provider: 'openrouter', apiKey: 'fixture-test-only' })
+    const rows = []
+    await execute(spec, {
+      ...clients,
+      signal: signal(),
+      executionDetails: true,
+      emit: (e) => (rows[e.index] = e),
+    })
+    const blocked = cost + 0.011024 > spec.limits.usd
+    assert.equal(sent, blocked ? 1 : 2)
+    assert.equal(rows[0].output, 'body1')
+    assert.equal(rows[0].reportedUsd, cost)
+    assert.equal(rows[1].budget.calls, sent)
+    if (blocked) {
+      assert.equal(rows[1].budget.exposureUsd, cost)
+      assert.equal(rows[1].status, 'error')
+      assert.equal(rows[1].attempted, false)
+      assert.match(rows[1].error, /预算/)
+    } else assert.equal(rows[1].status, 'done')
+  }
+})
+
+test('a bill received before stream completion blocks the next paid admission immediately and only counts once', async () => {
+  const finish = Promise.withResolvers()
+  const ledger = createTaskBudget({
+    steps: [paid],
+    limits: { usd: 0.03 },
+    quote,
+    async invoke(step) {
+      if (step.prompt === 'stream') {
+        step.onCost(0.02)
+        step.onCost(0.02)
+        return finish.promise
+      }
+      return 'unexpected dispatch'
+    },
+  })
+  const pending = ledger.invoke({ ...paid, prompt: 'stream' })
+  try {
+    await assert.rejects(ledger.invoke({ ...paid, prompt: 'queued' }), /预算/)
+  } finally {
+    finish.resolve('ok')
+    await pending
+  }
+  assert.equal(ledger.summary().reportedUsd, 0.02)
+  assert.equal(ledger.summary().exposureUsd, 0.02)
+})
+
+test('single-model fallback also respects the lower verified output ceiling', async () => {
+  const caps = []
+  const ledger = createTaskBudget({
+    steps: [paid],
+    limits: { outputTokens: 1024 },
+    quote,
+    invoke: async (step) => caps.push(step.outputLimit),
+  })
+  await ledger.invoke(paid)
+  assert.deepEqual(caps, [512])
+})
+
+test('concurrent costs stay reserved independently, including charges reported before failure', async () => {
+  const held = Promise.withResolvers()
+  const ledger = createTaskBudget({
+    steps: [paid, local],
+    limits: { usd: 0.034 },
+    quote,
+    async invoke(step) {
+      if (step.prompt === 'pending') return held.promise
+      if (step.prompt === 'refused') {
+        step.onCost(0.0120000001)
+        throw Error('refused')
+      }
+      return 'ok'
+    },
+  })
+  const waiting = ledger.invoke({ ...paid, prompt: 'pending' })
+  try {
+    await assert.rejects(ledger.invoke({ ...paid, prompt: 'refused' }), /refused/)
+    await assert.rejects(ledger.invoke({ ...paid, prompt: 'would exceed cap' }), /预算/)
+    assert.equal(ledger.summary().exposureUsd, 0.023024001)
+    assert.equal(await ledger.invoke(local), 'ok')
+  } finally {
+    held.resolve('ok')
+    await waiting
+  }
+})
+
+test('a broken billing trailer preserves validated usage and the first terminal error', async () => {
+  for (const filtered of [false, true]) {
+    const received = []
+    const stream = new ReadableStream({
+      start(controller) {
+        const finish = filtered
+          ? 'data: {"choices":[{"finish_reason":"content_filter"}]}\n\n'
+          : 'data: {"choices":[{"finish_reason":"stop"}]}\n\n'
+        controller.enqueue(
+          new TextEncoder().encode(
+            finish + 'data: {"choices":[],"usage":{"prompt_tokens":123,"completion_tokens":8}}\n\n',
+          ),
+        )
+      },
+      pull(controller) {
+        controller.error(Error('network lost'))
+      },
+    })
+    await assert.rejects(
+      readCloudStream(
+        stream,
+        'openrouter',
+        'fixture',
+        () => assert.fail(),
+        signal(),
+        (row) => received.push(row),
+      ),
+      filtered ? /拒绝/ : /流中断/,
+    )
+    assert.deepEqual(received, [{ inputTokens: 123, outputTokens: 8 }])
+  }
+})
+
+test('a malformed final event keeps only counters from a confirmed terminal choice', async () => {
+  for (const terminal of [true, false]) {
+    const received = []
+    const data = {
+      choices: [{ finish_reason: terminal ? 'stop' : null }],
+      usage: { prompt_tokens: 123, completion_tokens: 8 },
+    }
+    const response = new Response('data: ' + JSON.stringify(data) + '\n\ndata: {"truncated":')
+    await assert.rejects(
+      readCloudStream(
+        response.body,
+        'openrouter',
+        'fixture',
+        () => assert.fail(),
+        signal(),
+        (row) => received.push(row),
+      ),
+      /无效/,
+    )
+    assert.deepEqual(received, terminal ? [{ inputTokens: 123, outputTokens: 8 }] : [])
+  }
+})
+
 test('a never-closing billing trailer is cancelled and cannot replace the original error', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   let cancelled = false
