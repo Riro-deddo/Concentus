@@ -72,9 +72,14 @@ async function check() {
     await mode('并行对比')
     await click('.add-material')
     await l('.material-menu').waitFor()
+    assert.equal(await l('.material-panel input[type=file]').isVisible(), false)
     await archive('menu')
     const batch = ['common-log', 'private-source', 'do-not-send']
-    await l('.material-panel input[type=file]').setInputFiles(
+    const choosing = page.waitForEvent('filechooser')
+    await page.getByRole('button', { name: /添加文件或图片/ }).click()
+    const chooser = await choosing
+    assert.ok(chooser.isMultiple())
+    await chooser.setFiles(
       batch.map((name) => ({
         name: name + '.log',
         mimeType: 'text/plain',

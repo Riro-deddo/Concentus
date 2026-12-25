@@ -67,8 +67,8 @@ dialog label {
   font-size: 0.94em;
   font-weight: 600;
 }
-dialog input,
-dialog select {
+dialog input:where(:not([hidden])),
+dialog select:where(:not([hidden])) {
   display: block;
   margin-top: 0.5em;
   width: 100%;

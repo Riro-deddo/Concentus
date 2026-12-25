@@ -43,15 +43,6 @@ const assert = require('node:assert/strict')
         viewport,
         reducedMotion: 'reduce',
         serviceWorkers: 'block',
-        storageState: {
-          cookies: [],
-          origins: [
-            {
-              origin: new URL(base).origin,
-              localStorage: [{ name: 'concentus:history:v1', value: JSON.stringify(entries) }],
-            },
-          ],
-        },
       })
       context.setDefaultTimeout(12000)
       context.on('weberror', (e) => errors.push([test, e.error().message]))
@@ -60,6 +51,26 @@ const assert = require('node:assert/strict')
       })
       await context.route('**/*', (r) => (r.request().url().startsWith(base) ? r.continue() : r.abort()))
       const page = await context.newPage()
+      // Keep the origin alive between writing the legacy store and loading the
+      // app. A throwaway storageState page closes without verifying the write.
+      // Never reseed on reload, which would mask a failed migration.
+      if (entries.length) {
+        const fixture = base + 'legacy-fixture'
+        await page.route(
+          fixture,
+          (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html>' }),
+          {
+            times: 1,
+          },
+        )
+        await page.goto(fixture)
+        const written = await page.evaluate((raw) => {
+          const key = 'concentus:history:v1'
+          localStorage.setItem(key, raw)
+          return localStorage.getItem(key) === raw
+        }, JSON.stringify(entries))
+        assert.ok(written, test + ': legacy fixture must be readable before navigation')
+      }
       return { context, page }
     }
     async function load(p) {
@@ -269,10 +280,18 @@ const assert = require('node:assert/strict')
       answer = 'sample output '.repeat(2300)
       const { context, page } = await open('large', pending)
       await load(page)
+      const migrated = await page.evaluate(database)
+      assert.deepEqual(
+        migrated.rows.map((row) => row.id),
+        pending.map((row) => row.id),
+      )
+      assert.deepEqual(migrated.rows, pending)
+      const mirrorSize = () => localStorage.getItem('concentus:history:v1')?.length ?? null
+      assert.equal(await page.evaluate(mirrorSize), null, 'large mirror removed after initial migration')
       await submit(page)
       await page.locator('.follow-up').waitFor()
       await load(page)
-      assert.equal(await page.evaluate(() => localStorage.getItem('concentus:history:v1')), null)
+      assert.equal(await page.evaluate(mirrorSize), null, 'large mirror absent after reload')
       await settings(page)
       const dl = page.waitForEvent('download')
       await button(page, '导出全部历史').click()
@@ -548,7 +567,7 @@ const assert = require('node:assert/strict')
       await context.close()
       console.log('PASS removing a continuation keeps parent details and Markdown export intact')
     }
-    const database = async (options = {}) => {
+    async function database(options = {}) {
       const db = await new Promise((resolve, reject) => {
         const req = indexedDB.open('concentus-history', 1)
         req.onsuccess = () => resolve(req.result)
@@ -1111,7 +1130,7 @@ const assert = require('node:assert/strict')
       try {
         await submit(page)
         await page.waitForFunction(
-          () => JSON.parse(localStorage.getItem('concentus:history:v1'))[0]?.results[0].attempted,
+          () => JSON.parse(localStorage.getItem('concentus:history:v1') || '[]')[0]?.results[0].attempted,
         )
         const other = await context.newPage()
         await load(other)
