@@ -105,6 +105,27 @@ test('a directed turn can only answer its own peer or the user, including when a
   assert.doesNotMatch(requests.at(-1).prompt, /双方决定|请回复/)
 })
 
+test('an old explicit quote survives clipping only within the intended audience', async () => {
+  const { run, requests } = fixture(() => silent)
+  const context = async (to, replyTo) => {
+    const messages = [
+      row(1, 'user', '*', 'Old public decision'),
+      row(2, peer, me, 'Only the participants saw this'),
+      row(3, peer, 'codex:', 'SECRET other participants', true),
+      ...Array.from({ length: 24 }, (_, i) => row(i + 4, 'user', '*', 'Recent public note')),
+      { ...row(28, 'user', to, 'Please follow up'), replyTo },
+    ]
+    await run({ messages, read: 27 })
+    assert.doesNotMatch(requests.at(-1).prompt, /SECRET/)
+    return JSON.parse(requests.at(-1).prompt.split('\n').at(-1))
+  }
+  assert.equal((await context('*', 1)).quoted.text, 'Old public decision')
+  assert.equal((await context('*', 2)).quoted, undefined)
+  assert.equal((await context(me, 2)).quoted.text, 'Only the participants saw this')
+  assert.equal((await context(me, 3)).quoted, undefined)
+  assert.equal((await context(me, 27)).quoted, undefined)
+})
+
 test('one complete JSON fence is readable and keeps directed replies private', async () => {
   const wrap = (text) => '```json\r\n' + text + '\r\n```'
   let answer = wrap(post('user', '书海探秘'))

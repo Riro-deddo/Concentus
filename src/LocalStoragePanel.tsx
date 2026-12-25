@@ -5,6 +5,7 @@ import {
   backupHistory,
   backupIsCurrent,
   changeHistory,
+  withRunLock,
   HistoryConflict,
   unreadableHistory,
   historySize,
@@ -156,12 +157,7 @@ export default function LocalStoragePanel({ runs, changed, busy, protectedId }: 
           action.type === 'isolated',
           action.type === 'import' ? 'all' : [],
         )
-      const next = navigator.locks
-        ? await navigator.locks.request('concentus:run', { ifAvailable: true }, (lock) => {
-            if (!lock) throw new HistoryConflict()
-            return edit()
-          })
-        : await edit()
+      const next = await withRunLock(edit)
       changed(next)
       message(
         action.type === 'import'

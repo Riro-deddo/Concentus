@@ -198,19 +198,31 @@ export async function verifyWorkspace(session, body, signal, identity, begin) {
   const pending = session.pending
   if (!pending || pending.token !== body.token) stale()
   const plan = selection(body)
-  const previous = pending.verification?.plan
+  const prior = pending.verification
+  const previous = prior?.plan
   if (previous?.checks.some(({ kind, path }) => !plan.checks.some((c) => c.path === path && c.kind === kind)))
     throw new WorkspaceFileError(
       '请保留之前的检查项目。可以补充检查或调整依赖。',
       'Keep the previous checks. You can add checks or adjust dependencies.',
     )
-  // Replacing a successful run immediately revokes its permission to apply,
-  // even if the new request is subsequently cancelled or fails to launch.
+  // Both the baseline and candidate have to fit, including unchanged
+  // dependencies. An impossible plan must not become a mandatory check.
+  let snapshotData
+  try {
+    snapshotData = await snapshot(session, pending, plan, identity)
+  } catch (error) {
+    if (body.reportPreflight === true && error instanceof WorkspaceFileError)
+      return { status: 'not-started', message: body.language === 'en' ? error.en : error.message }
+    throw error
+  }
+  if (session.pending !== pending || pending.verification !== prior) stale()
+  // As soon as a viable attempt starts, revoke any earlier authorization
+  // even if the new request is cancelled or cannot launch its commands.
   const record = { token: pending.token, status: 'interrupted', plan }
   pending.verification = record
   if (begin) await begin(record)
   signal?.throwIfAborted()
-  const { files, digest } = await snapshot(session, pending, plan, identity)
+  const { files, digest } = snapshotData
   async function current() {
     signal?.throwIfAborted()
     if (

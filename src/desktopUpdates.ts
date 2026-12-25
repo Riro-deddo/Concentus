@@ -5,8 +5,9 @@ import { t } from './i18n'
 
 type Action = 'check' | 'download' | 'install' | 'discard'
 type Status = {
+  lastUpdate?: import('./updateReceipt').UpdateReceipt
   current: string
-  phase: 'idle' | 'checking' | 'available' | 'downloading' | 'ready' | 'installing' | 'error'
+  phase: 'idle' | 'checking' | 'available' | 'downloading' | 'ready' | 'installing' | 'verifying' | 'error'
   release?: { version: string; size: number; notes: string; notesEn: string }
   received?: number
   clearing?: boolean
@@ -47,6 +48,8 @@ function notification(status: Status, queued: boolean, reminder?: Reminder) {
       )
     case 'ready':
       return queued ? t('等待重启', 'Restart pending') : t('更新已就绪', 'Update ready')
+    case 'verifying':
+      return t('正在核实安装状态', 'Verifying installation')
     case 'installing':
       return t('正在安装', 'Installing')
     case 'error':
@@ -142,7 +145,7 @@ export function useDesktopUpdates(
           // A failed first read must leave Settings usable and schedule another check.
           if (!previous) return { current: '', canInstall: false, phase: 'error', error: 'check' }
           // The app normally exits during installation. A dropped connection isn't a failed update.
-          if (previous.phase === 'installing') return { ...previous }
+          if (previous.phase === 'installing' || previous.phase === 'verifying') return { ...previous }
           return {
             ...previous,
             phase: 'error',
@@ -181,10 +184,15 @@ export function useDesktopUpdates(
       return
     if (phase === 'error' && status.error === 'check')
       return retryUpdateCheck(window, () => void request('check'))
-    const poll = clearing || phase === 'checking' || phase === 'downloading' || phase === 'installing'
+    const poll =
+      clearing ||
+      phase === 'checking' ||
+      phase === 'downloading' ||
+      phase === 'installing' ||
+      phase === 'verifying'
     const timeout = window.setTimeout(
       () => void request(poll ? undefined : 'check'),
-      phase === 'installing' ? 1000 : poll ? 500 : 6 * hour,
+      phase === 'verifying' ? 3000 : phase === 'installing' ? 1000 : poll ? 500 : 6 * hour,
     )
     return () => clearTimeout(timeout)
   }, [enabled, phase, status, requesting, queued, request, clearing, retryDiscard])
@@ -271,6 +279,7 @@ export function useDesktopUpdates(
     queued,
     requesting,
     clearing,
+    refreshStatus: () => void request(),
     close: () => setOpen(false),
     later: () => dismiss(false),
     skip: () => dismiss(true),

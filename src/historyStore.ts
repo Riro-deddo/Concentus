@@ -60,6 +60,54 @@ function connect(): Promise<IDBDatabase> {
   return pending
 }
 
+// Without Web Locks a second window can mistake a running checkpoint for a
+// crashed task. Compare and reserve the owner in one IndexedDB transaction,
+// before advancing a parent or deleting anything. No task content goes here.
+async function lease(owner: string, action: 'acquire' | 'renew' | 'release') {
+  const db = await connect()
+  return new Promise<boolean>((resolve, reject) => {
+    const tx = db.transaction(store, 'readwrite')
+    const table = tx.objectStore(store)
+    const name = 'run-owner:v1'
+    const request = table.get(name)
+    let granted = false
+    request.onsuccess = () => {
+      const previous = request.result
+      const now = Date.now()
+      if (action === 'acquire') {
+        if (previous?.until > now && previous.until <= now + 90000) return
+      } else if (previous?.owner !== owner) return
+      if (action === 'release') table.delete(name)
+      else table.put({ owner, until: now + (document.hidden ? 90000 : 20000) }, name)
+      granted = true
+    }
+    tx.oncomplete = () => resolve(granted)
+    tx.onabort = () => reject(tx.error ?? Error('Task coordination unavailable'))
+  })
+}
+
+export async function withRunLock<T>(action: () => T | Promise<T>): Promise<T> {
+  if (navigator.locks)
+    return navigator.locks.request('concentus:run', { ifAvailable: true }, async (lock) => {
+      if (!lock) throw new HistoryConflict()
+      return action()
+    })
+  const owner = crypto.randomUUID()
+  if (!(await lease(owner, 'acquire'))) throw new HistoryConflict()
+  // Allow for background timer throttling, but never let a crashed owner
+  // block a later session forever. A late release cannot delete a new lease.
+  const renew = () => void lease(owner, 'renew').catch(() => {})
+  const timer = window.setInterval(renew, 5000)
+  document.addEventListener('visibilitychange', renew)
+  try {
+    return await action()
+  } finally {
+    window.clearInterval(timer)
+    document.removeEventListener('visibilitychange', renew)
+    await lease(owner, 'release').catch(() => {})
+  }
+}
+
 function unpack(raw: unknown) {
   if (typeof raw !== 'string') return decodeHistory(raw)
   try {

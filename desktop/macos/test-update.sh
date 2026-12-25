@@ -6,32 +6,85 @@ set -euo pipefail
 stage=$1
 version=$2
 port=$3
+round=$4
+out="$PWD"
+probe="$out/../desktop/macos/update-probe.py"
 [[ "$stage" == "$RUNNER_TEMP"/concentus.* && -f Concentus-macOS.dmg ]]
 sourceApp="$stage/Installed Mac/Concentus.app"
 node="$sourceApp/Contents/MacOS/node"
+stage="$stage/round-$round"
+mkdir "$stage"
 app="$stage/Update Fixture/Concentus.app"
 data="$HOME/Library/Application Support/Concentus/Data"
 mkdir "$stage/Update Fixture"
-ditto "$sourceApp" "$app"
+previous=0.0.1
+if [[ $round == 3 ]]; then
+  previous=0.31.0
+  mkdir "$stage/previous"
+  hdiutil attach -readonly -nobrowse -mountpoint "$stage/previous" "$out/previous.dmg"
+  trap 'hdiutil detach "$stage/previous" || true' EXIT
+  codesign --verify --deep --strict --all-architectures "$stage/previous/Concentus.app"
+  ditto "$stage/previous/Concentus.app" "$app"
+  hdiutil detach "$stage/previous"
+  trap - EXIT
+else
+  ditto "$sourceApp" "$app"
+fi
 config="$app/Contents/Info.plist"
-plutil -replace CFBundleVersion -string 0.0.1 "$config"
-plutil -replace CFBundleShortVersionString -string 0.0.1 "$config"
 resources="$app/Contents/Resources/app"
-"$node" -e 'const fs=require("node:fs"),p=process.argv[1];fs.writeFileSync(p,JSON.stringify({...JSON.parse(fs.readFileSync(p)),version:"0.0.1"}))' "$resources/package.json"
+if [[ $round == 3 ]]; then
+  [[ $(plutil -extract CFBundleShortVersionString raw "$config") == "$previous" ]]
+  [[ $("$node" -p 'require(process.argv[1]).version' "$resources/package.json") == "$previous" ]]
+else
+  plutil -replace CFBundleVersion -string "$previous" "$config"
+  plutil -replace CFBundleShortVersionString -string "$previous" "$config"
+  "$node" -e 'const fs=require("node:fs"),p=process.argv[1];fs.writeFileSync(p,JSON.stringify({...JSON.parse(fs.readFileSync(p)),version:"0.0.1"}))' "$resources/package.json"
+fi
+echo "Native update cycle $round from $previous to $version on $(uname -m)"
 
 # Emit the real handoff protocol only in the temporary prior-version copy.
 # The service tests separately cover signature validation and network transfer.
 cat >> "$resources/server/desktop.mjs" <<'NODE'
 
-setTimeout(async () => {
-  const {homedir} = await import('node:os')
-  const {unlink} = await import('node:fs/promises')
-  const fixture = join(homedir(), 'Library/Application Support/Concentus/Data/test-update.json')
-  if (!existsSync(fixture)) return
-  const message = await readFile(fixture, 'utf8')
-  await unlink(fixture)
-  process.stdout.write('UPDATE ' + message + '\n')
-}, 4000)
+// Test-only code, outside the distributed application. Restarts have no
+// ticket. Check the exact PID before scheduling any timer or reading payloads.
+const { homedir } = await import('node:os')
+const { unlink, appendFile } = await import('node:fs/promises')
+const profile = join(homedir(), 'Library/Application Support/Concentus/Data')
+const owner = process.env.CONCENTUS_TEST_OWNER
+const fixture = join(profile, 'handoff-' + owner + '-' + process.ppid)
+await appendFile(join(profile, 'probe-processes'), process.ppid + ' ' + process.pid + '\n')
+if (owner && existsSync(fixture)) {
+  // Both versions load the authenticated client list on the first render.
+  // Wait for that response instead of assuming the app booted in four seconds.
+  const { channel } = await import('node:diagnostics_channel')
+  const completed = channel('http.server.response.finish')
+  let timer
+  const timeout = setTimeout(() => process.exit(2), 45000)
+  function ready({ request, response }) {
+    if (request.method !== 'GET' || request.url !== '/api/clients' || response.statusCode !== 200) return
+    completed.unsubscribe(ready)
+    clearTimeout(timeout)
+    timer = setTimeout(deliver, 1000)
+  }
+  completed.subscribe(ready)
+  async function deliver() {
+    if (closed) return
+    const message = await readFile(fixture, 'utf8')
+    if (closed) return
+    await writeFile(join(profile, 'probe-' + owner), process.ppid + ' ' + process.pid, { flag: 'wx' })
+    await unlink(fixture)
+    if (!closed) process.stdout.write('UPDATE ' + message + '\n')
+  }
+  process.stdin.once('end', () => {
+    clearTimeout(timeout)
+    clearTimeout(timer)
+    completed.unsubscribe(ready)
+  })
+} else if (process.env.GITHUB_ACTIONS === 'true') {
+  // Hold a restored service open briefly after its listener closes.
+  setTimeout(() => {}, 4100)
+}
 NODE
 codesign --force --sign - --timestamp=none "$app"
 codesign --verify --deep --strict "$app"
@@ -58,14 +111,14 @@ mkdirSync(updates, { recursive:true, mode:0o700 })
 const path = join(updates, randomUUID()+'.dmg')
 copyFileSync(image, path)
 const sha256 = scenario === 'corrupt' ? '0'.repeat(64) : createHash('sha256').update(readFileSync(path)).digest('hex')
-writeFileSync(join(dir, 'test-update.json'), JSON.stringify({path,sha256,version}), {flag:'wx'})
+writeFileSync(join(dir, 'probe-payload'), JSON.stringify({path,sha256,version}), {flag:'wx'})
 NODE
   log="$stage/$pass.log"
-  "$app/Contents/MacOS/Concentus" --desktop-update-smoke | tee "$log"
-  expected=0.0.1
+  python3 "$probe" "$app/Contents/MacOS/Concentus" "$data/probe-payload" "$log" "$pass"
+  expected=$previous
   case "$pass" in
     corrupt) grep -q 'Update refused' "$log" ;;
-    rollback) grep -q 'Rollback health confirmed 0.0.1' "$log" ;;
+    rollback) grep -Fq "Rollback health confirmed $previous" "$log" ;;
     upgrade) grep -q "Update health confirmed $version" "$log"; expected=$version ;;
   esac
   [[ $(plutil -extract CFBundleShortVersionString raw "$config") == "$expected" ]]

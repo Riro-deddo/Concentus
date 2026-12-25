@@ -66,6 +66,8 @@ async function launch() {
       send: (payload) => process.stdout.write('UPDATE ' + JSON.stringify(payload) + '\n'),
     })
     createInterface({ input: process.stdin, terminal: false }).on('line', (line) => {
+      if (line === 'UPDATE_CONFIRMED') updates.confirm()
+      if (line.startsWith('UPDATE_STAGE ')) updates.stage(line.slice(13))
       if (line === 'UPDATE_FAILED') updates.installFailed()
       if (line === 'UPDATE_PAUSED') updates.installPaused()
     })

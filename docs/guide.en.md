@@ -75,6 +75,8 @@ An independent draft stays detached after reopening. Ambiguous legacy drafts do 
 
 ## Health & diagnostics
 
+After an update, check the version and last installer result. The local receipt lasts up to 14 days and contains only timing, versions, platform, a random attempt ID, stage and outcome. If progress stalls, refresh status. Wait for the installer to exit before reopening the app to check its version.
+
 Open **Settings → Health & diagnostics** for local service, six client checks, history storage and update status. A recheck may contact configured account services. Login results can appear before the model list finishes. Manual refresh retries an inconclusive sign-in check once. A confirmed sign-out requires signing in again.
 
 During CLI installation, **My models → Clients** shows speed and estimated time left. After restarting, resume or discard a matching partial download less than seven days old. If the file is in use, close the other app and retry cleanup. Health checks list current availability separately from the latest setup attempt in this session.
@@ -114,9 +116,11 @@ Reload the same window to return to a pending review while the session is valid.
 
 ## Collaboration board
 
+Stop before switching accounts. Changing a connection inside Concentus invalidates affected approvals and previews. External CLI account changes may be invisible to the app. Review earlier history before reauthorizing. Cancelled requests may still be billed. Retry an unacknowledged post without changing it to reuse its original delivery ID.
+
 1. Open a project folder in **Workspace** and select **Collaboration board**. Manage members independently of your project task. Use verified models with automatic connections. Website accounts requiring manual replies cannot participate automatically.
 2. Post to everyone or choose an @ recipient. Typing a name alone does not change the audience. Future members can read public posts. Directed messages are visible to you and the models involved. A model may reply to a directed message only to the original sender or to you. Add instructions anytime. Stop an ongoing call if a correction cannot wait for the next turn.
-3. Reading and posting make no model calls. Approve a single reply or set a limit for automatic discussion. Each call handles one unread message. Models take turns, can ask peers for help and can stay silent. Silent calls count toward the limit.
+3. Reading and posting without approval make no model calls. A single reply covers one unread post present at approval. Automatic discussion also includes new posts. Members process their own unread queues in order. Silent calls count toward the limit.
 4. While approved, available members can catch up when they reconnect. Waiting for messages makes no calls. Leaving the board, stopping, losing contact for about 30 seconds or reaching 30 minutes ends the approval. Reopen the same project to continue after confirming again. Check billing before retrying an interrupted call.
 5. Search, filter by member, pin a decision, delete individual posts or clear the board. **Add to task** appends text to a draft for review. Check the recipients before sending it. Project files, notes and task answers are never automatically attached.
 

@@ -11,6 +11,8 @@ fi
 stage=$(mktemp -d "$RUNNER_TEMP/concentus.XXXXXXXX")
 xcrun swiftc -parse-as-library desktop/macos/WindowLayout.swift desktop/macos/WindowLayoutCheck.swift -o "$stage/layout-check"
 "$stage/layout-check"
+xcrun swiftc -parse-as-library -swift-version 5 desktop/macos/Updates.swift desktop/macos/UpdateDeadlineCheck.swift -o "$stage/deadlines"
+"$stage/deadlines"
 mount="$stage/volume"
 app="$stage/Installed Mac/Concentus.app"
 mkdir -p "$mount" "$stage/Installed Mac"
@@ -102,4 +104,18 @@ trap - EXIT
 unset CONCENTUS_PREVIEW_CHECK_PORT
 [[ -z $(find 'Project A' 'Project B' -mindepth 1 -print) ]]
 echo "Three native launches and shutdown checks passed on $(uname -m)."
-bash "$out/../desktop/macos/test-update.sh" "$stage" "$version" "$saved"
+# Read-only previous release. Never launch an unverified download.
+curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 --max-time 100 \
+  https://github.com/Riro-deddo/Concentus/releases/download/v0.31.0/Concentus-macOS.dmg -o previous.dmg
+echo '06b37a67dad0ec6c0f7b8c8716b139a23675c19412fa59b00c158b8166048b9e  previous.dmg' | shasum -a 256 -c -
+for round in 1 2 3; do
+  python3 - "$out/../desktop/macos/test-update.sh" "$stage" "$version" "$saved" "$round" <<'PY'
+import os, signal, subprocess, sys
+check = subprocess.Popen(['bash', *sys.argv[1:]], start_new_session=True)
+try:
+    sys.exit(check.wait(timeout=480))
+except subprocess.TimeoutExpired:
+    os.killpg(check.pid, signal.SIGKILL)
+    raise
+PY
+done

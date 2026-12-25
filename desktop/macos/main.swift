@@ -440,12 +440,18 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
         stopService()
     }
 
-    private func stopService() {
-        guard service.isRunning else { return }
+    @discardableResult
+    private func stopService() -> Bool {
+        guard service.isRunning else { return true }
         try? input.fileHandleForWriting.close()
-        let deadline = Date().addingTimeInterval(4)
-        while service.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.04) }
-        if service.isRunning { service.terminate() }
+        let deadline = ProcessInfo.processInfo.systemUptime + 4
+        while service.isRunning && ProcessInfo.processInfo.systemUptime < deadline { Thread.sleep(forTimeInterval: 0.04) }
+        if service.isRunning {
+            service.terminate()
+            let grace = ProcessInfo.processInfo.systemUptime + 2
+            while service.isRunning && ProcessInfo.processInfo.systemUptime < grace { Thread.sleep(forTimeInterval: 0.04) }
+        }
+        return !service.isRunning
     }
 
     private func fail(_ message: String) {
@@ -500,6 +506,7 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
         let receipt = dataDirectory.appendingPathComponent(".restart-" + id.uuidString)
         do { try Data("\(getpid()) \(version)".utf8).write(to: receipt, options: .atomic) }
         catch { fail("Restart confirmation failed."); return }
+        try? input.fileHandleForWriting.write(contentsOf: Data("UPDATE_CONFIRMED\n".utf8))
         restartID = nil
         window.ignoresMouseEvents = false
     }
@@ -531,8 +538,12 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
         Task {
             let prepared: StagedUpdate
             do {
+                let progress = input.fileHandleForWriting
+                try? progress.write(contentsOf: Data("UPDATE_STAGE verify\n".utf8))
                 prepared = try await Task.detached(priority: .userInitiated) {
-                    try request.prepare(in: data)
+                    try request.prepare(in: data) { phase in
+                        try? progress.write(contentsOf: Data("UPDATE_STAGE \(phase)\n".utf8))
+                    }
                 }.value
             } catch {
                 installing = false
@@ -553,7 +564,15 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
             browser?.shutdown()
             browser = nil
             view = nil
-            stopService()
+            try? input.fileHandleForWriting.write(contentsOf: Data("UPDATE_STAGE restart\n".utf8))
+            guard stopService() else {
+                prepared.discard()
+                updateMessage(t("本地服务尚未退出，未替换应用。请稍后重新打开和声。",
+                                "The service is still stopping. The app is unchanged. Reopen it later."))
+                installing = false
+                NSApp.terminate(nil)
+                return
+            }
             var exchanged = false
             do {
                 try prepared.exchange()
@@ -561,6 +580,11 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
                 try await prepared.relaunch(in: data, expecting: request.version, smoke: installCheck)
                 prepared.discard()
                 if installCheck { print("Update health confirmed \(request.version)") }
+            } catch UpdateFailure.uncertainLaunch {
+                // Launch Services has not confirmed exit. Leave both copies
+                // intact instead of swapping over a potentially live writer.
+                updateMessage(t("无法确认新版本是否已启动。已保留原版本副本，请先关闭和声再核对版本。",
+                                "Launch status is unknown. The backup was kept. Quit Concentus and check the installed version."))
             } catch {
                 if installCheck { print("Update launch error: \(error)") }
                 do {
@@ -592,7 +616,7 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
         for (let i = 0; i < 150 && !document.querySelector('.service .on'); i++) await pause(100)
         if (!document.querySelector('.service .on')) return 'offline'
         const headers = {'X-Local-Client': '1', 'Content-Type': 'application/json'}
-        const response = await fetch('/api/clients/refresh', {method:'POST', headers, body:'{"accounts":false}'})
+        const response = await fetch('/api/clients/refresh', {method:'POST', headers, signal:AbortSignal.timeout(15000), body:'{"accounts":false}'})
         if (!response.ok || !(await response.json()).desktop || document.cookie.includes('ConcentusSession')) return 'session'
         const modes = document.querySelectorAll('.mode-switch button')
         if (modes.length !== 4 || !document.querySelector('textarea')) return 'composer'
@@ -608,8 +632,15 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
                 self.fail("WebKit check failed: \(result)")
                 return
             }
-            if self.restartID != nil {
+            if let id = self.restartID {
+                // The CI supervisor checks both processes even with an older parent.
+                let file = self.dataDirectory.appendingPathComponent("probe-child-" + id.uuidString)
+                do {
+                    try Data("\(getpid()) \(self.service.processIdentifier)".utf8)
+                        .write(to: file, options: .withoutOverwriting)
+                } catch { self.fail("Missing relaunch process evidence"); return }
                 self.acknowledgeRestart()
+                self.stopping = true
                 NSApp.terminate(nil)
                 return
             }

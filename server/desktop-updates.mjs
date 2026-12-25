@@ -1,3 +1,4 @@
+import { updateHealth } from './update-health.mjs'
 import { unlink } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import { join } from 'node:path'
@@ -47,6 +48,7 @@ export function createUpdates({
   if (!Object.hasOwn(targets, platform) || !validVersion(current)) throw Error('Unknown update target')
   const name = targets[platform]
   const dir = join(dataDir, 'updates')
+  const health = updateHealth(dataDir, platform, current)
   const shutdown = new AbortController()
   const state = { current, target, phase: 'idle', canInstall: !readOnly && !offline, offline }
   let asset, staged, transfer
@@ -59,7 +61,12 @@ export function createUpdates({
     delete state.maxRetries
   }
   function snapshot() {
-    return { ...state }
+    const lastUpdate = health.snapshot(state.phase === 'installing')
+    return {
+      ...state,
+      ...(lastUpdate && { lastUpdate }),
+      ...(lastUpdate?.result === 'delayed' && { phase: 'verifying' }),
+    }
   }
   async function check() {
     const signal = AbortSignal.any([shutdown.signal, AbortSignal.timeout(20000)])
@@ -116,6 +123,7 @@ export function createUpdates({
     state.error = error instanceof IntegrityError ? 'verify' : action
     resetRetry()
     if (!['download', 'check'].includes(state.error)) state.received = 0
+    if (action === 'install') health.finish('failed')
     if (action === 'install' || error instanceof IntegrityError) {
       if (staged) void unlink(staged.path).catch(() => {})
       staged = undefined
@@ -220,6 +228,7 @@ export function createUpdates({
         delete state.error
         state.phase = 'installing'
         try {
+          health.begin(version)
           send({ ...staged })
         } catch (error) {
           failed('install', error)
@@ -232,9 +241,16 @@ export function createUpdates({
     snapshot,
     request,
     installing: () => state.phase === 'installing',
+    stage(name) {
+      if (state.phase === 'installing') health.stage(name)
+    },
+    confirm() {
+      if (state.phase !== 'installing') health.confirm()
+    },
     installPaused() {
       if (state.phase === 'installing') {
         state.phase = 'ready'
+        health.finish('paused')
         state.error = 'browser'
       }
     },

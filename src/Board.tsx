@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
+  ArrowDown,
   ArrowUp,
   ArrowUpRight,
   AtSign,
@@ -19,14 +20,16 @@ import {
   X,
 } from 'lucide-react'
 import { locale, t } from './i18n'
-import { Logo } from './ui'
+import { Logo, Modal } from './ui'
+import { useBoardFeed } from './boardFeed'
 import { BoardDialog, type BoardDialogState } from './BoardDialog'
 import {
   memberKey,
   nameOf,
   providerOf,
-  unread,
+  unreadMessages,
   useBoard,
+  useConnections,
   type BoardState,
   type Member,
   type Message,
@@ -42,7 +45,9 @@ type Props = {
   onBusy: (busy: boolean) => void
 }
 const maxLength = 4000
-type Draft = { text: string; to: string; reply?: Pick<Message, 'from' | 'to' | 'id' | 'at'> }
+type Address = { to: string; reply?: Pick<Message, 'from' | 'to' | 'id' | 'at'> }
+type Draft = Address & { text: string; receipt?: { requestId: string; revision: number } }
+const empty: Draft = { text: '', to: '*' }
 // Unsent board messages belong to this tab only, including the recipient and
 // reply identity. Never fall back to a public post if a member disappears.
 const drafts = new Map<string, Draft>()
@@ -60,16 +65,11 @@ function RunInfo({ run }: { run: NonNullable<BoardState['run']> }) {
   return (
     <div className="board-usage">
       <small>
-        {label} · {run.calls} / {run.limit} {t('次调用', 'calls')}
-        {(run.usd != null || run.spent > 0 || run.reserved > 0) && (
-          <>
-            {' '}
-            · ${Number((run.spent + run.reserved).toFixed(9))}
-            {run.usd != null && ' / $' + run.usd}
-          </>
-        )}
+        {label} · {run.calls} / {run.limit} {t('次调用', run.limit === 1 ? 'call' : 'calls')}
       </small>
-      {!!run.reserved && <small>{t('其中预留 $', 'Includes reserved $') + run.reserved}</small>}
+      {run.spent > 0 && <small>{t('已回报费用 $', 'Reported cost $') + run.spent}</small>}
+      {run.reserved > 0 && <small>{t('尚未结算，预留 $', 'Unsettled · reserved $') + run.reserved}</small>}
+      {run.usd != null && <small>{t('费用上限 $', 'Spending limit $') + run.usd}</small>}
       {!!run.unknown && <small>{run.unknown + t(' 次费用未知', ' with unknown cost')}</small>}
       {!!run.silent && (
         <small>
@@ -87,48 +87,69 @@ export function Board(props: Props) {
 }
 
 function ProjectBoard({ folder, choices, disabled, onUse, draft, onBusy }: Props) {
-  const { board, active, current, mine, pending, error, read, change, dismiss } = useBoard(folder.id, onBusy)
+  const session = useBoard(folder.id, onBusy)
+  const {
+    board,
+    active,
+    current,
+    currentMessage,
+    mine,
+    waiting,
+    pending,
+    connectionStamp,
+    error,
+    read,
+    change,
+    dismiss,
+  } = session
+  const online = useConnections(choices, session)
   const [dialog, setDialog] = useState<BoardDialogState>()
-  const [query, setQuery] = useState('')
-  const [pinned, setPinned] = useState(false)
-  const [filter, setFilter] = useState('')
-  const [to, setTo] = useState(() => drafts.get(folder.projectKey)?.to ?? '*')
-  const [text, setText] = useState(() => drafts.get(folder.projectKey)?.text ?? '')
-  const [reply, setReply] = useState<Draft['reply']>(() => drafts.get(folder.projectKey)?.reply)
-  useEffect(() => {
-    if (text) drafts.set(folder.projectKey, { text, to, reply })
-    else drafts.delete(folder.projectKey)
-  }, [folder.projectKey, text, to, reply])
+  const [proposed, setProposed] = useState<Address>()
+  const [{ to, text, reply, receipt }, setDraft] = useState<Draft>(
+    () => drafts.get(folder.projectKey) ?? empty,
+  )
+  const {
+    feed,
+    query,
+    setQuery,
+    filter,
+    setFilter,
+    pinned,
+    setPinned,
+    filtered,
+    track,
+    newPosts,
+    showLatest,
+    showMessage,
+    resetFilters,
+  } = useBoardFeed(board?.messages.at(-1)?.id)
   const editor = useRef<HTMLTextAreaElement>(null)
-  const feed = useRef<HTMLDivElement>(null)
-  const following = useRef(true)
-  const jump = useRef<number>(undefined)
   const lang = locale()
   const time = useMemo(
     () => new Intl.DateTimeFormat(lang, { dateStyle: 'short', timeStyle: 'short' }),
     [lang],
   )
-  const latest = board?.messages.at(-1)?.id
-  useEffect(() => {
+  function remember(next: Draft) {
+    if (next.text) drafts.set(folder.projectKey, next)
+    else drafts.delete(folder.projectKey)
+    setDraft(next)
+  }
+  // Keep the ID across navigation and retries, never across edited messages.
+  // A receipt may be observed on a poll even if the original response was lost.
+  useLayoutEffect(() => {
+    if (receipt && board?.messages.some((m) => m.requestId === receipt.requestId)) {
+      remember(empty)
+      setProposed(undefined)
+      showLatest()
+      dismiss()
+    }
+  }, [receipt, board])
+  useLayoutEffect(() => {
     if (board && !board.messages.length && !board.members.length && !text) {
-      setFilter('')
-      setPinned(false)
-      setQuery('')
-      setReply(undefined)
-      setTo('*')
+      resetFilters()
+      remember(empty)
     }
   }, [board, text])
-  useEffect(() => {
-    const el = feed.current
-    if (!el) return
-    if (jump.current) {
-      const target = el.querySelector<HTMLElement>('[data-message="' + jump.current + '"]')
-      target?.focus({ preventScroll: true })
-      target?.scrollIntoView({ block: 'nearest' })
-      jump.current = undefined
-    } else if (pinned || query || filter) el.scrollTop = 0
-    else if (following.current) el.scrollTop = el.scrollHeight
-  }, [latest, pinned, query, filter])
 
   if (!board)
     return error ? (
@@ -149,8 +170,7 @@ function ProjectBoard({ folder, choices, disabled, onUse, draft, onBusy }: Props
   const busy = disabled || !!pending
   const locked = busy || !!active
   const keys = members.map(memberKey)
-  const online = new Set(choices.map(memberKey))
-  const counts = new Map(keys.map((key) => [key, unread(board, key)]))
+  const counts = new Map(keys.map((key) => [key, unreadMessages(board, key).length]))
   const unreadAny = [...counts.values()].some(Boolean)
   const all = new Map(messages.map((m) => [m.id, m]))
   const pins = messages.filter((m) => m.pinned).length
@@ -158,7 +178,6 @@ function ProjectBoard({ folder, choices, disabled, onUse, draft, onBusy }: Props
     .trim()
     .toLowerCase()
     .replace(/^[@＠]/, '')
-  const filtered = !!query || !!filter || pinned
   const participants = new Set([...keys, ...messages.flatMap((m) => [m.from, m.to])])
   participants.delete('*')
   const visible = messages.filter(
@@ -177,26 +196,33 @@ function ProjectBoard({ folder, choices, disabled, onUse, draft, onBusy }: Props
   const valid = !!text.trim() && !over && !missing && !deleted && !full
   const show = (kind: BoardDialogState['kind'], message?: number) => {
     dismiss()
-    setDialog({ kind, revision, message })
+    setDialog({ kind, revision, message, connectionStamp })
   }
-  const resetFilters = () => {
-    setQuery('')
-    setPinned(false)
-    setFilter('')
+  function accept(next: Address) {
+    remember({ ...next, text })
+    setProposed(undefined)
+    editor.current?.focus()
   }
   function address(key: string, parent?: Draft['reply']) {
-    setReply(parent && { id: parent.id, from: parent.from, to: parent.to, at: parent.at })
-    setTo(key)
-    editor.current?.focus()
+    if (to === key && reply?.id === parent?.id && !deleted) return editor.current?.focus()
+    const next = {
+      to: key,
+      reply: parent && { id: parent.id, from: parent.from, to: parent.to, at: parent.at },
+    }
+    if (text.trim() && to !== '*' && key !== to) setProposed(next)
+    else accept(next)
   }
   async function post() {
     if (!valid || busy) return
-    if (await change({ action: 'post', text: text.trim(), to, replyTo: reply?.id })) {
-      following.current = true
-      setText('')
-      resetFilters()
-      setReply(undefined)
-      setTo('*')
+    const attempt = receipt ?? { requestId: crypto.randomUUID(), revision }
+    remember({ text, to, reply, receipt: attempt })
+    if (
+      await change({ action: 'post', ...attempt, text: text.trim(), to, replyTo: reply?.id }, () =>
+        remember({ text, to, reply }),
+      )
+    ) {
+      remember(empty)
+      showLatest()
       requestAnimationFrame(() => editor.current?.focus())
     }
   }
@@ -262,8 +288,8 @@ function ProjectBoard({ folder, choices, disabled, onUse, draft, onBusy }: Props
                     {speaking
                       ? t('回复中', 'Replying')
                       : online.has(key)
-                        ? t('可用', 'Available')
-                        : t('离线', 'Offline')}
+                        ? t('上次检查可用', 'Available at last check')
+                        : t('上次检查离线', 'Offline at last check')}
                     {!!count && <b>{count + t(' 条未读', ' unread')}</b>}
                   </small>
                 </span>
@@ -277,17 +303,28 @@ function ProjectBoard({ folder, choices, disabled, onUse, draft, onBusy }: Props
             <>
               <div role="status">
                 {current
-                  ? nameOf(current) + t(' 正在回复…', ' is replying…')
-                  : t('等待可处理的留言', 'Waiting for messages')}
+                  ? nameOf(current) + t(' 正在回复', ' is replying')
+                  : waiting === 'offline'
+                    ? t('等待成员重新上线', 'Waiting for members to reconnect')
+                    : waiting === 'busy'
+                      ? t('等待其他任务完成', 'Waiting for other tasks')
+                      : waiting === 'scanning'
+                        ? t('正在检查连接…', 'Checking connections…')
+                        : t('等待可处理的留言', 'Waiting for messages')}
+                {currentMessage && all.has(currentMessage) && (
+                  <button className="text board-current" onClick={() => showMessage(currentMessage)}>
+                    {t('定位留言 #', 'Show message #') + currentMessage}
+                  </button>
+                )}
                 {!mine && <small>{t('由另一窗口启动', 'Started in another window')}</small>}
               </div>
               <button
                 className="outline danger board-stop"
-                disabled={!!pending}
+                disabled={pending === 'stop'}
                 onClick={() => void change({ action: 'stop' })}
               >
-                <Square />
-                {t('停止讨论', 'Stop discussion')}
+                {pending === 'stop' ? <i className="spinner" /> : <Square />}
+                {pending === 'stop' ? t('正在停止…', 'Stopping…') : t('停止讨论', 'Stop discussion')}
               </button>
             </>
           ) : (
@@ -316,10 +353,10 @@ function ProjectBoard({ folder, choices, disabled, onUse, draft, onBusy }: Props
         </div>
         <small>
           {active
-            ? t(
-                '新留言会参与本次讨论。离开留言板会停止本窗口启动的讨论。',
-                'New messages join this discussion. Leaving stops discussions started here.',
-              )
+            ? (run?.once
+                ? t('仅处理确认前已有的未读留言。', 'Only messages unread at confirmation are eligible. ')
+                : t('新留言会参与本次讨论。', 'New messages join this discussion. ')) +
+              (mine ? t('离开留言板将停止本次讨论。', 'Leaving the board stops this discussion.') : '')
             : t(
                 '留言保存在本机。只有确认启动后才会调用模型，离线成员的未读留言会保留。',
                 'Messages stay on this device until you start model replies. Offline members keep their unread messages.',
@@ -396,10 +433,7 @@ function ProjectBoard({ folder, choices, disabled, onUse, draft, onBusy }: Props
           className="board-feed"
           role="log"
           aria-label={t('项目留言', 'Project messages')}
-          onScroll={(e) => {
-            const el = e.currentTarget
-            following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 32
-          }}
+          onScroll={track}
         >
           {!visible.length && (
             <div className="board-empty">
@@ -428,7 +462,6 @@ function ProjectBoard({ folder, choices, disabled, onUse, draft, onBusy }: Props
             const provider = providerOf(m.from)
             const pin = m.pinned ? t('取消置顶', 'Unpin') : t('置顶留言', 'Pin message')
             const recipient = m.from === 'user' ? m.to : m.from
-            const target = !keys.includes(recipient) && m.to !== '*' && keys.includes(m.to) ? m.to : recipient
             const tooLong = (draft ? draft.length + 2 : 0) + m.text.length > 12000
             return (
               <article className="board-message" key={m.id} data-message={m.id} tabIndex={-1}>
@@ -444,15 +477,23 @@ function ProjectBoard({ folder, choices, disabled, onUse, draft, onBusy }: Props
                     )}
                     {m.pinned && <Pin aria-label={t('已置顶', 'Pinned')} />}
                     <time>{time.format(m.at)}</time>
+                    <small>#{m.id}</small>
                   </div>
-                  {m.replyTo != null && (
-                    <div className="board-quote">
-                      {parent ? quote(parent) : t('原留言已删除', 'Original message deleted')}
-                    </div>
-                  )}
+                  {m.replyTo != null &&
+                    (parent ? (
+                      <button
+                        className="board-quote"
+                        title={t('定位原留言', 'Show original message')}
+                        onClick={() => showMessage(parent.id)}
+                      >
+                        {quote(parent)}
+                      </button>
+                    ) : (
+                      <div className="board-quote">{t('原留言已删除', 'Original message deleted')}</div>
+                    ))}
                   <div className="board-body">{m.text}</div>
                   <div className="board-actions">
-                    <button className="board-reply" disabled={busy} onClick={() => address(target, m)}>
+                    <button className="board-reply" disabled={busy} onClick={() => address(recipient, m)}>
                       <Reply />
                       {t('回复', 'Reply')}
                     </button>
@@ -470,10 +511,7 @@ function ProjectBoard({ folder, choices, disabled, onUse, draft, onBusy }: Props
                         className="icon board-context"
                         title={contextLabel}
                         aria-label={contextLabel}
-                        onClick={() => {
-                          jump.current = m.id
-                          resetFilters()
-                        }}
+                        onClick={() => showMessage(m.id)}
                       >
                         <ListFilter />
                       </button>
@@ -503,6 +541,12 @@ function ProjectBoard({ folder, choices, disabled, onUse, draft, onBusy }: Props
             )
           })}
         </div>
+        {newPosts && (
+          <button className="text board-latest" onClick={showLatest}>
+            <ArrowDown />
+            {t('有新留言，跳到最新', 'New messages · Jump to latest')}
+          </button>
+        )}
         {!dialog && error && (
           <small className="error" role="alert">
             {error}
@@ -519,10 +563,7 @@ function ProjectBoard({ folder, choices, disabled, onUse, draft, onBusy }: Props
                 title={cancel}
                 aria-label={cancel}
                 disabled={busy}
-                onClick={() => {
-                  setReply(undefined)
-                  if (!text) setTo('*')
-                }}
+                onClick={() => accept({ to: text ? to : '*' })}
               >
                 <X />
               </button>
@@ -539,7 +580,7 @@ function ProjectBoard({ folder, choices, disabled, onUse, draft, onBusy }: Props
                 ? t('补充信息，或调整讨论方向…', 'Add context or redirect the discussion…')
                 : t('写下留言，或在下方选择 @ 成员…', 'Write a note or choose a member below to @mention…')
             }
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => remember({ to, reply, text: e.target.value })}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
                 e.preventDefault()
@@ -552,7 +593,7 @@ function ProjectBoard({ folder, choices, disabled, onUse, draft, onBusy }: Props
               value={to}
               aria-label={t('收件人', 'Recipient')}
               disabled={busy}
-              onChange={(e) => setTo(e.target.value)}
+              onChange={(e) => address(e.target.value, reply)}
             >
               {!restricted && <option value="*">{t('公开 · 所有成员', 'Public · Everyone')}</option>}
               {missing && (
@@ -572,7 +613,7 @@ function ProjectBoard({ folder, choices, disabled, onUse, draft, onBusy }: Props
                 className="text board-insert"
                 disabled={busy || over}
                 onClick={() => {
-                  setText(text ? text + '\n\n' + draft : draft)
+                  remember({ to, reply, text: text ? text + '\n\n' + draft : draft })
                   editor.current?.focus()
                 }}
               >
@@ -581,8 +622,12 @@ function ProjectBoard({ folder, choices, disabled, onUse, draft, onBusy }: Props
               </button>
             )}
             <button className="primary board-post" disabled={!valid || busy} onClick={post}>
-              <ArrowUp />
-              {t('发布留言', 'Post')}
+              {pending === 'post' ? <i className="spinner" /> : <ArrowUp />}
+              {pending === 'post'
+                ? t('发布中…', 'Posting…')
+                : receipt
+                  ? t('重试发布', 'Retry post')
+                  : t('发布留言', 'Post')}
             </button>
           </div>
           <small className={missing || deleted || over || full ? 'error' : ''}>
@@ -612,20 +657,53 @@ function ProjectBoard({ folder, choices, disabled, onUse, draft, onBusy }: Props
                           )
                         : !online.has(to)
                           ? t(
-                              '成员离线，留言将保留为未读。',
-                              'The recipient is offline. Your message will stay unread.',
+                              '上次检查时成员离线。获批后可在重连时读取。',
+                              'Offline at the last check. An approved discussion can deliver this on reconnection.',
                             )
                           : t('仅你和收件人可见。', 'Only you and the recipient can see this message.')}
           </small>
         </div>
       </div>
+      {proposed && (
+        <Modal title={t('更改草稿收件人？', 'Change draft recipient?')} close={() => setProposed(undefined)}>
+          <div className="board-dialog">
+            <p>
+              {t('当前草稿原定发送给 ', 'This draft was addressed to ') +
+                nameOf(to) +
+                (proposed.to === '*'
+                  ? t(
+                      '。改为公开后，当前和未来的成员都可以读取。',
+                      '. Making it public lets current and future members read it.',
+                    )
+                  : t('。是否改发给 ', '. Change recipient to ') + nameOf(proposed.to) + t('？', '?'))}
+            </p>
+            <div className="actions">
+              <button className="outline" onClick={() => setProposed(undefined)}>
+                {t('取消', 'Cancel')}
+              </button>
+              <button
+                className="primary board-change-recipient"
+                disabled={busy || (proposed.to !== '*' && !keys.includes(proposed.to))}
+                onClick={() => accept(proposed)}
+              >
+                {proposed.to === '*' ? t('改为公开', 'Make public') : t('更改收件人', 'Change recipient')}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
       {dialog && (
         <BoardDialog
           dialog={dialog}
           board={board}
           choices={choices}
+          online={online}
+          connectionStamp={connectionStamp}
           locked={locked}
-          close={() => setDialog(undefined)}
+          close={() => {
+            session.cancelStart()
+            setDialog(undefined)
+          }}
           error={error}
           change={change}
         />

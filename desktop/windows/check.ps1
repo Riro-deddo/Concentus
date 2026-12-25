@@ -69,7 +69,7 @@ if (!$PortableOnly -or $TestRecovery) {
 }
 if ($PortableOnly) {
     if ($TestPortableUpdate) {
-        Test-ConcentusUpdates -Scratch $scratch -Portable $portable -Package $zip -Version $Version
+        Test-ConcentusUpdateRounds -Scratch $scratch -Package $zip -Version $Version
     }
     return
 }
@@ -82,7 +82,8 @@ foreach ($path in $dir,$data,$link,$key) {
     if (Test-Path -LiteralPath $path) { throw 'Expected a fresh user profile on a disposable CI runner.' }
 }
 function Invoke-ConcentusSetup([string]$File) {
-    $process = Start-Process -FilePath $File -ArgumentList '/S' -WindowStyle Hidden -PassThru -Wait
+    $process = Start-Process -FilePath $File -ArgumentList '/S' -WindowStyle Hidden -PassThru
+    if (!$process.WaitForExit(130000)) { throw 'Installer did not exit. No further changes will be attempted.' }
     if ($process.ExitCode) { throw "Exit code $($process.ExitCode) from $File" }
 }
 function Assert-ConcentusInstallation {
@@ -106,7 +107,7 @@ Set-Content -LiteralPath "$data\keep.txt" 'profile'
 Set-Content -LiteralPath "$dir\keep.txt" 'user file'
 Invoke-ConcentusSetup $setup
 Assert-ConcentusInstallation
-Test-ConcentusUpdates -Scratch $scratch -Portable $portable -Package $zip -Version $Version -Installation $dir -Installer $setup
+Test-ConcentusUpdateRounds -Scratch $scratch -Package $zip -Version $Version -Installation $dir -Installer $setup
 Assert-ConcentusInstallation
 Invoke-ConcentusSetup "$dir\Uninstall.exe"
 for ($i = 0; $i -lt 30 -and (Test-Path -LiteralPath $key); $i++) { Start-Sleep -Milliseconds 500 }

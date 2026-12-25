@@ -2,6 +2,60 @@ import AppKit
 import CryptoKit
 import Darwin
 
+enum UpdateFailure: Error {
+    case deadline, processStillRunning, uncertainLaunch
+}
+
+// Only for the updater's own child processes. Never swap or discard the
+// destination while an unconfirmed writer could still be using it.
+func runUpdateTool(_ executable: String, _ arguments: [String], timeout: TimeInterval = 90) throws {
+    let tool = Process()
+    let exited = DispatchSemaphore(value: 0)
+    tool.executableURL = URL(fileURLWithPath: executable)
+    tool.arguments = arguments
+    tool.standardInput = FileHandle.nullDevice
+    tool.standardOutput = FileHandle.nullDevice
+    tool.standardError = FileHandle.nullDevice
+    tool.terminationHandler = { _ in exited.signal() }
+    try tool.run()
+    if exited.wait(timeout: .now() + timeout) == .timedOut {
+        if tool.isRunning { tool.terminate() }
+        if exited.wait(timeout: .now() + 2) == .timedOut {
+            if tool.isRunning { _ = kill(tool.processIdentifier, SIGKILL) }
+            if exited.wait(timeout: .now() + 3) == .timedOut { throw UpdateFailure.processStillRunning }
+        }
+        throw UpdateFailure.deadline
+    }
+    guard tool.terminationStatus == 0 else { throw CocoaError(.fileReadCorruptFile) }
+}
+
+// Launch Services may never return an application handle. A timeout alone
+// does not prove that the bundle is safe to replace. Complete at most once.
+@MainActor
+private final class OpenAttempt {
+    private var reply: CheckedContinuation<NSRunningApplication, Error>?
+
+    func open(_ url: URL, _ config: NSWorkspace.OpenConfiguration) async throws -> NSRunningApplication {
+        try await withCheckedThrowingContinuation { continuation in
+            reply = continuation
+            DispatchQueue.main.asyncAfter(deadline: .now() + 45) {
+                self.finish(nil, UpdateFailure.uncertainLaunch)
+            }
+            NSWorkspace.shared.openApplication(at: url, configuration: config) { app, error in
+                DispatchQueue.main.async { self.finish(app, error) }
+            }
+        }
+    }
+
+    private func finish(_ app: NSRunningApplication?, _ error: Error?) {
+        guard let pending = reply else { return }
+        reply = nil
+        if let app = app { pending.resume(returning: app) }
+        else if let error = error { pending.resume(throwing: error) }
+        else { pending.resume(throwing: UpdateFailure.uncertainLaunch) }
+    }
+}
+
 /// The authenticated local service verifies release metadata before emitting this
 /// dedicated stdout message. No web page or URL handler can specify an installer.
 struct MacUpdate: Decodable {
@@ -18,32 +72,31 @@ struct MacUpdate: Decodable {
             fm.isWritableFile(atPath: app.path)
     }
 
-    private func run(_ executable: String, _ arguments: [String]) throws {
-        let tool = Process()
-        tool.executableURL = URL(fileURLWithPath: executable)
-        tool.arguments = arguments
-        tool.standardInput = FileHandle.nullDevice
-        tool.standardOutput = FileHandle.nullDevice
-        tool.standardError = FileHandle.nullDevice
-        try tool.run()
-        tool.waitUntilExit()
-        guard tool.terminationStatus == 0 else { throw CocoaError(.fileReadCorruptFile) }
-    }
-
-    private func copyApplication(from image: URL, to candidate: URL, mount: URL) throws {
+    private func copyApplication(from image: URL, to candidate: URL, mount: URL,
+                                 progress: (String) -> Void) throws {
         try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: false)
-        try run("/usr/bin/hdiutil", ["attach", "-readonly", "-nobrowse", "-noautoopen",
+        // An attach operation can time out after the read-only volume appeared.
+        // Never ask hdiutil to detach the parent filesystem.
+        defer {
+            var parent = stat(), volume = stat()
+            if lstat(mount.deletingLastPathComponent().path, &parent) == 0,
+               lstat(mount.path, &volume) == 0, volume.st_dev != parent.st_dev {
+                try? runUpdateTool("/usr/bin/hdiutil", ["detach", mount.path], timeout: 20)
+            }
+        }
+        progress("mount")
+        try runUpdateTool("/usr/bin/hdiutil", ["attach", "-readonly", "-nobrowse", "-noautoopen",
                                       "-mountpoint", mount.path, image.path])
-        defer { try? run("/usr/bin/hdiutil", ["detach", mount.path]) }
         let source = mount.appendingPathComponent("Concentus.app", isDirectory: true)
         guard try source.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else {
             throw CocoaError(.fileReadCorruptFile)
         }
         // ditto preserves extended attributes, including quarantine.
-        try run("/usr/bin/ditto", [source.path, candidate.path])
+        progress("copy")
+        try runUpdateTool("/usr/bin/ditto", [source.path, candidate.path])
     }
 
-    func prepare(in data: URL) throws -> StagedUpdate {
+    func prepare(in data: URL, progress: (String) -> Void) throws -> StagedUpdate {
         let fm = FileManager.default
         let app = Bundle.main.bundleURL
         let source = URL(fileURLWithPath: path)
@@ -79,7 +132,7 @@ struct MacUpdate: Decodable {
         let staged = StagedUpdate(app: app, version: version)
         try fm.createDirectory(at: staged.folder, withIntermediateDirectories: false, attributes: privateMode)
         do {
-            try copyApplication(from: image, to: staged.candidate, mount: mount)
+            try copyApplication(from: image, to: staged.candidate, mount: mount, progress: progress)
             let plist = staged.candidate.appendingPathComponent("Contents/Info.plist")
             guard let info = try PropertyListSerialization.propertyList(from: Data(contentsOf: plist),
                     options: [], format: nil) as? [String: Any],
@@ -87,9 +140,12 @@ struct MacUpdate: Decodable {
                   info["CFBundleExecutable"] as? String == "Concentus",
                   info["CFBundleShortVersionString"] as? String == version,
                   info["CFBundleVersion"] as? String == version else { throw CocoaError(.fileReadCorruptFile) }
-            try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", "--all-architectures", staged.candidate.path])
+            progress("signature")
+            try runUpdateTool("/usr/bin/codesign", ["--verify", "--deep", "--strict", "--all-architectures", staged.candidate.path])
             _ = unlink(source.path)
             return staged
+        } catch UpdateFailure.processStillRunning {
+            throw UpdateFailure.processStillRunning
         } catch {
             staged.discard()
             throw error
@@ -135,18 +191,33 @@ struct StagedUpdate {
             configuration.arguments = ["--desktop-smoke", "--verify-relaunch"]
         }
         configuration.environment = env
-        let child = try await NSWorkspace.shared.openApplication(at: app, configuration: configuration)
+        let child = try await OpenAttempt().open(app, configuration)
         guard child.processIdentifier != getpid() else { throw CocoaError(.executableLoad) }
         let expectedAck = Data("\(child.processIdentifier) \(expected)".utf8)
-        for _ in 0..<600 {
-            if (try? Data(contentsOf: receipt)) == expectedAck { return }
-            if child.isTerminated { break }
+        let end = ProcessInfo.processInfo.systemUptime + (smoke ? 100 : 75)
+        while true {
+            if (try? Data(contentsOf: receipt)) == expectedAck {
+                if !smoke && child.isTerminated { throw CocoaError(.executableLoad) }
+                if smoke {
+                    for _ in 0..<150 where !child.isTerminated { try await Task.sleep(nanoseconds: 100_000_000) }
+                    if !child.isTerminated { throw UpdateFailure.uncertainLaunch }
+                }
+                return
+            }
+            if child.isTerminated {
+                // The smoke child can atomically publish the receipt between
+                // our last read and this exit observation.
+                if smoke && (try? Data(contentsOf: receipt)) == expectedAck { return }
+                break
+            }
+            if ProcessInfo.processInfo.systemUptime >= end { break }
             try await Task.sleep(nanoseconds: 100_000_000)
         }
         if !child.isTerminated {
             child.terminate()
             for _ in 0..<60 where !child.isTerminated { try await Task.sleep(nanoseconds: 100_000_000) }
         }
+        if !child.isTerminated { throw UpdateFailure.uncertainLaunch }
         throw CocoaError(.executableLoad)
     }
 

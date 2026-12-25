@@ -138,7 +138,14 @@ async function ask(clients, session, body, signal, emit, resources, timings, com
   const prepared = prepareWorkspace(body, snapshots, timings)
   const files = snapshots.filter((f) => prepared.context.paths.includes(f.path))
   const { language, limits, steps, speed, team, memory, context } = body
-  const budget = createTaskBudget({ limits, steps, language, invoke: clients.invoke, quote: clients.quote })
+  const budget = createTaskBudget({
+    limits,
+    steps,
+    language,
+    invoke: clients.invoke,
+    quote: clients.quote,
+    connectionRevision: clients.connectionRevision,
+  })
   if (planned) {
     // Bind the preview to this session and the exact data used for execution.
     // Neither file contents nor memory belong in the preview response.
@@ -606,7 +613,7 @@ export function createWorkspace(clients, resources, dataDir, { canPark = !!dataD
   return {
     handle,
     message,
-    async boardProject(id) {
+    async boardProject(id, touch = false) {
       prune()
       const session = sessions.get(id)
       if (!dataDir || !session || (await identity(session.root)) !== session.projectKey) expired()
@@ -616,6 +623,7 @@ export function createWorkspace(clients, resources, dataDir, { canPark = !!dataD
         return !isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep)
       }
       if (within(dir, session.root) || within(session.root, dir)) expired()
+      if (touch && !session.pending) session.used = Date.now()
       return session.projectKey
     },
     hasPending() {

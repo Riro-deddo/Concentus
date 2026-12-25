@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Search } from 'lucide-react'
-import { type BoardState, type Member, type useBoard, memberKey, nameOf } from './boardState'
+import { type BoardState, type Member, type useBoard, memberKey, nameOf, unreadMessages } from './boardState'
 import { t } from './i18n'
 import { Logo, Modal } from './ui'
 
@@ -8,11 +8,14 @@ export type BoardDialogState = {
   kind: 'members' | 'once' | 'auto' | 'delete' | 'clear'
   revision: number
   message?: number
+  connectionStamp?: string
 }
 type Props = {
   dialog: BoardDialogState
   board: BoardState
   choices: Member[]
+  online: Set<string>
+  connectionStamp?: string
   locked: boolean
   error: string
   close: () => void
@@ -21,7 +24,17 @@ type Props = {
 
 const memberLimit = 100
 
-export function BoardDialog({ dialog, board, choices, locked, error, close, change }: Props) {
+export function BoardDialog({
+  dialog,
+  board,
+  choices,
+  online,
+  connectionStamp,
+  locked,
+  error,
+  close,
+  change,
+}: Props) {
   const { kind, message } = dialog
   const stale = dialog.revision !== board.revision
   const [query, setQuery] = useState('')
@@ -29,12 +42,12 @@ export function BoardDialog({ dialog, board, choices, locked, error, close, chan
   const [calls, setCalls] = useState(kind === 'once' ? '1' : '6')
   const [usd, setUsd] = useState('')
   const selected = new Set(members.map(memberKey))
-  const online = new Set(choices.map(memberKey))
   const available = [
     ...board.members,
     ...choices.filter((m) => !board.members.some((saved) => memberKey(saved) === memberKey(m))),
   ].filter((m) => nameOf(memberKey(m)).toLowerCase().includes(query.trim().toLowerCase()))
   const starting = kind === 'once' || kind === 'auto'
+  const changed = starting && dialog.connectionStamp !== connectionStamp
   const priced = board.members.every((m) => m.provider === 'openrouter')
   const validUSD = !usd || (/^(?:\d+(?:\.\d{0,6})?|\.\d{1,6})$/.test(usd) && +usd > 0 && +usd <= 1000)
   const validCalls = /^\d+$/.test(calls) && +calls >= 1 && +calls <= 100
@@ -47,7 +60,7 @@ export function BoardDialog({ dialog, board, choices, locked, error, close, chan
   }[kind]
 
   async function submit() {
-    if (locked || stale) return
+    if (locked || stale || changed) return
     const saved = await change(
       kind === 'members'
         ? { action: 'members', members }
@@ -55,7 +68,13 @@ export function BoardDialog({ dialog, board, choices, locked, error, close, chan
           ? { action: 'clear' }
           : kind === 'delete'
             ? { action: 'delete', message: message! }
-            : { action: 'start', calls: +calls, usd: priced && usd ? +usd : undefined },
+            : {
+                action: 'start',
+                calls: +calls,
+                once: kind === 'once' ? true : undefined,
+                usd: priced && usd ? +usd : undefined,
+                connectionStamp: dialog.connectionStamp,
+              },
     )
     if (saved) close()
   }
@@ -112,25 +131,40 @@ export function BoardDialog({ dialog, board, choices, locked, error, close, chan
           <>
             <p>
               {kind === 'once'
-                ? t('让一位有未读留言的成员回复一次。', 'Ask one member with unread messages to reply once.')
+                ? t(
+                    '仅处理确认前已有的未读留言，最多调用一次。按成员顺序选择首位可用成员，读取其最早一条未读。若都离线，将等待重连。',
+                    'One call for existing unread messages only. The first available member in order reads their oldest unread message. If all are offline, this waits for reconnection.',
+                  )
                 : t(
-                    '允许模型互相回复，也会处理新留言和重新上线成员的未读留言。',
-                    'Allow models to reply to each other, respond to new posts and catch up when back online.',
+                    '成员轮流读取各自最早的未读留言，可互相回复。包括其他窗口的新留言，以及离线成员重连后的未读留言。',
+                    'Members take turns reading their oldest unread message. They can reply to each other, handle new posts from any window and catch up when reconnected.',
                   )}
             </p>
             <div className="board-audience">
-              {board.members.map((m) => (
-                <div key={memberKey(m)}>
-                  <Logo id={m.provider} />
-                  {nameOf(memberKey(m))}
-                  {!online.has(memberKey(m)) && t('（离线）', ' (offline)')}
-                </div>
-              ))}
+              {board.members.map((m) => {
+                const key = memberKey(m)
+                const unread = unreadMessages(board, key)
+                if (kind === 'once' && !unread.length) return null
+                return (
+                  <div key={key}>
+                    <Logo id={m.provider} />
+                    <span>
+                      {nameOf(key)}
+                      {!online.has(key) && t('（上次检查离线）', ' (offline at last check)')}
+                      {!!unread.length && (
+                        <small>
+                          {unread.length + t(' 条未读，下一条 #', ' unread · next #') + unread[0].id}
+                        </small>
+                      )}
+                    </span>
+                  </div>
+                )
+              })}
             </div>
             <p>
               {t(
-                '调用可能产生费用。模型可收到相关的公开历史、置顶留言和相应的定向对话。之后加入的模型也能读取公开历史。不会发送项目文件。',
-                'Calls may cost money. Models receive relevant public history, pins and directed exchanges they participate in. Future members can also read public history. Project files stay out of the discussion.',
+                '调用可能收费，未发言也计次。模型可收到公开历史、可见置顶和相关定向对话。后续成员也能读公开留言。不会自动发送项目文件。请核对当前连接及默认模型。',
+                'Calls can cost money, even without a reply. Models see public history, visible pins and relevant directed exchanges. Future members can read public posts. No project files are attached. Check connections and default models.',
               )}
             </p>
             {kind === 'auto' && (
@@ -193,11 +227,13 @@ export function BoardDialog({ dialog, board, choices, locked, error, close, chan
             )}
           </p>
         )}
-        {(stale || error) && (
+        {(changed || stale || error) && (
           <small className="error" role="alert">
-            {stale
-              ? t('留言板已更新，请关闭后重新查看。', 'The board changed. Close and review it again.')
-              : error}
+            {changed
+              ? t('模型连接已更改，请关闭后重新核对。', 'Connections changed. Close and review them again.')
+              : stale
+                ? t('留言板已更新，请关闭后重新查看。', 'The board changed. Close and review it again.')
+                : error}
           </small>
         )}
         <div className="actions">
@@ -217,7 +253,7 @@ export function BoardDialog({ dialog, board, choices, locked, error, close, chan
                   ? 'primary board-save-members'
                   : 'outline danger board-confirm-' + kind
             }
-            disabled={locked || stale || (starting && (!validCalls || !validUSD))}
+            disabled={locked || changed || stale || (starting && (!validCalls || !validUSD))}
             onClick={submit}
           >
             {kind === 'members'

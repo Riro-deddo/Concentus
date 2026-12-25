@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHmac, randomUUID } from 'node:crypto'
 import { translator } from '../shared/language.mjs'
 import { validWorkspaceStep, workspaceChoices } from '../shared/workspace-models.mjs'
 import { createBoardStore } from './board-store.mjs'
@@ -11,7 +11,7 @@ const integer = (n) => Number.isSafeInteger(n) && n >= 0
 const amount = (n) => Number.isFinite(n) && n >= 0
 const money = (n) =>
   n === undefined || (amount(n) && n >= 0.000001 && n <= 1000 && Math.round(n * 1e6) / 1e6 === n)
-const uuid = (s) => typeof s === 'string' && /^[a-f0-9]{8}-[a-f0-9-]{27}$/.test(s)
+const uuid = (s) => typeof s === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(s)
 const owned = new Set()
 
 // Two local service instances can share application data. An interrupted
@@ -57,8 +57,9 @@ function validate(board) {
     messages.length > 500
   )
     invalid()
+  const requests = new Set()
   let last = 0
-  for (const { id, at, from, to, text, replyTo, pinned } of messages) {
+  for (const { id, at, from, to, text, replyTo, pinned, requestId } of messages) {
     if (
       !integer(id) ||
       id <= last ||
@@ -68,11 +69,13 @@ function validate(board) {
       from === to ||
       (to !== '*' && !validAuthor(to)) ||
       !validText(text) ||
+      (requestId !== undefined && (from !== 'user' || !uuid(requestId) || requests.has(requestId))) ||
       (replyTo !== undefined && (!integer(replyTo) || replyTo >= id || !replyTo)) ||
       (pinned !== undefined && typeof pinned !== 'boolean')
     )
       invalid()
     last = id
+    if (requestId !== undefined) requests.add(requestId)
   }
   if (
     run !== undefined &&
@@ -82,6 +85,7 @@ function validate(board) {
       run.limit < 1 ||
       run.limit > 100 ||
       run.calls > run.limit ||
+      (run.once !== undefined && (run.once !== true || run.limit !== 1)) ||
       !money(run.usd) ||
       !amount(run.spent) ||
       !amount(run.reserved) ||
@@ -94,7 +98,7 @@ function validate(board) {
     invalid()
 }
 
-function append(board, from, to, text, replyTo) {
+function append(board, from, to, text, replyTo, requestId) {
   if (!validText(text) || board.messages.length >= 500) invalid()
   board.messages.push({
     id: ++board.seq,
@@ -103,6 +107,7 @@ function append(board, from, to, text, replyTo) {
     to,
     text: text.trim(),
     ...(replyTo && { replyTo }),
+    ...(requestId && { requestId }),
   })
 }
 class Notice extends Error {}
@@ -122,6 +127,7 @@ function edit(board, body, t) {
     for (const id of Object.keys(board.read))
       if (!retained.has(id) && !board.messages.some((m) => m.to === '*')) delete board.read[id]
   } else if (action === 'post') {
+    if (body.requestId !== undefined && !uuid(body.requestId)) invalid()
     if (board.messages.length >= 500) throw new Notice(full(t))
     if (!validText(text) || (to !== '*' && !ids.has(to)))
       throw new Notice(t('请核对留言和收件人。', 'Check the message and recipient.'))
@@ -132,7 +138,7 @@ function edit(board, body, t) {
           t('定向留言只能回复给原参与者。', 'Only original participants can receive a directed reply.'),
         )
     }
-    append(board, 'user', to, text, replyTo)
+    append(board, 'user', to, text, replyTo, body.requestId)
   } else if (action === 'pin' || action === 'delete') {
     const index = board.messages.findIndex((m) => m.id === body.message)
     if (index < 0) throw conflict()
@@ -146,14 +152,16 @@ function edit(board, body, t) {
 
 // Exactly one unread trigger per call. Never advance over a private message
 // when processing a later public post, even when history has been shortened.
-function nextTurn(state, available, cursor) {
+function nextTurn(state, available, cursor, through = Infinity) {
   for (let i = 0; i < state.members.length; i++) {
     const index = (cursor + i) % state.members.length
     const member = state.members[index],
       id = key(member)
     if (available && !available.has(id)) continue
     const read = state.read[id] ?? 0
-    const trigger = state.messages.find((m) => m.id > read && m.from !== id && (m.to === '*' || m.to === id))
+    const trigger = state.messages.find(
+      (m) => m.id <= through && m.id > read && m.from !== id && (m.to === '*' || m.to === id),
+    )
     if (trigger) return { member, id, read, trigger, index }
   }
 }
@@ -162,6 +170,10 @@ function context(state, { id, trigger }) {
     (m) =>
       m.id <= trigger.id &&
       (m.to === '*' ||
+        (trigger.from === 'user' &&
+          trigger.to === id &&
+          trigger.replyTo === m.id &&
+          (m.from === id || m.to === id)) ||
         (trigger.to !== '*' &&
           ((m.from === trigger.from && m.to === id) || (m.to === trigger.from && m.from === id)))),
   )
@@ -182,7 +194,27 @@ export function createBoardService({
 }) {
   const store = createBoardStore(dataDir, { initial, validate })
   const approvals = new Map()
+  const starting = new Set()
+  const stampKey = randomUUID()
   let closed = false
+  function connectionStamp(project, members) {
+    const routes = members.map((m) => [key(m), clients.connectionRevision?.(m.provider)])
+    return createHmac('sha256', stampKey)
+      .update(JSON.stringify([project, routes]))
+      .digest('hex')
+  }
+  function changed(s) {
+    return s.connectionStamp !== connectionStamp(s.project, s.members)
+  }
+  const changedReason = (t) =>
+    t(
+      '成员连接已变化，请重新核对并确认启动。',
+      'A member connection changed. Review the members and confirm again.',
+    )
+  const expiredReason = (t) =>
+    t('讨论授权已过期，请重新确认。', 'Discussion approval expired. Confirm again to continue.')
+  const movedReason = (t) =>
+    t('项目已关闭或已更改，请重新打开。', 'Project closed or changed. Reopen the folder.')
   function live(session) {
     return (
       !closed &&
@@ -196,21 +228,36 @@ export function createBoardService({
     session.seen = now()
     clearTimeout(session.timer)
     session.timer = setTimeout(
-      () => void stop(session, 'stopped').catch(() => {}),
+      () => void stop(session, 'stopped', expiredReason(translator(session.language))).catch(() => {}),
       Math.max(1, Math.min(heartbeatMs, session.until - now())),
     ).unref()
   }
   // Automated receipts can race a user intervention. Merge on the latest
-  // revision only if the approval is still current. User edits never rebase.
-  async function record(session, mutate) {
+  // revision only if the approval is still current. A late bill may settle
+  // the same stopped run, without changing any messages or read cursors.
+  async function record(session, mutate, accounting) {
+    const receipt = accounting === 'receipt'
+    const matches = (run) => run?.token === session.token && (receipt || run.status === 'active')
     for (let n = 0; n < 8; n++) {
       const state = await store.read(session.project)
-      if (state.run?.token !== session.token || state.run.status !== 'active') throw conflict()
+      if (!matches(state.run)) throw conflict()
+      if (receipt) {
+        const due = session.invoker.receipts()
+        if (state.run.calls !== session.sent || Object.keys(due).every((k) => state.run[k] === due[k])) return
+      }
       try {
-        return await store.change(session.project, state.revision, (b) => {
-          if (b.run?.token !== session.token || b.run.status !== 'active') throw conflict()
+        const saved = await store.change(session.project, state.revision, (b) => {
+          if (!matches(b.run)) throw conflict()
           mutate(b, b.run)
         })
+        // Only consecutive accounting writes may be transparent to a
+        // concurrent post. A message, pin or read cursor breaks the range.
+        if (accounting)
+          session.ledger = {
+            from: session.ledger?.to === state.revision ? session.ledger.from : state.revision,
+            to: saved.revision,
+          }
+        return saved
       } catch (error) {
         if (error.code !== 'conflict') throw error
       }
@@ -229,14 +276,24 @@ export function createBoardService({
     clearTimeout(session.timer)
     session.stopping = record(session, (_, run) => {
       run.calls = session.sent
-      Object.assign(run, session.receipts)
+      Object.assign(run, session.invoker.receipts())
       run.status = status
       if (reason) run.reason = reason
     }).finally(() => release(session))
     return session.stopping
   }
   function inspect(session) {
-    if (!live(session)) throw Error('Approval expired')
+    const t = translator(session.language)
+    if (!live(session)) throw new Notice(expiredReason(t))
+    if (changed(session)) throw new Notice(changedReason(t))
+  }
+  async function checkProject(session) {
+    try {
+      if ((await resolve(session.id)) === session.project) return
+    } catch {
+      // Never send the old board's context after replacement or closure.
+    }
+    throw new Notice(movedReason(translator(session.language)))
   }
   async function dispatch(s) {
     const { project, controller, language } = s
@@ -248,27 +305,42 @@ export function createBoardService({
       inspect(s)
       if (state.run?.token !== s.token || state.run.status !== 'active') return release(s)
       if (state.run.calls >= state.run.limit) return await stop(s, 'limit')
-      if (!nextTurn(state, null, s.cursor)) return
+      if (!nextTurn(state, null, s.cursor, s.through)) {
+        s.waiting = 'empty'
+        return
+      }
       if (state.messages.length >= 500) return await stop(s, 'error', full(t))
       releaseLock = acquire()
-      if (!releaseLock) return
-      if ((await resolve(s.id)) !== project) throw Error('Project changed')
+      if (!releaseLock) {
+        s.waiting = 'busy'
+        return
+      }
+      s.waiting = 'scanning'
+      await checkProject(s)
       let choices
       try {
         choices = workspaceChoices(await clients.discover())
       } catch {
         s.next = now() + probeMs
+        s.online = undefined
+        s.waiting = 'offline'
         return
       }
       inspect(s)
-      const turn = nextTurn(state, new Set(choices.map(key)), s.cursor)
+      const available = new Set(choices.map(key))
+      s.online = s.members.map(key).filter((id) => available.has(id))
+      const turn = nextTurn(state, available, s.cursor, s.through)
       if (!turn) {
         s.next = now() + probeMs
+        s.waiting = 'offline'
         return
       }
       const { member, id, read, trigger, index } = turn
       s.current = id
-      s.started = false
+      s.currentMessage = trigger.id
+      s.waiting = undefined
+      let sent = false,
+        totals
       const reply = await s.invoker.invoke({
         member,
         read,
@@ -276,45 +348,47 @@ export function createBoardService({
         signal,
         onStart: async () => {
           inspect(s)
-          if ((await resolve(s.id)) !== project) throw Error('Project changed')
-          await record(s, (b, run) => {
-            inspect(s)
-            if (
-              run.calls >= run.limit ||
-              b.messages.length >= 500 ||
-              (b.read[id] ?? 0) !== read ||
-              !b.messages.some((m) => m.id === trigger.id) ||
-              !b.members.some((m) => key(m) === id)
-            )
-              throw conflict()
-            run.calls++
-            Object.assign(run, s.totals)
-          })
+          await checkProject(s)
+          await record(
+            s,
+            (b, run) => {
+              inspect(s)
+              if (
+                run.calls >= run.limit ||
+                b.messages.length >= 500 ||
+                (b.read[id] ?? 0) !== read ||
+                !b.messages.some((m) => m.id === trigger.id) ||
+                !b.members.some((m) => key(m) === id)
+              )
+                throw conflict()
+              run.calls++
+              Object.assign(run, totals)
+            },
+            'reservation',
+          )
+          await checkProject(s)
         },
         onSent: () => {
+          // Persistence can outlast a heartbeat or a system suspend.
+          // Recheck synchronously at the final admission point.
+          inspect(s)
           s.sent++
-          s.started = true
-          s.receipts = s.totals
+          sent = true
         },
-        onWithdraw: async () => {
-          await record(s, (_, run) => {
-            run.calls--
-            Object.assign(run, s.totals)
-          })
-        },
-        onCharge: (totals) => {
-          s.totals = totals
-          if (s.started && live(s)) {
-            s.receipts = totals
-            // Record confirmed usage even if a provider stalls before EOF.
-            void record(s, (_, run) => Object.assign(run, s.totals)).catch(() => {})
+        onCharge: (snapshot) => {
+          totals = snapshot
+          if (sent && !closed) {
+            // A provider can report a charge while cancellation is in
+            // flight. Only update that same run's ledger, never its text.
+            void record(s, (_, run) => Object.assign(run, s.invoker.receipts()), 'receipt').catch(() => {})
           }
         },
       })
       inspect(s)
+      await checkProject(s)
       const saved = await record(s, (b, run) => {
         inspect(s)
-        Object.assign(run, s.totals)
+        Object.assign(run, s.invoker.receipts())
         if (reply) append(b, id, reply.to, reply.text, trigger.id)
         else run.silent = (run.silent ?? 0) + 1
         b.read[id] = trigger.id
@@ -324,12 +398,13 @@ export function createBoardService({
       s.cursor = index + 1
       s.next = now() + delayMs
       if (saved.run.status !== 'active') release(s)
+      else if (!nextTurn(saved, null, s.cursor, s.through)) s.waiting = 'empty'
     } catch (error) {
       if (!signal.aborted)
         await stop(
           s,
-          error instanceof BudgetError ? 'budget' : 'error',
-          error instanceof BudgetError
+          error instanceof BudgetError ? 'budget' : error instanceof Notice ? 'stopped' : 'error',
+          error instanceof BudgetError || error instanceof Notice
             ? error.message
             : t(
                 '回复未完成，未读留言已保留。请检查连接和用量后再启动。',
@@ -338,8 +413,8 @@ export function createBoardService({
         ).catch(() => {})
     } finally {
       releaseLock?.()
-      s.started = false
       s.current = undefined
+      s.currentMessage = undefined
       s.pending = false
     }
   }
@@ -348,7 +423,7 @@ export function createBoardService({
     s.pending = true
     void dispatch(s)
   }
-  function present(board, s, owner) {
+  function present(project, board, s, owner) {
     const { run } = board
     const active = !!s && live(s) && run?.token === s.token && run.status === 'active'
     if (run) {
@@ -356,20 +431,57 @@ export function createBoardService({
       delete run.token
       delete run.pid
     }
-    return { board, active, mine: active && owner === s.owner, current: active ? s.current : undefined }
+    return {
+      board,
+      active,
+      mine: active && owner === s.owner,
+      connectionStamp: connectionStamp(project, board.members),
+      ...(active && {
+        current: s.current,
+        currentMessage: s.currentMessage,
+        waiting: s.waiting,
+        online: s.online,
+      }),
+    }
   }
   async function handle(body) {
     const t = translator(body?.language)
-    let project
+    let project,
+      pending,
+      stopped = false
     try {
       const { id, owner, revision, action, language } = body
       if (closed || !uuid(owner) || !['en', 'zh'].includes(language)) invalid()
-      project = await resolve(id)
-      let session = approvals.get(project)
-      if (session && !live(session)) {
-        await stop(session, 'stopped')
-        session = undefined
+      // Publish a cancellable intent before the first await. Page unload
+      // can race project resolution, the price check or the durable write.
+      if (action === 'start') {
+        pending = { id, owner, at: now(), stoppedProjects: new Set() }
+        starting.add(pending)
       }
+      if (action === 'leave' || action === 'stop') {
+        for (const request of starting)
+          if (request.id === id && (action === 'stop' || request.owner === owner)) request.cancelled = true
+        // A previously authenticated owner can always withdraw permission.
+        // Reading back the board still requires a valid workspace.
+        const ownedSession = [...approvals.values()].find((s) => s.id === id && s.owner === owner)
+        if (ownedSession) {
+          await stop(ownedSession, 'stopped')
+          stopped = true
+        }
+        if (action === 'leave') return {}
+      }
+      project = await resolve(
+        id,
+        ['start', 'members', 'post', 'clear', 'pin', 'stop', 'delete'].includes(action),
+      )
+      if (action === 'stop') for (const request of starting) request.stoppedProjects.add(project)
+      function stopping(s) {
+        if (s && (!live(s) || changed(s)))
+          return stop(s, 'stopped', live(s) ? changedReason(t) : expiredReason(t))
+      }
+      const ending = stopping(approvals.get(project))
+      if (ending) await ending
+      const session = approvals.get(project)
       function guard(board) {
         if (board.run?.token !== approvals.get(project)?.token && inUse(board.run))
           throw new Notice(
@@ -380,18 +492,23 @@ export function createBoardService({
           )
       }
       const mine = !!session && session.owner === owner && session.id === id
-      if (action === 'leave' || action === 'stop') {
-        if (session && (action === 'stop' || mine)) await stop(session, 'stopped')
-        if (action === 'leave') return {}
-      }
+      if (session && action === 'stop') await stop(session, 'stopped')
       if (['read', 'stop'].includes(action)) {
         if (mine && action === 'read' && live(session)) {
           renew(session)
           tick(session)
         }
-        const board = await store.read(project)
+        let board = await store.read(project)
+        // A stop can begin during the read. Do not return active:false
+        // alongside the previous active run and its provisional invoice.
+        const current = approvals.get(project)
+        const finishing = stopping(current)
+        if (finishing || current !== session) {
+          if (finishing) await finishing
+          board = await store.read(project)
+        }
         guard(board)
-        const result = present(board, approvals.get(project), owner)
+        const result = present(project, board, approvals.get(project), owner)
         if (action === 'read' && body.knownRevision === board.revision) {
           delete result.board
           result.unchanged = true
@@ -400,17 +517,44 @@ export function createBoardService({
       }
       if (!integer(revision)) throw conflict()
       if (action === 'start') {
-        const { calls, usd } = body
-        if (!integer(calls) || calls < 1 || calls > 100 || !money(usd))
+        const { calls, usd, once = false } = body
+        if (
+          !integer(calls) ||
+          calls < 1 ||
+          calls > 100 ||
+          !money(usd) ||
+          typeof once !== 'boolean' ||
+          (once && calls !== 1)
+        )
           throw new Notice(t('请检查调用次数和费用上限。', 'Check the call and spending limits.'))
         const prior = await store.read(project)
         guard(prior)
         if (prior.revision !== revision || approvals.has(project)) throw conflict()
         if (!prior.members.length) throw new Notice(t('请先添加成员。', 'Add at least one member.'))
         if (prior.messages.length >= 500) throw new Notice(full(t))
+        if (once && !nextTurn(prior, null, 0))
+          throw new Notice(t('暂无未读留言。', 'There are no unread messages.'))
+        const stamp = connectionStamp(project, prior.members)
+        if (
+          (clients.connectionRevision || body.connectionStamp !== undefined) &&
+          body.connectionStamp !== stamp
+        )
+          throw new Notice(changedReason(t))
+        function blocked() {
+          if (closed || pending.cancelled || pending.stoppedProjects.has(project))
+            return t('讨论已取消。', 'Discussion cancelled.')
+          if (now() - pending.at >= Math.min(heartbeatMs, lifetimeMs)) return expiredReason(t)
+          if (stamp !== connectionStamp(project, prior.members)) return changedReason(t)
+        }
+        function checkStart() {
+          const reason = blocked()
+          if (reason) throw new Notice(reason)
+        }
+        checkStart()
         const invoker = createBoardInvoker({ members: prior.members, language, calls, usd, clients })
         const token = randomUUID()
         const board = await store.change(project, revision, (b) => {
+          checkStart()
           b.run = {
             token,
             pid: process.pid,
@@ -420,6 +564,7 @@ export function createBoardService({
             spent: 0,
             reserved: 0,
             unknown: 0,
+            ...(once && { once }),
             ...(usd !== undefined && { usd }),
           }
         })
@@ -431,43 +576,101 @@ export function createBoardService({
           controller: new AbortController(),
           language,
           invoker,
+          members: prior.members,
+          connectionStamp: stamp,
+          through: once ? prior.seq : Infinity,
           next: 0,
-          until: now() + lifetimeMs,
+          until: pending.at + lifetimeMs,
           cursor: 0,
           sent: 0,
-          receipts: { spent: 0, reserved: 0, unknown: 0 },
         }
         if (closed) throw conflict()
         owned.add(token)
         approvals.set(project, s)
+        const reason = blocked()
+        if (reason) {
+          await stop(s, 'stopped', reason)
+          throw new Notice(reason)
+        }
         renew(s)
         tick(s)
-        return present(board, s, owner)
+        return present(project, board, s, owner)
       }
-      const board = await store.change(project, revision, (b) => {
+      function update(b) {
         guard(b)
+        if (action === 'post' && body.requestId && b.messages.some((m) => m.requestId === body.requestId))
+          throw conflict()
         if (approvals.has(project) && !['post', 'pin'].includes(action))
           throw new Notice(t('请先停止自动回复。', 'Stop automatic replies first.'))
         if (!approvals.has(project) && b.run?.status === 'active') b.run.status = 'interrupted'
         // Keep room for the answer being generated.
-        if (action === 'post' && session && b.messages.length >= 499) throw new Notice(full(t))
+        if (action === 'post' && approvals.has(project) && b.messages.length >= 499) throw new Notice(full(t))
         edit(b, body, t)
-      })
+      }
+      let board
+      try {
+        board = await store.change(project, revision, update)
+      } catch (error) {
+        // A lost reply can be retried with its original revision. Return
+        // the existing receipt only for the exact same post in this project.
+        if (action !== 'post' || !uuid(body.requestId) || error.code !== 'conflict') throw error
+        board = await store.read(project)
+        guard(board)
+        const message = board.messages.find((m) => m.requestId === body.requestId)
+        if (message) {
+          if (
+            !validText(body.text) ||
+            message.text !== body.text.trim() ||
+            message.to !== body.to ||
+            message.replyTo !== body.replyTo
+          )
+            throw conflict()
+          return present(project, board, approvals.get(project), owner)
+        }
+        const ledger = session?.ledger
+        if (
+          !mine ||
+          !ledger ||
+          revision < ledger.from ||
+          ledger.to !== board.revision ||
+          revision >= board.revision
+        )
+          throw conflict()
+        board = await store.change(project, board.revision, (b) => {
+          if (
+            !live(session) ||
+            changed(session) ||
+            b.run?.token !== session.token ||
+            b.run.status !== 'active'
+          )
+            throw conflict()
+          update(b)
+        })
+      }
       if (mine && action === 'post') tick(session)
-      return present(board, approvals.get(project), owner)
+      return present(project, board, approvals.get(project), owner)
     } catch (error) {
+      if (!project && !closed) {
+        const session = [...approvals.values()].find((s) => s.owner === body?.owner && s.id === body?.id)
+        if (session) {
+          await stop(session, 'stopped', movedReason(t)).catch(() => {})
+          stopped = true
+        }
+      }
       const message =
         error instanceof Notice || error instanceof BudgetError
           ? error.message
           : error?.code === 'conflict'
             ? t('留言板有更新，请核对后重试。', 'Board changed. Review the latest messages and try again.')
             : !project
-              ? t('项目已关闭或已更改，请重新打开。', 'Project closed or changed. Reopen the folder.')
+              ? movedReason(t)
               : t(
                   '留言板操作失败，请检查本地存储及输入。',
                   'Board request failed. Check local storage and input.',
                 )
-      return { error: message }
+      return { error: message, ...(stopped && { active: false, stopped: true }) }
+    } finally {
+      if (pending) starting.delete(pending)
     }
   }
   return {

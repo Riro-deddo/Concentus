@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as wait } from 'node:timers/promises'
 import { createBoardService } from '../server/board.mjs'
+import { createConnections } from '../server/connections.mjs'
 import { createApp } from '../server/http.mjs'
 
 const a = { provider: 'codex', model: '' },
@@ -40,11 +41,12 @@ async function setup(t, options = {}) {
       clients,
       dataDir,
       now: () => clock,
-      resolve: async (id) => id.repeat(64),
+      resolve: options.resolve ?? (async (id) => id.repeat(64)),
+      heartbeatMs: options.heartbeatMs,
       delayMs: 0,
       probeMs: 0,
       acquire: () => {
-        if (locked) return
+        if (locked || options.busy?.()) return
         locked = true
         return () => {
           locked = false
@@ -57,15 +59,19 @@ async function setup(t, options = {}) {
   const opts = { language: 'en', owner, id: 'a' }
   const request = async (action = 'read', props = {}) => service.handle({ ...opts, action, ...props })
   const action = async (action, props = {}) => {
-    const revision = (await request('read', { owner: other })).board.revision
-    const res = await request(action, { revision, ...props })
+    const { board, connectionStamp } = await request('read', { owner: other })
+    const res = await request(action, {
+      revision: board.revision,
+      ...(action === 'start' && { connectionStamp }),
+      ...props,
+    })
     assert.equal(res.error, undefined)
     return res
   }
-  async function until(check) {
+  async function until(check, viewer = owner) {
     let res
     for (let i = 0; i < 400; i++) {
-      res = await request()
+      res = await request('read', { owner: viewer })
       assert.equal(res.error, undefined)
       if (check(res)) return res
       await wait(10)
@@ -74,6 +80,395 @@ async function setup(t, options = {}) {
   }
   return { calls, clients, request, action, until, restart, dataDir, advance: (ms) => (clock += ms) }
 }
+
+const remote = { provider: 'openrouter', model: 'vendor/one' }
+const remoteKey = 'openrouter:vendor/one'
+const quote = (model) => ({ model, context: 1000, inputPrice: 1, outputPrice: 1, outputLimit: 1000 })
+async function priced(t, options) {
+  const f = await setup(t, options)
+  f.clients.discover = async () => [{ id: 'openrouter', status: 'ready', verifiedModels: [remote.model] }]
+  f.clients.quote = quote
+  await f.action('members', { members: [remote] })
+  await f.action('post', { text: 'As a private note', to: remoteKey })
+  return f
+}
+
+test('replaying a post recovers the original receipt without duplicating or changing its audience', async (t) => {
+  const f = await setup(t)
+  const { board } = await f.action('members', { members: [a] })
+  const body = { revision: board.revision, to: codex, text: 'One note', requestId: randomUUID() }
+  const replies = await Promise.all([f.request('post', body), f.request('post', body)])
+  for (const r of replies) {
+    assert.equal(r.board.revision, board.revision + 1)
+    assert.equal(r.board.messages.length, 1)
+    assert.equal(r.board.messages[0].requestId, body.requestId)
+  }
+  f.restart()
+  const replay = await f.request('post', body)
+  assert.deepEqual(replay.board, replies[0].board)
+  const revision = replay.board.revision
+  for (const edit of [{ text: 'Changed' }, { to: '*' }, { requestId: 'not-a-uuid' }, { replyTo: 1 }]) {
+    assert.ok((await f.request('post', { ...body, revision, ...edit })).error)
+  }
+  assert.equal((await f.request()).board.revision, revision)
+  await f.action('delete', { message: 1 })
+  assert.ok((await f.request('post', body)).error)
+  await f.action('clear')
+  assert.ok((await f.request('post', body)).error)
+  assert.equal((await f.request()).board.messages.length, 0)
+})
+
+test('the owner may interject across accounting-only changes, never across a pin or post', async (t) => {
+  for (const intervention of ['pin', 'post']) {
+    const f = await priced(t)
+    const reply = Promise.withResolvers()
+    let report
+    f.clients.invoke = ({ onCost }) => {
+      report = onCost
+      return reply.promise
+    }
+    const started = await f.action('start', { calls: 3, usd: 0.01 })
+    const sent = await f.until(() => !!report)
+    assert.equal(sent.current, remoteKey)
+    assert.equal(sent.currentMessage, 1)
+    assert.equal(sent.board.run.unknown, 1)
+    const body = {
+      revision: started.board.revision,
+      to: remoteKey,
+      text: 'Change course',
+      requestId: randomUUID(),
+    }
+    assert.ok((await f.request('post', { ...body, owner: other })).error)
+    assert.ok((await f.request('post', { ...body, requestId: undefined })).error)
+    report(0.0002)
+    await f.until((r) => r.board.run.spent === 0.0002)
+    const interjected = await f.request('post', body)
+    assert.equal(interjected.board.messages[1].text, body.text)
+    assert.equal(interjected.board.run.spent, 0.0002)
+    assert.equal((await f.request('post', body)).board.messages.length, 2)
+    await f.action(intervention, intervention === 'pin' ? { message: 1 } : { to: '*', text: 'Others spoke' })
+    report(0.0003)
+    await f.until((r) => r.board.run.spent === 0.0003)
+    const conflict = await f.request('post', {
+      ...body,
+      revision: interjected.board.revision,
+      requestId: randomUUID(),
+    })
+    assert.match(conflict.error, /Board changed/)
+    await f.request('stop')
+    reply.resolve('late')
+  }
+})
+
+test('explicit writes refresh the project, polling and automated checks do not', async (t) => {
+  const touches = []
+  const f = await setup(t, {
+    resolve: async (id, touch) => {
+      if (touch) touches.push(id)
+      return id.repeat(64)
+    },
+  })
+  await f.action('members', { members: [a] })
+  await f.action('post', { to: '*', text: 'Refresh this project' })
+  await f.action('start', { calls: 2 })
+  await f.until((r) => r.waiting === 'empty')
+  await f.request('read', { owner: other })
+  assert.equal(touches.length, 3)
+  await f.request('stop')
+  assert.equal(touches.length, 4)
+})
+
+test('leave or stop received while approval is resolving cancels the first call', async (t) => {
+  for (const action of ['leave', 'stop']) {
+    const began = Promise.withResolvers(),
+      finish = Promise.withResolvers()
+    let pause = false
+    const f = await setup(t, {
+      resolve: async (id) => {
+        if (pause) {
+          pause = false
+          began.resolve()
+          await finish.promise
+        }
+        return id.repeat(64)
+      },
+    })
+    await f.action('members', { members: [a] })
+    const { board } = await f.action('post', { text: 'Pending', to: '*' })
+    pause = true
+    const start = f.request('start', { calls: 1, revision: board.revision })
+    await began.promise
+    await f.request(action)
+    finish.resolve()
+    assert.ok((await start).error)
+    assert.equal((await f.request()).active, false)
+    assert.equal(f.calls.length, 0)
+  }
+})
+
+test('leaving during price preflight cancels only the matching owner', async (t) => {
+  for (const leaving of [owner, other]) {
+    const f = await priced(t)
+    let cancellation
+    f.clients.quote = (model) => {
+      cancellation ??= f.request('leave', { owner: leaving })
+      return quote(model)
+    }
+    const { board } = await f.request()
+    const start = await f.request('start', { calls: 1, usd: 0.01, revision: board.revision })
+    await cancellation
+    await f.until((r) => !r.active)
+    assert.equal(f.calls.length, leaving === owner ? 0 : 1)
+    assert.equal(!!start.error, leaving === owner)
+  }
+})
+
+test('expired heartbeats and lifetimes cannot send a persisted reservation or consume an unread post', async (t) => {
+  for (const [heartbeatMs, jump] of [
+    [30000, 31000],
+    [3000000, 1801000],
+  ]) {
+    const f = await priced(t, { heartbeatMs })
+    let lookups = 0
+    f.clients.quote = (model) => {
+      if (++lookups === 3) f.advance(jump)
+      return quote(model)
+    }
+    await f.action('start', { calls: 1, usd: 0.01 })
+    const { board } = await f.until((r) => !r.active)
+    assert.equal(board.run.status, 'stopped')
+    assert.equal(board.run.calls, 0)
+    assert.equal(board.run.reserved, 0)
+    assert.equal(board.run.unknown, 0)
+    assert.equal(board.read[remoteKey], undefined)
+    assert.equal(f.calls.length, 0)
+  }
+})
+
+test('stop and leave still abort a moved project without returning its data or losing the final invoice', async (t) => {
+  for (const action of ['stop', 'leave']) {
+    let moved = false,
+      signal
+    const f = await priced(t, {
+      resolve: async (id) => {
+        if (moved) throw Error('moved')
+        return id.repeat(64)
+      },
+    })
+    f.clients.invoke = (req) =>
+      new Promise((resolve) => {
+        signal = req.signal
+        signal.addEventListener('abort', () => {
+          req.onCost(0.001)
+          resolve('late text')
+        })
+      })
+    await f.action('start', { calls: 3, usd: 0.01 })
+    await f.until(() => !!signal)
+    moved = true
+    const stopped = await f.request(action)
+    assert.equal(signal.aborted, true)
+    assert.equal(stopped.board, undefined)
+    if (action === 'stop') assert.equal(stopped.stopped, true)
+    moved = false
+    const { board } = await f.request()
+    assert.equal(board.run.status, 'stopped')
+    assert.equal(board.run.spent, 0.001)
+    assert.equal(board.run.unknown, 0)
+    assert.equal(board.run.reserved, 0)
+    assert.equal(board.messages.length, 1)
+    assert.equal(board.read[remoteKey], undefined)
+  }
+})
+
+test('a receipt following stop can settle that run only, with no late reply or carryover into new approvals', async (t) => {
+  const f = await priced(t)
+  let onCost, finish
+  const original = f.clients.invoke
+  f.clients.invoke = (req) =>
+    new Promise((resolve) => {
+      onCost = req.onCost
+      finish = resolve
+    })
+  await f.action('start', { calls: 1, usd: 0.01 })
+  await f.until(() => !!finish)
+  const stopped = await f.request('stop')
+  assert.equal(stopped.board.run.reserved, 0.002)
+  onCost(0.0007)
+  finish('late text')
+  const { board } = await f.until((r) => r.board.run.spent === 0.0007)
+  assert.equal(board.run.reserved, 0)
+  assert.equal(board.run.unknown, 0)
+  assert.equal(board.messages.length, 1)
+  f.clients.invoke = original
+  await f.action('start', { calls: 1, usd: 0.01 })
+  await f.until((r) => !r.active)
+  onCost(0.009)
+  await wait(30)
+  const next = await f.request()
+  assert.equal(next.board.run.spent, 0)
+  assert.equal(next.board.run.unknown, 1)
+})
+
+test('connection changes invalidate an open confirmation and a live grant without persisting identity', async (t) => {
+  const f = await priced(t)
+  let account = 'generation-one'
+  f.clients.connectionRevision = (provider) => (provider === 'openrouter' ? account : 'unchanged')
+  const shown = await f.request()
+  account = 'generation-two'
+  const updated = await f.request('read', { knownRevision: shown.board.revision })
+  assert.ok(updated.unchanged)
+  assert.notEqual(shown.connectionStamp, updated.connectionStamp)
+  for (const connectionStamp of [undefined, shown.connectionStamp]) {
+    const result = await f.request('start', { calls: 2, connectionStamp, revision: shown.board.revision })
+    assert.match(result.error, /connection changed/)
+  }
+  await f.action('post', { text: 'Queued private note', to: remoteKey })
+  await f.action('start', { calls: 2, usd: 0.01 })
+  await f.until((r) => r.board.read[remoteKey] === 1, other)
+  account = 'generation-three'
+  const final = await f.until((r) => !r.active)
+  assert.match(final.board.run.reason, /connection changed/)
+  assert.equal(final.board.run.calls, 1)
+  assert.equal(final.board.read[remoteKey], 1)
+  assert.equal(f.calls.length, 1)
+  assert.doesNotMatch(JSON.stringify(final), /generation-/)
+  await f.action('start', { calls: 1, usd: 0.01 })
+  await f.until((r) => !r.active)
+  assert.equal(f.calls.length, 2)
+})
+
+test('a reconnected account cannot inherit the previous login’s private queue', async (t) => {
+  const f = await setup(t)
+  const delivered = []
+  const connections = createConnections({
+    native: { discover: async () => [] },
+    quote,
+    fetchImpl: async (_, init) => {
+      const prompt = JSON.parse(init.body).messages[0].content
+      if (prompt !== 'verify') delivered.push(init.headers.Authorization.endsWith('-A') ? 'A' : 'B')
+      return Response.json({
+        usage: { cost: 0.0001 },
+        choices: [{ finish_reason: 'stop', message: { content: '{"silent":true}' } }],
+      })
+    },
+  })
+  t.after(() => connections.clear())
+  Object.assign(f.clients, connections)
+  const login = async (id) => {
+    await connections.connect({ ...remote, apiKey: 'test-account-' + id })
+    await connections.invoke({ ...remote, prompt: 'verify', signal: new AbortController().signal })
+  }
+  await login('A')
+  await f.action('members', { members: [remote] })
+  await f.action('post', { to: remoteKey, text: 'Private question' })
+  await f.action('post', { to: remoteKey, text: 'Pending follow-up' })
+  const grant = await f.action('start', { calls: 2, usd: 0.01 })
+  await f.until((r) => r.board.read[remoteKey] === 1, other)
+  await connections.connect({ provider: 'deepseek', apiKey: 'test-unrelated' })
+  assert.equal((await f.request('read', { owner: other })).connectionStamp, grant.connectionStamp)
+  await connections.disconnect(remote.provider)
+  await login('B')
+  const result = await f.request()
+  assert.equal(result.active, false)
+  assert.match(result.board.run.reason, /connection changed/)
+  assert.deepEqual(delivered, ['A'])
+  assert.equal(result.board.read[remoteKey], 1)
+  await f.action('start', { calls: 1, usd: 0.01 })
+  await f.until((r) => !r.active)
+  assert.deepEqual(delivered, ['A', 'B'])
+})
+
+test('a revised receipt during the last price check cannot admit or charge an unaffordable second call', async (t) => {
+  const f = await priced(t)
+  let revise,
+    lookups = 0
+  f.clients.invoke = async ({ onCost }) => {
+    revise = onCost
+    onCost(0.0001)
+    return '{"silent":true}'
+  }
+  f.clients.quote = (model) => {
+    if (++lookups === 5) revise(0.0019)
+    return quote(model)
+  }
+  await f.action('post', { text: 'Second', to: remoteKey })
+  await f.action('start', { calls: 2, usd: 0.003 })
+  const { board } = await f.until((r) => !r.active)
+  assert.equal(board.run.status, 'budget')
+  assert.equal(board.run.calls, 1)
+  assert.equal(board.run.spent, 0.0019)
+  assert.equal(board.run.reserved, 0)
+  assert.equal(board.run.unknown, 0)
+  assert.equal(board.read[remoteKey], 1)
+})
+
+test('a connection change at the final quote check withdraws an unsent reservation', async (t) => {
+  const f = await priced(t)
+  let account = 'first',
+    lookups = 0
+  f.clients.connectionRevision = () => account
+  f.clients.quote = (model) => {
+    if (++lookups === 3) account = 'second'
+    return quote(model)
+  }
+  await f.action('start', { calls: 1, usd: 0.01 })
+  const { board } = await f.until((r) => !r.active)
+  assert.match(board.run.reason, /connection changed/)
+  assert.equal(board.run.calls, 0)
+  assert.equal(board.run.unknown, 0)
+  assert.equal(board.run.reserved, 0)
+  assert.equal(board.read[remoteKey], undefined)
+  assert.equal(f.calls.length, 0)
+})
+
+test('one reply covers only already unread messages, including offline recipients returning later', async (t) => {
+  let busy = true
+  const f = await setup(t, { busy: () => busy })
+  const { board } = await f.action('members', { members: [a, b] })
+  assert.ok((await f.request('start', { once: true, calls: 1, revision: board.revision })).error)
+  f.clients.discover = async () => available.slice(1)
+  const queued = await f.action('post', { text: 'Queued', to: codex })
+  assert.ok((await f.request('start', { once: true, calls: 2, revision: queued.board.revision })).error)
+  const started = await f.action('start', { once: true, calls: 1 })
+  assert.equal(started.board.run.once, true)
+  await f.until((r) => r.waiting === 'busy')
+  busy = false
+  const waiting = await f.until((r) => r.waiting === 'offline')
+  assert.deepEqual(waiting.online, [qwen])
+  await f.action('post', { text: 'Later post', to: qwen })
+  await f.until((r) => r.waiting === 'offline')
+  assert.equal(f.calls.length, 0)
+  f.clients.discover = async () => available
+  const final = await f.until((r) => !r.active)
+  assert.equal(f.calls.length, 1)
+  assert.equal(f.calls[0].trigger.text, 'Queued')
+  assert.equal(final.board.read[qwen], undefined)
+  await f.action('start', { calls: 1 })
+  await f.until((r) => !r.active)
+  assert.equal(f.calls[1].trigger.text, 'Later post')
+})
+
+test('a user reply to a peer question includes the quoted post but no other peer messages', async (t) => {
+  const f = await setup(t, {
+    answer: (q) => {
+      if (q.trigger.id === 1 && q.you === codex)
+        return JSON.stringify({ to: qwen, text: 'Choose DOC or PDF?' })
+      if (q.trigger.id === 2) return JSON.stringify({ to: codex, text: 'PRIVATE reply' })
+    },
+  })
+  await f.action('members', { members: [a, b] })
+  await f.action('post', { to: '*', text: 'Which format?' })
+  await f.action('start', { calls: 4 })
+  await f.until((r) => !r.active)
+  await f.action('post', { to: codex, replyTo: 2, text: 'Use the second option.' })
+  await f.action('start', { calls: 1, once: true })
+  await f.until((r) => !r.active)
+  const prompt = f.calls.at(-1)
+  assert.equal(prompt.quoted.text, 'Choose DOC or PDF?')
+  assert.deepEqual(prompt.recipients, ['user'])
+  assert.doesNotMatch(JSON.stringify(prompt), /PRIVATE reply/)
+})
 test('private turns never enter the public board or cross into another recipient context', async (t) => {
   const f = await setup(t, { answer: (q) => JSON.stringify({ to: '*', text: 'Response ' + q.trigger.id }) })
   await f.action('members', { members: [a, b] })

@@ -85,3 +85,37 @@ test('draft cache tolerates blocked storage, corrupted values and quota exhausti
   assert.equal(local.enabled(), false)
   assert.equal(local.read('compose'), undefined)
 })
+
+test('clearing and expiration tolerate storage keys being reordered during removal', () => {
+  const db = store()
+  const key = db.key
+  db.key = (i) => key(db.length % 2 ? i : db.length - 1 - i)
+  db.setItem('unrelated', 'keep')
+  let now = 100
+  const local = draftCache(db, () => now)
+  local.setEnabled(true)
+  for (let i = 0; i < 20; i++) local.save('follow:' + i, { prompt: 'pending' })
+  now += 7 * 86400000
+  local.save('workspace:x', 'current')
+  local.sweep()
+  assert.equal(db.length, 3)
+  assert.equal(local.read('workspace:x'), 'current')
+  for (let i = 0; i < 20; i++) local.save('proposal:' + i, 'local-only')
+  assert.equal(local.setEnabled(false), true)
+  assert.equal(db.length, 1)
+  assert.equal(db.getItem('unrelated'), 'keep')
+})
+
+test('a failed removal cannot report successful cleanup or restore a leftover on opt-in', () => {
+  const db = store()
+  const local = draftCache(db)
+  local.setEnabled(true)
+  local.save('follow:x', 'unsent')
+  const remove = db.removeItem
+  db.removeItem = (key) => (key.includes('follow:') ? undefined : remove(key))
+  assert.equal(local.setEnabled(false), false)
+  db.removeItem = remove
+  db.removeItem('concentus:keep-drafts:v1')
+  assert.equal(local.setEnabled(true), true)
+  assert.equal(local.read('follow:x'), undefined)
+})

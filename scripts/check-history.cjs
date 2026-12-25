@@ -4,7 +4,8 @@ const assert = require('node:assert/strict')
 ;(async () => {
   const { createApp } = await import('../server/http.mjs')
   let calls = 0,
-    answer = '离线回答'
+    answer = '离线回答',
+    hold
   const errors = []
   const clients = ['codex', 'agy'].map((id) => ({
     id,
@@ -17,6 +18,7 @@ const assert = require('node:assert/strict')
     discover: async () => clients,
     invoke: async () => {
       calls++
+      if (hold) await hold
       return answer
     },
   })
@@ -1022,6 +1024,114 @@ const assert = require('node:assert/strict')
       assert.equal(await page.evaluate(() => window.concentusFlushHistory(true)), true)
       await context.close()
       console.log('PASS quit remains blocked until the user confirms discarding the unsaved answer')
+    }
+    {
+      const { context, page } = await open('clear-all-drafts')
+      await load(page)
+      await page.evaluate(() => {
+        localStorage.setItem('concentus:keep-drafts:v1', 'yes')
+        for (let i = 0; i < 40; i++)
+          for (const category of ['follow', 'workspace', 'proposal'])
+            localStorage.setItem(
+              'concentus:draft:v1:' + category + ':' + i,
+              JSON.stringify({ expires: Date.now() + 86400000, value: 'test' }),
+            )
+      })
+      await load(page)
+      await page.locator('aside .bottom > button').click()
+      await page.locator('.draft-setting [role="switch"]').click()
+      await button(page, '关闭并清除').click()
+      const remaining = () => Object.keys(localStorage).filter((k) => k.startsWith('concentus:draft:v1:'))
+      assert.deepEqual(await page.evaluate(remaining), [])
+      assert.equal(await page.evaluate(() => localStorage.getItem('concentus:keep-drafts:v1')), null)
+      await page.locator('.draft-setting [role="switch"]').click()
+      await load(page)
+      await page.locator('.composer textarea').fill('expires after a week')
+      await page.waitForFunction(() => !!localStorage.getItem('concentus:draft:v1:compose'))
+      await page.evaluate(() => {
+        const later = Date.now() + 8 * 86400000
+        Date.now = () => later
+        window.dispatchEvent(new Event('focus'))
+      })
+      assert.deepEqual(await page.evaluate(remaining), [])
+      await context.close()
+      console.log('PASS local draft cleanup clears all types and sweeps expired text on return')
+    }
+    for (const kind of ['compose', 'follow', 'newer']) {
+      const { context, page } = await open('finish-draft-' + kind, [{ ...seeded, demo: false }])
+      await page.addInitScript(() => localStorage.setItem('concentus:keep-drafts:v1', 'yes'))
+      await load(page)
+      await page.route(
+        '**/api/run',
+        (route) =>
+          route.fulfill({
+            contentType: 'application/x-ndjson',
+            body: '{"index":0,"status":"running"}\n',
+          }),
+        { times: 1 },
+      )
+      const follow = kind === 'follow'
+      const field = follow ? '.follow-up textarea' : '.composer textarea'
+      if (follow) await entry(page, seeded.prompt).locator('button').first().click()
+      else await button(page, '单模型').click()
+      await page.locator(field).fill('interrupted submission')
+      await page.locator('button.send-task').click()
+      await page.locator('dialog[open] .primary').click()
+      await page.locator('.resume-relay button').waitFor()
+      const key = 'concentus:draft:v1:' + (follow ? 'follow:' + seeded.id : 'compose')
+      const marked = await page.evaluate((k) => JSON.parse(localStorage.getItem(k)), key)
+      assert.equal(marked.submitted, (await page.evaluate(stored))[0].id)
+      await load(page)
+      if (kind === 'newer') {
+        const other = await context.newPage()
+        await load(other)
+        await other.locator('.composer textarea').fill('keep my new work')
+        await other.waitForFunction((k) => localStorage.getItem(k)?.includes('keep my new work'), key)
+        await other.close()
+      }
+      await page.locator('.history-entry > button:first-child').first().click()
+      await page.locator('.resume-relay button').click()
+      const before = calls
+      await page.locator('dialog[open] .resume-confirm').click()
+      await page.locator('.follow-up textarea').waitFor()
+      assert.equal(calls, before + 1)
+      await load(page)
+      if (follow) await entry(page, seeded.prompt).locator('button').first().click()
+      assert.equal(await page.locator(field).inputValue(), kind === 'newer' ? 'keep my new work' : '')
+      await context.close()
+      console.log('PASS successful resume retires only the submitted draft', kind)
+    }
+    {
+      const { context, page } = await open('no-web-locks')
+      await context.addInitScript(() => Object.defineProperty(navigator, 'locks', { value: undefined }))
+      await load(page)
+      const gate = Promise.withResolvers()
+      const before = calls
+      hold = gate.promise
+      try {
+        await submit(page)
+        await page.waitForFunction(
+          () => JSON.parse(localStorage.getItem('concentus:history:v1'))[0]?.results[0].attempted,
+        )
+        const other = await context.newPage()
+        await load(other)
+        await other.locator('.history-entry > button:first-child').first().click()
+        await other.locator('.resume-relay button').click()
+        await other.locator('dialog[open] .resume-confirm').click()
+        await other.getByText(/另一窗口正在执行任务/).waitFor()
+        const prior = await page.evaluate(stored)
+        assert.equal(prior.length, 1)
+        assert.equal(prior[0].resumedBy, undefined)
+      } finally {
+        hold = undefined
+        gate.resolve()
+      }
+      await page.locator('.follow-up textarea').waitFor()
+      assert.equal(await page.evaluate(() => window.concentusFlushHistory(true)), true)
+      assert.equal((await page.evaluate(stored))[0].results[0].output, answer)
+      assert.equal(calls, before + 1)
+      await context.close()
+      console.log('PASS a second window cannot advance a running task without Web Locks')
     }
     assert.deepEqual(errors, [])
   } finally {

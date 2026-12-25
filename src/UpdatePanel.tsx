@@ -1,3 +1,4 @@
+import { updateReceipt } from './updateReceipt'
 import { Download, RefreshCw } from 'lucide-react'
 import { downloadPercent, type UpdateControls } from './desktopUpdates'
 import { language, locale, t } from './i18n'
@@ -42,7 +43,8 @@ export default function UpdatePanel(props: UpdateControls) {
   const { phase, current, release, error, retryAt, retryAttempt, maxRetries } = status
   const offline = status.offline || error === 'offline'
   const checking = requesting === 'check' || phase === 'checking'
-  const installing = requesting === 'install' || phase === 'installing'
+  const verifying = phase === 'verifying'
+  const installing = requesting === 'install' || phase === 'installing' || verifying
   const downloading = !clearing && (phase === 'downloading' || requesting === 'download')
   const failed = phase === 'error' && !checking && !offline && !downloading && !clearing
   const offer = release && !offline && !failed && !checking && !clearing
@@ -62,7 +64,9 @@ export default function UpdatePanel(props: UpdateControls) {
         : failed
           ? t('更新失败', 'Update failed')
           : installing
-            ? t('正在安装并重启…', 'Installing and restarting…')
+            ? verifying
+              ? t('正在核实安装状态', 'Verifying installation')
+              : t('正在安装并重启…', 'Installing and restarting…')
             : downloading
               ? (waiting ? t('等待重试', 'Retry pending') : t('下载中', 'Downloading')) +
                 ' · ' +
@@ -113,6 +117,20 @@ export default function UpdatePanel(props: UpdateControls) {
           )}
         </div>
       </div>
+      {status.lastUpdate && !checking && !downloading && <p>{updateReceipt(status.lastUpdate)}</p>}
+      {verifying && (
+        <div>
+          <p>
+            {t(
+              '安装程序长时间没有回报进度。请勿重复安装。可刷新状态，或在安装程序退出后重新打开和声核对版本。',
+              'No recent progress. Do not run another installer. Refresh status or reopen Concentus once the installer exits to check the version.',
+            )}
+          </p>
+          <button className="outline" disabled={!!requesting} onClick={props.refreshStatus}>
+            {t('刷新安装状态', 'Refresh status')}
+          </button>
+        </div>
+      )}
       {!checking && !installing && !offline && (downloading || saved) && (
         <div className="update-progress">
           <progress value={percent} max={100} aria-label={t('下载进度', 'Download progress')} />

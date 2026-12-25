@@ -134,8 +134,31 @@ namespace Concentus
             File.Move(Path.Combine(source, name), path);
         }
 
-        static void Apply(string location, string folder, string installer, Version version, Func<string, bool> launch)
+        // A timeout is not proof that the installer released the files. Do not
+        // force-kill NSIS: a child may still be finishing registration or writes.
+        internal sealed class WriterActive : Exception { }
+
+        internal static void WaitForInstaller(Process setup, int deadline, int grace)
         {
+            bool stopped = false;
+            try
+            {
+                bool onTime = setup.WaitForExit(deadline);
+                stopped = onTime || setup.WaitForExit(grace);
+                if (!onTime) throw new TimeoutException();
+                Require(setup.ExitCode == 0);
+            }
+            catch
+            {
+                if (!stopped) throw new WriterActive();
+                throw;
+            }
+        }
+
+        static void Apply(string location, string folder, string installer, Version version, Func<string, bool> launch,
+            out bool restored)
+        {
+            restored = false;
             string root = FilePath(location);
             bool installed = installer != null;
             var old = Managed(root, installed);
@@ -162,11 +185,7 @@ namespace Concentus
                     {
                         var start = new ProcessStartInfo(installer, "/S") { UseShellExecute = false,
                             WorkingDirectory = Path.GetDirectoryName(installer) };
-                        using (var setup = Process.Start(start))
-                        {
-                            setup.WaitForExit();
-                            Require(setup.ExitCode == 0);
-                        }
+                        using (var setup = Process.Start(start)) WaitForInstaller(setup, 120000, 10000);
                         fresh.AddRange(Managed(root, true));
                         Require((string)registration.GetValue("DisplayVersion") == version.ToString(3));
                     }
@@ -181,6 +200,13 @@ namespace Concentus
                     }
                     Require(VersionMatches(Path.Combine(root, Client), version));
                     Require(launch(location));
+                }
+                catch (WriterActive)
+                {
+                    // Leave both trees untouched until the writer is known to
+                    // have exited. In particular never launch a partial client.
+                    keepBackup = true;
+                    throw;
                 }
                 catch
                 {
@@ -197,6 +223,7 @@ namespace Concentus
                         if (priorSize != null) registration.SetValue("EstimatedSize", priorSize);
                     }
                     keepBackup = false;
+                    restored = true;
                     throw;
                 }
                 finally
@@ -269,7 +296,7 @@ namespace Concentus
         {
             string folder = Path.Combine(FilePath(Work), Guid.NewGuid().ToString("N"));
             string root = null;
-            bool started = false;
+            bool restored = false;
             try
             {
                 Require(Names.Equals(Assembly.GetExecutingAssembly().Location, Helper));
@@ -297,16 +324,16 @@ namespace Concentus
                         Console.WriteLine("READY");
                         Require(Console.ReadLine() == "INSTALL");
                         Require(owner.WaitForExit(20000));
-                        started = true;
-                        Apply(root, folder, installed ? path : null, version, launch);
+                        Apply(root, folder, installed ? path : null, version, launch, out restored);
                     }
                     try { File.Delete(packageFile); } catch (Exception) { }
                 }
                 return 0;
             }
+            catch (WriterActive) { return 2; }
             catch (Exception)
             {
-                if (started) rollback(root);
+                if (restored) rollback(root);
                 return 1;
             }
             finally { Cleanup(folder); }
@@ -333,17 +360,29 @@ namespace Concentus
             using (var ready = new EventWaitHandle(false, EventResetMode.ManualReset, @"Local\Concentus.Update." + id))
             using (var child = Process.Start(start))
             {
-                for (int i = 0; i < 180; i++)
+                try
                 {
-                    if (child.HasExited) return false;
-                    if (ready.WaitOne(250)) return true;
+                    for (int i = 0; i < 180; i++)
+                    {
+                        if (child.HasExited) return false;
+                        if (ready.WaitOne(250)) return true;
+                    }
+                    if (!child.HasExited)
+                    {
+                        child.CloseMainWindow();
+                        if (!child.WaitForExit(6000))
+                        {
+                            child.Kill();
+                            if (!child.WaitForExit(6000)) throw new WriterActive();
+                        }
+                    }
+                    return false;
                 }
-                if (!child.HasExited)
+                catch
                 {
-                    child.CloseMainWindow();
-                    if (!child.WaitForExit(6000)) { child.Kill(); child.WaitForExit(); }
+                    // An unconfirmed process may still have the new files open.
+                    throw new WriterActive();
                 }
-                return false;
             }
         }
     }

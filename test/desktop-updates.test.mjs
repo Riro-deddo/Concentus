@@ -732,3 +732,55 @@ test('offline users can discard a retained package without authorizing a restart
   assert.equal(requests.length, n)
   assert.equal(sent.length, 0)
 })
+
+for (const target of Object.keys(targets)) {
+  test(target + ' handoff stalls are visible, restart-safe and never retried blindly', async (t) => {
+    const { client, sent, dataDir } = await fixture(t, { target })
+    await prepare(client)
+    const original = Date.now
+    let now = original()
+    t.mock.method(Date, 'now', () => now)
+    client.request(install)
+    now += 30 * 60_000
+    assert.equal(client.snapshot().phase, 'verifying')
+    assert.equal(client.request(install).phase, 'verifying')
+    assert.equal(client.installing(), true)
+    assert.equal(sent.length, 1)
+    client.installFailed()
+    assert.equal(client.snapshot().phase, 'error')
+    const restart = (current) => createUpdates({ current, target, dataDir, send: assert.fail })
+    const again = restart('0.22.0')
+    assert.equal(again.snapshot().lastUpdate.result, 'failed')
+    assert.ok(!JSON.stringify(again.snapshot().lastUpdate).includes(dataDir))
+    now += 15 * 86400_000
+    assert.equal(restart('0.22.0').snapshot().lastUpdate, undefined)
+    await again.close()
+  })
+}
+
+test('only native confirmations finalize an update or a rollback', async (t) => {
+  for (const [current, result] of [
+    [version, 'installed'],
+    ['0.22.0', 'restored'],
+  ]) {
+    const { client, dataDir } = await fixture(t)
+    await prepare(client)
+    client.request(install)
+    client.stage('restart')
+    await client.close()
+    const child = createUpdates({ current, target: 'macos', dataDir, send: assert.fail })
+    assert.equal(child.snapshot().lastUpdate.result, 'unconfirmed')
+    child.confirm()
+    assert.equal(child.snapshot().lastUpdate.result, result)
+    assert.equal(child.snapshot().lastUpdate.version, version)
+    await child.close()
+  }
+})
+
+test('malformed update records cannot enter diagnostics', async (t) => {
+  const { dataDir } = await fixture(t)
+  await writeFile(join(dataDir, 'update-health-v1.json'), '{"path":"secret","result":"installed"}')
+  const client = createUpdates({ current: version, target: 'macos', dataDir })
+  assert.equal(client.snapshot().lastUpdate, undefined)
+  await client.close()
+})

@@ -35,6 +35,7 @@ import {
   readLocalDraft,
   reviewOpen,
   saveLocalDraft,
+  submittedDraft,
   useDraftPreference,
 } from './draftStorage'
 import { builtins, withAccounts, policyLabels, inactive, type Catalog } from './catalog'
@@ -76,6 +77,7 @@ import {
   changeHistory,
   flushHistory,
   discardUnsavedHistory,
+  withRunLock,
   watchHistory,
   unreadableHistory,
 } from './historyStore'
@@ -750,11 +752,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     }
     if (removal.kind === 'recent') return void removeStoredTask()
     if (controller.current) return busy()
-    if (!navigator.locks) return removeStoredTask()
-    void navigator.locks.request('concentus:run', { ifAvailable: true }, (lock) => {
-      if (!lock) return busy()
-      return removeStoredTask()
-    })
+    void withRunLock(removeStoredTask).catch(busy)
   }
   async function removeStoredTask() {
     if (!removal) return
@@ -849,13 +847,15 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         if (running.current === job) running.current = undefined
       })
     }
-    if (!navigator.locks) return start()
-    // The same profile may have another window showing a still-running task.
-    // Never resubmit its work while that window is writing checkpoints.
-    await navigator.locks.request('concentus:run', { ifAvailable: true }, (lock) => {
-      if (lock) return start()
-      notify(t('另一窗口正在执行任务，请稍后再试。', 'A task is running in another window. Try again later.'))
-    })
+    try {
+      await withRunLock(start)
+    } catch (error) {
+      notify(
+        error instanceof HistoryConflict
+          ? t('另一窗口正在执行任务，请稍后再试。', 'A task is running in another window. Try again later.')
+          : t('无法确认任务状态，请检查本机存储。', 'Could not verify the task state. Check local storage.'),
+      )
+    }
   }
   async function dispatchTask(spec: Spec, source?: Run, approvedStamp?: string) {
     if (controller.current) return
@@ -952,6 +952,9 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       )
       return
     }
+    const retire = source || submitted === revisionDraft.current
+      ? submittedDraft(followId ? 'follow:' + followId : 'compose', task.id, source?.id)
+      : undefined
     // Paint partial text at most once per frame. Never put stream fragments
     // into the history, even while waiting for an earlier disk commit.
     let frame = 0
@@ -1059,7 +1062,13 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       unwritten.current = recorded ? undefined : task
       setUnsaved(unwritten.current)
       const finishDraft = () => {
-        if (source || task.interrupted) return
+        if (task.interrupted) return
+        if (source) {
+          const restored = retire?.()
+          if (restored?.startsWith('follow:')) followDrafts.current.delete(restored.slice(7))
+          if (restored === 'compose') unsent.current = false
+          return
+        }
         if (followId) forgetFollowUp(followId, true)
         else if (submitted === revisionDraft.current) {
           unsent.current = false

@@ -43,6 +43,15 @@ function turn(self, members, messages, read, t) {
     )
   const pins = visible.filter((m) => m.pinned).slice(-8)
   const history = visible.filter((m) => !pins.includes(m)).slice(-16)
+  // The user can explicitly reply to either participant of a peer exchange.
+  // Give that participant the quoted post, never the rest of that exchange.
+  const parent = messages.find((m) => m.id === trigger.replyTo && m.id < trigger.id)
+  const quote =
+    parent &&
+    !pins.includes(parent) &&
+    !history.includes(parent) &&
+    (visible.includes(parent) ||
+      (trigger.from === 'user' && trigger.to === self && (parent.from === self || parent.to === self)))
   function message({ id, from, to, text, replyTo, pinned }, limit) {
     return {
       id,
@@ -58,6 +67,7 @@ function turn(self, members, messages, read, t) {
     recipients: [...recipients],
     pinnedDecisions: pins.map((m) => message(m, 1000)),
     recent: history.map((m) => message(m, 1000)),
+    ...(quote && { quoted: message(parent, 1000) }),
     trigger: message(trigger, maxText),
   }
   const prompt = [
@@ -94,7 +104,12 @@ function turn(self, members, messages, read, t) {
         ),
     JSON.stringify(context),
   ].join('\n')
-  return { prompt, recipients, replyTo: trigger.id, source: [...pins, ...history, trigger] }
+  return {
+    prompt,
+    recipients,
+    replyTo: trigger.id,
+    source: [...pins, ...history, ...(quote ? [parent] : []), trigger],
+  }
 }
 
 function reply(output, { recipients, replyTo, source }, t) {
@@ -187,11 +202,12 @@ export function createBoardInvoker({ members, language, calls, usd, clients }) {
     routes.set(key(step), { step, fingerprint: prepare(step).fingerprint })
   }
 
-  function totals() {
+  function totals(sentOnly = false) {
     let spent = 0,
       reserved = 0,
       unknown = 0
     for (const entry of charges) {
+      if (sentOnly && !entry.sent) continue
       if (entry.billed !== undefined) spent += entry.billed
       else {
         reserved += entry.reserved
@@ -239,8 +255,10 @@ export function createBoardInvoker({ members, language, calls, usd, clients }) {
       const output = await plan.budget.invoke(
         { ...step, language, prompt: context.prompt, signal: deadline },
         () => {
-          sent = true
+          deadline.throwIfAborted()
+          checkFunds()
           onSent?.()
+          entry.sent = sent = true
         },
         ({ reportedUsd }) => {
           // An estimated cost is not a receipt. Keep the reservation for
@@ -260,5 +278,7 @@ export function createBoardInvoker({ members, language, calls, usd, clients }) {
       }
     }
   }
-  return { invoke }
+  // Late receipts for earlier calls can arrive while a new reservation
+  // is saving. Withdrawing that reservation must retain those receipts.
+  return { invoke, receipts: () => totals(true) }
 }

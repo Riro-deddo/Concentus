@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import catalog from '../shared/cloud.json' with { type: 'json' }
 import routes from '../shared/routes.json' with { type: 'json' }
 import { canDiscover, refreshAccount } from './discovery.mjs'
@@ -80,6 +81,14 @@ export function createConnections({
   discoverAccounts = () => true,
 } = {}) {
   const sessions = new Map()
+  // Opaque generations bind approvals to a particular in-memory connection.
+  // A discovery refresh or temporary transport outage is not a new account.
+  const revisions = new Map()
+  const changed = (id) => revisions.set(id, randomUUID())
+  function connectionRevision(id) {
+    if (!revisions.has(id)) changed(id)
+    return revisions.get(id)
+  }
   // Warm at most one local model. No background polling or automatic retries.
   let warming, lastWarm
   let localCalls = 0
@@ -248,6 +257,7 @@ export function createConnections({
     return ids.map(info)
   }
   function forget(provider) {
+    changed(provider)
     sessions.get(provider)?.controller?.abort()
     sessions.delete(provider)
   }
@@ -264,7 +274,9 @@ export function createConnections({
     if (Object.keys(input).some((k) => k !== 'provider' && !fields.includes(k)))
       throw new ConnectionError('连接参数不正确，请选择对应的认证方式。')
     if (account) {
+      changed(provider)
       await account.connect(Object.fromEntries(fields.map((k) => [k, input[k]])))
+      changed(provider)
       return account.info()
     }
     if (!Object.hasOwn(catalog, provider)) throw new ConnectionError('此来源不支持密钥连接。')
@@ -287,6 +299,7 @@ export function createConnections({
   async function disconnect(provider) {
     const account = accounts.get(provider)
     if (account) {
+      changed(provider)
       await account.disconnect()
       return account.info()
     }
@@ -374,9 +387,11 @@ export function createConnections({
     return answer
   }
   return {
+    connectionRevision,
     supportsScanProgress: true,
     loginPending: () => !!(browserLogin?.busy?.() || qwenLogin?.busy?.()),
     async clientChanged(id) {
+      changed(id)
       if (cliConfirmed.has(id)) cliConfirmed.set(id, new Set())
       if (id === 'qwencli') await qwenLogin?.unavailable()
       await browserLogin?.cancel(id)
@@ -384,12 +399,18 @@ export function createConnections({
     },
     retryLogin: () => !closed && discoverAccounts() && qwenLogin?.retryIfDue?.(),
     ...(browserLogin && {
-      browserLogin: (body) =>
-        browserLogin.request(body, () => (watch ? watch.verifyClients() : native.discover())),
+      browserLogin: async (body) => {
+        const code = await browserLogin.request(body, () =>
+          watch ? watch.verifyClients() : native.discover(),
+        )
+        if (code === 200 && body.action === 'start') changed(body.provider)
+        return code
+      },
     }),
     ...(qwenLogin && {
       qwenLogin: async (body) => {
         const result = await qwenLogin.request(body)
+        if (result === 200 && ['start', 'default'].includes(body.action)) changed('qwencli')
         if (result === 200 && ['start', 'default'].includes(body.action))
           cliConfirmed.set('qwencli', new Set())
         return result
@@ -436,6 +457,7 @@ export function createConnections({
       // terminal launch must preserve a verified subscription.
       if (id === 'qwencli' && qwenLogin?.blocked()) await qwenLogin.cancel()
       const target = await native.openLogin(id)
+      changed(id)
       if (id === 'qwencli') await qwenLogin?.request({ action: 'default' })
       if (cliConfirmed.get(id)) cliConfirmed.set(id, new Set())
       return target

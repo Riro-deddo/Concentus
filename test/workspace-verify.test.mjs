@@ -60,6 +60,33 @@ async function workspace(t, script, after = 'export const value = 42') {
   }
 }
 
+test('an oversized candidate cannot consume a fresh verification or bypass a failed check', async (t) => {
+  const session = await workspace(t, '')
+  const inputs = ['one.md', 'two.md'].map((path) => ({ path, content: 'a'.repeat(115 * 1024) }))
+  for (const file of inputs) await writeFile(join(session.root, file.path), file.content)
+  const change = { path: 'helper.mjs', before: null, after: ' '.repeat(26 * 1024 + 1) }
+  session.pending.inputs = inputs
+  session.pending.changes = [change]
+  const options = { ...spec, checks: [{ path: change.path, kind: 'check' }], paths: [] }
+  const begin = t.mock.fn()
+  const check = (args) => verifyWorkspace(session, args, undefined, identity, begin)
+  await assert.rejects(check(options), WorkspaceFileError)
+  const declined = await check({ ...options, reportPreflight: true })
+  assert.equal(declined.status, 'not-started')
+  assert.match(declined.message, /256 KiB/)
+  assert.equal(begin.mock.callCount(), 0)
+  assert.equal(session.pending.verification, undefined)
+  await apply(session)
+  session.pending.verification = { status: 'failed', plan: options }
+  assert.equal((await check({ ...options, reportPreflight: true })).status, 'not-started')
+  assert.equal(session.pending.verification.status, 'failed')
+  await assert.rejects(apply(session), WorkspaceFileError)
+  change.after = ' '.repeat(26 * 1024)
+  assert.equal((await check(options)).status, 'passed')
+  assert.equal(begin.mock.callCount(), 1)
+  await apply(session)
+})
+
 test('verification compares the same checks in separate disposable copies and does not write the project', async (t) => {
   const session = await workspace(
     t,

@@ -18,30 +18,52 @@ export function draftCache(storage, now = Date.now) {
       // Storage may have been disabled by the browser.
     }
   }
-  function read(id) {
-    if (!enabled()) return
+  function record(id) {
+    const raw = storage.getItem(prefix + id)
+    if (raw === null) return
     try {
-      const raw = storage.getItem(prefix + id)
-      if (!raw) return
       const record = JSON.parse(raw)
-      if (Number.isFinite(record.expires) && record.expires > now()) return record.value
+      if (Number.isFinite(record.expires) && record.expires > now()) return record
     } catch {
       // Ignore malformed records without affecting other drafts.
     }
     drop(id)
   }
-  function sweep(clear = false) {
-    for (let i = storage.length - 1; i >= 0; i--) {
-      const key = storage.key(i)
-      if (!key?.startsWith(prefix)) continue
-      if (clear) storage.removeItem(key)
-      else read(key.slice(prefix.length))
+  function read(id) {
+    try {
+      if (enabled()) return record(id)?.value
+    } catch {
+      // An unavailable store must not be treated as an empty draft.
     }
+  }
+  function keys() {
+    // Removing even one item can reorder the remaining Storage keys.
+    const names = []
+    for (let i = 0; i < storage.length; i++) {
+      const name = storage.key(i)
+      if (name?.startsWith(prefix)) names.push(name)
+    }
+    return names
+  }
+  function sweep(clear = false) {
+    const purge = clear || storage.getItem(preferenceKey) !== 'yes'
+    let next
+    for (const key of keys()) {
+      if (purge) storage.removeItem(key)
+      else {
+        const expires = record(key.slice(prefix.length))?.expires
+        if (expires !== undefined && (next === undefined || expires < next)) next = expires
+      }
+    }
+    if (purge && keys().length) throw Error('Draft cleanup incomplete')
+    return next
   }
   function setEnabled(on) {
     try {
-      if (on) storage.setItem(preferenceKey, 'yes')
-      else {
+      if (on) {
+        if (storage.getItem(preferenceKey) !== 'yes') sweep(true)
+        storage.setItem(preferenceKey, 'yes')
+      } else {
         sweep(true)
         storage.removeItem(preferenceKey)
       }

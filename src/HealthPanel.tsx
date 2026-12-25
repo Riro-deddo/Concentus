@@ -1,3 +1,4 @@
+import { updateReceipt } from './updateReceipt'
 import { useEffect, useState } from 'react'
 import { Database, Download, Monitor, RefreshCw, Server, Package } from 'lucide-react'
 import { version } from '../package.json'
@@ -15,6 +16,7 @@ type Props = {
   status?: {
     current: string
     phase: string
+    lastUpdate?: import('./updateReceipt').UpdateReceipt
     error?: string
     checkedAt?: number
     offline?: boolean
@@ -96,6 +98,7 @@ function updateInfo(desktop: boolean, status: Props['status']) {
     available: t('有新版本', 'Update available'),
     downloading: t('下载中', 'Downloading'),
     ready: t('可安装', 'Ready to install'),
+    verifying: t('核实安装状态', 'Verifying installation'),
     installing: t('安装中', 'Installing'),
     error: t('更新异常', 'Update issue'),
     unknown: t('状态未知', 'Unknown'),
@@ -171,6 +174,15 @@ export default function HealthPanel({ clients, onRefresh, status, online, watchi
         ready,
         storage: { status: state, records, pending, isolated, usage, quota },
         updates: updates.phase,
+        ...(status?.lastUpdate && {
+          lastUpdate: {
+            from: status.lastUpdate.from,
+            version: status.lastUpdate.version,
+            result: status.lastUpdate.result,
+            stage: status.lastUpdate.stage,
+            elapsedMs: status.lastUpdate.elapsedMs,
+          },
+        }),
         scans: scanTrace(),
       })
     } catch {
@@ -291,6 +303,11 @@ export default function HealthPanel({ clients, onRefresh, status, online, watchi
           Concentus v{appVersion} · {device}
           {updates.phase === 'error' && t(' · 请在设置中重新检查更新', ' · Retry in Settings')}
         </p>
+        {status?.lastUpdate && (
+          <p>
+            {new Date(status.lastUpdate.at).toLocaleString()} · {updateReceipt(status.lastUpdate)}
+          </p>
+        )}
       </section>
       <footer>
         <p>

@@ -1476,7 +1476,17 @@ export default function Workspace({
                         setTestAfterApply(false)
                         const verificationPlan = { checks: data.checks, paths: data.paths }
                         showResult({ ...result, verificationPlan, verification: { status: 'interrupted' } })
-                        const value = await request<Verification>('verify', { token: result.token, ...data })
+                        const value = await request<Verification | { status: 'not-started'; message: string }>(
+                          'verify',
+                          { token: result.token, ...data, reportPreflight: true },
+                        )
+                        if (value.status === 'not-started') {
+                          showResult(result)
+                          throw Error(
+                            t('验证未启动，原方案保留。', 'Verification did not start. The review was kept. ') +
+                              value.message,
+                          )
+                        }
                         showResult({ ...result, verificationPlan, verification: { status: value.status } })
                         done(value)
                       })

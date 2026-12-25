@@ -34,6 +34,10 @@ namespace Concentus
             if (args.Length == 1 && args[0] == "--finish-update")
             {
                 Environment.ExitCode = ClientUpdate.Worker(ClientUpdate.Launch, Rollback);
+                if (Environment.ExitCode == 2)
+                    MessageBox.Show(T("无法确认更新进程已停止，已保留安装目录内的回滚备份。请等待进程退出后再检查安装。",
+                        "The update process may still be running. The rollback backup was kept in the installation folder. Wait for the process to exit before checking the installation."),
+                        "Concentus", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
             OpenDesktop();
@@ -41,11 +45,11 @@ namespace Concentus
 
         static void Rollback(string root)
         {
-            MessageBox.Show(T("更新未完成，和声将尝试重新打开之前的版本。", "Update failed. Concentus will try to reopen the previous version."),
-                "Concentus", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            try { Process.Start(new ProcessStartInfo(Path.Combine(root, "Concentus.exe")) {
-                WorkingDirectory = root, UseShellExecute = false }); }
+            try { if (ClientUpdate.Launch(root)) return; }
             catch (Exception) { }
+            MessageBox.Show(T("已还原之前的版本，但未能确认启动。请手动打开和声。",
+                "The previous version was restored, but startup was not confirmed. Please open Concentus manually."),
+                "Concentus", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
 
         // Keep WebView2 dependencies out of the updater process.
@@ -288,8 +292,12 @@ namespace Concentus
                 updating = true;
                 try
                 {
+                    if (loaded && !checking) service.StandardInput.WriteLine("UPDATE_STAGE verify");
                     if (loaded && !checking && await ClientUpdate.Begin(line.Substring(7)))
                     {
+                        // After handoff the worker is waiting for this process to
+                        // exit. A failed diagnostic write cannot cancel the handoff.
+                        try { service.StandardInput.WriteLine("UPDATE_STAGE restart"); } catch (Exception) { }
                         closing = true;
                         Close();
                         return;
@@ -323,6 +331,7 @@ namespace Concentus
                         !closing && !service.HasExited && core.Source == origin + "/")
                     {
                         ClientUpdate.Confirm();
+                        try { service.StandardInput.WriteLine("UPDATE_CONFIRMED"); } catch (Exception) { }
                         return;
                     }
                     await Task.Delay(250);

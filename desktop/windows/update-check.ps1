@@ -26,6 +26,13 @@ function Test-ConcentusUpdates {
     $hostExe = Join-Path $fixture 'Concentus.exe'
     & $csc /nologo /target:winexe /platform:x64 /codepage:65001 /warnaserror+ "/out:$hostExe" /r:System.IO.Compression.dll /r:System.Web.Extensions.dll "$source" "$PSScriptRoot\UpdateCheck.cs"
     if ($LASTEXITCODE) { throw 'Failed to compile update fixture.' }
+    if (!$LongPaths) {
+        $waitTest = Start-Process -FilePath $hostExe -ArgumentList '--test-wait' -WindowStyle Hidden -PassThru
+        if (!$waitTest.WaitForExit(20000) -or $waitTest.ExitCode -ne 0) {
+            throw 'Failed to protect a live installer or recognize exit during grace.'
+        }
+        Write-Host 'Windows timeout check passed (live writer protected, late exit confirmed).'
+    }
     $oldHash = (Get-FileHash -LiteralPath $hostExe).Hash
     $newHash = (Get-FileHash -LiteralPath "$Portable\Concentus.exe").Hash
     if (!$LongPaths) {
@@ -77,9 +84,30 @@ function Test-ConcentusUpdates {
             $file = Join-Path $updates (([guid]::NewGuid().ToString('D')) + [IO.Path]::GetExtension($kind.package))
             Copy-Item -LiteralPath $kind.package -Destination $file
             $sha = (Get-FileHash -LiteralPath $file).Hash.ToLowerInvariant()
-            if ($testCase -eq 'rejected') { $sha = '0' * 64 }
+            if ($testCase -eq 'rejected') {
+                # Damage only this disposable copy. The trusted expected hash stays unchanged.
+                $stream = [IO.File]::Open($file, 'Open', 'ReadWrite', 'None')
+                try {
+                    $first = $stream.ReadByte()
+                    $stream.Position = 0
+                    $stream.WriteByte($first -bxor 1)
+                } finally { $stream.Dispose() }
+            }
             $json = @{ version = $Version; path = $file; sha256 = $sha } | ConvertTo-Json -Compress
             [IO.File]::WriteAllText("$status.json", $json)
+            # The actual WebView2 host must notify its private service only
+            # after both the UI and the authenticated health check succeeded.
+            $receipt = $null
+            if (!$LongPaths -and $testCase -ne 'rejected' -and (Test-Path -LiteralPath "$folder\app\server\update-health.mjs")) {
+                [void](New-Item -ItemType Directory -Path "$fixture\offline" -Force)
+                $receipt = "$fixture\offline\update-health-v1.json"
+                $id = [guid]::NewGuid().ToString('D')
+                $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+                $target = if ($kind.kind -eq 'installed') { 'windows-installer' } else { 'windows-portable' }
+                $pending = @{ id = $id; from = '0.0.1'; version = $Version; platform = $target; stage = 'restart'
+                    result = 'pending'; start = $now; at = $now } | ConvertTo-Json -Compress
+                [IO.File]::WriteAllText($receipt, $pending)
+            }
             $start = [Diagnostics.ProcessStartInfo]::new($client)
             $start.WorkingDirectory = $folder
             $start.UseShellExecute = $false
@@ -92,30 +120,52 @@ function Test-ConcentusUpdates {
                 if (Test-Path -LiteralPath $status) { Write-Host ([IO.File]::ReadAllText($status)) }
                 throw "Unexpected $($kind.kind) update handoff result for $testCase."
             }
-            for ($i=0; $i -lt 450 -and !(Test-Path -LiteralPath $status); $i++) { Start-Sleep -Milliseconds 200 }
+            for ($i=0; $i -lt 1350 -and !(Test-Path -LiteralPath $status); $i++) { Start-Sleep -Milliseconds 200 }
             Start-Sleep -Milliseconds 500
+            if (!(Test-Path -LiteralPath $status)) { throw "Worker timeout for $($kind.kind) $testCase." }
             $actual = [IO.File]::ReadAllText($status)
-            if (!$LongPaths -and $testCase -ne 'rejected') {
+            if (!$LongPaths -and $testCase -ne 'rejected' -and (Test-Path -LiteralPath ($status + '.view'))) {
                 Write-Host "WebView2 update $testCase $([IO.File]::ReadAllText($status + '.view'))"
             }
             $expected = if ($testCase -eq 'upgrade') { $newHash } else { $oldHash }
             if ($actual -cne $testCase -or (Get-FileHash -LiteralPath $client).Hash -ne $expected) {
                 throw "Unexpected $($kind.kind) result for $testCase ($actual)."
             }
+            if ($receipt) {
+                $record = [IO.File]::ReadAllText($receipt) | ConvertFrom-Json
+                $expectedResult = if ($testCase -eq 'upgrade') { 'installed' } else { 'pending' }
+                if ($record.id -cne $id -or $record.result -cne $expectedResult) {
+                    throw "Unexpected $($kind.kind) startup receipt for $testCase."
+                }
+                Write-Host "Windows $($kind.kind) startup receipt: $expectedResult."
+            }
             if ((Get-Content -LiteralPath $keep) -ne 'untouched') { throw 'Update changed an unrelated file.' }
+            if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file }
+            if ((Get-ChildItem -LiteralPath $folder -Force -Directory -Filter '.concentus-rollback-*') -or
+                (Get-ChildItem -LiteralPath "$local\Concentus\Updater" -Force -Directory)) {
+                throw "Staging or backup left after $($kind.kind) $testCase."
+            }
             if ($LongPaths) {
                 $expectedAsset = if ($testCase -eq 'upgrade') { $newAsset } else { $oldAsset }
                 if ((Get-FileHash -LiteralPath $asset).Hash -ne $expectedAsset) {
                     throw "Wrong asset after long path $testCase."
                 }
-                if ((Get-ChildItem -LiteralPath $folder -Force -Directory -Filter '.concentus-rollback-*') -or
-                    (Get-ChildItem -LiteralPath "$local\Concentus\Updater" -Force -Directory)) {
-                    throw "Staging or backup left after long path $testCase."
-                }
             }
             Write-Host "Windows $($kind.kind) update test passed ($testCase)."
         }
         if (!$LongPaths) { Remove-Item -LiteralPath $runner }
+    }
+}
+
+function Test-ConcentusUpdateRounds {
+    param([string]$Scratch, [string]$Package, [string]$Version, [string]$Installation, [string]$Installer)
+    foreach ($round in 1..3) {
+        $work = Join-Path $Scratch ("update-" + $round)
+        if (Test-Path -LiteralPath $work) { throw 'A clean update fixture is required for each round.' }
+        Write-Host "Windows update round $round of 3."
+        Expand-Archive -LiteralPath $Package -DestinationPath $work
+        Test-ConcentusUpdates -Scratch $work -Portable "$work\Concentus" -Package $Package -Version $Version `
+            -Installation $Installation -Installer $Installer
     }
 }
 

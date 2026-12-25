@@ -104,7 +104,9 @@ async function check() {
     assert.equal(await progress(), '100')
     assert.equal(await panel.locator('button.primary').count(), 0)
     await button('取消更新').waitFor()
-    await page.evaluate(() => window.dispatchEvent(new Event('online')))
+    // The optimistic title renders before the request reaches the fixture.
+    // Publish the next state only after the server actually accepted the check.
+    await Promise.all([posted(), page.evaluate(() => window.dispatchEvent(new Event('online')))])
     await panel.getByRole('status').filter({ hasText: '正在检查' }).waitFor()
     state = ready
     await button('安装并重启').waitFor()
@@ -115,7 +117,7 @@ async function check() {
     state = { ...offer, phase: 'error', error: 'download' }
     await page.reload()
     await notice.click()
-    await button('重试下载').click()
+    await Promise.all([posted(), button('重试下载').click()])
     await button('取消更新').waitFor()
     state = ready
     await button('安装并重启').waitFor()
@@ -137,7 +139,7 @@ async function check() {
     await button('立即更新').waitFor()
     assert.equal(await panel.locator('.update-progress').count(), 0)
     assert.deepEqual(requests.splice(0), Array(2).fill({ action: 'discard', version }))
-    await button('立即更新').click()
+    await Promise.all([posted(), button('立即更新').click()])
     await button('取消更新').waitFor()
     state = ready
     await panel.getByRole('status').filter({ hasText: '正在安装' }).waitFor()
@@ -145,6 +147,21 @@ async function check() {
       { action: 'download', version },
       { action: 'install', version },
     ])
+    state = {
+      ...ready,
+      phase: 'verifying',
+      lastUpdate: {
+        version,
+        from: offer.current,
+        result: 'delayed',
+        stage: 'restart',
+        elapsedMs: 125000,
+      },
+    }
+    await button('刷新安装状态').waitFor()
+    await button('刷新安装状态').click()
+    assert.equal(requests.filter((x) => x.action === 'install').length, 1)
+    assert.equal(await button('安装并重启').count(), 0)
     assert.deepEqual(errors, [])
     console.log(
       'PASS desktop UI cleanup, skip confirmation, offline progress, reconnection and restart consent',

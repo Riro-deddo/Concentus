@@ -38,6 +38,7 @@ export function createTaskBudget(spec) {
   const t = translator(language)
   const limits = validateLimits(raw, language)
   const remaining = budgetSteps(spec)
+  const revisions = new Map(remaining.map(({ provider }) => [provider, spec.connectionRevision?.(provider)]))
   validateRoutes(limits, remaining, language)
   const cap = limits?.usd === undefined ? undefined : BigInt(Math.round(limits.usd * 1e6)) * 1000n
   const perCall = Math.min(limits?.outputTokens ?? Infinity, tokenLimit ?? Infinity)
@@ -55,7 +56,7 @@ export function createTaskBudget(spec) {
   const offers = new Map()
   function fingerprint() {
     return createHash('sha256')
-      .update(JSON.stringify([...offers]))
+      .update(JSON.stringify([[...offers], [...revisions]]))
       .digest('hex')
   }
   function price(step, planning = false) {
@@ -170,6 +171,10 @@ export function createTaskBudget(spec) {
 
   async function run(step, onReserved, onBilled) {
     step.signal?.throwIfAborted()
+    if (revisions.get(step.provider) !== spec.connectionRevision?.(step.provider))
+      throw new BudgetError(
+        t('模型连接已变更，请重新确认。', 'The connection changed. Review the plan again.'),
+      )
     const { rate, strict, reserve, local: isLocal, outputLimit } = price(step)
     if (tokenLimit && step.tokenLimit !== undefined && step.tokenLimit !== outputLimit)
       throw new BudgetError(
@@ -254,7 +259,12 @@ export function createTaskBudget(spec) {
 export function prepareTaskBudget(spec, clients) {
   if (spec.limits === undefined) return
   const { steps, team, resumeTeam, resume } = spec
-  const budget = createTaskBudget({ ...spec, invoke: clients.invoke, quote: clients.quote })
+  const budget = createTaskBudget({
+    ...spec,
+    invoke: clients.invoke,
+    quote: clients.quote,
+    connectionRevision: clients.connectionRevision,
+  })
   function approval(preview) {
     const stamp = createHash('sha256')
       .update(JSON.stringify([spec, preview, budget.fingerprint()]))
