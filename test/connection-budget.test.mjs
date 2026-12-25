@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createConnections } from '../server/connections.mjs'
@@ -8,7 +8,10 @@ import { createWorkspace } from '../server/workspace.mjs'
 import { prepareTaskBudget } from '../server/task-budget.mjs'
 
 test('a replacement connection cannot inherit a task quote or workspace approval', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'approvals-'))
+  // Windows hosted runners can expose TEMP through a short path alias.
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'concentus-approval-')))
+  const root = join(dir, 'project')
+  await mkdir(root)
   const step = { provider: 'openrouter', model: 'vendor/one' }
   const sent = []
   const clients = createConnections({
@@ -35,9 +38,9 @@ test('a replacement connection cannot inherit a task quote or workspace approval
     await clients.invoke({ ...step, prompt: 'verify', signal })
   }
   const handle = (action, body = {}) => workspace.handle({ language: 'en', action, ...body }, signal)
-  await writeFile(join(dir, 'sum.mjs'), '// private')
+  await writeFile(join(root, 'sum.mjs'), '// private')
   await login('A')
-  const { id } = await handle('open', { path: dir })
+  const { id } = await handle('open', { path: root })
   const spec = { prompt: 'Check', steps: [step], language: 'en', limits: { calls: 1, usd: 0.05 } }
   const ws = { ...spec, id, mode: 'read', paths: ['sum.mjs'], context: { mode: 'all' } }
   const plan = () => prepareTaskBudget({ ...spec, mode: 'single' }, clients)
