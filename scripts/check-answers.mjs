@@ -25,16 +25,19 @@ const vite = await createServer({
 try {
   const { ModeSelect } = await vite.ssrLoadModule('/src/ModeSelect.tsx')
   for (const compact of [false, true]) {
-    for (const [mode, compare, label] of [
+    for (const [mode, compare, label, auto] of [
       ['single', false, 'Single'],
       ['parallel', false, 'Team'],
       ['parallel', true, 'Compare'],
       ['relay', false, 'Relay'],
+      ['parallel', false, 'Auto', true],
     ]) {
-      const markup = renderToStaticMarkup(createElement(ModeSelect, { draft: { mode, compare }, compact }))
+      const markup = renderToStaticMarkup(
+        createElement(ModeSelect, { draft: { mode, compare, auto }, compact }),
+      )
       assert.match(markup, /role="group" aria-label="Run mode"/)
       const buttons = markup.match(/<button\b.*?<\/button>/g)
-      assert.equal(buttons.length, 4)
+      assert.equal(buttons.length, 5)
       assert.ok(buttons.every((b) => b.includes('type="button"')))
       assert.deepEqual(
         buttons
@@ -60,7 +63,10 @@ try {
   const { AnswerBody } = await vite.ssrLoadModule('/src/AnswerBody.tsx')
   const { diffAnswers } = await vite.ssrLoadModule('/src/diffText.ts')
   const render = (text) => renderToStaticMarkup(createElement(AnswerBody, { text }))
-  assert.doesNotMatch(render('[browser](https://side-browser.concentus.invalid/?open=https%3A%2F%2Fexample.com)'), /href=/)
+  assert.doesNotMatch(
+    render('[browser](https://side-browser.concentus.invalid/?open=https%3A%2F%2Fexample.com)'),
+    /href=/,
+  )
   const formatted = render('## Title\n\n|Name|Value|\n|---|---|\n|测试|42|\n\n```js\nconst a = 1\n```')
   assert.match(formatted, /<table>/)
   assert.match(formatted, /<td[^>]*>测试<\/td>/)

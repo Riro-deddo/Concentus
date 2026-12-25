@@ -42,6 +42,8 @@ export function ResumeTask(props: Props) {
     demo,
     tokenLimit,
     sharedMaterial: source.sharedMaterial,
+    automatic: source.automatic,
+    routing: source.routing,
   }
   const all = runRows(source)
   let oversized = false
@@ -58,8 +60,8 @@ export function ResumeTask(props: Props) {
   const retained = saved.length
   const skipped = teamData?.quiet?.length ?? 0
   if (team) {
-    const { lead, reviewer, rounds, live, blind, callBudget } = team
-    spec.team = { lead, reviewer, rounds, live, blind, callBudget }
+    const { lead, reviewer, rounds, live, blind, callBudget, independent, auto } = team
+    spec.team = { lead, reviewer, rounds, live, blind, callBudget, independent, auto }
     if (teamData) spec.resumeTeam = teamData
   }
   if (!retained && source.results.some((r) => r.status === 'done')) {
@@ -78,8 +80,11 @@ export function ResumeTask(props: Props) {
     )
   }
   const indices = teamData ? teamRemaining(spec, teamData) : (comparison?.remaining ?? all.map((_, i) => i))
-  const routes = indices.map((i) => all[i])
-  const limit = Math.min(routes.length, (team?.callBudget ?? Infinity) - retained - skipped)
+  const routes = indices.filter((i) => !team?.auto || i !== 0).map((i) => all[i])
+  const limit = Math.min(
+    routes.length,
+    (team?.callBudget ?? Infinity) - retained - skipped - (team?.auto && !teamData ? 1 : 0),
+  )
   const unique = [...new Map(routes.map((s) => [JSON.stringify([s.provider, s.model]), s])).values()]
   const missing = demo
     ? []
@@ -151,7 +156,8 @@ export function ResumeTask(props: Props) {
                 {saved.map(({ index, output }) => (
                   <div key={index}>
                     <b>
-                      {index + 1} · {display(all[index])}
+                      {index + 1} ·{' '}
+                      {team?.auto && index === 0 ? t('本地规划', 'Local plan') : display(all[index])}
                     </b>
                     <pre>{output}</pre>
                   </div>

@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import {
   display,
+  discussionLimit,
   executionSummary,
   executionStep,
   exportStage,
@@ -66,6 +67,7 @@ function ExecutionLog({ run, rows }: { run: Run; rows: Step[] }) {
           </div>
           <ol>
             {rows.map((step, index) => {
+              if (!index && run.team?.auto) return null
               const row = run.results[index]
               // Hide unused capacity for optional speakers only. An explicit
               // pass or a failed call still belongs in the record.
@@ -239,6 +241,8 @@ function roleName(run: Run, index: number, item: Result) {
       return t('独立答案', 'Independent answer')
     }
     if (run.team.rounds) {
+      if (!index && run.team.auto) return t('本地规划', 'Local plan')
+      if (!index && run.team.independent) return t('审查重点', 'Review focus')
       if (index === 0)
         return item.note ? t('默认讨论方向', 'Default perspectives') : t('主模型开场', 'Opening')
       return
@@ -295,11 +299,13 @@ function Turn({ run, index, step, active, replies }: TurnProps) {
     <article className={'turn' + (item.final ? ' final-answer' : '') + (speaking ? ' speaking' : '')}>
       <div className="line turn-head">
         <div className="name">
-          <ModelLogo model={step} />
+          {!(run.team?.auto && index === 0) && <ModelLogo model={step} />}
           {speaker && (!run.team?.blind || alias) && (
             <span className="speaker-id">{alias || '#' + speaker}</span>
           )}
-          <h3 title={display(step)}>{live ? modelName(step) : display(step)}</h3>
+          <h3 title={run.team?.auto && !index ? undefined : display(step)}>
+            {run.team?.auto && !index ? 'Concentus' : live ? modelName(step) : display(step)}
+          </h3>
           {target && (
             <small className="reply-target" title={modelName(target)}>
               {t('回复 #', 'Reply to #')}
@@ -346,7 +352,12 @@ function Turn({ run, index, step, active, replies }: TurnProps) {
         </div>
       )}
       {legacy && <p className="role">{step.instruction || fallback(index, run.steps.length)}</p>}
-      {item.assignment && <p className="turn-assignment">{item.assignment}</p>}
+      {item.assignment && (
+        <p className="turn-assignment">
+          {run.team?.independent && t('首答后审查 · ', 'Check after drafts · ')}
+          {item.assignment}
+        </p>
+      )}
       {active && item.status === 'handoff' && item.webPrompt && isWeb(step.provider) && (
         <WebReply {...replies} index={index} run={run} provider={step.provider} prompt={item.webPrompt} />
       )}
@@ -455,7 +466,9 @@ function LiveDiscussion({ run, active, render }: DiscussionProps) {
           {active && !messages.length && (
             <p className="waiting">
               <i className="spinner" />
-              {t('等待主模型开场…', 'Waiting for the lead model…')}
+              {run.team?.auto
+                ? t('正在本地规划…', 'Planning locally…')
+                : t('等待主模型开场…', 'Waiting for the lead model…')}
             </p>
           )}
           {messages.filter((i) => !handoffs.includes(i)).map(render)}
@@ -657,7 +670,12 @@ function phase(run: Run) {
   if (current < 0) return t('正在执行', 'Running')
   if (run.mode === 'relay') return t('接力第 ' + (current + 1) + ' 棒', 'Relay step ' + (current + 1))
   if (!run.team) return t('正在生成', 'Generating')
-  if (!current) return t('主模型开场', 'Opening')
+  if (!current)
+    return run.team.auto
+      ? t('本地规划', 'Local plan')
+      : run.team.independent
+        ? t('审查重点', 'Review focus')
+        : t('主模型开场', 'Opening')
   if (current === run.results.length - 1) return t('检验与汇总', 'Final review')
   if (current <= run.steps.length) return t('各自提案', 'Proposals')
   return run.team.blind ? t('匿名互评', 'Blind review') : t('讨论中', 'Discussing')
@@ -689,16 +707,20 @@ export function Results({
   const open = answers.length >= 2 && diffRun === run.id
   const collaborative = !!(run.team || run.tokenLimit)
   const compare = !run.team && run.mode === 'parallel'
-  const ModeIcon = executionModes().find(([key]) => key === (compare ? 'compare' : run.mode))?.[2]
+  const ModeIcon = executionModes().find(
+    ([key]) => key === (run.automatic || run.team?.auto ? 'auto' : compare ? 'compare' : run.mode),
+  )?.[2]
   const trio = rows.length === 3 && rows.every((s) => isWeb(s.provider) && s.provider !== 'museManual')
   const final = run.results.findIndex((r) => r.final && r.status === 'done')
   const waiting = run.results.some((r) => r.status === 'handoff')
   const count = run.results.filter((r) => r.status === 'done').length
   const inFlight =
     active && run.mode === 'parallel' ? run.results.filter((r) => r.status === 'running').length : 0
-  const limit = run.team?.callBudget
+  const limit = discussionLimit(run)
   const attempted = run.results.filter(
-    (r) => r.attempted ?? ['running', 'handoff', 'done', 'error'].includes(r.status),
+    (r, i) =>
+      !(i === 0 && run.team?.auto) &&
+      (r.attempted ?? ['running', 'handoff', 'done', 'error'].includes(r.status)),
   ).length
   const freshCalls = run.results.filter(
     (r, i) =>
@@ -810,6 +832,16 @@ export function Results({
                   ' · ' +
                     t('调用 ' + freshCalls + ' 次', freshCalls + (freshCalls === 1 ? ' call' : ' calls'))}
                 {inFlight > 1 && ' · ' + inFlight + t(' 个模型并发中', ' models running')}
+                {run.routing && (
+                  <span>
+                    {' · '}
+                    {run.routing === 'direct'
+                      ? t('直接作答', 'Direct task')
+                      : run.routing === 'review'
+                        ? t('交叉核对', 'Cross-check')
+                        : t('复杂或高风险任务', 'Complex or high-impact task')}
+                  </span>
+                )}
                 {run.demo && t(' · 离线演练（未调用模型）', ' · Offline demo (no models called)')}
               </div>
               {active && <Elapsed key={run.id} start={run.time} />}

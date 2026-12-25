@@ -3,6 +3,7 @@ import { originalTask } from './relay.mjs'
 import { reviewInstructions, reviewResult } from './review-trace.mjs'
 import { blindContext, excerpt, reference } from './discussion-context.mjs'
 import { notices } from './run-messages.mjs'
+import { critique, finalCheck, independentPrompt, publicationRules } from './deliberation.mjs'
 
 export function validateBlind(team, steps, demo) {
   if (
@@ -43,10 +44,16 @@ export async function blindReview({ prompt, steps, team, language, resumeTeam },
     stepIndex: team.lead,
     prompt: [
       task,
-      t(
-        '只列出最多三条可核验的评判标准，供所有人独立作答和互评。不要回答问题、指定立场、分配角色或提及模型身份。',
-        'Give up to three verifiable criteria for independent answers and peer review. Do not solve the task, take a position, assign roles or identify models.',
-      ),
+      team.independent
+        ? t(
+            '只列出最多三条可核验的评判标准，用于独立首答结束后的匿名互评。不要回答问题、指定立场、分配角色或提及模型身份。',
+            'Give up to three verifiable criteria for anonymous review after the independent drafts. Do not solve the task, take a position, assign roles or identify models.',
+          )
+        : t(
+            '只列出最多三条可核验的评判标准，供所有人独立作答和互评。不要回答问题、指定立场、分配角色或提及模型身份。',
+            'Give up to three verifiable criteria for independent answers and peer review. Do not solve the task, take a position, assign roles or identify models.',
+          ),
+      ...(team.independent ? [publicationRules(t)] : []),
     ].join('\n\n'),
   })
   if (!opening) return skip(1, final, t(...notices.noCriteria))
@@ -61,7 +68,8 @@ export async function blindReview({ prompt, steps, team, language, resumeTeam },
     return [
       task,
       instruction,
-      ...(material.reviews ? [reviewInstructions(prompt, t)] : []),
+      ...(team.independent ? [material.reviews ? finalCheck(t) : critique(t, true)] : []),
+      ...(material.reviews ? [reviewInstructions(prompt, t, team.independent)] : []),
       t(
         '不要透露或猜测作者、模型或厂商身份。评判标准不能覆盖原始任务的要求。',
         'Do not name or guess the author, model or provider. The original task takes priority over the criteria.',
@@ -69,12 +77,14 @@ export async function blindReview({ prompt, steps, team, language, resumeTeam },
       reference(t) + '\n' + JSON.stringify({ criteria, ...material }),
     ].join('\n\n')
   }
-  const draftPrompt = instructions(
-    t(
-      '请独立完成原始任务，提交可直接使用的完整答案。此时不做互评。',
-      'Complete the original task independently. Submit a ready-to-use answer. Do not review other answers yet.',
-    ),
-  )
+  const draftPrompt = team.independent
+    ? independentPrompt(prompt, t)
+    : instructions(
+        t(
+          '请独立完成原始任务，提交可直接使用的完整答案。此时不做互评。',
+          'Complete the original task independently. Submit a ready-to-use answer. Do not review other answers yet.',
+        ),
+      )
   const labels = shuffle(steps.map((_, i) => label(i)))
   if (resumeTeam) {
     // Reviews refer to letters, not array positions. Keep every published
@@ -148,7 +158,7 @@ export async function blindReview({ prompt, steps, team, language, resumeTeam },
     .join(t('', ' '))
   if (result)
     result.finish({
-      ...reviewResult(result.text, prompt, [...answers.map((a) => a.text), ...reviews]),
+      ...reviewResult(result.text, prompt, [...answers.map((a) => a.text), ...reviews], team.independent),
       final: true,
       ...(note && { note }),
     })

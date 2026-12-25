@@ -44,6 +44,11 @@ export function validate(input) {
     if (language !== 'en' && language !== 'zh') throw Error('请选择中文或英文。')
     options.language = language
   }
+  if (input.automatic !== undefined) {
+    if (input.automatic !== true || !(mode === 'single' || team?.auto === true))
+      throw Error(translator(language)('自动模式设置无效。', 'Invalid Auto mode.'))
+    options.automatic = true
+  }
   if (team !== undefined) {
     const valid = (i) => Number.isInteger(i) && i >= 0 && i < steps.length
     if (mode !== 'parallel' || !valid(team?.lead) || !valid(team?.reviewer))
@@ -52,7 +57,28 @@ export function validate(input) {
     if ((team.live !== undefined && typeof team.live !== 'boolean') || (team.live && !rounds))
       throw Error('实时讨论需要设置每人 1 至 3 次回应。')
     const callBudget = validateBudget(team, steps.length)
+    if (
+      (team.independent !== undefined && (team.independent !== true || !rounds)) ||
+      (team.auto !== undefined &&
+        (team.auto !== true ||
+          !team.independent ||
+          !team.live ||
+          rounds !== 2 ||
+          team.blind ||
+          team.lead !== 0 ||
+          team.reviewer !== steps.length - 1 ||
+          callBudget === undefined ||
+          callBudget > steps.length + 2 + Math.min(steps.length, 3)))
+    )
+      throw Error(
+        translator(language)(
+          '独立首答或自动协作设置无效。',
+          'Invalid independent or automatic discussion settings.',
+        ),
+      )
     options.team = {
+      ...(team.independent && { independent: true }),
+      ...(team.auto && { auto: true }),
       lead: team.lead,
       reviewer: team.reviewer,
       ...(rounds && { rounds }),
@@ -86,6 +112,8 @@ export function validate(input) {
     return { provider, model, instruction: instruction.trim(), ...attachment }
   })
   if (team) validateBlind(team, clean, demo)
+  if (team?.auto && new Set(clean.map((s) => s.provider + '|' + s.model.toLowerCase())).size !== clean.length)
+    throw Error(translator(language)('自动协作需要不同的模型。', 'Auto requires distinct models.'))
   const limits = validateLimits(input.limits, language)
   if (limits) {
     if (demo || input.handoff === true)
@@ -113,13 +141,13 @@ export function validate(input) {
   if (spec.team?.live && limits?.calls !== undefined) {
     // The discussion policy counts saved turns. A new task budget counts
     // only this run. Keep the opening, all proposals and one reviewer.
-    const used = (checkpoint?.rows.length ?? 0) + (checkpoint?.quiet?.length ?? 0)
+    const used = (checkpoint?.rows.length ?? (spec.team.auto ? 1 : 0)) + (checkpoint?.quiet?.length ?? 0)
     const missing =
       steps.length -
       [...(checkpoint?.rows ?? []), ...(checkpoint?.quiet ?? [])].filter(
         (row) => row.index > 0 && row.index <= steps.length,
       ).length
-    const required = missing + (checkpoint ? 1 : 2)
+    const required = missing + (checkpoint || spec.team.auto ? 1 : 2)
     if (limits.calls < required)
       throw new BudgetError(
         translator(language)(

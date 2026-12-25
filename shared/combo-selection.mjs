@@ -8,7 +8,12 @@ export function comboMode(draft, mode) {
   const compare = mode === 'compare'
   return {
     ...withSelection(draft, mode === 'single' ? draft.selected.slice(0, 1) : draft.selected),
-    mode: compare ? 'parallel' : mode,
+    mode: compare || mode === 'auto' ? 'parallel' : mode,
+    ...(mode === 'auto'
+      ? { auto: true, lead: undefined, reviewer: undefined, callBudget: undefined }
+      : draft.auto
+        ? { auto: undefined, live: true, rounds: 2 }
+        : {}),
     compare,
     // Blind review is opt-in. Its fixed round count is not an ordinary discussion preference.
     ...(draft.blind &&
@@ -39,7 +44,8 @@ export function comboToggle(draft, id) {
 }
 
 export function comboMove(draft, index, by) {
-  if (draft.mode !== 'relay' || !Number.isInteger(index) || (by !== -1 && by !== 1)) return draft
+  if ((!draft.auto && draft.mode !== 'relay') || !Number.isInteger(index) || (by !== -1 && by !== 1))
+    return draft
   const target = index + by
   if (Math.min(index, target) < 0 || Math.max(index, target) >= draft.selected.length) return draft
   const selected = draft.selected.slice()

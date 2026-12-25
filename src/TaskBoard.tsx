@@ -29,6 +29,7 @@ type Props = {
   taskId: string
   mode: Mode
   compare?: boolean
+  auto?: boolean
   demo?: boolean
   clients: Client[]
   run?: Run
@@ -67,7 +68,7 @@ function timeline(run: Run): Source[] {
   return rows.map((i) => {
     const result = run.results[i]
     const handoff = run.mode === 'relay' && result.handover
-    const actor = run.team?.blind ? '' : ' · ' + display(steps[i])
+    const actor = run.team?.blind || (run.team?.auto && !i) ? '' : ' · ' + display(steps[i])
     const label = exportStage(run, i) + actor + (handoff ? t(' · 交接', ' · Handoff') : '')
     const body = handoff
       ? t('已完成\n', 'Progress\n') + handoff.progress + t('\n待继续\n', '\nNext\n') + handoff.next
@@ -86,7 +87,9 @@ function timeline(run: Run): Source[] {
 function findings(board: BoardState, run?: Run): Source[] {
   const final = run?.results.at(-1)
   const review =
-    run?.team && final?.final && final.status === 'done' ? verifiedTrace(final.trace, run.results) : []
+    run?.team && final?.final && final.status === 'done'
+      ? verifiedTrace(final.trace, run.results, false, run.team.independent, run)
+      : []
   const labels = {
     adopt: t('检验采纳', 'Adopted'),
     dispute: t('存在分歧', 'Disputed'),
@@ -102,9 +105,13 @@ function findings(board: BoardState, run?: Run): Source[] {
   // evidence and verbatim clues, never infer consensus from silence.
   const notes = board.messages.flatMap((m) => {
     if (m.to !== '*') return []
+    const clue = m.text.replace(
+      /(?:没有|并无|无|不存在)(?:明显|任何)?(?:分歧|异议|反对)|\bno (?:dispute|objection|disagreement)s?\b/gi,
+      '',
+    )
     const kind = m.pinned
       ? t('置顶', 'Pinned')
-      : /不同意|有异议|存疑|分歧|反对|不建议|\b(disagree|dispute|objection|oppose)\b/i.test(m.text)
+      : /不同意|有异议|存疑|分歧|反对|不建议|\b(disagree|dispute|objection|oppose)\b/i.test(clue)
         ? t('异议线索', 'Possible dispute')
         : /[?？]/.test(m.text)
           ? t('问题', 'Question')
@@ -264,6 +271,7 @@ export default function TaskBoard({
   taskId,
   mode,
   compare,
+  auto,
   demo,
   clients,
   suggested,
@@ -288,9 +296,13 @@ export default function TaskBoard({
   const participants = new Set((suggested ?? run?.steps ?? []).filter(Boolean).map(memberKey))
   const matches = choices.filter((m) => participants.has(memberKey(m)))
   const id = 'task:' + taskId
-  const variant = currentMode({ mode, compare })
+  const variant = currentMode({ mode, compare, auto })
   const [, title, Icon] = executionModes().find(([id]) => id === variant)!
   const subtitle = {
+    auto: t(
+      '按任务选用候选模型，只有被选中的模型会收到任务。',
+      'Only models included in the confirmed plan receive the task.',
+    ),
     single: t('为任务留笔记，或指定模型追问。', 'Take notes or direct a follow-up to a model.'),
     parallel: t(
       '可查看分工和讨论，挑选结论或分歧继续追问。',

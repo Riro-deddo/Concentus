@@ -1,3 +1,4 @@
+import { autoDescription, autoPlan } from '../shared/auto-plan.mjs'
 import { locale, t, systemText } from './i18n'
 import { useId, useState } from 'react'
 import { maxCalls, validateBudget } from '../shared/budget.mjs'
@@ -117,6 +118,7 @@ function liveGroup(draft: Draft) {
   return (
     draft.mode === 'parallel' &&
     !draft.compare &&
+    !draft.auto &&
     draft.selected.length >= 2 &&
     draft.live !== false &&
     (draft.rounds ?? defaultRounds) > 0
@@ -181,8 +183,8 @@ export function CallBudget({ draft, patch }: { draft: Draft; patch: Patch }) {
           (focused || (draft.callBudget ?? 0) > maximum
             ? details
             : t(
-                '有新观点才发言，不发言也计一次调用。达成共识或仅剩一次调用时开始检验。',
-                'Models share only new ideas. Passing uses a call. Review starts when everyone agrees or one call remains.',
+                '先独立作答，再讨论新观点。无新增或仅剩一次调用时进入检验，表态也计一次。',
+                'Draft independently, then discuss new points. Passes count. Review starts when no new points remain or one call is left.',
               ))}
       </small>
     </>
@@ -211,6 +213,19 @@ export function Roles({
   const [value, setValue] = useState(String(limit))
   const threshold = Math.floor(Number(value) * 0.85) || 0
   const mode = currentMode(draft)
+  if (mode === 'auto') {
+    const plan = autoPlan(draft)
+    return (
+      <small className="mode-description" aria-live="polite">
+        {draft.prompt.trim() && steps.length
+          ? autoDescription(plan, t)
+          : t(
+              '只从已选模型中按顺序选择，发送前可核对方案。',
+              'Uses your selected models in priority order. Review the plan before sending.',
+            )}
+      </small>
+    )
+  }
   if (mode === 'single' || mode === 'compare') {
     const hint = executionModes().find(([key]) => key === mode)![3]
     return (
@@ -357,17 +372,20 @@ export function ModelPicker({ draft, clients, toggle, edit, connect, close, patc
   )
   const indices = new Map(selected.map((id, i) => [id, i]))
   const order = (s: Slot) => indices.get(s.id) ?? Infinity
-  if (relay) list.sort((a, b) => order(a) - order(b))
+  const ordered = relay || draft.auto
+  if (ordered) list.sort((a, b) => order(a) - order(b))
   return (
     <Modal title={relay ? t('接力顺序', 'Relay order') : t('参与模型', 'Models')} close={close}>
       <div className="choose-list">
         <div className="line">
           <small>
-            {mode === 'single'
-              ? t('选择一个模型', 'Choose one model')
-              : relay
-                ? t('按顺序续写，可用箭头调整', 'Use the arrows to reorder models')
-                : t('至少选择 2 个模型', 'Choose at least two models')}
+            {draft.auto
+              ? t('按优先级选择，至少 1 个', 'Choose at least one, in priority order')
+              : mode === 'single'
+                ? t('选择一个模型', 'Choose one model')
+                : relay
+                  ? t('按顺序续写，可用箭头调整', 'Use the arrows to reorder models')
+                  : t('至少选择 2 个模型', 'Choose at least two models')}
           </small>
           <button className="text" onClick={() => edit('new')}>
             {t('添加模型', 'Add model')}
@@ -399,7 +417,7 @@ export function ModelPicker({ draft, clients, toggle, edit, connect, close, patc
                   aria-pressed={i >= 0}
                   onClick={() => toggle(s.id)}
                 >
-                  <i>{i >= 0 && (relay ? i + 1 : <Check />)}</i>
+                  <i>{i >= 0 && (ordered ? i + 1 : <Check />)}</i>
                   <ModelLogo model={s} />
                   <span>
                     <b title={display(s)}>{modelName(s)}</b>
@@ -415,7 +433,7 @@ export function ModelPicker({ draft, clients, toggle, edit, connect, close, patc
                     </small>
                   </span>
                 </button>
-                {relay && i >= 0 && (
+                {ordered && i >= 0 && (
                   <>
                     <button
                       className="icon"

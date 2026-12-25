@@ -1,3 +1,4 @@
+import { validPool } from '../shared/saved-flows.mjs'
 import { validMaterials } from '../shared/materials.mjs'
 import { question } from '../shared/conversation.mjs'
 import {
@@ -342,6 +343,8 @@ export type Thread = {
   turns: import('../shared/conversation.mjs').ThreadTurn[]
 }
 export type Spec = {
+  automatic?: boolean
+  routing?: 'direct' | 'review' | 'complex'
   sharedMaterial?: string
   limits?: import('../shared/budget-controls.mjs').BudgetLimits
   thread?: Thread
@@ -354,6 +357,8 @@ export type Spec = {
   demo: boolean
   handoff?: boolean
   team?: {
+    independent?: boolean
+    auto?: boolean
     lead: number
     reviewer: number
     rounds?: number
@@ -386,6 +391,7 @@ export type Result = {
   note?: string
   inputTokens?: number
   carried?: boolean
+  compacted?: boolean
   handover?: { progress: string; next: string }
   exhausted?: boolean
   outputTokens?: number
@@ -394,6 +400,7 @@ export type Result = {
   final?: boolean
 }
 export type Run = Spec & {
+  autoPool?: import('../shared/saved-flows.mjs').SavedFlow['steps']
   prior?: import('../shared/execution-log.mjs').ExecutionTotals
   budget?: import('../shared/budget-controls.mjs').BudgetSummary
   id: string
@@ -454,6 +461,8 @@ export function exportStage(run: Run, index: number) {
   }
   if (!run.team.rounds)
     return index === 0 ? t('主模型分工', 'Task assignment') : t('子任务 ', 'Subtask ') + index
+  if (index === 0 && run.team.auto) return t('本地规划', 'Local plan')
+  if (index === 0 && run.team.independent) return t('审查重点', 'Review focus')
   if (index === 0) return t('主模型开场', 'Opening')
   const round = Math.floor((index - 1) / run.steps.length)
   const participant = ((index - 1) % run.steps.length) + 1
@@ -476,6 +485,8 @@ export function exportStage(run: Run, index: number) {
   )
 }
 export function runTitle(spec: Spec) {
+  if (spec.automatic || spec.team?.auto)
+    return spec.team ? t('自动 · 并行协作', 'Auto · Team') : t('自动 · 单模型', 'Auto · Single')
   if (spec.team?.blind) return t('并行协作 · 匿名互评', 'Team · Blind review')
   if (spec.team?.live) return t('并行协作 · 实时讨论', 'Team · Live discussion')
   if (spec.team) return t('并行协作', 'Team')
@@ -640,7 +651,7 @@ export async function stream(
                   ? 'workflow'
                   : 'run'
   const response = await api(
-    path,
+    spec.team?.independent ? 'independent/' + path : path,
     {
       ...spec,
       ...(materialKey && (spec.sharedMaterial || spec.steps.some((s) => s.material)) && { materialKey }),
@@ -687,9 +698,15 @@ function validResult(row: Result) {
     [row.output, row.note, row.assignment, row.error, row.alias, row.webPrompt, row.delta].every(
       (v) => v === undefined || typeof v === 'string',
     ) &&
-    [row.attempted, row.carried, row.exhausted, row.limitApplied, row.continued, row.final].every(
-      (v) => v === undefined || typeof v === 'boolean',
-    ) &&
+    [
+      row.attempted,
+      row.carried,
+      row.compacted,
+      row.exhausted,
+      row.limitApplied,
+      row.continued,
+      row.final,
+    ].every((v) => v === undefined || typeof v === 'boolean') &&
     [
       row.inputTokens,
       row.outputTokens,
@@ -709,7 +726,10 @@ function validResult(row: Result) {
             ['adopt', 'dispute', 'open'].includes(item.kind) &&
             Number.isSafeInteger(item.index) &&
             typeof item.quote === 'string' &&
-            typeof item.reason === 'string',
+            typeof item.reason === 'string' &&
+            [item.counter, item.basis, item.before, item.after].every(
+              (v) => v === undefined || typeof v === 'string',
+            ),
         )))
   )
 }
@@ -777,13 +797,21 @@ export function decodeHistory(value: unknown) {
           typeof s.model === 'string' &&
           (s.instruction === undefined || typeof s.instruction === 'string'),
       ) &&
+      (r.autoPool === undefined || (r.automatic && validPool(r.autoPool, sources))) &&
+      (r.routing === undefined || ['direct', 'review', 'complex'].includes(r.routing)) &&
+      (r.automatic === undefined ||
+        (r.automatic === true && (r.mode === 'single' || r.team?.auto === true))) &&
       (!r.team ||
         (r.mode === 'parallel' &&
           Number.isInteger(r.team.lead) &&
           r.steps[r.team.lead] &&
           Number.isInteger(r.team.reviewer) &&
           r.steps[r.team.reviewer] &&
-          [r.team.live, r.team.blind].every((v) => v === undefined || typeof v === 'boolean') &&
+          (!r.team.auto ||
+            (r.team.independent && r.team.live && r.team.rounds === 2 && !!r.team.callBudget)) &&
+          [r.team.live, r.team.blind, r.team.independent, r.team.auto].every(
+            (v) => v === undefined || typeof v === 'boolean',
+          ) &&
           (r.team.callBudget === undefined || Number.isSafeInteger(r.team.callBudget)) &&
           Number.isInteger(r.team.rounds ?? 0) &&
           (r.team.rounds ?? 0) >= 0 &&
@@ -819,7 +847,7 @@ function describeTotals(total: ExecutionTotals) {
 export function executionSummary(run: Run) {
   const current = runTotals(run, runRows(run))
   const all = cumulativeTotals(current, run.prior)
-  const reused = run.results.filter((row) => row.carried).length
+  const reused = run.results.filter((row, i) => row.carried && (!run.team?.auto || i > 0)).length
   const discussion = run.team?.callBudget && discussionTotals(run)
   return [
     t('本次自动调用 · ', 'This run · ') + describeTotals(current),
@@ -861,6 +889,14 @@ export function executionStep(run: Run, step: Step, row: Result) {
         : stateNames[row.status]
   return { state, time, cost }
 }
+export function discussionLimit(run: Run) {
+  const policy = run.team?.callBudget
+  if (!policy) return undefined
+  const local = run.team?.auto ? 1 : 0
+  const prior = run.results.filter((r, i) => i >= local && r.carried).length
+  return Math.min(policy - local, prior + (run.limits?.calls ?? Infinity))
+}
+
 export function exportRun(run: Run, usage = '', trace = '') {
   const rows = runRows(run)
   // Unused reply slots share the same stop reason as the review. Keep actual
@@ -888,7 +924,7 @@ export function exportRun(run: Run, usage = '', trace = '') {
     const role = run.mode === 'relay' && !run.tokenLimit ? s.instruction || fallback(i, run.steps.length) : ''
     return [
       trace && i > 0 && !r.final && '<a id="source-' + i + '"></a>',
-      '## ' + stage + ' · ' + display(s),
+      '## ' + stage + (run.team?.auto && !i ? '' : ' · ' + display(s)),
       !run.demo &&
         [record.state, t('耗时 ', 'Elapsed ') + record.time, t('费用 ', 'Cost ') + record.cost].join(' · '),
       role,
@@ -925,7 +961,7 @@ export function exportRun(run: Run, usage = '', trace = '') {
         t('## 先前回答', '## Earlier answer') + '\n\n' + turn.answer,
       ]),
       question(run),
-      run.team?.callBudget && t('总调用预算 ', 'Call budget · ') + run.team.callBudget + t(' 次', ' calls'),
+      run.team?.callBudget && t('总调用预算 ', 'Call budget · ') + discussionLimit(run) + t(' 次', ' calls'),
       run.tokenLimit && t('每棒申请预算 ', 'Requested per step · ') + run.tokenLimit + t(' Token', ' tokens'),
       !run.demo && '## ' + t('执行记录', 'Execution log'),
       !run.demo && executionSummary(run).join('\n\n'),

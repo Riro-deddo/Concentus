@@ -52,10 +52,13 @@ export function contentKey(text) {
 
 export function livePolicy(team, count, prompt, language) {
   const t = translator(language)
-  const budget = team.callBudget
+  // Auto's local opening occupies slot zero in stored runs and checkpoints,
+  // but is neither a call nor part of the user-visible budget.
+  const local = team.auto ? 1 : 0
+  const budget = team.callBudget - local
   // Reserve every proposal, the opening and the final review before allowing
   // any paid responses. Reservations are never returned for failed attempts.
-  let used = count + 2
+  let used = count + 2 - local
   const published = new Map()
   const approvals = new Set()
   return {
@@ -84,7 +87,7 @@ export function livePolicy(team, count, prompt, language) {
     },
     // Silence, an error or similar text never counts as a vote. Only an explicit
     // response to this exact complete transcript can confirm it.
-    filter(speaker, answer, current, sequence) {
+    filter(speaker, answer, current, sequence, opening = false) {
       const body = answer.text.trim()
       answer.text = answer.text.replace(controls, '')
       const key = contentKey(answer.text)
@@ -94,16 +97,17 @@ export function livePolicy(team, count, prompt, language) {
         note = t(...notices.confirmed)
       } else if (
         body === pass ||
-        /^(?:同意|赞同|无异议|无补充|没有新观点|暂无补充|同上|(?:i )?agree|agreed|no objections?|nothing to add|no new (?:ideas?|points?)|same here)$/iu.test(
-          key.trim().replace(/[。.!！]+$/u, ''),
-        )
+        (!(team.independent && opening) &&
+          /^(?:同意|赞同|无异议|无补充|没有新观点|暂无补充|同上|(?:i )?agree|agreed|no objections?|nothing to add|no new (?:ideas?|points?)|same here)$/iu.test(
+            key.trim().replace(/[。.!！]+$/u, ''),
+          ))
       ) {
         note = t(...notices.pass)
       } else if (body === agree || /^<concentus-(?:agree|pass)/i.test(answer.text)) {
         note = t(...notices.outdated)
       } else if (!key.trim()) {
         note = t(...notices.pass)
-      } else if (published.has(key)) {
+      } else if (published.has(key) && !(team.independent && opening)) {
         answer.finish({ status: 'skipped', note: t(...notices.duplicate), duplicateOf: published.get(key) })
         return 'duplicate'
       } else {
@@ -114,23 +118,21 @@ export function livePolicy(team, count, prompt, language) {
       answer.finish({ status: 'skipped', note })
       return 'silent'
     },
-    summary(exhausted, review, resumed = false) {
+    summary(exhausted, review, resumed = false, stopped = '') {
       const reason = this.unanimous
         ? t(...notices.agreement)
         : !review
           ? t(...notices.noProposals)
           : !this.remaining
             ? t(...notices.budget)
-            : exhausted
-              ? t(...notices.replyLimit)
-              : t(...notices.quiet)
+            : stopped || (exhausted ? t(...notices.replyLimit) : t(...notices.quiet))
       const calls = review ? used : used - 1
       if (resumed)
         return (
           reason +
           t(
             `已占用 ${calls} / ${budget} 个讨论步骤（含沿用）。`,
-            `Occupied ${calls} of ${budget} discussion slots including reused steps.`,
+            ` Occupied ${calls} of ${budget} discussion slots including reused steps.`,
           )
         )
       return (

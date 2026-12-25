@@ -27,6 +27,7 @@ function audience(d: Draft) {
   return JSON.stringify([
     d.mode,
     !!d.compare,
+    !!d.auto,
     d.demo,
     d.lead,
     d.reviewer,

@@ -72,6 +72,25 @@ export const notices = {
   budget: ['已达到调用预算。', 'Call budget reached.'],
   replyLimit: ['已达到每人回应上限。', 'All participants reached their reply limit.'],
   quiet: ['没有新的观点。', 'No new points.'],
+  noChanges: ['本轮没有新增观点，提前进入检验。', 'This round added no new points. Proceeding to review.'],
+  matchingCitations: [
+    '首行结论相同且各有可定位的引文，直接交由检验。这不代表事实已核实。',
+    'Opening conclusions match and each has a traceable quotation. Proceeding to review. This does not establish accuracy.',
+  ],
+  checksUsed: [
+    '已用完针对性审查机会，剩余疑点交由检验。',
+    'Focused check slots used. Remaining concerns go to review.',
+  ],
+  checkFailed: ['未收到审查结果，转入检验。', 'No check result received. Proceeding to review.'],
+  noNewConcern: ['未收到新的明确疑点，转入检验。', 'No new explicit concern reported. Proceeding to review.'],
+  concernsRaised: [
+    '发言中有明确疑点，交由检验，未计作全体共识。',
+    'Contributions raised concerns for review. No unanimous agreement recorded.',
+  ],
+  reviewRestored: [
+    '沿用已有讨论，只重试最终检验。',
+    'Restored the discussion. Retrying only the final review.',
+  ],
 }
 
 const fixed = Object.values(notices).filter(

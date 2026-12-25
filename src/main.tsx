@@ -1,3 +1,4 @@
+import { autoDescription, autoPlan } from '../shared/auto-plan.mjs'
 import { language, systemText, t, useLanguage } from './i18n'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -21,7 +22,7 @@ import { budgetSteps, validateLimits, validateRoutes } from '../shared/budget-co
 import { BudgetControls, BudgetReport, RelayLimitPreview } from './BudgetControls'
 import { useBudgetPlan } from './useWorkspacePlan'
 import { hideRecent } from '../shared/recent-combinations.mjs'
-import { restoreFlow, snapshotFlow, type SavedFlow } from '../shared/saved-flows.mjs'
+import { autoPool, restoreFlow, snapshotFlow, type SavedFlow } from '../shared/saved-flows.mjs'
 import { useFlowLibrary } from './Flows'
 import { continueThread, maxPrompt, maxQuestion, question, threadPrompt } from '../shared/conversation.mjs'
 import { FollowUp } from './FollowUp'
@@ -122,6 +123,7 @@ function sameSetup(a: SavedFlow, b: SavedFlow) {
     a.reviewer === b.reviewer &&
     (a.rounds ?? 0) === (b.rounds ?? 0) &&
     !!a.live === !!b.live &&
+    !!a.auto === !!b.auto &&
     !!a.blind === !!b.blind &&
     a.callBudget === b.callBudget &&
     a.tokenLimit === b.tokenLimit &&
@@ -302,6 +304,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   const [englishService, setEnglishService] = useState(false)
   const [supportsResume, setSupportsResume] = useState(false)
   const [supportsTeamResume, setSupportsTeamResume] = useState(false)
+  const [independent, setIndependent] = useState(false)
   const [supportsBlind, setSupportsBlind] = useState(false)
   const [adaptive, setAdaptive] = useState(false)
   const [flowId, setFlowId] = useState<string>()
@@ -500,6 +503,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         setSupportsDiscussions(data.discussions === true)
         setSupportsResume(data.resumeRelay === true)
         setSupportsTeamResume(data.resumeTeam === true)
+        setIndependent(data.independent === true)
         setSupportsBlind(data.blindReview === true)
         setAdaptive(data.adaptiveDiscussion === true)
         setEnglishService(data.languages?.includes('en') === true)
@@ -529,7 +533,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           return {
             ...d,
             slots,
-            mode: slots.length === 1 ? 'single' : d.mode,
+            mode: !d.auto && slots.length === 1 ? 'single' : d.mode,
             selected: slots.slice(0, d.mode === 'single' ? 1 : 2).map((s) => s.id),
           }
         })
@@ -670,7 +674,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       slots: existing ? draft.slots : [...draft.slots, s],
       selected: ids,
       demo: false,
-      mode: ids.length === 1 ? 'single' : draft.mode,
+      mode: !draft.auto && ids.length === 1 ? 'single' : draft.mode,
       ...(ids.length === 1 && draft.blind && { blind: undefined, live: true, rounds: defaultRounds }),
     })
     nav('compose')
@@ -686,6 +690,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     patch({
       mode,
       compare,
+      auto: undefined,
       ...(draft.blind &&
         (mode !== 'parallel' || compare) && { blind: undefined, live: true, rounds: defaultRounds }),
       lead: undefined,
@@ -718,7 +723,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     let slots = draft.slots.filter((s) => !fromList(s.provider) || s.model)
     if (slots.length < 2) slots = initialSlots([])
     const ids = draft.selected.filter((id) => slots.some((s) => s.id === id))
-    const count = draft.mode === 'single' ? 1 : 2
+    const count = draft.auto || draft.mode === 'single' ? 1 : 2
     patch({
       demo: true,
       slots,
@@ -734,22 +739,28 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     nav('compose')
   }
   function draftFromRun(run: Run): Draft {
-    const slots = run.steps.map((s) => slot(s.provider, s.model, s.instruction))
+    const slots =
+      run.autoPool?.map((s) => ({ ...slot(s.provider, s.model), policy: s.policy, budget: s.budget })) ??
+      run.steps.map((s) => slot(s.provider, s.model, s.instruction))
     const selected = slots.map((s) => s.id)
     return {
       prompt: question(run),
       turns: run.thread?.turns,
-      mode: run.mode,
+      mode: run.automatic || run.team?.auto ? 'parallel' : run.mode,
+      auto: run.automatic || run.team?.auto,
       demo: run.demo,
       slots: reconcileSlots(slots, selected, clients),
       selected,
       compare: run.mode === 'parallel' && !run.team,
-      lead: run.team && slots[run.team.lead].id,
+      lead: run.team && !run.team.auto ? slots[run.team.lead].id : undefined,
       rounds: run.team ? (run.team.rounds ?? 0) : defaultRounds,
       live: run.team ? !!run.team.live : true,
       blind: run.team?.blind,
-      callBudget: run.team?.callBudget,
-      reviewer: run.team && run.team.reviewer !== run.team.lead ? slots[run.team.reviewer].id : undefined,
+      callBudget: run.team?.auto ? undefined : run.team?.callBudget,
+      reviewer:
+        run.team && !run.team.auto && run.team.reviewer !== run.team.lead
+          ? slots[run.team.reviewer].id
+          : undefined,
       tokenLimit: run.tokenLimit,
     }
   }
@@ -871,6 +882,13 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     )
   }
   async function run(spec: Spec, source?: Run) {
+    if (!independent && spec.team?.independent)
+      return notify(
+        t(
+          '独立首答需要更新本地服务，任务未发送。',
+          'Update the local service for independent drafts. Nothing was sent.',
+        ),
+      )
     if (unwritten.current) return notify(t('请先处理未保存的回答。', 'Resolve the unsaved answer first.'))
     if (
       hasInputs(spec) &&
@@ -941,8 +959,15 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         carried[index] = { ...row, carried: true }
       }
     }
+    // Candidate routes stay local. The request above contains only approved participants.
+    const pool = source
+      ? source.autoPool
+      : spec.automatic && reviewed.current
+        ? autoPool(reviewed.current.draft)
+        : undefined
     let task: Run = {
       ...base,
+      ...(pool && { autoPool: pool }),
       ...(source && { prior: continuationTotals(source) }),
       ...(thread && { thread: followId ? { ...thread, parentId: followId } : thread }),
       time: Date.now(),
@@ -1181,10 +1206,20 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         ),
       )
     }
-    const steps = draft.selected.map((id) => draft.slots.find((s) => s.id === id)!)
-    if (steps.length < (draft.mode === 'single' ? 1 : 2))
+    const plan = draft.auto ? autoPlan(draft) : undefined
+    const requested = plan?.selected ?? draft.selected
+    const steps = requested.map((id) => draft.slots.find((s) => s.id === id)!)
+    if (plan && draft.selected.length) {
+      try {
+        autoPool(draft)
+      } catch {
+        return notify(t('请检查候选模型。', 'Check the candidate models.'))
+      }
+    }
+    if (steps.some((s) => !s)) return notify(t('请重新选择模型。', 'Please select your models again.'))
+    if (steps.length < (plan || draft.mode === 'single' ? 1 : 2))
       return notify(
-        draft.mode === 'single'
+        plan || draft.mode === 'single'
           ? t('请选择一个模型。', 'Choose one model.')
           : t('请至少选择两个模型。', 'Select at least two models.'),
       )
@@ -1221,7 +1256,17 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     } catch (e) {
       return notify((e as Error).message)
     }
-    if (new Set(selected.map((s) => s.provider + '|' + s.model)).size < selected.length) {
+    if (
+      new Set(selected.map((s) => s.provider + '|' + (plan ? s.model.toLowerCase() : s.model))).size <
+      selected.length
+    ) {
+      if (plan)
+        return notify(
+          t(
+            '自动协作需要不同的模型，请更换重复型号。',
+            'Auto requires distinct models. Replace the duplicate selection.',
+          ),
+        )
       if (!draft.demo && draft.mode === 'parallel' && !draft.compare && draft.blind)
         return notify(systemText('匿名互评需要不同的模型，请更换重复的型号。'))
       notes.push(
@@ -1235,6 +1280,11 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       ? threadPrompt(draft.prompt, draft.turns, t, draft.answerSelection)
       : undefined
     if (context?.error) return notify(context.error)
+    if (context && plan && !draft.demo)
+      notes.push(
+        t('本次接收历史上下文的模型：', 'Recipients of prior context · ') +
+          selected.map(display).join(t('、', ', ')),
+      )
     if (context)
       notes.unshift(
         (context.answers.length
@@ -1246,17 +1296,37 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
             ? t('内容较长，已节选或省略部分上下文。', 'Some context was shortened or omitted to fit.')
             : ''),
       )
+    const routed = plan ? { ...draft, selected: requested } : draft
     setReviewNote(notes)
     reviewed.current = { draft, patch }
     const spec: Spec = {
       language: language(),
-      mode: draft.mode,
+      mode: plan ? (steps.length === 1 ? 'single' : 'parallel') : draft.mode,
+      ...(plan && { automatic: true, routing: plan.level }),
       demo: draft.demo,
       prompt: context?.prompt ?? draft.prompt.trim(),
       ...(context && { thread: { question: draft.prompt.trim(), turns: context.history } }),
       steps: selected.map((s) => ({ ...s, instruction: '' })),
     }
-    if (spec.mode === 'parallel' && !draft.compare) {
+    if (plan && spec.mode === 'parallel') {
+      if (!independent)
+        return notify(
+          t(
+            '请先更新本地服务再使用自动协作。',
+            'Update the local service before using Auto with multiple models.',
+          ),
+        )
+      // The first row keeps existing checkpoint indices stable. It is local and never billed.
+      spec.team = {
+        auto: true,
+        independent: true,
+        lead: 0,
+        reviewer: steps.length - 1,
+        live: true,
+        rounds: 2,
+        callBudget: plan.maxCalls + 1,
+      }
+    } else if (spec.mode === 'parallel' && !draft.compare) {
       const lead = Math.max(0, draft.selected.indexOf(draft.lead ?? ''))
       const reviewer = draft.selected.indexOf(draft.reviewer ?? '')
       const rounds = draft.rounds ?? defaultRounds
@@ -1264,6 +1334,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         lead,
         reviewer: reviewer < 0 ? lead : reviewer,
         rounds,
+        ...(rounds && independent && { independent: true }),
         ...(draft.blind && { blind: true }),
         ...(rounds &&
           draft.live !== false && {
@@ -1314,7 +1385,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           ),
         )
       try {
-        attachToSpec(draft, spec)
+        attachToSpec(routed, spec)
       } catch {
         return notify(inputError())
       }
@@ -1363,7 +1434,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   const leadMissing = !!review?.team && !only.includes(review.steps[review.team.lead])
   function useOnlineMembers(replacement = 0) {
     const source = reviewed.current
-    if (!source || !review || !only.length) return
+    if (!source || !review || review.automatic || !only.length) return
     if (hasInputs(review)) {
       setReview(null)
       return notify(
@@ -1432,7 +1503,8 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       tokenLimit: mode === 'relay' ? review.tokenLimit : undefined,
     })
   }
-  const calls = review ? runRows(review) : []
+  const localPlan = review?.team?.auto ? 1 : 0
+  const calls = review ? runRows(review).slice(localPlan) : []
   const subset = retry && comparisonPlan(retry.source)
   const checkedSpec =
     retry && subset ? comparisonRequest(retry.spec, subset.remaining) : (retry?.spec ?? review)
@@ -1468,12 +1540,16 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   ) : null
   // Reserve opening, proposals and review before counting optional replies in each channel.
   const legacyEnglish = review?.language === 'en' && !englishService
-  const fixed = review?.team?.live ? [calls[0], ...review.steps, calls[calls.length - 1]] : calls
+  const fixed = review?.team?.live
+    ? [...(localPlan ? [] : [calls[0]]), ...review.steps, calls[calls.length - 1]]
+    : calls
   const budget = Math.min(
-    review?.team?.callBudget ?? calls.length,
+    (review?.team?.callBudget ?? calls.length) - localPlan,
     calls.length,
     budgetPlan.plan?.budget.calls ?? Infinity,
   )
+  const confirmRecipients = !!review && (cascading(review) || (review.automatic && hasInputs(review)))
+  const proposedPlan = review?.automatic && reviewed.current ? autoPlan(reviewed.current.draft) : undefined
   const manual = calls.filter((s) => isWeb(s.provider)).length
   const fixedManual = fixed.filter((s) => isWeb(s.provider)).length
   const manualCount = Math.min(manual, budget - fixed.length + fixedManual)
@@ -1678,6 +1754,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           key={boardOpen}
           taskId={boardOpen}
           mode={quoting?.mode ?? draft.mode}
+          auto={quoting ? quoting.automatic || quoting.team?.auto : draft.auto}
           compare={quoting ? quoting.mode === 'parallel' && !quoting.team : draft.compare}
           demo={quoting?.demo ?? draft.demo}
           clients={clients}
@@ -1986,12 +2063,13 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
                   'You can also try an offline demo without calling any models or using credits.',
                 )}
               </p>
-              {only.length === 1 && (
+              {!review.automatic && only.length === 1 && (
                 <button className="text" onClick={() => useOnlineMembers()}>
                   {t('仅用', 'Run with')} {display(only[0])} {t('执行', 'only')}
                 </button>
               )}
-              {only.length > 1 &&
+              {!review.automatic &&
+                only.length > 1 &&
                 (leadMissing ? (
                   <div className="replacement-list">
                     <p>
@@ -2029,18 +2107,35 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
             </>
           ) : (
             <>
+              {proposedPlan && (
+                <p className="auto-plan">
+                  {t('自动 · ', 'Auto · ')}
+                  {autoDescription(
+                    {
+                      ...proposedPlan,
+                      maxCalls: Math.max(proposedPlan.base, Math.min(proposedPlan.maxCalls, budget)),
+                    },
+                    t,
+                  )}
+                </p>
+              )}
               <MaterialSummary spec={review} />
-              {cascading(review) && (
+              {confirmRecipients && (
                 <label className="material-consent">
                   <input
                     type="checkbox"
                     checked={consent === review}
                     onChange={(e) => setConsent(e.target.checked ? review : undefined)}
                   />
-                  {t(
-                    '允许回复和交接内容在本组内流转。',
-                    'Allow answers and handoffs to circulate in this group.',
-                  )}
+                  {review.automatic
+                    ? t(
+                        '确认本次资料接收范围，允许回复在以下模型间流转：',
+                        'Confirm the material scope and allow replies to circulate among these models · ',
+                      ) + review.steps.map(display).join(t('、', ', '))
+                    : t(
+                        '允许回复和交接内容在本组内流转。',
+                        'Allow answers and handoffs to circulate in this group.',
+                      )}
                 </label>
               )}
               <TokenEstimate
@@ -2061,19 +2156,29 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
               {review.team && (
                 <div className="run-plan">
                   <span>
-                    {review.team.blind
-                      ? t('评判标准', 'Criteria')
-                      : review.team.rounds
-                        ? t('主模型开场', 'Opening')
-                        : t('主模型分工', 'Task assignment')}
+                    {review.team.auto
+                      ? t('本地规划', 'Local plan')
+                      : review.team.blind
+                        ? t('评判标准', 'Criteria')
+                        : review.team.independent
+                          ? t('审查重点', 'Review focus')
+                          : review.team.rounds
+                            ? t('主模型开场', 'Opening')
+                            : t('主模型分工', 'Task assignment')}
                   </span>
-                  <b>{display(review.steps[review.team.lead])}</b>
+                  <b>
+                    {review.team.auto
+                      ? t('不调用模型', 'No model call')
+                      : display(review.steps[review.team.lead])}
+                  </b>
                   <span>
-                    {review.team.blind
-                      ? t('独立作答', 'Answers')
-                      : review.team.rounds
-                        ? t('各自提案', 'Proposals')
-                        : t('并行执行', 'In parallel')}
+                    {review.team.independent
+                      ? t('独立首答', 'Independent drafts')
+                      : review.team.blind
+                        ? t('独立作答', 'Answers')
+                        : review.team.rounds
+                          ? t('各自提案', 'Proposals')
+                          : t('并行执行', 'In parallel')}
                   </span>
                   <b>{review.steps.map(display).join(t('、', ', '))}</b>
                   {!!review.team.rounds && (
@@ -2086,26 +2191,39 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
                             : t('相互讨论', 'Discussion')}
                       </span>
                       <b>
-                        {review.team.blind
-                          ? t('每人一次，只评其他答案', 'One review each, excluding own answer')
-                          : review.team.live
-                            ? t('每人最多回应 ', 'Up to ') +
-                              review.team.rounds +
-                              t(
-                                ' 次，整场最多 ',
-                                review.team.rounds === 1
-                                  ? ' reply per model and '
-                                  : ' replies per model and ',
-                              ) +
-                              budget +
-                              t(' 次调用', ' calls in total')
-                            : review.team.rounds +
-                              t(
-                                ' 轮，每轮每个模型回应一次',
-                                review.team.rounds === 1
-                                  ? ' round, one reply per model'
-                                  : ' rounds, one reply per model per round',
-                              )}
+                        {review.team.auto
+                          ? t(
+                              '按需追加最多 ' +
+                                Math.max(0, budget - review.steps.length - 1) +
+                                ' 次核对，含检验共不超过 ' +
+                                budget +
+                                ' 次调用',
+                              'Up to ' +
+                                Math.max(0, budget - review.steps.length - 1) +
+                                ' additional checks, ' +
+                                budget +
+                                ' calls including review',
+                            )
+                          : review.team.blind
+                            ? t('每人一次，只评其他答案', 'One review each, excluding own answer')
+                            : review.team.live
+                              ? t('每人最多回应 ', 'Up to ') +
+                                review.team.rounds +
+                                t(
+                                  ' 次，整场最多 ',
+                                  review.team.rounds === 1
+                                    ? ' reply per model and '
+                                    : ' replies per model and ',
+                                ) +
+                                budget +
+                                t(' 次调用', ' calls in total')
+                              : review.team.rounds +
+                                t(
+                                  ' 轮，每轮每个模型回应一次',
+                                  review.team.rounds === 1
+                                    ? ' round, one reply per model'
+                                    : ' rounds, one reply per model per round',
+                                )}
                       </b>
                     </>
                   )}
@@ -2113,12 +2231,25 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
                   <b>{display(review.steps[review.team.reviewer])}</b>
                 </div>
               )}
-              {review.team?.live && (
+              {review.team?.independent && (
                 <p>
                   {t(
-                    '仅发布新观点。全员同意、没有新观点或用尽讨论预算后，进入最终检验。预算含开场和检验，表态、跳过和失败也各占一次。',
-                    'Only new ideas are shared. Review starts when everyone agrees, no one has more to add or the discussion budget runs out. The opening, review, votes, skipped requests and failures all count toward the limit.',
+                    '首答阶段不共享本轮分工或其他回答。首答结束后再交叉核对，网页模型请另开对话。',
+                    'Drafts receive no current assignments or peer answers. Cross-checks start after drafting. Use fresh web chats.',
                   )}
+                </p>
+              )}
+              {review.team?.live && (
+                <p>
+                  {review.team.auto
+                    ? t(
+                        '为最终检验保留一次调用。必要时追加反例检查，未发言的请求和失败也计入预算。',
+                        'One call is reserved for review. Additional checks run as needed. Passes and failures count too.',
+                      )
+                    : t(
+                        '仅发布新观点。全员同意、没有新观点或用尽讨论预算后，进入最终检验。预算含开场和检验，表态、跳过和失败也各占一次。',
+                        'Only new ideas are shared. Review starts when everyone agrees, no one has more to add or the discussion budget runs out. The opening, review, votes, skipped requests and failures all count toward the limit.',
+                      )}
                 </p>
               )}
               {review.team?.live && autoCount > 0 && (
@@ -2256,7 +2387,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
                 </button>
                 <button
                   className="primary"
-                  disabled={budgetPlan.blocked || (cascading(review) && consent !== review)}
+                  disabled={budgetPlan.blocked || (confirmRecipients && consent !== review)}
                   onClick={() => run(review)}
                 >
                   {t('确认执行', 'Confirm run')}

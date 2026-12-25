@@ -16,22 +16,27 @@ Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://gi
 
 Desktop apps include Node.js. Windows binaries are unsigned. The Mac app has an ad hoc signature and has not been notarized. Check the [SHA-256 file](https://github.com/Riro-deddo/Concentus/releases/latest/download/SHA256SUMS.txt) for your release. Version 0.23.0 and later support in-app updates from Settings.
 
-> **v0.32.1 · Continuous conversations** Stay in the conversation after sending. Draft your next question while the model replies, scroll up without losing your place and expand a thread in the sidebar to revisit a turn. [Guide](docs/guide.en.md#follow-ups-and-browser-excerpts) · [Release notes](docs/releases/v0.32.1.md)
+> **v0.33.0 · Independent drafts and cross-checks** Try Auto to choose a team from your shortlist. Inspect disputes and revisions alongside the original replies. [Release notes](docs/releases/v0.33.0.md) · [Evaluation](docs/quality.md)
 
 Choose **My models → Offline demo → Start demo** to explore with sample data. No account or model calls are needed. For a real task, choose a connected model, write a prompt and check the participants and estimated call count before sending.
 
-## Four ways to run a task
+## Five ways to run a task
 
 Imagine building a signup page for a weekend book club.
 
 | Mode | Try it for | How it works |
 | --- | --- | --- |
+| Auto | Invitations or complex signup decisions | Review the proposed participants and call cap before sending |
 | Single | A short event description | One model answers the request |
 | Compare | Alternative headlines | Each model answers independently. Inspect the results side by side |
-| Team | A review of the copy, signup flow and accessibility | A lead coordinates the work. Members can respond to each other, then a designated reviewer synthesizes the result |
+| Team | A review of the copy, signup flow and accessibility | Members draft independently before discussion. The chosen reviewer checks the result |
 | Relay | A long event handbook | Near the output budget, the next model receives the draft and remaining work. A finished answer ends the relay |
 
-Teams support task assignment, rounds, live discussion and blind review. Live discussions adjust concurrency to available resources and provider feedback. Consensus or the call budget leads to a final review. Relay budgets measure output tokens per step. They cannot tell you how much account credit remains.
+**Auto** uses local rules and an ordered shortlist. Direct tasks normally use one call. Comparisons typically use two participants and 3–5 calls. Complex tasks normally use three participants and 4–7 calls. The last participant reviews. Named attachment recipients stay in the plan and a shorter list limits participation. Check recipients, prior context and budget before confirming.
+
+**Team** supports delegation, rounds, live discussion and blind review. Except in delegation, new discussions wait for all initial drafts before sharing current proposals. Live checks can explore a counterexample or an unresolved minority view. Review can begin early when participants add nothing new. Relay budgets count output tokens per step and cannot measure remaining account credit.
+
+**Review evidence** connects disputes, open questions and revisions to the transcript. Independent draft counts and matched attachment texts are separate. Identical texts count once. A quotation match cannot establish factual accuracy or independent sourcing. Use `npm run quality` to [replay offline fixtures](docs/quality.md) without accounts or model credits.
 
 - **Follow up** below a result. Keep the same models or switch providers. Choose which comparison answers to include. Teams and relays use the final response by default. Long conversations may be shortened.
 - **Resume** from the home screen or History. Check saved results, remaining models and the call limit. An interrupted response needs a new request.

@@ -26,10 +26,15 @@ function forwarding({ team, mode, tokenLimit, steps }: Run, index: number) {
         note:
           fresh +
           (index === 0
-            ? t(
-                '回填评判标准，之后各模型将独立作答。',
-                ' Paste the criteria so each model can answer independently.',
-              )
+            ? team.independent
+              ? t(
+                  '回填检验标准，独立首答不会收到标准。',
+                  ' Paste the criteria. Independent drafts will not see them.',
+                )
+              : t(
+                  '回填评判标准，之后各模型将独立作答。',
+                  ' Paste the criteria so each model can answer independently.',
+                )
             : index <= steps.length
               ? t(
                   '答案将以代号交给其他参与者和检验模型，正文不会自动隐去身份。',
@@ -50,35 +55,45 @@ function forwarding({ team, mode, tokenLimit, steps }: Run, index: number) {
     }
     if (index === 0)
       return {
-        note: team.live
+        note: team.independent
           ? t(
-              '请保留完整的 JSON 格式。各模型将按选定角度提出方案，收到其他人的发言后即可回应。每次网页发言都需手动回填。',
-              'Keep the full JSON intact. Models propose ideas from their assigned perspectives and can respond as others finish. Paste each web reply manually.',
+              '请保留完整 JSON。审查重点只在独立首答结束后共享。',
+              'Keep the JSON intact. Review suggestions are only shared after drafting.',
             )
-          : team.rounds
+          : team.live
             ? t(
-                '请保留完整的 JSON 格式。各模型将按选定角度提出方案，再阅读彼此的发言。每轮网页回复都需手动回填。',
-                'Keep the full JSON intact. Models propose ideas and then read each other’s replies. Paste each round of web replies manually.',
+                '请保留完整的 JSON 格式。各模型将按选定角度提出方案，收到其他人的发言后即可回应。每次网页发言都需手动回填。',
+                'Keep the full JSON intact. Models propose ideas from their assigned perspectives and can respond as others finish. Paste each web reply manually.',
               )
-            : t(
-                '请保留完整的分工格式。提交后，各模型会收到原始任务和各自的子任务。网页步骤仍需手动发送。',
-                'Preserve the complete assignment format. Each model gets the original task and its own assignment. Send web tasks manually.',
-              ),
+            : team.rounds
+              ? t(
+                  '请保留完整的 JSON 格式。各模型将按选定角度提出方案，再阅读彼此的发言。每轮网页回复都需手动回填。',
+                  'Keep the full JSON intact. Models propose ideas and then read each other’s replies. Paste each round of web replies manually.',
+                )
+              : t(
+                  '请保留完整的分工格式。提交后，各模型会收到原始任务和各自的子任务。网页步骤仍需手动发送。',
+                  'Preserve the complete assignment format. Each model gets the original task and its own assignment. Send web tasks manually.',
+                ),
         stopsOnSkip: true,
       }
     const round = Math.floor((index - 1) / steps.length)
     if (team.live && round <= (team.rounds ?? 0))
       return {
         note:
-          team.callBudget && round > 0
+          team.independent && !round
             ? t(
-                '请原样贴回模型的完整回复，包括同意或暂不发言的标记。表态也占用一次预算。',
-                'Paste the full reply exactly as returned, including any agreement or pass marker. Votes also count as calls.',
+                '请在新对话里独立作答。全部首答结束后才开始讨论，内容相同也可以提交。',
+                'Use a fresh chat. Discussion waits for all drafts. Matching drafts are accepted.',
               )
-            : t(
-                '提交后，参与讨论的模型可立即回应这条发言。检验模型也会收到发言，长文可能只传递节选。',
-                'Other participants can respond when you submit. The reviewer also sees this message. Long replies may be shortened.',
-              ),
+            : team.callBudget && round > 0
+              ? t(
+                  '请原样贴回模型的完整回复，包括同意或暂不发言的标记。表态也占用一次预算。',
+                  'Paste the full reply exactly as returned, including any agreement or pass marker. Votes also count as calls.',
+                )
+              : t(
+                  '提交后，参与讨论的模型可立即回应这条发言。检验模型也会收到发言，长文可能只传递节选。',
+                  'Other participants can respond when you submit. The reviewer also sees this message. Long replies may be shortened.',
+                ),
         skipNote: t(
           '跳过后，该模型将退出后续讨论。如果它负责检验，仍会收到汇总任务。',
           'Skipping removes this participant from the discussion. If selected as reviewer, it still receives the final review task.',
@@ -179,6 +194,7 @@ export function WebReply({ drafts, setDraft, submit, provider, prompt, index, ru
   const repeated =
     !!key &&
     opinion &&
+    !(run.team?.independent && index <= speakers) &&
     run.results.some(
       (row, i) =>
         i > 0 && i !== index && row.status === 'done' && !!row.output && contentKey(row.output) === key,

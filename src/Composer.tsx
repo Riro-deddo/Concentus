@@ -40,6 +40,7 @@ export type Draft = {
   selected: string[]
   demo: boolean
   compare?: boolean
+  auto?: boolean
   lead?: string
   reviewer?: string
   live?: boolean
@@ -315,10 +316,10 @@ export function Composer({
     return () => observer.disconnect()
   }, [prompt])
 
-  function changeMode(key: Mode | 'compare') {
+  function changeMode(key: Mode | 'compare' | 'auto') {
     const next = comboMode(draft, key)
     const ids = next.selected.slice()
-    const count = next.mode === 'single' ? 1 : 2
+    const count = next.auto || next.mode === 'single' ? 1 : 2
     for (const s of slots) {
       if (ids.length >= count) break
       if (!ids.includes(s.id) && (demo || available(clients.find((c) => c.id === s.provider)))) ids.push(s.id)

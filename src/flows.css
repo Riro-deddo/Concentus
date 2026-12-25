@@ -96,7 +96,7 @@ dialog:has(.combo-editor) {
 }
 .combo-modes {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   border-radius: 12px;
   padding: 4px;
   gap: 3px;
@@ -104,6 +104,9 @@ dialog:has(.combo-editor) {
   border: 1px solid var(--line);
 }
 .combo-modes button {
+  min-width: 0;
+  padding-inline: 2px;
+  overflow-wrap: anywhere;
   gap: 0.4em;
   font-size: 0.87em;
   border-radius: 9px;

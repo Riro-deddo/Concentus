@@ -1,7 +1,14 @@
 // Disposable offline WebView2 and WebKit profiles only. The native host keeps
 // independent evidence of completed work across all three launches. On the
 // first interruption only, replay an older, observed localStorage mirror.
-async function checkRecovery(again, root, inspectClient = false, prior = '', finish = false, refreshed = false) {
+async function checkRecovery(
+  again,
+  root,
+  inspectClient = false,
+  prior = '',
+  finish = false,
+  refreshed = false,
+) {
   const query = (selector) => document.querySelector(selector)
   const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
   const historyKey = 'concentus:history:v1'
@@ -77,11 +84,15 @@ async function checkRecovery(again, root, inspectClient = false, prior = '', fin
     transfer.items.add(new File([image], 'screen.png', { type: 'image/png' }))
     input.files = transfer.files
     input.dispatchEvent(new Event('change', { bubbles: true }))
-    const text = await wait(() => {
-      const issue = query('dialog[open] .material-panel .error')
-      if (issue) throw Error('Local OCR failed: ' + issue.textContent)
-      return query('dialog[open] .material-entry textarea')?.value
-    }, 'local PNG recognition', 30000)
+    const text = await wait(
+      () => {
+        const issue = query('dialog[open] .material-panel .error')
+        if (issue) throw Error('Local OCR failed: ' + issue.textContent)
+        return query('dialog[open] .material-entry textarea')?.value
+      },
+      'local PNG recognition',
+      30000,
+    )
     assert(/WELCOME2026/i.test(text.replace(/\s/g, '')), 'wrong PNG text')
     await click('dialog[open] .dialog-inner > .line > button.icon')
     await wait(() => !query('dialog[open]'), 'closing image preview')
@@ -215,7 +226,10 @@ async function checkRecovery(again, root, inspectClient = false, prior = '', fin
       const receipt = evidence(active)
       assert(initial.id === receipt.id, 'initial checkpoint ID changed')
       localStorage.setItem(historyKey, initial.raw)
-      assert(history()[0].results.every((r) => r.status === 'stopped'), 'stale mirror injection failed')
+      assert(
+        history()[0].results.every((r) => r.status === 'stopped'),
+        'stale mirror injection failed',
+      )
       return 'interrupt:' + JSON.stringify(receipt)
     }
 
@@ -279,12 +293,15 @@ async function checkRecovery(again, root, inspectClient = false, prior = '', fin
     watch.observe(document.body, { childList: true, subtree: true })
     try {
       await click('dialog[open] .resume-confirm')
-      result = await wait(() => {
-        const run = history()[0]
-        if (!run || run.id === previous.id) return
-        if (finish) return !run.interrupted && !query('[data-task-active]') && run
-        if (run.results.some((r) => r.status === 'done' && !r.carried)) return run
-      }, finish ? 'resumed task completion' : 'fresh work on resumed task')
+      result = await wait(
+        () => {
+          const run = history()[0]
+          if (!run || run.id === previous.id) return
+          if (finish) return !run.interrupted && !query('[data-task-active]') && run
+          if (run.results.some((r) => r.status === 'done' && !r.carried)) return run
+        },
+        finish ? 'resumed task completion' : 'fresh work on resumed task',
+      )
     } finally {
       watch.disconnect()
     }
@@ -292,10 +309,16 @@ async function checkRecovery(again, root, inspectClient = false, prior = '', fin
     assert(stop && !stop.disabled, 'missing stop control while running')
     assert(editor?.isConnected && !editor.readOnly && !editor.disabled, 'lost the writable chat editor')
     assert(transcript?.isConnected && !transcript.contains(editor), 'editor scrolls with the transcript')
-    assert(transcript.querySelector('.chat-latest .user-message')?.textContent === prompt, 'lost original question')
+    assert(
+      transcript.querySelector('.chat-latest .user-message')?.textContent === prompt,
+      'lost original question',
+    )
     if (!finish) {
       assert(stop.isConnected && !query('.chat-dock .send-task'), 'incorrect controls on the running task')
-      assert(result.interrupted && result.results.some((r) => r.status === 'stopped'), 'task already ended (carried ' + saved.rows.length + ', total ' + result.results.length + ')')
+      assert(
+        result.interrupted && result.results.some((r) => r.status === 'stopped'),
+        'task already ended (carried ' + saved.rows.length + ', total ' + result.results.length + ')',
+      )
       assert(query('[data-task-active]'), 'resumed demo ended before second shutdown')
       // No fault injection and no flush here. Shut down with the demo active.
       return 'interrupt:' + JSON.stringify(evidence(result))
@@ -307,7 +330,10 @@ async function checkRecovery(again, root, inspectClient = false, prior = '', fin
     assert(query('.chat-dock .follow-up textarea') === editor, 'replaced editor on completion')
     assert(editor.value === followUp, 'lost the pending follow-up draft')
     // React may reuse the same button node when switching from Stop to Send.
-    assert(!query('.chat-dock .stop-reply') && query('.chat-dock .send-task:enabled'), 'send control did not return')
+    assert(
+      !query('.chat-dock .stop-reply') && query('.chat-dock .send-task:enabled'),
+      'send control did not return',
+    )
     assert(!JSON.stringify(history()).includes(followUp), 'unsent follow-up leaked into task history')
     assert(typeof window.concentusFlushHistory === 'function', 'missing native quit handshake')
     await click('aside .bottom > button')
@@ -330,6 +356,42 @@ async function checkRecovery(again, root, inspectClient = false, prior = '', fin
     assert(book?.rows.length === 3 && book.rows[0].head.id === result.id, 'missing task index after recovery')
     await click('dialog[open] .dialog-inner > .line > button.icon')
     await wait(() => !query('dialog[open]'), 'storage closing')
+    // Exercise the packaged UI, authenticated local service and real scheduler.
+    // The final launch always runs the current client, including upgrade tests.
+    await click('.chat-dock .chat-mode')
+    const auto = await element('.chat-dock .mode-switch button:nth-child(5)')
+    auto.click()
+    await wait(() => auto.getAttribute('aria-pressed') === 'true', 'Auto selected')
+    assert(editor.value === followUp, 'switching to Auto discarded the draft')
+    const response = await fetch('/api/independent/live-budget', {
+      method: 'POST',
+      headers: { 'X-Local-Client': '1', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mode: 'parallel',
+        automatic: true,
+        prompt,
+        demo: true,
+        steps: [
+          { provider: 'codex', model: '' },
+          { provider: 'agy', model: '' },
+        ],
+        team: { auto: true, independent: true, rounds: 2, live: true, lead: 0, reviewer: 1, callBudget: 4 },
+      }),
+    })
+    assert(response.ok, 'Auto offline rehearsal HTTP ' + response.status)
+    const rows = (await response.text())
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+    assert(
+      rows.some((r) => r.index === 0 && r.status === 'done' && r.attempted === false),
+      'Auto planning used a model',
+    )
+    assert(rows.filter((r) => r.status === 'done' && r.index > 0).length === 3, 'wrong Auto call count')
+    assert(
+      rows.some((r) => r.status === 'done' && r.final) && rows.at(-1)?.finished,
+      'Auto final review missing',
+    )
     return 'resumed'
   } catch (error) {
     return 'failed: ' + error.message

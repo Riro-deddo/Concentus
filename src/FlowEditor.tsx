@@ -19,10 +19,10 @@ export type Editor = {
 
 function Summary({ flow }: { flow: SavedFlow }) {
   const names = flow.steps.map((s) => modelName({ ...s, instruction: '' }))
-  const team = flow.mode === 'parallel' && !flow.compare
+  const team = flow.mode === 'parallel' && !flow.compare && !flow.auto
   return (
     <div className="flow-summary">
-      <b>{team ? t('并行协作', 'Team') : labels[flow.mode]}</b>
+      <b>{flow.auto ? t('自动', 'Auto') : team ? t('并行协作', 'Team') : labels[flow.mode]}</b>
       {team && ' · '}
       {team &&
         (flow.live
@@ -80,7 +80,7 @@ export function FlowEditor({
           demo: false,
         },
   )
-  const enoughModels = draft.selected.length >= (draft.mode === 'single' ? 1 : 2)
+  const enoughModels = draft.selected.length >= (draft.auto || draft.mode === 'single' ? 1 : 2)
   const limit = draft.tokenLimit ?? 4096
   const validBudget = draft.mode !== 'relay' || (Number.isInteger(limit) && limit >= 256 && limit <= 32768)
   const [name, setName] = useState(original?.name ?? '')

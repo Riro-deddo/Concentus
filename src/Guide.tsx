@@ -16,7 +16,7 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
       <p>
         <b>{t('协作留言板', 'Collaboration board')}</b>{' '}
         {t(
-          '四种模式都能点气泡打开临时任务板，重启本地服务会清空。长期留言请打开项目后切到留言板，添加成员，再选择公开或 @ 某个模型。可置顶决定、加入任务或在讨论中插话。读写本地留言不调用模型。确认次数和预算后才开始回复。离开留言板会停止自动回复，未读留言下次可继续处理。',
+          '所有模式都能点气泡打开临时任务板，重启本地服务会清空。长期留言请打开项目后切到留言板，添加成员，再选择公开或 @ 某个模型。可置顶决定、加入任务或在讨论中插话。读写本地留言不调用模型。确认次数和预算后才开始回复。离开留言板会停止自动回复，未读留言下次可继续处理。',
           'Open the task board in any mode. Restarting the local service clears it. For lasting notes, use the project board. Add members, post to everyone or address one model. Pin decisions, add a message to a task or intervene. Local reading and writing make no model calls. Confirm a limit to start replies. Leaving stops automation and retains unread messages.',
         )}
       </p>
@@ -90,17 +90,30 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
         )}
       </p>
       <p>
+        <b>{t('自动', 'Auto')}</b>{' '}
+        {t(
+          '按优先级选好候选模型。工作台在本机根据任务文字估计难度，不调用模型。通常直接作答选一个，交叉核对选两个，复杂任务选三个。指定的附件接收人优先保留。追问沿用候选列表，每次发送前请核对实际人选、附件和调用上限。',
+          'Choose candidates in priority order. Auto estimates difficulty locally from the task text without calling a model. It normally picks one for a direct answer, two for a cross-check or three for a complex task. Named attachment recipients take priority. Follow-ups keep the candidate list. Check the actual recipients, files and call limit each time.',
+        )}
+      </p>
+      <p>
+        {t(
+          '多人时每人独立首答一次，最后一位负责检验。交叉核对最多追加两次反例审查，复杂任务最多三次，每人最多承担一次。首答一致且都能引用所给原文时，可直接检验。要固定人选和分工，请切换到并行协作。',
+          'With a team, each participant drafts once and the last also reviews. Auto can request up to two extra checks for a cross-check task or three for a complex task, at most one per participant. Matching drafts with quotes from the supplied text may go straight to review. Choose Team to set roles yourself.',
+        )}
+      </p>
+      <p>
         <b>{t('并行协作', 'Team')}</b>{' '}
         {t(
-          '至少选择两个模型。工作台会按本机资源和渠道响应自动调整并发数。主模型分配不同视角，每个模型先提出方案，再阅读其他人的发言、回应质疑并改进方案。最后由主模型或你指定的模型检验汇总。',
-          'Choose at least two models. Concurrency adjusts to local resources and provider responses. The lead assigns a perspective to each participant. They propose and refine ideas, then the lead or your chosen reviewer checks the final answer.',
+          '至少选择两个模型。启用讨论时，首答只包含原任务、已选的历史上下文和各自获准接收的资料。本轮主模型的审查重点和其他回答会留到首答阶段结束后再分享。最后由主模型或你指定的模型检验。网页模型每步请新建对话。',
+          'Select at least two models. With discussion enabled, drafts use the task, included history and each participant’s approved materials. The lead’s checks and peer answers are withheld until drafting ends. The lead or your chosen reviewer checks the result. Use a fresh web chat for each step.',
         )}
       </p>
       <p>
         <b>{t('实时讨论', 'Live discussion')}</b>{' '}
         {t(
-          '每个模型先提交提案，有新观点时才回应。重复发言会被过滤。所有参与者明确同意同一版完整方案、没有新观点或达到上限时，交给检验模型收尾。跳过、失败和沉默都不算同意。',
-          'Models offer a proposal, then reply only when they have something new to add. Duplicate text is filtered. Review starts when everyone explicitly agrees on the same complete record, no one has new ideas or a limit is reached. Silence, skips and errors never count as agreement.',
+          '首答相同也会保留。等每位参与者完成、跳过或失败后，再优先核对疑点、少数意见和缺少依据的一致答案。后续过滤重复回应。没有新观点或预算将尽时仍会进入检验。沉默、跳过和失败都不算同意。',
+          'Even identical first drafts are kept. After everyone answers, skips or fails, checks prioritize open issues, minority positions and unsupported agreement. Duplicate replies are filtered. Review can start when there is nothing new or the budget runs low. Silence, skips and failures never count as agreement.',
         )}
       </p>
       <p>
@@ -117,7 +130,7 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
         )}
       </p>
       <p>
-        <b>{t('调用预算', 'Call budget')}</b>{' '}
+        <b>{t('手动实时讨论的调用预算', 'Call budget for manual live discussions')}</b>{' '}
         {t(
           '留空时按开场 1 次、每位模型 1 份提案和最多 1 至 3 次回应、检验 1 次计算。也可指定更低的总次数。例如 9 个模型至少需要 11 次，填写 14 次就有 3 次回应机会。表态、失败和手动回填也占用次数。这里统计的是调用次数，实际费用取决于各渠道用量。',
           'Leave this blank to allow one opening, a proposal per model, one to three reply slots per model, plus a final review. Nine models require at least 11 calls. A budget of 14 allows three additional replies. Votes, failed calls and manual replies count. Actual charges depend on provider usage.',
@@ -163,8 +176,14 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
       </p>
       <p>
         {t(
-          '有可定位的引文时，展开检验结果下方的「协作依据」，查看采纳理由、分歧和待核实项。点「查看原文」可定位发言。匹配到原文只证明出处，事实和测试结果还需要核实。',
-          'Expand Review evidence below a team answer for choices, disagreements and open questions. View original highlights an exact quote. A match establishes attribution only. Verify facts and tests independently.',
+          '展开「协作依据」查看采纳理由、分歧和待核实项。点「查看原文」核对发言。独立首答任务的「逐轮变化」会列出有原文可查的修订及其原因。没有记录时，无法据此判断是否达成共识。',
+          'Expand Review evidence for decisions, disputes and open questions. Choose View original to inspect a passage. For independent drafts, Changes by round shows traceable revisions and their reasons. Missing records tell you nothing about agreement.',
+        )}
+      </p>
+      <p>
+        {t(
+          '「匹配资料」只统计能在发言者收到的附件正文中定位的不同文本。多人引用同一份材料仍算一份。模型配置数、引文数都不能证明证据相互独立，事实和测试结果请另行核实。',
+          'The Matched materials count covers distinct attachment texts quoted by their recipients. Repeated citations of one document count once. Model configurations and quote counts cannot prove independence. Verify facts and tests separately.',
         )}
       </p>
       <h2>{t('常用组合、最近和历史记录', 'Presets, recent setups and history')}</h2>
@@ -284,8 +303,8 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
       <h2>{t('数据与额度', 'Data and usage')}</h2>
       <p>
         {t(
-          '输入框只估算原始任务的 Token 数。结果页的「Token 用量」按模型列出渠道上报的输入和输出。部分渠道不提供用量，账号余额和费用请以服务商为准。',
-          'The input estimate covers your prompt only. Expand Token usage in Results to see input and output by model when reported. Check your provider for remaining credit and fees.',
+          '输入框估算任务和已选共享文字的 Token 数。讨论和历史上下文会增加实际用量。结果页的「Token 用量」按模型列出渠道上报的输入和输出。余额和费用请以服务商为准。',
+          'The input estimate covers the prompt and selected material. Discussion and history add tokens. Expand Token usage in Results to see input and output by model when reported. Check your provider for remaining credit and fees.',
         )}
       </p>
       <p>
@@ -296,8 +315,8 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
       </p>
       <p>
         {t(
-          '附件正文会插入输入框。云端模型会收到任务内容，以及协作所需的提案、讨论发言、报告或接力成果。Open WebUI 也可能将内容发给云端。每次调用都可能消耗额度或产生费用。',
-          'Text files are inserted into the prompt. Cloud models receive the task and any proposals, messages, reports or drafts they need. Open WebUI may forward content to cloud providers. Each call may use credits or incur charges.',
+          '任务附件默认仅自己可见。自动模式发送附件前需要单独勾选确认。定向资料可能被回答或交接内容转述给同组成员。Open WebUI 也可能将内容发给云端。每次调用都可能消耗额度或产生费用。',
+          'Task attachments start as Only me. Confirm attachment sharing separately in Auto. Answers and handoffs may repeat directed material to other participants. Open WebUI may forward content to cloud providers. Each call may use credits or incur charges.',
         )}
       </p>
       <p>

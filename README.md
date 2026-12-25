@@ -7,10 +7,10 @@ Connect multiple AI models on your computer. Compare answers, discuss a plan as 
 
 [下载 / Download](#download) · [中文手册](docs/guide.md) · [User guide](docs/guide.en.md) · [English only](README.en.md) · [发行说明 / Releases](https://github.com/Riro-deddo/Concentus/releases/latest)
 
-> **v0.32.1 · 连续对话 / Continuous conversations**<br>
-> 模型回答时，可以先写下一条。往上翻时，新的回复不会打断阅读。点侧栏中的轮次数，就能回看每轮问答。<br>
-> Draft your next question while the model replies. Scroll up without losing your place. Select the turn count in the sidebar to revisit an earlier exchange.<br>
-> [更新说明 / Release notes](docs/releases/v0.32.1.md) · [继续对话](docs/guide.md#继续对话与网页引用) · [Follow-ups](docs/guide.en.md#follow-ups-and-browser-excerpts)
+> **v0.33.0 · 先独立作答，再交叉核对 / Independent drafts and cross-checks**<br>
+> 选好候选模型，试试「自动」。发送前能看到谁会收到任务，完成后能看出哪条意见改变了答案。<br>
+> Pick your candidates and try Auto. See who receives the task before sending, then follow the changes back to the original replies.<br>
+> [更新说明 / Release notes](docs/releases/v0.33.0.md) · [质量评测 / Evaluation](docs/quality.md)
 
 ![和声工作台，可选择模型、分工与调用预算 / Concentus task editor with model selection, roles and a call budget](docs/workbench.png)
 
@@ -40,27 +40,40 @@ Desktop apps include Node.js. From v0.23.0 onward, check for updates in **Settin
 **开始真实任务。** 在「我的模型」选用已连接的模型。新建任务，点「＋」添加文件或引用。确认发送前，核对参与模型、共享内容和预计调用次数。<br>
 **Run a real task.** Choose a connected model in **My models**. Open **New task** and use **+** to add files or excerpts. Check the models, shared content and estimated call count before confirming.
 
-## 同一个问题，四种做法 · Four ways to run a task
+## 同一个问题，五种做法 · Five ways to run a task
 
 假设你要为周末读书会做一个报名页。<br>
 Imagine building a signup page for a weekend book club.
 
 | 模式 / Mode | 示例 / Example |
 | --- | --- |
+| **自动**<br>Auto | 写邀请时只用一个模型，比较报名方案时再请第二个模型核对。<br>Use one model for the invitation. Bring in a second perspective to compare signup options. |
 | **单模型**<br>Single | 让一个模型写一段 80 字的活动介绍。<br>Ask one model to write a short event description. |
 | **并行对比**<br>Compare | 让各模型独立拟标题，并排比较风格和措辞。<br>Have each model suggest a headline independently, then compare them side by side. |
-| **并行协作**<br>Team | 主模型分配文案、报名流程和无障碍检查，成员相互回应，指定的检验模型汇总建议。<br>The lead assigns copy, signup flow and accessibility checks. Members discuss their findings and a designated reviewer brings them together. |
+| **并行协作**<br>Team | 各自检查报名流程，再讨论无障碍问题，最后由指定模型检验。<br>Review the signup flow independently, discuss accessibility gaps and have a designated model check the result. |
 | **模型接力**<br>Relay | 编写活动手册时，若当前模型接近本棒的输出上限仍未写完，下一棒接收草稿和待办。写完就停止。<br>When a model nears its output limit with the handbook unfinished, the next model receives the draft and remaining tasks. The relay stops when the work is complete. |
 
-协作可选仅分工、逐轮讨论、实时讨论或匿名互评。实时讨论会按本机资源和服务商反馈调节并发，达成共识或触及调用预算时进入检验。接力按每棒输出的 Token 设置预算，无法读取账号剩余额度。
+### 自动模式怎么选 · How Auto chooses
 
-Teams support delegation, discussion rounds, live discussion and blind review. Live discussion adjusts concurrency to local resources and provider feedback. A final review follows consensus or the call limit. Relay budgets count output tokens per step. Concentus cannot see your remaining account credit.
+本地规则根据任务文字和你排列的候选模型规划调用。直接任务通常调用 1 次，比较和分析通常由两位成员先独立回答，再由最后一位检验，合计 3 至 5 次。复杂任务通常选三位，合计 4 至 7 次。指定的附件收件人会保留，候选不足时只使用已选模型。发送前请核对接收人、上下文和上限，想固定人选可切回手动模式。
+
+Local rules use the task text and your ordered shortlist. A direct task normally takes one call. Comparisons typically use two independent drafts and a final review by the last participant, for 3–5 calls. Complex tasks normally use three participants and 4–7 calls. Named attachment recipients stay in the plan. A smaller shortlist limits participation. Check recipients, context and limits before confirming, or select a manual mode to fix the lineup.
+
+### 为什么改了答案 · Why the answer changed
+
+新建逐轮讨论、实时讨论或匿名互评时，所有首答结束后才共享本轮观点。出现分歧或一致意见缺少依据时，实时讨论可安排反例检查。没有新内容时可提前检验。「仅分工」仍按主模型的安排执行。接力按每棒输出 Token 设置预算，无法读取账号剩余额度。
+
+New rounds, live discussions and blind reviews wait for independent drafts before sharing current proposals. Live discussion can test a counterexample when answers conflict or appear to agree without support. Review can start early when there is nothing new. Delegation still uses lead assignments. Relay uses per-step output tokens and cannot see remaining account credit.
+
+展开「协作依据」可查阅引用、分歧、待核实项和逐轮修订。两份首答引用同一份材料，只算一份匹配资料。匹配说明原文在哪里，来源独立性和事实准确性仍需人工判断。用 `npm run quality` [离线回放](docs/quality.md)，无需账号或模型额度。
+
+Expand **Review evidence** to inspect quotations, disputes, open questions and revisions by round. Two drafts citing the same material count as one matched text. A match locates the passage. It cannot establish source independence or accuracy. Run `npm run quality` for an [offline replay](docs/quality.md) without accounts or model credits.
 
 - **继续追问 / Follow up**<br>
   可更换模型。并行对比可勾选要引用的回答，协作和接力默认引用最终答复。长对话可能节选。<br>
   Switch models and choose which comparison answers to include. Teams and relays use the final answer by default. Long conversations may be shortened.
 - **任务留言板 / Task boards**<br>
-  四种模式都能记私密笔记。选择要分享的内容和成员，另行确认预算后再让模型讨论。[使用手册](docs/guide.md#任务留言板)<br>
+  所有模式都能记私密笔记。选择要分享的内容和成员，另行确认预算后再让模型讨论。[使用手册](docs/guide.md#任务留言板)<br>
   Keep private notes in any mode. Select what to share and with whom, then approve a separate budget for discussion. [User guide](docs/guide.en.md#task-boards)
 - **从断点继续 / Resume**<br>
   意外退出后，在首页或历史记录核对已完成步骤、剩余模型和调用上限。中断的回答需要重新请求。<br>

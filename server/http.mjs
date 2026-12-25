@@ -36,7 +36,7 @@ const maxBytes = 128 * 1024
 // Up to 1 MiB of prior text plus instructions and JSON escaping, for a mixed relay only.
 const maxRelayBytes = 2 * 1024 * 1024 + maxBytes
 
-async function readBody(req) {
+async function readBody(req, url) {
   let size = 0
   const chunks = []
   for await (const chunk of req) {
@@ -44,11 +44,11 @@ async function readBody(req) {
     // A 1 MiB reply of control characters may occupy six times that in JSON.
     if (
       size >
-      (req.url === '/api/reply'
+      (url === '/api/reply'
         ? 6 * 1024 * 1024 + 1024
-        : req.url === '/api/resume-team' || budgetPaths.includes(req.url)
+        : url === '/api/resume-team' || budgetPaths.includes(url)
           ? maxTeamBytes + maxBytes
-          : ['/api/run', '/api/resume-relay'].includes(req.url)
+          : ['/api/run', '/api/resume-relay'].includes(url)
             ? maxRelayBytes
             : maxBytes)
     )
@@ -62,20 +62,20 @@ async function readBody(req) {
     throw Error('请求内容无效。')
   }
   // The larger envelope is only for saved work, never for more recipients.
-  if (budgetPaths.includes(req.url) && size > maxBytes) {
+  if (budgetPaths.includes(url) && size > maxBytes) {
     const { resumeTeam, resume, ...task } = data ?? {}
     if (Buffer.byteLength(JSON.stringify(task)) > maxBytes) throw Error('请求太大。')
   }
-  if (req.url === '/api/resume-team' && size > maxBytes) {
+  if (url === '/api/resume-team' && size > maxBytes) {
     const { resumeTeam, ...task } = data ?? {}
     if (Buffer.byteLength(JSON.stringify(task)) > maxBytes) throw Error('请求太大。')
   }
   if (
     size > maxBytes &&
-    req.url !== '/api/reply' &&
-    req.url !== '/api/resume-relay' &&
-    req.url !== '/api/resume-team' &&
-    !budgetPaths.includes(req.url) &&
+    url !== '/api/reply' &&
+    url !== '/api/resume-relay' &&
+    url !== '/api/resume-team' &&
+    !budgetPaths.includes(url) &&
     data?.handoff !== true
   )
     throw Error('请求太大。')
@@ -180,6 +180,7 @@ export function createApp(
     liveDiscussion: true,
     adaptiveDiscussion: true,
     blindReview: true,
+    independent: true,
     resumeRelay: true,
     resumeTeam: true,
     languages: ['zh', 'en'],
@@ -188,7 +189,16 @@ export function createApp(
   })
   const server = createServer(async (req, res) => {
     const host = '127.0.0.1:' + req.socket.localPort
-    const { url, headers, method } = req
+    const { headers, method } = req
+    // A stale service must reject independent runs, including resumptions,
+    // instead of silently buying a lead call or forwarding its plan to peers.
+    const independent = method === 'POST' && req.url.startsWith('/api/independent/')
+    const url = independent ? req.url.replace('/api/independent/', '/api/') : req.url
+    if (independent && !taskPaths.includes(url)) {
+      res.writeHead(404)
+      res.end()
+      return
+    }
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader('Referrer-Policy', 'no-referrer')
@@ -295,7 +305,7 @@ export function createApp(
 
     let body, spec, budget, checkMaterials
     try {
-      body = await readBody(req)
+      body = await readBody(req, url)
       if (
         setup?.busy() &&
         (taskPaths.includes(url) ||
@@ -306,6 +316,7 @@ export function createApp(
         return json(409, { error: '客户端正在安装或切换，请稍后再试。' })
       if (taskPaths.includes(url)) {
         spec = validate(body)
+        if (independent && !spec.team?.independent) throw Error('请选择独立首答。')
         if (
           url !== '/api/budget-preview' &&
           (spec.sharedMaterial || spec.steps.some((step) => step.material))

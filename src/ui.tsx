@@ -233,12 +233,14 @@ function RecentRow({
     : flow.rounds
       ? name + ' · ' + flow.rounds + t(' 轮', flow.rounds === 1 ? ' round' : ' rounds')
       : name
-  const summary = flow.live
-    ? t('实时 · ', 'Live · ') +
-      steps.length +
-      t(' 个模型 · 预算 ', ' models · ') +
-      (flow.callBudget ? flow.callBudget + t(' 次', ' calls') : t('自动', 'Auto'))
-    : mode + ' · ' + detail
+  const summary = flow.auto
+    ? t('自动 · 依次选用候选模型', 'Auto · Candidates in priority order')
+    : flow.live
+      ? t('实时 · ', 'Live · ') +
+        steps.length +
+        t(' 个模型 · 预算 ', ' models · ') +
+        (flow.callBudget ? flow.callBudget + t(' 次', ' calls') : t('自动', 'Auto'))
+      : mode + ' · ' + detail
   const hint = [
     flow.live
       ? summary + t(' · 每人最多回应 ', ' · Reply limit per model · ') + flow.rounds + t(' 次', '')

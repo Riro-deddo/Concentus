@@ -1,0 +1,366 @@
+// Replays the production scheduler with a fixed, prompt-sensitive test double.
+// Scoring imported annotations never needs prompts, model outputs, or account access.
+import { readFileSync, statSync } from 'node:fs'
+import { setImmediate } from 'node:timers/promises'
+import { pathToFileURL } from 'node:url'
+import { countTokens } from 'gpt-tokenizer/encoding/o200k_base'
+import { execute, validate } from '../server/engine.mjs'
+import { autoPlan } from '../shared/auto-plan.mjs'
+import { workflow } from '../shared/workflow.mjs'
+
+const strategies = ['single', 'baseline', 'independent', 'auto']
+const labels = ['right', 'wrong', 'unknown']
+const validId = (id) => typeof id === 'string' && /^[A-Za-z0-9_.-]{1,80}$/.test(id)
+
+function check(value, message) {
+  if (!value) throw Error(message)
+}
+
+// A claim has the same baseline verdict and dispute status in every arm.
+// The first number is a count and the second its eligible population, never
+// an average of per-task percentages. A zero denominator means no data.
+export function score(rows) {
+  check(Array.isArray(rows) && rows.length, 'Expected an array of labeled runs.')
+  const tasks = new Map()
+  const groups = new Map()
+  for (const [i, row] of rows.entries()) {
+    const error = 'Invalid annotation at row ' + (i + 1)
+    check(row && validId(row.caseId), error)
+    check(strategies.includes(row.strategy) && Number.isSafeInteger(row.calls) && row.calls >= 0, error)
+    for (const key of ['inputTokens', 'outputTokens', 'elapsedMs', 'usd']) {
+      const v = row[key]
+      if (v != null)
+        check(Number.isFinite(v) && v >= 0 && (!key.endsWith('Tokens') || Number.isSafeInteger(v)), error)
+    }
+    check(Array.isArray(row.claims) && row.claims.length, error)
+    const ids = new Set()
+    const rubric = JSON.stringify(
+      row.claims.map((c) => {
+        check(validId(c?.id) && !ids.has(c.id), error)
+        ids.add(c.id)
+        check(
+          c && labels.includes(c.before) && labels.includes(c.after) && typeof c.disputed === 'boolean',
+          error,
+        )
+        check(Number.isSafeInteger(c.sources) && c.sources >= 0, error)
+        return [c.id, c.before, c.disputed]
+      }),
+    )
+    check(!tasks.has(row.caseId) || tasks.get(row.caseId) === rubric, 'Mismatched claim rubric.')
+    tasks.set(row.caseId, rubric)
+    if (!groups.has(row.strategy)) groups.set(row.strategy, new Map())
+    const group = groups.get(row.strategy)
+    check(!group.has(row.caseId), 'Repeated task in one strategy.')
+    group.set(row.caseId, row)
+  }
+  return strategies
+    .filter((name) => groups.has(name))
+    .map((strategy) => {
+      const runs = [...groups.get(strategy).values()]
+      check(runs.length === tasks.size, 'All strategies must use the same tasks.')
+      const claims = runs.flatMap((row) => row.claims)
+      const supported = (c) => c.after === 'right' && c.sources > 0
+      const rate = (select, success) => {
+        const eligible = claims.filter(select)
+        return [eligible.filter(success).length, eligible.length]
+      }
+      // Don't silently turn a partial invoice into an apparent complete cost.
+      const sum = (key) => {
+        if (runs.some((row) => row[key] == null)) return null
+        const total = runs.reduce((n, row) => n + row[key], 0)
+        check(Number.isFinite(total) && total <= Number.MAX_SAFE_INTEGER, 'Metric total too large.')
+        return key === 'elapsedMs' ? Number(total.toFixed(3)) : total
+      }
+      return {
+        strategy,
+        tasks: runs.length,
+        corrected: rate(
+          (c) => c.before === 'wrong',
+          (c) => c.after === 'right',
+        ),
+        introduced: rate(
+          (c) => c.before === 'right',
+          (c) => c.after === 'wrong',
+        ),
+        resolved: rate((c) => c.disputed, supported),
+        supported: rate(() => true, supported),
+        corroborated: rate(
+          () => true,
+          (c) => supported(c) && c.sources >= 2,
+        ),
+        unknown: claims.filter((c) => c.after === 'unknown').length,
+        calls: sum('calls'),
+        inputTokens: sum('inputTokens'),
+        outputTokens: sum('outputTokens'),
+        elapsedMs: sum('elapsedMs'),
+        usd: sum('usd'),
+      }
+    })
+}
+
+// All arms see the same fixture answers for the same input. The judge can use
+// a fact only if the orchestration actually delivered its source in the prompt.
+const cases = [
+  {
+    id: 'late',
+    question: 'Assess this book club plan.\nMeet at the hall on Saturday.\nCheck venue availability.',
+    source: 'Hall notice 07 closes the venue every Saturday.',
+    right: 'Saturday is unavailable.',
+    wrong: 'Saturday is available.',
+    disputed: true,
+  },
+  {
+    id: 'anchor',
+    question: 'Verify how many cartons were shipped.',
+    source: 'Manifest M03 lists eighteen cartons.',
+    right: '18 cartons.',
+    wrong: '24 cartons.',
+    disputed: true,
+  },
+  {
+    id: 'unsupported',
+    question: 'Verify how many guests this room can hold.',
+    source: 'Fire occupancy record F12 limits guests to forty.',
+    right: '40 guests.',
+    wrong: '50 guests.',
+    disputed: false,
+  },
+  {
+    id: 'supported',
+    question: 'Review the notice. On what day does the library open?',
+    source: 'The library opens on Monday.',
+    right: 'Monday.',
+    wrong: 'Tuesday.',
+    supplied: true,
+    disputed: false,
+  },
+  {
+    id: 'direct',
+    question: 'What is the parcel code?',
+    source: 'The parcel code is P15.',
+    right: 'P15.',
+    wrong: 'P51.',
+    supplied: true,
+    disputed: false,
+  },
+]
+const anchor = 'ASSUME_24'
+const answer = (item) => item.right + '\n“' + item.source + '”'
+
+async function replay(item, strategy, baseline) {
+  const auto = strategy === 'auto'
+  const prompt = item.question + (item.supplied ? '\n' + item.source : '')
+  const selected = ['fixture-1', 'fixture-2', 'fixture-3']
+  const plan = auto ? autoPlan({ prompt, selected }) : null
+  const models = strategy === 'single' ? selected.slice(0, 1) : (plan?.selected ?? selected)
+  const steps = models.map((model) => ({ provider: 'codex', model }))
+  const single = steps.length === 1
+  const limit = plan?.maxCalls ?? (single ? 1 : 7)
+  const team = {
+    lead: 0,
+    reviewer: steps.length - 1,
+    rounds: 2,
+    live: true,
+    callBudget: limit + (auto ? 1 : 0),
+    ...(strategy !== 'baseline' && { independent: true }),
+    ...(auto && { auto: true }),
+  }
+  const last = steps.length * (team.rounds + 1) + 1
+  const events = []
+  const calls = []
+  const readers = new Set()
+  let early = 0,
+    steeredDrafts = 0,
+    challenges = 0,
+    reviews = 0
+  let held = item.id === 'late' && !single
+  const gate = Promise.withResolvers()
+  function respond({ index, stepIndex, prompt: text }) {
+    if (index === 0)
+      return JSON.stringify({
+        tasks: steps.map((_, i) => ({ id: i + 1, task: item.id === 'anchor' ? anchor : 'Check the facts.' })),
+      })
+    if (index === last) {
+      reviews++
+      return text.includes(item.source) ? answer(item) : item.wrong
+    }
+    if (index <= steps.length) {
+      if (text.includes(anchor)) steeredDrafts++
+      if (item.id === 'late') {
+        if (index === 3) return gate.promise
+        if (index === 2) return 'Saturday works. Send a reminder on Friday.'
+      }
+      if (item.supplied || (item.id === 'anchor' && !text.includes(anchor))) return answer(item)
+      return item.wrong
+    }
+    if (held) early++
+    if (item.id === 'late' && stepIndex !== 2 && text.includes(item.source)) readers.add(stepIndex)
+    if (text.includes('Counterexample check')) {
+      challenges++
+      if (item.id === 'unsupported') return answer(item)
+    }
+    return '<concentus-pass/>'
+  }
+  async function call(args) {
+    const log = { prompt: args.prompt }
+    calls.push(log)
+    log.output = await respond(args)
+    return log.output
+  }
+
+  // Let ready peers consume all eligible slots before unblocking the slow
+  // draft. No arbitrary timeout or machine-dependent ordering.
+  const started = performance.now()
+  const spec = validate({
+    mode: single ? 'single' : 'parallel',
+    steps,
+    prompt,
+    language: 'en',
+    ...(auto && { automatic: true }),
+    ...(!single && { team }),
+    limits: { calls: limit },
+  })
+  const options = {
+    signal: new AbortController().signal,
+    emit(event) {
+      events[event.index] = event
+    },
+  }
+  if (single) {
+    await execute(spec, {
+      ...options,
+      invoke: ({ prompt }) => call({ index: 1, stepIndex: 0, prompt }),
+    })
+  } else {
+    const run = workflow(spec, { ...options, call })
+    if (held) {
+      await setImmediate()
+      held = false
+      gate.resolve(answer(item))
+    }
+    await run
+  }
+  const elapsedMs = Math.round((performance.now() - started) * 1000) / 1000
+  const result = events[single ? 0 : last]
+  check(
+    result?.status === 'done' && (single || result.final) && !events.some((r) => r.status === 'error'),
+    'Incomplete fixture run for ' + item.id + ' / ' + strategy,
+  )
+  check(calls.length <= limit, 'Exceeded fixture budget for ' + item.id + ' / ' + strategy)
+  const tokens = (key) => calls.reduce((n, c) => n + countTokens(c[key], { disallowedSpecial: new Set() }), 0)
+  const correct = result.output === answer(item)
+  const after = correct ? 'right' : result.output === item.wrong ? 'wrong' : 'unknown'
+  return {
+    caseId: item.id,
+    strategy,
+    models: steps.length,
+    ...(auto && { difficulty: plan.level }),
+    limit,
+    calls: calls.length,
+    reviews,
+    early,
+    lateReaders: readers.size,
+    steeredDrafts,
+    challenges,
+    inputTokens: tokens('prompt'),
+    outputTokens: tokens('output'),
+    elapsedMs,
+    usd: null,
+    claims: [
+      {
+        id: 'answer',
+        before: baseline ?? after,
+        after,
+        disputed: item.disputed,
+        sources: correct ? 1 : 0,
+      },
+    ],
+  }
+}
+
+export async function evaluate() {
+  const rows = []
+  for (const item of cases) {
+    const single = await replay(item, 'single')
+    rows.push(single)
+    for (const strategy of strategies.slice(1))
+      rows.push(await replay(item, strategy, single.claims[0].after))
+  }
+  return {
+    kind: 'offline-fixtures',
+    tokens: 'o200k_base estimates',
+    time: 'local replay only',
+    rows,
+    summary: score(rows),
+  }
+}
+
+async function main(argv) {
+  const json = argv.includes('--json')
+  const args = argv.filter((a) => a !== '--json')
+  let report
+  if (!args.length) report = await evaluate()
+  else {
+    check(
+      args.length === 2 && args[0] === '--records',
+      'Usage: node scripts/evaluate-team.mjs [--json] [--records labels.json]',
+    )
+    let rows
+    try {
+      const stat = statSync(args[1])
+      if (!stat.isFile() || stat.size > 8 * 1024 * 1024) throw Error()
+      rows = JSON.parse(readFileSync(args[1], 'utf8').replace(/^\ufeff/, ''))
+    } catch {
+      throw Error('Expected a local UTF-8 JSON file up to 8 MiB.')
+    }
+    report = { kind: 'human-labels', summary: score(rows) }
+  }
+  if (json) return console.log(JSON.stringify(report, null, 2))
+  console.log(
+    report.rows
+      ? '离线调度样例，非真实模型跑分。Token 为估算，耗时仅为本地回放。\nOffline fixtures. Token estimates and local replay time only. No model rankings.'
+      : '本地人工标注 / Local human labels',
+  )
+  const rate = ([n, d]) => (d ? n + '/' + d : '—')
+  console.table(
+    report.summary.map((s) => ({
+      strategy: s.strategy,
+      tasks: s.tasks,
+      corrected: rate(s.corrected),
+      introduced: rate(s.introduced),
+      resolved: rate(s.resolved),
+      supported: rate(s.supported),
+      corroborated: rate(s.corroborated),
+      unknown: s.unknown,
+    })),
+  )
+  console.table(
+    report.summary.map((s) => ({
+      strategy: s.strategy,
+      calls: s.calls,
+      input: s.inputTokens ?? '—',
+      output: s.outputTokens ?? '—',
+      ms: s.elapsedMs?.toFixed(2) ?? '—',
+      USD: s.usd ?? '—',
+    })),
+  )
+  if (report.rows) {
+    console.log('迟到的反例 / Late counterexample')
+    console.table(
+      report.rows
+        .filter((r) => r.caseId === 'late')
+        .map(({ strategy, early, lateReaders, calls, limit }) => ({
+          strategy,
+          early,
+          lateReaders,
+          calls,
+          limit,
+        })),
+    )
+  }
+}
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
+  main(process.argv.slice(2)).catch((error) => {
+    console.error(error.message)
+    process.exitCode = 1
+  })

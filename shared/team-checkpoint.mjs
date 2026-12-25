@@ -4,6 +4,7 @@ import { translator } from './language.mjs'
 import { notices } from './run-messages.mjs'
 
 export const maxTeamBytes = 2 * 1024 * 1024
+export const autoScope = ['独立完成原始任务。', 'Complete the original task independently.']
 
 export function assignmentText(tasks) {
   return tasks.map((task, i) => i + 1 + '. ' + task).join('\n')
@@ -20,7 +21,7 @@ function fields(value, keys) {
   )
 }
 
-function verifyLive(data, count, last, budget, require) {
+function verifyLive(data, count, last, { callBudget: budget, independent, auto }, require) {
   const quiet = data.quiet ?? []
   require(data.quiet === undefined || (budget && Array.isArray(data.quiet)))
   require(data.reviewOnly === undefined || data.reviewOnly === true)
@@ -44,7 +45,10 @@ function verifyLive(data, count, last, budget, require) {
   for (const item of quiet) {
     require(fields(item, ['index', 'seenThrough', 'duplicateOf', 'legacyDuplicate']))
     require(Number.isInteger(item.index) && item.index >= 1 && item.index < last && !slots.has(item.index))
-    if (item.index <= count) require(item.seenThrough === 0)
+    if (item.index <= count) {
+      require(item.seenThrough === 0)
+      if (independent) require(item.duplicateOf === undefined && item.legacyDuplicate === undefined)
+    }
     if (item.legacyDuplicate !== undefined)
       require(
         item.legacyDuplicate === true &&
@@ -62,6 +66,11 @@ function verifyLive(data, count, last, budget, require) {
     }
     slots.set(item.index, item)
   }
+  // Older live discussions intentionally interleaved drafts and responses.
+  // Independent runs must never restore such a transcript as a blind start.
+  const drafts = messages.filter((row) => row.index <= count).length
+  if (independent) require(messages.slice(0, drafts).every((row) => row.index <= count))
+  let replies = 0
   let remainingOpenings = count
   for (const [index, row] of slots) {
     if (index <= count) {
@@ -70,6 +79,16 @@ function verifyLive(data, count, last, budget, require) {
     }
     const prior = slots.get(index - count)
     require(prior && Number.isInteger(row.seenThrough))
+    if (independent) {
+      replies++
+      const opening = slots.get(((index - 1) % count) + 1)
+      require(drafts >= 2 && opening?.sequence && row.seenThrough >= drafts)
+      if (auto) {
+        // Auto runs at most one check per participant, in transcript order.
+        require(index <= count * 2 && replies <= 3)
+        require(row.sequence ? row.sequence === row.seenThrough + 1 : row.seenThrough === messages.length)
+      }
+    }
     require(row.seenThrough >= Math.max(1, prior.sequence ?? prior.seenThrough))
     require(row.seenThrough <= messages.length && (!row.sequence || row.seenThrough < row.sequence))
     if (row.replyTo !== undefined) {
@@ -85,6 +104,8 @@ function verifyLive(data, count, last, budget, require) {
       require(visible)
     }
   }
+  if (independent && replies) require(!remainingOpenings)
+  if (auto) require(quiet.filter((row) => row.index > count).length <= 1)
   require(!data.reviewOnly || (!remainingOpenings && messages.length))
   require(!budget || slots.size + remainingOpenings + 2 <= budget)
 }
@@ -152,6 +173,10 @@ function readCheckpoint(data, spec, local, onOversize) {
     require(Array.isArray(data.tasks) && data.tasks.length === count)
     for (const text of data.tasks) require(typeof text === 'string' && text.trim() && text.length <= 1000)
     require(assignmentText(data.tasks) === data.rows[0].output)
+    if (team.auto)
+      require(
+        !data.fallback && autoScope.includes(data.tasks[0]) && data.tasks.every((s) => s === data.tasks[0]),
+      )
   }
   const labels = team.blind && new Set(steps.map((_, i) => label(i)))
   let previous = -1
@@ -168,7 +193,7 @@ function readCheckpoint(data, spec, local, onOversize) {
       require(fields(row, ['index', 'output', 'shortened', 'alias']) && labels.delete(row.alias))
     } else require(fields(row, ['index', 'output', 'shortened']))
   }
-  if (team.live) verifyLive(data, count, last, team.callBudget, require)
+  if (team.live) verifyLive(data, count, last, team, require)
   if (!fits(data)) {
     require(local)
     const reduced = compact(data, spec)
@@ -198,11 +223,23 @@ export function teamCheckpoint(run, onOversize) {
         data.fallback = true
     }
     let complete = true
+    // When a discussion has moved on after a failed draft, retrying that draft
+    // would insert unseen evidence behind replies to a different snapshot.
+    const advanced =
+      team.independent &&
+      team.live &&
+      results
+        .slice(count + 1, last)
+        .some((r) => r?.status === 'done' || (r?.attempted && r.status === 'skipped'))
     for (let index = 1; index < last; index++) {
       if (!team.live && !complete && (index - 1) % count === 0) break
       const row = results[index]
       const opening = index <= count
-      if (team.callBudget && row?.status === 'skipped' && row.attempted) {
+      if (
+        team.callBudget &&
+        row?.attempted &&
+        (row.status === 'skipped' || (advanced && opening && row.status === 'error'))
+      ) {
         data.quiet ??= []
         data.quiet.push({
           index,
@@ -246,11 +283,13 @@ export function teamRemaining({ team, steps, limits }, checkpoint) {
   const remaining = []
   // The client preview may have a tighter per-run cap than the saved policy.
   // Account for carried turns once, reserving every opening and the reviewer.
-  const cap = team.live && limits?.calls !== undefined ? occupied.size + limits.calls : Infinity
+  const local = team.auto && !occupied.has(0) ? 1 : 0
+  const cap = team.live && limits?.calls !== undefined ? local + occupied.size + limits.calls : Infinity
   let replies = Math.min(team.callBudget ?? Infinity, cap) - steps.length - 2
   for (const index of occupied) if (index > steps.length) replies--
   if (!checkpoint.reviewOnly) {
-    for (let i = 1; i < last && (i <= steps.length || replies > 0); i++) {
+    const end = team.auto ? steps.length * 2 + 1 : last
+    for (let i = 1; i < end && (i <= steps.length || replies > 0); i++) {
       if (!occupied.has(i)) remaining.push(i)
     }
   }

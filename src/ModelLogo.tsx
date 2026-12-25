@@ -1,9 +1,33 @@
 import { systemText } from './i18n'
 import { createContext, useContext, useEffect, useState } from 'react'
-import icons from 'virtual:publisher-icons'
 import { publisherKey, type ModelIdentity } from '../shared/publisher.mjs'
 import { api, type Provider } from './data'
 import { Logo } from './ui'
+
+type Icons = (typeof import('virtual:publisher-icons'))['default']
+let loaded: Icons | undefined
+let loading: Promise<Icons> | undefined
+
+function useIcons(enabled: boolean) {
+  const [icons, setIcons] = useState(loaded)
+  useEffect(() => {
+    if (!enabled || icons) return
+    let active = true
+    loading ??= import('virtual:publisher-icons').then((m) => (loaded = m.default))
+    void loading.then(
+      (map) => {
+        if (active) setIcons(map)
+      },
+      () => {
+        loading = undefined
+      },
+    )
+    return () => {
+      active = false
+    }
+  }, [enabled, icons])
+  return icons
+}
 
 type Props = { model: ModelIdentity & { provider: Provider | null } }
 type CachedIcon = { host: string; src: string }
@@ -36,7 +60,7 @@ export function usePublisherImages(revision?: string) {
 export function ModelLogo({ model }: Props) {
   const [failed, setFailed] = useState('')
   const key = publisherKey(model)
-  const icon = icons.get(key)
+  const icon = useIcons(!!key)?.get(key)
   const cached = useContext(PublisherImages).get(key)
   const src = icon?.src || cached?.src
   if (!model.router && !model.model && !model.slug && model.provider) return <Logo id={model.provider} />

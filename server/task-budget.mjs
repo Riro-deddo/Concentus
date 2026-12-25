@@ -277,14 +277,14 @@ export function prepareTaskBudget(spec, clients) {
   }
   const restored = resumeTeam ?? { rows: [] }
   const remaining = teamRemaining(spec, restored)
-  const required = resumeTeam ? [] : [{ index: team.lead }]
+  const required = resumeTeam || team.auto ? [] : [{ index: team.lead }]
   const optional = []
   for (const row of remaining.slice(0, -1)) {
     const list = row <= steps.length ? required : optional
     list.push({ index: (row - 1) % steps.length })
   }
   required.push({ index: team.reviewer })
-  const occupied = restored.rows.length + (restored.quiet?.length ?? 0)
+  const occupied = restored.rows.length + (restored.quiet?.length ?? 0) + (!resumeTeam && team.auto ? 1 : 0)
   const preview = budget.preflight(
     required,
     optional,

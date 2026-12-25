@@ -619,9 +619,12 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
         const response = await fetch('/api/clients/refresh', {method:'POST', headers, signal:AbortSignal.timeout(15000), body:'{"accounts":false}'})
         if (!response.ok || !(await response.json()).desktop || document.cookie.includes('ConcentusSession')) return 'session'
         const modes = document.querySelectorAll('.mode-switch button')
-        if (modes.length !== 4 || !document.querySelector('textarea')) return 'composer'
+        if (modes.length !== 5 || !document.querySelector('textarea')) return 'composer'
         if (again && localStorage.getItem('ci:check') !== 'ok') return 'profile'
         localStorage.setItem('ci:check', 'ok')
+        modes[4].click()
+        for (let i = 0; i < 40 && modes[4].getAttribute('aria-pressed') !== 'true'; i++) await pause(50)
+        if (modes[4].getAttribute('aria-pressed') !== 'true') return 'auto'
         modes[2].click()
         await pause(450)
         return document.querySelectorAll('.mode-switch button')[2].ariaPressed === 'true' ? 'ok' : 'mode'
@@ -652,7 +655,7 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
                 }
                 do { try png.write(to: URL(fileURLWithPath: "Concentus-Mac.png")) }
                 catch { self.fail("Cannot save test image"); return }
-                print("Concentus WebKit OK: authenticated GET and POST, four modes, local storage, relaunch=\(again)")
+                print("Concentus WebKit OK: authenticated GET and POST, five modes, local storage, relaunch=\(again)")
                 if self.smoke && CommandLine.arguments.contains("--verify-recovery") {
                     if again { self.checkRecovery(true) }
                     else { self.checkBrowser() }

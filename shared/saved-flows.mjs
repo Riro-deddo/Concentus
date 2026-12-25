@@ -29,6 +29,23 @@ function savedStep(step, providers) {
   return clean
 }
 
+export function autoPool(draft) {
+  const byId = new Map(draft.slots.map((s) => [s.id, s]))
+  return draft.selected.map((id) => savedStep(byId.get(id)))
+}
+
+export function validPool(value, providers) {
+  if (!Array.isArray(value) || !value.length) return false
+  try {
+    return value.every((step) => {
+      const saved = savedStep(step, providers)
+      return Object.keys(step).every((key) => Object.hasOwn(saved, key))
+    })
+  } catch {
+    return false
+  }
+}
+
 export function cleanFlow(input, providers) {
   const {
     id,
@@ -53,8 +70,13 @@ export function cleanFlow(input, providers) {
   if (typeof prompt !== 'string' || prompt.length > 12000) throw Error('任务描述最多 12000 个字符。')
   if (!['single', 'parallel', 'relay'].includes(mode) || typeof demo !== 'boolean')
     throw Error('执行模式无效。')
-  if (!Array.isArray(steps) || (mode === 'single' ? steps.length !== 1 : steps.length < 2))
-    throw Error(mode === 'single' ? '请选择一个模型。' : '请至少选择两个模型。')
+  if (
+    input.auto !== undefined &&
+    (typeof input.auto !== 'boolean' || (input.auto && (mode !== 'parallel' || compare || input.blind)))
+  )
+    throw Error('执行模式无效。')
+  if (!Array.isArray(steps) || (mode === 'single' ? steps.length !== 1 : steps.length < (input.auto ? 1 : 2)))
+    throw Error(mode === 'single' || input.auto ? '请选择一个模型。' : '请至少选择两个模型。')
   const flow = {
     id,
     name: name.trim(),
@@ -64,6 +86,7 @@ export function cleanFlow(input, providers) {
     demo,
     steps: steps.map((s) => savedStep(s, providers)),
   }
+  if (input.auto) return { ...flow, auto: true }
   if (mode === 'parallel') {
     if (compare !== undefined && typeof compare !== 'boolean') throw Error('执行模式无效。')
     if (compare) flow.compare = true
@@ -109,6 +132,7 @@ export function snapshotFlow(draft, name, id = crypto.randomUUID()) {
     mode,
     demo,
     compare,
+    auto: draft.auto,
     steps: selected.map((key) => slots.find((s) => s.id === key)),
     lead: Math.max(0, selected.indexOf(lead)),
     // An explicit reviewer stays pinned when the lead changes. An omitted one follows the lead.
@@ -129,6 +153,7 @@ export function restoreFlow(flow) {
     mode,
     demo,
     compare,
+    auto: flow.auto,
     slots,
     selected: slots.map((s) => s.id),
     lead: lead === undefined ? undefined : slots[lead].id,
@@ -136,7 +161,7 @@ export function restoreFlow(flow) {
     // Loading a pre-discussion combination must not add calls or share reports with peers.
     rounds: mode === 'parallel' && !compare ? (rounds ?? 0) : undefined,
     live: mode === 'parallel' && !compare ? live === true : undefined,
-    ...(flow.blind && { blind: true }),
+    blind: flow.blind,
     callBudget: flow.callBudget,
     tokenLimit,
   }

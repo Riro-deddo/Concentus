@@ -1,8 +1,8 @@
-import { Columns2, MessagesSquare, Star, Network } from 'lucide-react'
+import { Columns2, MessagesSquare, Star, Network, WandSparkles } from 'lucide-react'
 import { t } from './i18n'
 import type { Draft } from './Composer'
 
-type Selection = Pick<Draft, 'mode' | 'compare'>
+type Selection = Pick<Draft, 'mode' | 'compare' | 'auto'>
 
 export function executionModes() {
   return [
@@ -25,10 +25,17 @@ export function executionModes() {
       Network,
       t('接近每棒 Token 预算且未完成时再交接', 'Hand off unfinished work near the token limit.'),
     ],
+    [
+      'auto',
+      t('自动', 'Auto'),
+      WandSparkles,
+      t('按任务难度从已选模型中安排人选', 'Choose from selected models by task complexity.'),
+    ],
   ] as const
 }
 
 export function currentMode(draft: Selection) {
+  if (draft.auto) return 'auto'
   return draft.mode === 'parallel' && draft.compare ? 'compare' : draft.mode
 }
 

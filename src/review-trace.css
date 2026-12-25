@@ -28,8 +28,14 @@ details.review-trace {
   flex: none;
 }
 .review-trace[open] > summary svg,
-.trace-entry details[open] summary svg {
+.trace-passage details[open] summary svg {
   transform: rotate(90deg);
+}
+.review-trace summary:focus-visible,
+.trace-passage pre:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 .review-trace > summary > span {
   font-size: 0.91em;
@@ -41,7 +47,15 @@ details.review-trace {
   color: var(--muted);
   margin-block: 0.7em;
 }
-.trace-entry {
+.trace-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3em 1.25em;
+  font-variant-numeric: tabular-nums;
+  color: var(--sub);
+}
+.trace-entry,
+.trace-timeline {
   padding: 0.85em 0;
   border-top: 1px solid var(--line);
 }
@@ -53,19 +67,56 @@ details.review-trace {
 .trace-entry b[data-kind='dispute'] {
   color: var(--sub);
 }
-.trace-entry details {
+.trace-timeline ol {
+  margin: 0.7em 0 0;
+  padding: 0 0 0 1.2em;
+  list-style: none;
+}
+.trace-timeline li {
+  position: relative;
+  padding-bottom: 0.9em;
+}
+.trace-timeline li::before {
+  content: '';
+  position: absolute;
+  left: -1em;
+  top: 0.6em;
+  width: 0.45em;
+  height: 0.45em;
+  border-radius: 50%;
+  background: var(--blue);
+}
+.trace-timeline li:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  inset: 1.15em auto -0.45em -0.8em;
+  width: 1px;
+  background: var(--line);
+}
+.trace-timeline li > span {
+  margin-inline-start: 0.65em;
+  color: var(--muted);
+}
+.trace-passage {
+  margin-top: 0.4em;
+}
+.trace-passage > span {
+  font-size: 0.93em;
+  color: var(--muted);
+}
+.trace-passage details {
   margin: 0.2em 0 0;
   padding: 0;
   background: none;
 }
-.trace-entry details summary {
+.trace-passage details summary {
   font-size: 0.9em;
 }
-.trace-entry details summary span {
+.trace-passage details summary span {
   margin-left: auto;
 }
-.trace-entry blockquote,
-.trace-entry pre {
+.trace-passage blockquote,
+.trace-passage pre {
   position: relative;
   color: var(--sub);
   font: inherit;
@@ -75,12 +126,12 @@ details.review-trace {
   border-left: 2px solid var(--border);
   overflow-wrap: anywhere;
 }
-.trace-entry pre {
+.trace-passage pre {
   max-height: min(42vh, 24em);
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-.trace-entry mark {
+.trace-passage mark {
   color: inherit;
   background: color-mix(in srgb, var(--blue) 18%, transparent);
 }

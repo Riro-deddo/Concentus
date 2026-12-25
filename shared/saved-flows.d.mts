@@ -8,6 +8,7 @@ export type SavedFlow = {
   prompt: string
   mode: Mode
   compare?: boolean
+  auto?: boolean
   demo: boolean
   steps: Pick<Slot, 'model' | 'provider' | 'policy' | 'budget'>[]
   lead?: number
@@ -19,6 +20,8 @@ export type SavedFlow = {
   tokenLimit?: number
 }
 
+export function autoPool(draft: Draft): SavedFlow['steps']
+export function validPool(value: unknown, providers: object): boolean
 export const flowKey: string
 export function snapshotFlow(draft: Draft, name: string, id?: string): SavedFlow
 export function restoreFlow(flow: SavedFlow): Draft

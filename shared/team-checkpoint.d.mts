@@ -1,6 +1,7 @@
 import type { Run, Spec } from '../src/data'
 
 export const maxTeamBytes: number
+export const autoScope: [string, string]
 
 export type TeamCheckpoint = {
   rows: {

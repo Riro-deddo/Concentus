@@ -1,5 +1,5 @@
 import { joinedRelay, validateResume } from './relay-checkpoint.mjs'
-import { assignmentText, validateTeamCheckpoint } from './team-checkpoint.mjs'
+import { assignmentText, autoScope, validateTeamCheckpoint } from './team-checkpoint.mjs'
 import { blindReview, validateBlind } from './blind-review.mjs'
 import { answerPreview, reviewInstructions, reviewResult, verifiedTrace } from './review-trace.mjs'
 import { discussionContext, excerpt, maxContext, reference } from './discussion-context.mjs'
@@ -8,6 +8,15 @@ import { translator } from './language.mjs'
 import { originalTask } from './relay.mjs'
 import { validateBudget } from './budget.mjs'
 import { livePolicy, publicStream, replyPolicy } from './live-policy.mjs'
+import {
+  critique,
+  finalCheck,
+  focusDrafts,
+  hasConcern,
+  independentPrompt,
+  noNewPoints,
+  publicationRules,
+} from './deliberation.mjs'
 
 // Keep the same orchestration for automatic calls and tasks including a web handoff.
 // Only caller-selected model indices are routable. Model output is always data.
@@ -99,7 +108,7 @@ function contribution(answer, cap, t, sequence) {
   return { report: excerpt(answer.text, cap, t), shortened: answer.shortened || answer.text.length > cap }
 }
 
-async function discuss({ prompt, team, language }, proposals, cap, request, skip) {
+async function discuss({ prompt, sharedMaterial, team, language }, proposals, cap, request, skip) {
   const t = translator(language)
   const count = proposals.length
   const exchanges = []
@@ -114,6 +123,7 @@ async function discuss({ prompt, team, language }, proposals, cap, request, skip
     // All peers see the same snapshot. Reverse direction each round so each speaker can answer their critic.
     const context = JSON.stringify({ proposals, exchanges })
     const direction = round % 2 ? 1 : -1
+    const focus = team.independent && focusDrafts(speakers, prompt, sharedMaterial)
     const replies = await Promise.all(
       previous.map(async (speaker, i) => {
         const { id, missing } = speaker
@@ -148,6 +158,15 @@ async function discuss({ prompt, team, language }, proposals, cap, request, skip
               '只写你本人的简短发言。不要重复整份提案，不代替他人发言，不捏造缺失的内容或分歧。',
               'Keep your own contribution brief. Do not repeat the entire proposal, speak for others or invent missing details or disagreements.',
             ),
+            ...(team.independent
+              ? [
+                  critique(t, replyTo === (focus.target ?? speakers[0].id)),
+                  t(
+                    '确实没有新增内容时只写「暂无补充」。',
+                    'If there is nothing new, write only “Nothing to add”.',
+                  ),
+                ]
+              : []),
             reference(t) + '\n' + context,
           ].join('\n\n'),
         })
@@ -155,6 +174,12 @@ async function discuss({ prompt, team, language }, proposals, cap, request, skip
       }),
     )
     exchanges.push({ round, replies })
+    if (team.independent && round < team.rounds && noNewPoints(previous, replies)) {
+      const stop = t(...notices.noChanges)
+      exchanges.at(-1).stop = stop
+      skip(start + count, (team.rounds + 1) * count, stop)
+      break
+    }
     previous = replies
   }
   return exchanges
@@ -177,7 +202,7 @@ function freshPeer(speaker, speakers) {
 }
 
 async function liveDiscussion(
-  { prompt, team, language, resumeTeam },
+  { prompt, sharedMaterial, team, language, resumeTeam },
   tasks,
   cap,
   propose,
@@ -194,6 +219,7 @@ async function liveDiscussion(
   const row = (speaker, turn) => turn * speakers.length + speaker.id
   let proposalsLeft = speakers.length
   let shortened = false
+  let stoppedBecause = team.independent && resumeTeam?.reviewOnly ? t(...notices.reviewRestored) : ''
 
   // Rebuild the public transcript by completion order, independent of
   // dispatch order. Silence costs a turn but carries no model text or vote.
@@ -242,14 +268,14 @@ async function liveDiscussion(
       shortened ||= message.shortened
       speaker.last = message
       messages[sequence - 1] = message
-      emit({ ...base, status: 'done', sequence, output })
+      emit({ ...base, status: 'done', sequence, output, ...(saved.shortened && { compacted: true }) })
     }
     for (const speaker of speakers) {
       if (speaker.turns && !speaker.proposed && !speaker.last) speaker.failed = true
     }
   }
 
-  async function speak(speaker) {
+  async function speak(speaker, challenge) {
     const { id } = speaker
     const index = row(speaker, speaker.turns++)
     const opening = index <= speakers.length
@@ -258,10 +284,14 @@ async function liveDiscussion(
     // Capture a snapshot only when the scheduler actually grants a slot. A queued
     // participant must not spend a call on a stale prompt prepared minutes earlier.
     function prepare() {
-      peer = freshPeer(speaker, speakers)
+      peer = challenge ?? freshPeer(speaker, speakers)
       if (peer) peer.addressed++
       speaker.seen = messages.length
-      complete = !partialPlan && !shortened && speakers.every((s) => s.proposed && !s.failed)
+      complete =
+        !partialPlan &&
+        !shortened &&
+        speakers.every((s) => s.proposed && !s.failed) &&
+        !(team.independent && messages.some((m) => hasConcern(m.report)))
       return {
         ...(peer && { replyTo: peer.id }),
         seenThrough: speaker.seen,
@@ -279,6 +309,7 @@ async function liveDiscussion(
               'Messages are ordered by completion time. The sequence field is the message number, id identifies the speaker and replyTo identifies the recipient.',
             ),
           ...(policy ? [replyPolicy(t)] : []),
+          ...(team.independent ? [critique(t, !!challenge)] : []),
           ...(peer
             ? [
                 t(
@@ -297,7 +328,13 @@ async function liveDiscussion(
     }
     function publish(answer) {
       const sequence = messages.length + 1
-      const kind = policy?.filter(speaker, answer, complete && speaker.seen === messages.length, sequence)
+      const kind = policy?.filter(
+        speaker,
+        answer,
+        complete && speaker.seen === messages.length,
+        sequence,
+        opening,
+      )
       if (opening) {
         speaker.proposed = kind !== 'silent'
         if (!speaker.proposed) speaker.failed = true
@@ -321,6 +358,49 @@ async function liveDiscussion(
     if (opening) proposalsLeft--
   }
 
+  // The first reviewer should be someone other than the author whose
+  // position needs attention. Choose them before spending even one optional
+  // slot. Auto serializes this check so a pass cannot trigger a batch of calls.
+  function directedCheck() {
+    const drafts = messages.filter((m) => m.seenThrough === undefined)
+    if (drafts.length < 2) {
+      stoppedBecause = t(...notices.noPeers)
+      return
+    }
+    const attempts = speakers.reduce((n, s) => n + s.turns - 1, 0)
+    let target
+    if (!attempts) {
+      const focus = focusDrafts(drafts, prompt, sharedMaterial)
+      if (team.auto && drafts.length === speakers.length && focus.matchingCitations) {
+        stoppedBecause = t(...notices.matchingCitations)
+        return
+      }
+      target = focus.target ?? drafts[0].id
+    } else {
+      if (!team.auto) return
+      const latest = messages.at(-1)
+      // Replayed quiet turns still consume a slot and must never be polled again.
+      if (speakers.some((s) => s.failed && s.turns > 1)) {
+        stoppedBecause = t(...notices.checkFailed)
+        return
+      }
+      if (messages.length < drafts.length + attempts || !hasConcern(latest.report)) {
+        stoppedBecause = t(...notices.noNewConcern)
+        return
+      }
+      if (attempts >= Math.min(drafts.length, 3)) {
+        stoppedBecause = t(...notices.checksUsed)
+        return
+      }
+      target = latest.id
+    }
+    const peer = speakers[target - 1]
+    const speaker = speakers.find(
+      (s) => s !== peer && s.proposed && !s.failed && s.turns === 1 && peer.last.sequence > s.seen,
+    )
+    return speaker && { speaker, peer }
+  }
+
   // A single wake-up per batch avoids attaching another Promise.race listener
   // to every slow participant after each fast response.
   await new Promise((resolve, reject) => {
@@ -330,9 +410,9 @@ async function liveDiscussion(
       stopped = true
       reject(error)
     }
-    function launch(speaker) {
+    function launch(speaker, challenge) {
       pending.add(speaker)
-      speak(speaker).then(() => {
+      speak(speaker, challenge).then(() => {
         pending.delete(speaker)
         if (scheduled || stopped) return
         scheduled = true
@@ -343,7 +423,23 @@ async function liveDiscussion(
       scheduled = false
       if (stopped) return
       try {
+        if (
+          team.independent &&
+          (proposalsLeft || (pending.size && (team.auto || speakers.every((s) => s.turns === 1))))
+        )
+          return
         if (!policy?.unanimous && !resumeTeam?.reviewOnly) {
+          if (team.independent && policy?.remaining !== 0) {
+            const check = directedCheck()
+            if (check) {
+              policy?.reserve()
+              launch(check.speaker, check.peer)
+            }
+          }
+          if (team.auto || stoppedBecause) {
+            if (!pending.size) resolve()
+            return
+          }
           for (const speaker of speakers) {
             if (policy?.remaining === 0) break
             if (pending.has(speaker) || speaker.failed || speaker.turns > team.rounds) continue
@@ -369,6 +465,7 @@ async function liveDiscussion(
     speakers.every((s) => s.turns > team.rounds),
     messages.length > 0,
     !!resumeTeam,
+    stoppedBecause,
   )
   for (const speaker of speakers) {
     const reason = speaker.failed ? t(...notices.noContribution) : summary || t(...notices.nothingNew)
@@ -388,6 +485,7 @@ async function liveDiscussion(
         )
       : '',
     interrupted.length ? t(...notices.interrupted) : '',
+    team.independent && messages.some((m) => hasConcern(m.report)) ? t(...notices.concernsRaised) : '',
     shortened ? t(...notices.shortMessages) : '',
   ]
     .filter(Boolean)
@@ -403,42 +501,63 @@ async function liveDiscussion(
   return { material, note }
 }
 
-async function collaborate({ prompt, steps, team, language, demo, resumeTeam }, request, skip, emit) {
+async function collaborate(
+  { prompt, sharedMaterial, steps, team, language, demo, resumeTeam },
+  request,
+  skip,
+  emit,
+) {
   const t = translator(language)
   const count = steps.length
   const rounds = validateRounds(team.rounds)
   validateBudget(team, count)
+  if (team.auto && !(team.independent && team.live && team.rounds === 2 && team.callBudget))
+    throw Error(
+      t(
+        '自动协作需要独立首答、两轮实时讨论和调用预算。',
+        'Auto requires independent drafts, two live rounds and a call budget.',
+      ),
+    )
   if ((team.live !== undefined && typeof team.live !== 'boolean') || (team.live && !rounds))
     throw Error('实时讨论需设置每个模型回应 1 至 3 次。')
   if (validateBlind(team, steps, demo))
     return blindReview({ prompt, steps, team, language, resumeTeam }, request, skip)
   const review = count * (rounds + 1) + 1
-  const plan = await request({
-    index: 0,
-    stepIndex: team.lead,
-    prompt: [
-      originalTask(prompt, t),
-      rounds
-        ? t(
-            '你是主持讨论的主模型。让所有参与者围绕原始任务中的同一个问题各自提出完整方案。给每人一个不同的切入角度，鼓励提出有取舍的备选方案，供大家相互回应。',
-            'You are leading a discussion. Ask everyone to propose a complete solution to the same problem in the original task. Assign each person a distinct perspective and encourage alternatives with trade-offs that others can address.',
-          )
-        : t(
-            `你是负责分工的主模型。将任务拆成 ${count} 个互补、可并行完成的具体子任务。`,
-            `You are the lead model. Divide the task into ${count} complementary, specific tasks that can run in parallel.`,
+  const plan = team.auto
+    ? undefined
+    : await request({
+        index: 0,
+        stepIndex: team.lead,
+        prompt: [
+          originalTask(prompt, t),
+          team.independent && rounds
+            ? t(
+                '你是主持讨论的主模型。给每人分配一个仅在独立首答之后使用的核查角度。覆盖不同风险和验证办法，不预设答案或立场。',
+                'You lead the discussion. Assign a different check to each participant for use only after the independent drafts. Cover distinct risks and verification methods without assuming an answer or a position.',
+              )
+            : rounds
+              ? t(
+                  '你是主持讨论的主模型。让所有参与者围绕原始任务中的同一个问题各自提出完整方案。给每人一个不同的切入角度，鼓励提出有取舍的备选方案，供大家相互回应。',
+                  'You are leading a discussion. Ask everyone to propose a complete solution to the same problem in the original task. Assign each person a distinct perspective and encourage alternatives with trade-offs that others can address.',
+                )
+              : t(
+                  `你是负责分工的主模型。将任务拆成 ${count} 个互补、可并行完成的具体子任务。`,
+                  `You are the lead model. Divide the task into ${count} complementary, specific tasks that can run in parallel.`,
+                ),
+          t(
+            `参与者编号从 1 到 ${count}，你是第 ${team.lead + 1} 位，也承担一项。每人恰好一项。`,
+            `Participants are numbered 1 through ${count}. Assign exactly one task per participant, including yourself (#${team.lead + 1}).`,
           ),
-      t(
-        `参与者编号从 1 到 ${count}，你是第 ${team.lead + 1} 位，也承担一项。每人恰好一项。`,
-        `Participants are numbered 1 through ${count}. Assign exactly one task per participant, including yourself (#${team.lead + 1}).`,
-      ),
-      t(
-        '仅输出 JSON 对象，tasks 数组中每项格式为 {"id":1,"task":"具体要求和交付物"}，每项不超过 1000 字。不要直接作答。',
-        'Return only a JSON object with a tasks array. Each item must follow {"id":1,"task":"specific requirements and deliverables"}. Limit each task to 1,000 characters. Do not answer the task directly.',
-      ),
-    ].join('\n\n'),
-  })
-  if (!plan) return skip(1, review, t(...notices.noPlan))
-  const assigned = resumeTeam?.tasks ?? readPlan(plan.text, count)
+          t(
+            '仅输出 JSON 对象，tasks 数组中每项格式为 {"id":1,"task":"具体要求和交付物"}，每项不超过 1000 字。不要直接作答。',
+            'Return only a JSON object with a tasks array. Each item must follow {"id":1,"task":"specific requirements and deliverables"}. Limit each task to 1,000 characters. Do not answer the task directly.',
+          ),
+          ...(team.independent ? [publicationRules(t)] : []),
+        ].join('\n\n'),
+      })
+  if (!plan && !team.auto) return skip(1, review, t(...notices.noPlan))
+  const assigned =
+    resumeTeam?.tasks ?? (team.auto ? steps.map(() => t(...autoScope)) : readPlan(plan.text, count))
   const defaults = fallbackAssignments(rounds, t)
   const tasks =
     assigned ??
@@ -448,16 +567,18 @@ async function collaborate({ prompt, steps, team, language, demo, resumeTeam }, 
         t(`给出独立的第 ${i + 1} 个实例。`, `Provide a distinct example for participant #${i + 1}. `) +
           defaults[i % defaults.length],
     )
-  plan.finish({
+  const opening = {
     output: assignmentText(tasks),
     tasks,
     ...((!assigned || resumeTeam?.fallback) && {
       note: rounds ? t(...notices.fallbackAngles) : t(...notices.fallbackTasks),
     }),
-  })
+  }
+  if (plan) plan.finish(opening)
+  else emit({ index: 0, status: 'done', attempted: false, ...(resumeTeam && { carried: true }), ...opening })
 
-  // Keep each full assignment locally and send it to its recipient. Sharing a
-  // thousand characters per assignment with every peer would crowd out the answers.
+  // Independent drafts receive no assignment. Their later review packets use
+  // capped suggestions to leave room for the answers in the shared context.
   const { sharedTasks, cap } = discussionContext(tasks, team, t)
   const partialPlan = tasks.some((task, i) => task !== sharedTasks[i])
   function propose(i, publish) {
@@ -466,19 +587,22 @@ async function collaborate({ prompt, steps, team, language, demo, resumeTeam }, 
       {
         index: i + 1,
         stepIndex: i,
-        prompt: [
-          originalTask(prompt, t),
-          rounds
-            ? t(
-                `你是 #${i + 1}。从分配给你的角度出发，针对原始任务提出一份独立、具体的方案。说明关键依据和取舍，并留一个值得其他人讨论的问题。简明发言，不代替他人回答。`,
-                `You are #${i + 1}. Propose a concrete, independent solution from your assigned perspective. Explain the main evidence and trade-offs. Leave one question worth discussing. Be brief and speak only for yourself.`,
-              )
-            : t(
-                `你是第 ${i + 1} 位参与者。围绕分配给你的部分提交可核查的成果，供检验模型汇总。只写成果和必要的依据。`,
-                `You are participant #${i + 1}. Provide verifiable results for your assigned task so the reviewer can integrate them. Include only the results and the supporting evidence needed.`,
-              ),
-          reference(t) + '\n' + JSON.stringify({ task }),
-        ].join('\n\n'),
+        prompt:
+          team.independent && rounds
+            ? independentPrompt(prompt, t)
+            : [
+                originalTask(prompt, t),
+                rounds
+                  ? t(
+                      `你是 #${i + 1}。从分配给你的角度出发，针对原始任务提出一份独立、具体的方案。说明关键依据和取舍，并留一个值得其他人讨论的问题。简明发言，不代替他人回答。`,
+                      `You are #${i + 1}. Propose a concrete, independent solution from your assigned perspective. Explain the main evidence and trade-offs. Leave one question worth discussing. Be brief and speak only for yourself.`,
+                    )
+                  : t(
+                      `你是第 ${i + 1} 位参与者。围绕分配给你的部分提交可核查的成果，供检验模型汇总。只写成果和必要的依据。`,
+                      `You are participant #${i + 1}. Provide verifiable results for your assigned task so the reviewer can integrate them. Include only the results and the supporting evidence needed.`,
+                    ),
+                reference(t) + '\n' + JSON.stringify({ task }),
+              ].join('\n\n'),
       },
       task,
       publish,
@@ -493,7 +617,9 @@ async function collaborate({ prompt, steps, team, language, demo, resumeTeam }, 
       skip(count + 1, review - 1, t(...notices.noReports))
       return {}
     }
-    const exchanges = rounds ? await discuss({ prompt, team, language }, reports, cap, request, skip) : []
+    const exchanges = rounds
+      ? await discuss({ prompt, sharedMaterial, team, language }, reports, cap, request, skip)
+      : []
     const replies = exchanges.flatMap((e) => e.replies)
     const note = [
       missing.length
@@ -502,7 +628,7 @@ async function collaborate({ prompt, steps, team, language, demo, resumeTeam }, 
             `The review used the available ${rounds ? 'proposals' : 'reports'}. No response from #${missing.join(', #')}.`,
           )
         : '',
-      exchanges.length < rounds ? t(...notices.fewParticipants) : '',
+      exchanges.at(-1)?.stop ?? (exchanges.length < rounds ? t(...notices.fewParticipants) : ''),
       replies.some((r) => r.missing) ? t(...notices.missingReplies) : '',
       [...reports, ...replies].some((r) => r.shortened)
         ? rounds
@@ -516,7 +642,7 @@ async function collaborate({ prompt, steps, team, language, demo, resumeTeam }, 
   }
   const { material, note: outcome } = team.live
     ? await liveDiscussion(
-        { prompt, team, language, resumeTeam },
+        { prompt, sharedMaterial, team, language, resumeTeam },
         sharedTasks,
         cap,
         propose,
@@ -570,7 +696,8 @@ async function collaborate({ prompt, steps, team, language, demo, resumeTeam }, 
               : []),
           ]
         : []),
-      reviewInstructions(prompt, t),
+      ...(team.independent && rounds ? [finalCheck(t)] : []),
+      reviewInstructions(prompt, t, team.independent),
       reference(t) + '\n' + JSON.stringify(material),
     ].join('\n\n'),
   })
@@ -585,6 +712,7 @@ async function collaborate({ prompt, steps, team, language, demo, resumeTeam }, 
         reviewer.text,
         prompt,
         reports.map((r) => r.report),
+        team.independent,
       ),
       final: true,
       ...(note && { note }),
@@ -720,7 +848,7 @@ export async function workflow(
       }
       transcript[event.index] = event
       if (event.final && event.trace) {
-        const trace = verifiedTrace(event.trace, transcript, true)
+        const trace = verifiedTrace(event.trace, transcript, true, team.independent, spec)
         const { trace: raw, ...answer } = event
         return sendEvent(trace.length ? { ...answer, trace } : answer)
       }
@@ -740,7 +868,7 @@ export async function workflow(
     const send = (delta) => emit({ ...base, status: 'running', delta })
     const reviewing = args.index === steps.length * (team.rounds + 1) + 1
     const publish = reviewing
-      ? reviewInstructions(spec.prompt, t)
+      ? reviewInstructions(spec.prompt, t, team.independent)
         ? answerPreview(send)
         : send
       : team.callBudget
@@ -839,6 +967,7 @@ export async function workflow(
   }
 
   const resume = validateResume(spec.resume, mode, tokenLimit, steps.length)
+  signal.throwIfAborted()
   if (mode === 'parallel') await collaborate(spec, request, skip, emit)
   else await continueTask(resume ? { ...spec, resume } : spec, request, skip, relayLimit)
 }

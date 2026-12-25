@@ -53,7 +53,7 @@ On Mac, move the app from the disk image to a writable Applications folder. The 
 3. Open [the workspace](http://127.0.0.1:43121/) and select **My models**. Choose a connected model or add a connection. To explore without using account credits, choose **Offline demo** and then **Start demo**.
 4. Select a mode above the prompt in **New task**. Type your request or use + for attachments, project folders or references. Select models in the lower left of the composer, then use the blue arrow to review providers and call counts before confirming.
 
-**Team** shows lead, reviewer and discussion settings below the prompt. **Relay** shows the model order and token limit per step. On small screens, use the top left button to open the sidebar and the bookmark icon to save a preset.
+**Auto** uses your candidate order and previews the participant count and call range below the prompt. **Team** shows lead, reviewer and discussion settings. **Relay** shows the model order and token limit per step. On small screens, use the top left button to open the sidebar and the bookmark icon to save a preset.
 
 When upgrading, stop the old service before launching the new one. Keep the same browser profile and port to retain history, presets and language preferences. Set the `PORT` environment variable before launch if you need a different port.
 
@@ -73,9 +73,9 @@ In the same window, each task keeps its own follow-up draft, models and answer s
 
 On the desktop app, open the browser at the top right. Select up to 4,000 characters of page text and choose **Quote selection**. Check the excerpt, add a comment and choose **Add to draft**. New tasks, follow-ups and workspace tasks receive the hostname and text. Paths and query parameters are left out. Review text for private information before sending.
 
-For manual web steps, choose the destination if multiple replies are waiting. Only the selected text goes into a reply. Check the full response, especially JSON, before submitting it. Pasting the task itself or a repeated contribution to a budgeted discussion triggers a warning. Use copy and paste for longer answers or exact formatting.
+For manual web steps, choose the destination if multiple replies are waiting. Only the selected text goes into a reply. Check the full response, especially JSON, before submitting it. Independent first drafts may match. Pasting the task itself or repeating a published message in a later live reply triggers a warning. Use copy and paste for longer answers or exact formatting.
 
-An independent draft stays detached after reopening. Ambiguous legacy drafts do not attach previous answers automatically.
+A draft started as a separate question stays detached after reopening. Ambiguous legacy drafts do not attach previous answers automatically.
 
 ## Health & diagnostics
 
@@ -125,6 +125,7 @@ Use **+** in New task or a follow-up to add files, paste screenshots, drop files
 - Local extraction supports UTF-8 text, code and CSV up to 1 MiB each. Text PDFs (up to 150 pages), DOCX body text, visible XLSX sheets and static PNG, JPEG or WebP files can be up to 12 MiB each. Images are limited to 12 megapixels and 8192 pixels per side. Only recognized Chinese and English text is used. Check OCR output and convert scanned pages to images first. Encrypted files and macros are unsupported. Formulas do not run. Extraction stops at 200,000 characters per item.
 - Attach up to 12 items. Click a name to edit excerpts. Share up to 12,000 characters total, including file names and separators. Choose recipients explicitly and recheck them after changing modes or participants. Unsubmitted attachments stay in the tab and are lost on reload. Shared text can appear in local history, checkpoints and history exports.
 - Expand the confirmation to inspect direct inputs. A model can quote its material in a team response or a handoff. Directed assignments in these modes require approval for group circulation. Use independent comparison or a single model for confidential data. Follow-ups do not automatically reattach source text but may include answers that quote it.
+- In **Auto**, editing your request can change who participates. Named attachment recipients keep their place. **All participants** sends the material to the confirmed lineup for this task. Confirm attachment sharing separately before sending. Reassign the material if you removed its recipient.
 
 ## Task boards
 
@@ -217,18 +218,39 @@ For a spending limit, each call counts at the higher of its reservation and its 
 
 Expand **Execution log** in an answer to see model steps, calls, retries, time and usage. Reported, estimated and unknown values are distinguished. Failed or stopped calls may incur charges. Check your provider’s bill for actual costs. A reused answer does not count as a new call. Logs stay with the task and appear in Markdown exports. Changed rates or effective limits require fresh approval before execution.
 
-If a model disconnects before confirmation, remove offline members or pick a replacement lead. Limits are kept and checked again before you approve. A live discussion can resume with a smaller budget for the required steps. If only review remains, other participants need not reconnect. Relay instructions use each step’s known output limit. Truncated answers retain valid usage reports. Unknown charges are tracked separately.
+If a model disconnects before confirmation in Auto, reconnect it or return to the draft to edit the candidates. For manual lineups, follow the prompts to remove unavailable members or replace the lead, then check the budget again. A live discussion can resume with a smaller budget for the required steps. If only review remains, other participants need not reconnect. Relay instructions use each step’s known output limit. Truncated answers retain valid usage reports. Unknown charges are tracked separately.
 
 | Mode | What happens |
 | --- | --- |
 | Single | One model answers the task. |
+| Auto | Concentus proposes a lineup from your candidates. Only confirmed participants receive the task. |
 | Compare | Models answer independently. Read the replies side by side. |
-| Team | The lead assigns perspectives or subtasks. The reviewer checks the work and produces the final result. |
+| Team | Choose the lead and reviewer. Discussion starts with independent drafts. **Split only** sends each report directly to the reviewer. |
 | Relay | Each model continues unfinished work when the previous model approaches its output limit. The relay stops once the task is complete. |
 
-**Live discussion** lets participants respond to completed messages while others are still writing. Participants can agree, pass, or add a new idea. Concentus filters repeated text. Models decide whether differently worded ideas add anything useful. Consensus requires explicit agreement on the same complete record from everyone. Silence and failed calls do not count as agreement.
+### How Auto chooses a lineup
 
-**Blind review** is an optional discussion mode in Team and Presets. The lead gives everyone the same criteria. Participants answer independently, then review other drafts under randomized letter labels. The final reviewer checks the anonymous answers and critiques against the task. Inspect each stage in the discussion log.
+Put candidates in priority order. Concentus estimates difficulty locally from the current request’s wording, length and structure. This decision uses no model call and does not inspect attachment contents. These examples assume enough candidates, no named recipients and successful required steps. Check the proposed participants and call limit before each run.
+
+| Example request | Typical selection | Calls |
+| --- | --- | --- |
+| Translate a paragraph | Direct answer, one model | 1 |
+| Compare two proposals | Cross-check, two models | 3–5 |
+| Assess a production migration and rollback plan | Complex task, three models | 4–7 |
+
+Auto keeps named attachment recipients even when this requires more models. The remaining places follow your candidate order. With fewer candidates it uses only the available selection. One candidate answers alone. Follow-ups retain the local candidate list, so a new question can change who receives earlier answers. Check the recipients or use Single to keep a fixed model.
+
+Each team member drafts once. The last member also performs the final review. The local opening consumes no call. Direct tasks have no extra discussion. A cross-check can add up to two counterexample checks and a complex task up to three, at most one per participant. Matching drafts that quote the prompt or shared material and raise no concerns may go straight to review. Further checks depend on outstanding concerns. A task may stop early if there are no usable answers.
+
+### How teams discuss
+
+**Independent drafts** use the original task, selected history and material approved for that participant. The draft prompt excludes current assignments, criteria and peer responses. Use a fresh web chat for each step. Provider memory can still affect answers. Older tasks resume with their original settings.
+
+**Live discussion** keeps even identical first drafts. Once everyone has answered, skipped or failed, checks prioritize open issues, minority views or unsupported agreement. Later replies can add an idea, agree or pass. Concentus filters repeat replies. Consensus requires explicit agreement on the same complete record from everyone with no unresolved concerns detected. New messages invalidate earlier approvals. Silence and failures never count as agreement. Review can begin without consensus.
+
+**Rounds** keep replies in the same round separate. The next round starts after everyone finishes or is marked absent. Echoes or explicit passes can end the discussion early.
+
+**Blind review** is an optional discussion mode in Team and Presets. The lead sets criteria that are withheld during drafting. Participants answer independently, then review other drafts under randomized letter labels. The final reviewer checks the anonymous answers and critiques against the task. Inspect each stage in the discussion log.
 
 - One review round uses at most `2 + 2 × model count` calls, or six for two models. A single valid answer goes straight to the final reviewer. If there are no valid answers, the task stops.
 - Choose different provider and model combinations. Different providers can still route to the same underlying model. Labels hide the author metadata. The text itself may reveal identity. Use a fresh web chat for each step. Local history and exports retain the author mapping.
@@ -237,17 +259,19 @@ If a model disconnects before confirmation, remove offline members or pick a rep
 
 **Formatted replies** support headings, tables, lists and code blocks. Choose **Original** for Markdown or **Copy code** to copy one snippet. Embedded images never load automatically. Streaming, very long and complex answers are shown as plain text.
 
-**Call budget** covers the opening, proposals, replies and final review. For example, a nine-model session with a budget of 14 allows one opening, nine proposals, three replies and one review. Votes, failures and manual steps count. A call budget does not cap fees or tokens. Leave it blank to calculate the maximum from the number of participants and their reply limits.
+**Call budget** for manual live discussions covers the opening, proposals, replies and final review. A nine-model session with a budget of 14 allows one opening, nine proposals, three replies and one review. Votes, failures and manual steps count. A call budget does not cap fees or tokens. Leave it blank to calculate the maximum from the number of participants and their reply limits.
 
 **Relay budgets** limit output tokens per step where the provider supports it. Other providers rely on the model following instructions. The workspace cannot infer remaining account credit from this setting.
 
-Use **Presets** to save a model group, mode, roles and budget. You can include a prompt. **Recent** lists the last ten distinct multi-model setups. Restoring a setup never starts a task.
+Use **Presets** to save a model group, mode, roles and budget. You can include a prompt. Saving an Auto preset from the composer or the result keeps the local candidate order. A new request can select a different lineup. **Recent** lists the last ten distinct multi-model setups, including Auto tasks with multiple participants. Restoring a setup never starts a task.
 
 ### Inspect review evidence
 
-Team runs can show **Review evidence** under the final answer. The existing review call can identify adopted suggestions, disagreements and open questions. Choose **View original** to locate each quote in its full source. History and Markdown exports retain the references. Copying the answer or asking a follow-up uses the answer alone.
+Expand **Review evidence** under a team answer for adopted suggestions, disputed claims and unverified points. When opposing passages from different participants are attributable, compare the two quotes. **View original** locates a passage in its full source. History and Markdown exports retain the references. Copying the answer or asking a follow-up uses the answer alone.
 
-Up to five notes can appear. Each quote must have a unique match in both the material seen by the reviewer and the original contributions. A text match establishes attribution only. It cannot establish factual correctness or a passing test. Notes use some tokens within the same call. No extra call is made if the reviewer omits them.
+- **Drafts and materials** show separate counts for initial answers, model configurations and matched materials. A material quote must match one distinct attachment body available to the speaker. Repeated citations or renamed copies of the same text count once. Bare links do not count. Different providers can serve the same model and different documents can share an underlying source.
+- **Changes by round** shows attributable claims, revisions, reasons and any prompting passages across drafts, discussion and final review. In live discussion, **Read through** identifies which messages were available before a reply. An open issue reflects what was known at that point. Missing changes cannot establish agreement or accuracy.
+- **Limits** allow up to 12 reviewer decisions for independent drafts and five for assignment-only or legacy records. Notes use tokens within the same review call. Missing quotes trigger no extra calls. Text matches establish attribution only. Verify source independence, facts and test outcomes separately. Developers can use [offline replay and human labels](quality.md) to check scheduling changes.
 
 ### Resume an unfinished relay
 
@@ -257,7 +281,7 @@ After each handoff, the browser saves progress in plain text in local history. U
 
 ### Check token usage
 
-The composer and confirmation screen estimate the prompt locally with `o200k_base`, including inserted file text. Models tokenize differently. The estimate excludes system instructions, discussion and replies.
+The composer estimates the prompt and attachment text selected for sharing locally with `o200k_base`. The confirmation also includes any previous turns added to the request. Models tokenize differently. The estimate excludes system instructions, discussion and replies.
 
 Expand **Token usage** in Results to see reported input and output by provider and model. For example, `2/3` means two out of three steps reported that count. A dash means unavailable. The table is hidden if no counts were reported. Markdown exports include the same breakdown. Tracking makes no extra model calls and cannot determine remaining credit or fees.
 
@@ -297,7 +321,7 @@ If the page does not open, choose **Reopen authorization page**. You can also ch
 
 ## Data and limits
 
-The service listens on the local loopback address. Cloud providers receive your prompt, inserted files and any shared work required by the selected mode. Open WebUI may also forward requests to cloud providers. Calls may incur charges. Stopping a task cannot recall content already sent.
+The service listens on the local loopback address. Task attachments go directly to confirmed recipients. Text inserted into the task itself goes to all participants. Cloud providers receive your prompt and any shared work required by the selected mode. Open WebUI may also forward requests to cloud providers. Calls may incur charges. Stopping a task cannot recall content already sent.
 
 History is stored as plain text in the current browser. It keeps up to 20 recent entries and 20 open checkpoints, subject to available storage. You can delete individual tasks or clear history. Clearing history clears Recent and keeps presets. Export important results before deleting them.
 

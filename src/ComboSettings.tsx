@@ -65,7 +65,7 @@ export function ComboSettings({ draft, change, clients, custom }: Props) {
   const stepBudget = t('每棒输出预算', 'Output per step')
   const single = draft.mode === 'single'
   const relay = draft.mode === 'relay'
-  const team = draft.mode === 'parallel' && !draft.compare
+  const team = draft.mode === 'parallel' && !draft.compare && !draft.auto
   const byId = new Map(rows.map((s) => [s.id, s]))
   const selectedIds = new Set(draft.selected)
   const selected = draft.selected.map((id) => byId.get(id)!)
@@ -104,7 +104,11 @@ export function ComboSettings({ draft, change, clients, custom }: Props) {
           {single
             ? t('单选', 'Choose one')
             : t(`已选 ${selected.length} 个`, `${selected.length} selected`) +
-              (selected.length < 2 ? t(' · 至少 2 个', ' · Min. 2') : '')}
+              (draft.auto
+                ? t(' · 按顺序优先选用', ' · In priority order')
+                : selected.length < 2
+                  ? t(' · 至少 2 个', ' · Min. 2')
+                  : '')}
         </small>
         <div className="combo-query">
           <Search />
@@ -165,14 +169,14 @@ export function ComboSettings({ draft, change, clients, custom }: Props) {
       </div>
       {selected.length > 0 && (
         <div
-          className={'combo-chosen' + (relay ? ' ordered' : '')}
+          className={'combo-chosen' + (relay || draft.auto ? ' ordered' : '')}
           aria-label={relay ? t('接力顺序', 'Relay order') : t('已选模型', 'Selected models')}
         >
           {selected.map((s, i) => (
             <div key={s.id}>
-              {relay && <b>{i + 1}</b>}
+              {(relay || draft.auto) && <b>{i + 1}</b>}
               <span title={display(s)}>{modelName(s)}</span>
-              {relay && (
+              {(relay || draft.auto) && (
                 <>
                   <button
                     type="button"
