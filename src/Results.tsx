@@ -1,3 +1,4 @@
+import { checkAnswer } from '../shared/answer-checks.mjs'
 import { ChatStream, type SendOrigin } from './ChatStream'
 import { MaterialSummary } from './MaterialSummary'
 import { locale, systemText, t, useLanguage } from './i18n'
@@ -180,12 +181,13 @@ function EarlierTurns({ run, active, parent }: { run: Run; active: boolean; pare
   const turns = memory?.id === run.id ? memory.previous : prior
   useLayoutEffect(() => {
     if (active || memory?.id === run.id) return
-    const result = run.results[0]
+    const index = run.results.length - 1
+    const result = run.results[index]
     if (run.mode !== 'single' || result?.status !== 'done' || !result.output) {
       remember({ id: run.id, turns: [], previous: prior })
       return
     }
-    const { provider, model } = run.steps[0]
+    const { provider, model } = run.steps[index]
     const speaker = { provider, model, instruction: '' }
     const recent: VisibleTurn[] = [
       ...(prior ?? []),
@@ -282,6 +284,26 @@ type TurnProps = {
   replies: Replies
 }
 
+function AnswerChecks({ run, item }: { run: Run; item: Result }) {
+  const { checked, failed } = checkAnswer(question(run), item.output ?? '')
+  if (!checked.length) return null
+  const labels = {
+    json: 'JSON',
+    line: t('单行', 'Single line'),
+    length: t('长度', 'Length'),
+    arithmetic: t('算式', 'Arithmetic'),
+  }
+  return (
+    <small className={failed.length ? 'error' : 'turn-note'}>
+      {failed.length
+        ? t('本地校验未通过 · ', 'Local checks failed · ')
+        : t('本地校验通过 · ', 'Local checks passed · ')}
+      {(failed.length ? failed : checked).map((k) => labels[k]).join(' / ')}
+      {t('（仅检查列出的项目）', ' (listed checks only)')}
+    </small>
+  )
+}
+
 function Turn({ run, index, step, active, replies }: TurnProps) {
   const item = run.results[index]
   const role = roleName(run, index, item)
@@ -367,6 +389,16 @@ function Turn({ run, index, step, active, replies }: TurnProps) {
           {t('等待结果…', 'Waiting for a reply…')}
         </p>
       )}
+      {run.automatic && run.mode === 'single' && index === 1 && (
+        <p className="turn-note">
+          {item.attempted || item.status === 'done'
+            ? t(
+                '首答未通过本地校验，已请求独立复核。',
+                'Local checks flagged the first answer. An independent review was requested.',
+              )
+            : t('首答未通过本地校验。', 'Local checks flagged the first answer.')}
+        </p>
+      )}
       {item.error && <p className="error">{systemText(item.error)}</p>}
       {item.output && (
         <div className="turn-response">
@@ -379,6 +411,9 @@ function Turn({ run, index, step, active, replies }: TurnProps) {
           )}
           {(!live || item.final) && <CopyButton text={item.output} />}
         </div>
+      )}
+      {!run.demo && item.status === 'done' && (item.final || (!run.team && run.mode !== 'relay')) && (
+        <AnswerChecks run={run} item={item} />
       )}
       {(item.note || next) && (
         <div className="turn-note">

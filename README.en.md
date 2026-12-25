@@ -16,7 +16,7 @@ Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://gi
 
 Desktop apps include Node.js. Windows binaries are unsigned. The Mac app has an ad hoc signature and has not been notarized. Check the [SHA-256 file](https://github.com/Riro-deddo/Concentus/releases/latest/download/SHA256SUMS.txt) for your release. Version 0.23.0 and later support in-app updates from Settings.
 
-> **v0.33.0 · Independent drafts and cross-checks** Try Auto to choose a team from your shortlist. Inspect disputes and revisions alongside the original replies. [Release notes](docs/releases/v0.33.0.md) · [Evaluation](docs/quality.md)
+> **v0.33.1 · Adaptive model selection and local checks** Inspect model performance and control optional reviews before sending. [Release notes](docs/releases/v0.33.1.md) · [Evaluation](docs/quality.md)
 
 Choose **My models → Offline demo → Start demo** to explore with sample data. No account or model calls are needed. For a real task, choose a connected model, write a prompt and check the participants and estimated call count before sending.
 
@@ -32,7 +32,11 @@ Imagine building a signup page for a weekend book club.
 | Team | A review of the copy, signup flow and accessibility | Members draft independently before discussion. The chosen reviewer checks the result |
 | Relay | A long event handbook | Near the output budget, the next model receives the draft and remaining work. A finished answer ends the relay |
 
-**Auto** uses local rules and an ordered shortlist. Direct tasks normally use one call. Comparisons typically use two participants and 3–5 calls. Complex tasks normally use three participants and 4–7 calls. The last participant reviews. Named attachment recipients stay in the plan and a shorter list limits participation. Check recipients, prior context and budget before confirming.
+Auto uses task complexity to size the team. It chooses from your candidates using the task category, local check results, completed calls and response time. With little history, an explicit small parameter count is one signal. Ties retain shortlist order. Named attachment recipients keep their place. Direct tasks normally take one call, teams of two take 3–5 and teams of three take 4–7. Team mode can choose the lead from past assignment success. You can still set the lead and reviewer yourself.
+
+Local checks cover JSON syntax, single-line output, length and simple arithmetic equalities where the requirement is clear. If a direct task has an eligible alternate, the confirmation shows its name and call limit. You can switch off review. A failed check can trigger at most one extra call with just the question and correction instructions. Attachments, prior turns, manual web tasks and explicit task limits disable the extra call.
+
+View or clear up to 256 model and category records in **Settings → Local storage → Model performance**. These local aggregates contain no questions or answers. Passing a format or arithmetic check does not establish factual accuracy.
 
 **Team** supports delegation, rounds, live discussion and blind review. Except in delegation, new discussions wait for all initial drafts before sharing current proposals. Live checks can explore a counterexample or an unresolved minority view. Review can begin early when participants add nothing new. Relay budgets count output tokens per step and cannot measure remaining account credit.
 

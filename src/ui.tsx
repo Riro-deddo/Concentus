@@ -234,7 +234,7 @@ function RecentRow({
       ? name + ' · ' + flow.rounds + t(' 轮', flow.rounds === 1 ? ' round' : ' rounds')
       : name
   const summary = flow.auto
-    ? t('自动 · 依次选用候选模型', 'Auto · Candidates in priority order')
+    ? t('自动 · 按任务选用候选模型', 'Auto · Selected by task')
     : flow.live
       ? t('实时 · ', 'Live · ') +
         steps.length +

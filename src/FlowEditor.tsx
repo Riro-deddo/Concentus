@@ -35,6 +35,7 @@ function Summary({ flow }: { flow: SavedFlow }) {
             : flow.rounds
               ? roundCount(flow.rounds, true)
               : t('仅分工', 'Split only'))}
+      {flow.autoLead && t(' · 自动选主模型', ' · Automatic lead')}
       {flow.demo && t(' · 离线演练', ' · Offline demo')}
       {flow.tokenLimit && ' · ' + tokensPerStep(flow.tokenLimit)}
       {flow.steps.map((s, i) => (

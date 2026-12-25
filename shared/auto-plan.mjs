@@ -1,3 +1,7 @@
+import { checkInstructions } from './answer-checks.mjs'
+import { rankModels } from './model-performance.mjs'
+import web from './web.json' with { type: 'json' }
+
 // Local, deterministic and deliberately conservative. Never inspect a private
 // attachment's contents or contact a model to decide who should see it.
 function difficulty(prompt) {
@@ -26,7 +30,13 @@ function difficulty(prompt) {
   return analysis || compound || text.length > 1200 ? 'review' : 'direct'
 }
 
-export function autoPlan({ prompt, selected, materials = [] }) {
+export function pickLead({ prompt, selected, lead, blind }, context) {
+  if (lead && selected.includes(lead)) return lead
+  if (blind) return selected[0]
+  return context ? rankModels(prompt, selected, context, true)[0]?.id : selected[0]
+}
+
+export function autoPlan({ prompt, selected, materials = [], turns, demo }, context) {
   const level = difficulty(prompt)
   const target = level === 'direct' ? 1 : level === 'review' ? 2 : 3
   // Honour explicit recipients even on a short request. allocateMaterials
@@ -35,15 +45,44 @@ export function autoPlan({ prompt, selected, materials = [] }) {
   const pool = [...new Set(selected)]
   const required = new Set(pool.filter((id) => assigned.has(id)))
   const pinned = required.size
-  for (const id of pool) {
+  const ranked = context && rankModels(prompt, pool, context)
+  for (const id of ranked ? ranked.map((row) => row.id) : pool) {
     if (required.size >= target) break
     required.add(id)
   }
   const ids = pool.filter((id) => required.has(id))
   const n = ids.length
+  let backup
+  if (ranked && n > 1) {
+    // The engine reviews with the final slot. Keep existing order on ties,
+    // and always move the whole slot so material follows its intended owner.
+    const best = ranked.find((row) => required.has(row.id))
+    const current = ranked.find((row) => row.id === ids.at(-1))
+    if (best.score > current.score) ids.push(...ids.splice(ids.indexOf(best.id), 1))
+  } else if (
+    ranked &&
+    n === 1 &&
+    level === 'direct' &&
+    !materials.length &&
+    !turns?.length &&
+    !demo &&
+    checkInstructions(prompt).length
+  ) {
+    const first = ranked[0]
+    if (first.key && !Object.hasOwn(web, context.models[first.id].provider))
+      backup = ranked.find((row) => row.key !== first.key && row.backup && row.score >= first.score - 0.1)?.id
+  }
   const base = n > 1 ? n + 1 : n
   const extra = n < 2 || level === 'direct' ? 0 : level === 'review' ? 2 : 3
-  return { level, selected: ids, limited: n < target, pinned, base, maxCalls: base + Math.min(n, extra) }
+  return {
+    level,
+    selected: ids,
+    limited: n < target,
+    pinned,
+    base,
+    maxCalls: base + (backup ? 1 : Math.min(n, extra)),
+    ...(backup && { backup }),
+  }
 }
 
 export function autoDescription(plan, t) {
@@ -60,6 +99,7 @@ export function autoDescription(plan, t) {
     reason,
     limited && t('候选不足，按已选数量执行', 'Limited by your selection'),
     pinned > 0 && t('保留指定收件人', 'Named recipients included'),
+    plan.backup && t('校验失败时可追加复核', 'An extra review is available if checks fail'),
     t(count + ' 个模型', count + (count === 1 ? ' model' : ' models')),
     t(calls + ' 次调用', calls + (maxCalls === 1 ? ' call' : ' calls')),
   ]

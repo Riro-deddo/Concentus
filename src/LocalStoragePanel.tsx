@@ -1,6 +1,8 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Download, Upload, Trash2 } from 'lucide-react'
-import { decodeHistory, type Run } from './data'
+import { decodeHistory, sources, type Provider, type Run } from './data'
+import { clearProfiles, readProfiles } from './modelProfiles'
+import type { Profiles, TaskKind } from '../shared/model-performance.mjs'
 import {
   backupHistory,
   backupIsCurrent,
@@ -40,6 +42,140 @@ function draftCount() {
   } catch {
     return '—'
   }
+}
+
+function ModelProfiles({ disabled }: { disabled: boolean }) {
+  const [rows, setRows] = useState(readProfiles)
+  const [preview, setPreview] = useState<Profiles>()
+  const [notice, setNotice] = useState<'cleared' | 'changed' | 'error'>()
+  const categories: Record<TaskKind, string> = {
+    writing: t('写作', 'Writing'),
+    structured: t('结构化输出', 'Structured output'),
+    math: t('计算', 'Math'),
+    code: t('代码', 'Code'),
+    analysis: t('分析', 'Analysis'),
+    general: t('通用', 'General'),
+  }
+  useEffect(() => {
+    const refresh = () => setRows(readProfiles())
+    refresh()
+    window.addEventListener('storage', refresh)
+    return () => window.removeEventListener('storage', refresh)
+  }, [disabled])
+  function clear() {
+    if (disabled || !preview) return
+    setPreview(undefined)
+    const current = readProfiles()
+    if (JSON.stringify(current) !== JSON.stringify(preview)) {
+      setRows(current)
+      setNotice('changed')
+      return
+    }
+    try {
+      clearProfiles()
+      setRows([])
+      setNotice('cleared')
+    } catch {
+      setNotice('error')
+    }
+  }
+  return (
+    <details
+      className="model-profiles"
+      onToggle={() => {
+        setPreview(undefined)
+        setNotice(undefined)
+        setRows(readProfiles())
+      }}
+    >
+      <summary>{t('模型能力档案', 'Model performance')}</summary>
+      <p>
+        {t(
+          '仅在本机按任务类别统计，不保存问题和回答。校验只检查格式、长度或算式，不能衡量事实正确率。无样本时显示 —。',
+          'Local statistics by task type. Prompts and answers are excluded. Checks cover format, length or arithmetic and do not measure factual accuracy. A dash means no samples.',
+        )}
+      </p>
+      {!!rows.length && (
+        <ul className="profile-list" tabIndex={0} aria-label={t('各模型统计', 'Statistics by model')}>
+          {rows.map((r) => (
+            <li key={r.provider + '|' + r.model + '|' + r.kind}>
+              <div className="profile-heading">
+                <strong>
+                  {Object.hasOwn(sources, r.provider) ? sources[r.provider as Provider].name : r.provider}
+                  {r.model && ' · ' + r.model}
+                </strong>
+                <span>{categories[r.kind]}</span>
+              </div>
+              <dl>
+                <div>
+                  <dt>{t('调用成功', 'Calls completed')}</dt>
+                  <dd>
+                    {r.successes} / {r.attempts}
+                  </dd>
+                </div>
+                <div>
+                  <dt>{t('校验通过', 'Checks passed')}</dt>
+                  <dd>{r.checks ? r.passed + ' / ' + r.checks : '—'}</dd>
+                </div>
+                <div>
+                  <dt>{t('分工成功', 'Valid plans')}</dt>
+                  <dd>{r.plans ? r.planned + ' / ' + r.plans : '—'}</dd>
+                </div>
+                <div>
+                  <dt>{t('平均耗时', 'Mean duration')}</dt>
+                  <dd>{r.timed ? (r.totalMs / r.timed / 1000).toFixed(2) + t(' 秒', ' s') : '—'}</dd>
+                </div>
+              </dl>
+            </li>
+          ))}
+        </ul>
+      )}
+      {!rows.length && notice !== 'cleared' && (
+        <p>{t('尚无记录。实际运行任务后，这里会显示统计。', 'Run a task to start collecting statistics.')}</p>
+      )}
+      {notice === 'cleared' && !rows.length && <p role="status">{t('档案已清空。', 'Profiles cleared.')}</p>}
+      {notice === 'changed' && (
+        <p role="status">{t('档案已更新，请重新确认。', 'Profiles changed. Review them again.')}</p>
+      )}
+      {notice === 'error' && (
+        <p className="error" role="alert">
+          {t(
+            '无法清空档案，请检查本地存储权限。',
+            'Could not clear profiles. Check local storage permissions.',
+          )}
+        </p>
+      )}
+      {preview ? (
+        <div role="group">
+          <p>
+            {t('清空所有模型统计？任务历史会保留。', 'Clear all model statistics? Task history will stay.')}
+          </p>
+          <div className="storage-buttons">
+            <button className="outline" onClick={() => setPreview(undefined)}>
+              {t('取消', 'Cancel')}
+            </button>
+            <button className="danger" disabled={disabled} onClick={clear}>
+              {t('确认清空档案', 'Confirm profile reset')}
+            </button>
+          </div>
+        </div>
+      ) : (
+        !!rows.length && (
+          <button
+            className="text"
+            disabled={disabled}
+            onClick={() => {
+              setNotice(undefined)
+              setPreview(rows)
+            }}
+          >
+            <Trash2 />
+            {t('清空档案', 'Clear profiles')}
+          </button>
+        )
+      )}
+    </details>
+  )
 }
 
 // Only clean chains whose final result was saved. Never remove an earlier
@@ -207,6 +343,7 @@ export default function LocalStoragePanel({ runs, changed, busy, protectedId }: 
           <dd>{size < 1048576 ? Math.ceil(size / 1024) + ' KiB' : (size / 1048576).toFixed(1) + ' MiB'}</dd>
         </div>
       </dl>
+      <ModelProfiles disabled={disabled || !!action} />
       {awaitingLegacyHistory() && (
         <p className="error">
           {t(

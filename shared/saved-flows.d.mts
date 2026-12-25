@@ -12,6 +12,7 @@ export type SavedFlow = {
   demo: boolean
   steps: Pick<Slot, 'model' | 'provider' | 'policy' | 'budget'>[]
   lead?: number
+  autoLead?: true
   reviewer?: number
   rounds?: number
   live?: boolean

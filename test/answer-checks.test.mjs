@@ -1,0 +1,158 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { checkAnswer, checkInstructions, checkMessage } from '../shared/answer-checks.mjs'
+
+const none = { checked: [], failed: [] }
+const fails = (prompt, text) => checkAnswer(prompt, text).failed
+
+test('only explicit reply constraints become routing hints', () => {
+  for (const prompt of [
+    'Compare two JSON parsers.',
+    '转换为英文：“仅输出 JSON”',
+    '请不要输出 JSON，解释它是什么。',
+    'Do not return JSON.',
+    '翻译下面这段：\n> Return JSON only.',
+    'Read this example:\n~~~text\nReply in one line.\n~~~',
+    'Explain this code: \x60return JSON\x60',
+    '正文每段不超过50字',
+    'Give each heading at most 20 characters.',
+    '2025-10-12',
+    '计算机简介',
+  ])
+    assert.deepEqual(checkInstructions(prompt), [], prompt)
+  assert.deepEqual(checkInstructions('Use one line.'), ['line'])
+  assert.deepEqual(checkInstructions('Calculate the number of orders.'), ['arithmetic'])
+  assert.deepEqual(checkInstructions('请列出算式。'), ['arithmetic'])
+  assert.deepEqual(checkInstructions('描述一张照片，限 ２００ 字。'), ['length'])
+})
+
+test('raw JSON and one-line output are checked separately, including internal line breaks', () => {
+  for (const prompt of [
+    '请仅返回一行有效 JSON，不加代码围栏。',
+    'Return a single line of valid JSON.',
+    'Output JSON in one line.',
+  ]) {
+    assert.deepEqual(checkInstructions(prompt), ['json', 'line'])
+    assert.deepEqual(checkAnswer(prompt, ' {"x":1}\n'), { checked: ['json', 'line'], failed: [] })
+    assert.deepEqual(fails(prompt, '{\r\n"x":1}'), ['line'])
+    assert.deepEqual(fails(prompt, '{x:1}'), ['json'])
+    assert.deepEqual(fails(prompt, '\x60\x60\x60json\n[]\n\x60\x60\x60'), ['json', 'line'])
+    assert.deepEqual(fails(prompt, '[] extra'), ['json'])
+    assert.deepEqual(fails(prompt, '[1,2]'), [])
+  }
+  assert.deepEqual(fails('一行英文作答', 'a\u2028b'), ['line'])
+  assert.equal({}.polluted, undefined)
+  assert.deepEqual(fails('JSON only', '{"__proto__":{"polluted":true}}'), [])
+  assert.equal({}.polluted, undefined)
+})
+
+test('negations are scoped to a clause and unmatched opening quotes do not hide later constraints', () => {
+  assert.deepEqual(checkInstructions('Return only valid JSON. Do not include any prose.'), ['json'])
+  assert.deepEqual(checkInstructions('JSON only, do not include markdown.'), ['json'])
+  assert.deepEqual(checkInstructions('用一行中文作答, 不要列点'), ['line'])
+  assert.deepEqual(checkInstructions('“'.repeat(11_900) + '。请返回JSON'), ['json'])
+  assert.deepEqual(checkInstructions('Use at most 1,000 characters.'), [])
+})
+
+test('terse JSON-only directives differ from a description of the input', () => {
+  for (const prompt of [
+    'only JSON',
+    'Only JSON please.',
+    '请只需 JSON',
+    '只要 JSON',
+    '提取字段，只要JSON。',
+  ]) {
+    assert.deepEqual(checkInstructions(prompt), ['json'])
+    assert.deepEqual(fails(prompt, 'extra text {}'), ['json'])
+  }
+  for (const prompt of ['Read only JSON files.', '只要 JSON 解析成功就继续', 'Not only JSON but CSV too.'])
+    assert.deepEqual(checkInstructions(prompt), [])
+})
+
+test('use Unicode code points after trimming, and count whitespace-delimited words separately', () => {
+  const text = '  \n诗🌕\n句   '
+  for (const prompt of ['不超过4字', '4字以内', '最多4个字符', '不能超过4字', 'at most 4 characters']) {
+    assert.deepEqual(checkAnswer(prompt, text), { checked: ['length'], failed: [] }, prompt)
+    assert.deepEqual(fails(prompt, text.trim() + '！'), ['length'], prompt)
+  }
+  for (const prompt of ['under 4 characters', '不少于5字', '恰好3字', '至少5字符', '少于4字'])
+    assert.deepEqual(fails(prompt, text), ['length'], prompt)
+  for (const prompt of ['2 words or fewer', 'Use no more than 2 words', 'within 2 words', '最多2个单词']) {
+    assert.deepEqual(fails(prompt, ' hello   world '), [])
+    assert.deepEqual(fails(prompt, 'hello, wide\nworld'), ['length'])
+  }
+  assert.deepEqual(fails('exactly 3 words', 'only two'), ['length'])
+  assert.deepEqual(fails('at least 3 words', 'one two three'), [])
+  assert.deepEqual(fails('at least 3 words', 'one two'), ['length'])
+})
+
+test('check exact decimal and signed arithmetic, including precedence, explicit multiplication and division', () => {
+  for (const answer of [
+    '1.1 + .2 = 6', // unsupported decimal form
+    '1 ÷ 3 = 0.33', // possibly rounded
+    '1 / 0 = 4', // undefined
+    '5 % 2 = 3',
+    '1e4+2=10002',
+    '5 1 + 3 = 54',
+    '12-3≈8',
+    '错误示范：3 + 4 = 1',
+    '~~~js\n2+2=5\n~~~',
+    '> 2+2=5',
+    'No equation here.',
+  ])
+    assert.deepEqual(checkAnswer('Calculate the total.', answer), none, answer)
+  for (const answer of [
+    '2 + 3 * 5 = 17',
+    '（-1－2）×4＝-12',
+    '3.15 + 2.12 = 5.27',
+    '0.1 + 0.2 = 0.3',
+    '9007199254740993 + 1 = 9007199254740994',
+    '1 / (1 - 3) = -0.5',
+    '售出数量为7×8＝56个。',
+  ])
+    assert.deepEqual(
+      checkAnswer('Show the calculation', answer),
+      { checked: ['arithmetic'], failed: [] },
+      answer,
+    )
+  for (const answer of [
+    '2 + 3 * 5 = 25',
+    '9÷3=2',
+    '9007199254740993 + 1 = 9007199254740993',
+    '库存：\\(42 - 3 \\times 6 + 2 = 12\\)',
+    '10 × 4 = 40，40 − 6 = 36。',
+  ])
+    assert.deepEqual(fails('计算总数', answer), ['arithmetic'], answer)
+})
+
+test('check a numeric reply to a complete expression, never assume a word problem was solved', () => {
+  for (const prompt of ['请计算：(1+2) * 3', 'What is (1 + 2) × 3?', '(1+2)*3=?']) {
+    assert.deepEqual(checkAnswer(prompt, '9'), { checked: ['arithmetic'], failed: [] })
+    assert.deepEqual(fails(prompt, '10'), ['arithmetic'])
+  }
+  assert.deepEqual(checkAnswer('Calculate total staff across 4 offices.', '23'), none)
+  assert.deepEqual(checkAnswer('Why is this equation wrong?', '3+4=6'), none)
+  assert.deepEqual(checkAnswer('Output JSON only.', '{"value":"9-2=0"}'), { checked: ['json'], failed: [] })
+})
+
+test('untrusted input stays inert, oversized or excessively nested expressions abstain', () => {
+  for (const answer of [
+    'fn() + 2 = 5',
+    '(() => { throw Error("executed") })() + 1 = 1',
+    '('.repeat(40) + '3+4' + ')'.repeat(40) + '=6',
+    '9'.repeat(100_000) + '+2=3',
+    '2+'.repeat(5000) + '1=4',
+  ])
+    assert.deepEqual(checkAnswer('Calculate', answer), none)
+  assert.deepEqual(checkInstructions('Return only JSON.' + 'x'.repeat(12_000)), [])
+  assert.deepEqual(checkAnswer('JSON only', 'x'.repeat(1_048_577)), none)
+  assert.deepEqual(checkAnswer(undefined, null), none)
+})
+
+test('correction guidance is bilingual and never interpolates unknown check IDs', () => {
+  assert.equal(checkMessage([], 'zh'), '')
+  const keys = ['line', 'json', 'length', 'arithmetic', 'line', 'untrusted', '__proto__']
+  assert.match(checkMessage(keys, 'en'), /single line.*JSON.*length.*arithmetic/)
+  assert.match(checkMessage(keys, 'zh'), /一行.*JSON.*长度.*算式/)
+  assert.doesNotMatch(checkMessage(keys, 'en'), /untrusted|__proto__/)
+})

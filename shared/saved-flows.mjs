@@ -57,6 +57,7 @@ export function cleanFlow(input, providers) {
     steps,
     compare,
     lead,
+    autoLead,
     reviewer,
     rounds,
     live,
@@ -75,6 +76,11 @@ export function cleanFlow(input, providers) {
     (typeof input.auto !== 'boolean' || (input.auto && (mode !== 'parallel' || compare || input.blind)))
   )
     throw Error('执行模式无效。')
+  if (
+    autoLead !== undefined &&
+    (autoLead !== true || mode !== 'parallel' || input.auto || compare || blind || lead !== undefined)
+  )
+    throw Error('请选择有效的主模型和检验模型。')
   if (!Array.isArray(steps) || (mode === 'single' ? steps.length !== 1 : steps.length < (input.auto ? 1 : 2)))
     throw Error(mode === 'single' || input.auto ? '请选择一个模型。' : '请至少选择两个模型。')
   const flow = {
@@ -94,7 +100,10 @@ export function cleanFlow(input, providers) {
       const valid = (index) =>
         index === undefined || (Number.isInteger(index) && index >= 0 && index < steps.length)
       if (!valid(lead) || !valid(reviewer)) throw Error('请选择有效的主模型和检验模型。')
-      flow.lead = lead ?? 0
+      // Only new presets can explicitly opt into automatic lead selection.
+      // Missing indices in older records always meant the first participant.
+      if (autoLead) flow.autoLead = true
+      else flow.lead = lead ?? 0
       if (reviewer !== undefined) flow.reviewer = reviewer
       if (rounds !== undefined) {
         if (!Number.isInteger(rounds) || rounds < 0 || rounds > 3) throw Error('讨论轮数应为 0 至 3 的整数。')
@@ -124,6 +133,7 @@ export function snapshotFlow(draft, name, id = crypto.randomUUID()) {
   const { selected, slots, prompt, mode, compare, demo, lead, reviewer, rounds, live, tokenLimit } = draft
   if (new Set(selected).size !== selected.length) throw Error('请重新选择参与模型。')
   const review = selected.indexOf(reviewer)
+  const autoLead = mode === 'parallel' && !compare && !draft.auto && !draft.blind && lead === undefined
   return cleanFlow({
     id,
     name,
@@ -134,7 +144,7 @@ export function snapshotFlow(draft, name, id = crypto.randomUUID()) {
     compare,
     auto: draft.auto,
     steps: selected.map((key) => slots.find((s) => s.id === key)),
-    lead: Math.max(0, selected.indexOf(lead)),
+    ...(autoLead ? { autoLead: true } : { lead: Math.max(0, selected.indexOf(lead)) }),
     // An explicit reviewer stays pinned when the lead changes. An omitted one follows the lead.
     reviewer: review < 0 ? undefined : review,
     rounds,

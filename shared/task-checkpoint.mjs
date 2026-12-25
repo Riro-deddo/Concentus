@@ -17,10 +17,14 @@ export function taskSnapshot(run) {
     const { webPrompt, ticket, delta, ...saved } = row
     return saved
   })
+  // A conditional review is not a resumable batch. Retain both records,
+  // including errors, but never reserve a checkpoint or retry a billed call.
+  const reviewed =
+    run.automatic && run.mode === 'single' && results.length === 2 && results[0].status === 'done'
   const interrupted =
     run.team || run.tokenLimit
       ? !results.some((row) => row.status === 'done' && row.final)
-      : results.some((row) => row.status !== 'done')
+      : !reviewed && results.some((row) => row.status !== 'done')
   return {
     ...base,
     results,

@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { flowKey, persistFlows, readFlows, restoreFlow, snapshotFlow } from '../shared/saved-flows.mjs'
+import { pickLead } from '../shared/auto-plan.mjs'
 
 const sources = { codex: {}, openrouter: {}, agy: {} }
 const draft = {
@@ -50,6 +51,74 @@ test('follow-lead is distinct from explicit same-model review, stale choices use
   const stale = snapshotFlow({ ...draft, lead: 'b', reviewer: 'b' }, '已取消选择')
   assert.equal(stale.lead, 0)
   assert.equal(stale.reviewer, undefined)
+})
+
+test('new team presets preserve an automatic lead and an optional pinned reviewer after a storage round trip', () => {
+  const slots = [draft.slots[0], { id: 'c', provider: 'openrouter', model: 'example:1.5b' }]
+  for (const reviewer of [undefined, 'c']) {
+    const flow = snapshotFlow(
+      { ...draft, slots, lead: undefined, reviewer, rounds: 2, live: true },
+      '自动选主',
+    )
+    assert.equal(flow.autoLead, true)
+    assert.equal(flow.lead, undefined)
+    assert.equal(flow.auto, undefined)
+    let data
+    persistFlows([flow], { setItem: (_, value) => (data = value) })
+    const [saved] = readFlows(sources, { getItem: () => data })
+    assert.deepEqual(saved, flow)
+    const next = restoreFlow(saved)
+    assert.equal(next.lead, undefined)
+    assert.equal(next.reviewer, reviewer ? next.selected[0] : undefined)
+    assert.equal(snapshotFlow(next, '另存').autoLead, true)
+    const [first, second] = next.selected
+    const models = Object.fromEntries(next.slots.map((s) => [s.id, s]))
+    assert.equal(pickLead(next, { models }), second)
+    assert.equal(pickLead({ ...next, blind: true }, { models }), first)
+    assert.equal(pickLead({ ...next, blind: true, lead: second }, { models }), second)
+    const pinned = snapshotFlow({ ...next, lead: first }, '固定首位')
+    assert.equal(pinned.lead, 0)
+    assert.equal(pinned.autoLead, undefined)
+    const restored = restoreFlow(pinned)
+    assert.equal(restored.lead, restored.selected[0])
+  }
+})
+
+test('legacy missing roles and default blind review keep the first participant as lead', () => {
+  const old = snapshotFlow(draft, '旧版组合')
+  delete old.lead
+  const [saved] = readFlows(sources, { getItem: () => JSON.stringify([old]) })
+  assert.equal(saved.autoLead, undefined)
+  assert.equal(saved.lead, 0)
+  const blind = snapshotFlow({ ...draft, blind: true, rounds: 1, lead: undefined }, '匿名互评')
+  assert.equal(blind.autoLead, undefined)
+  assert.equal(blind.lead, 0)
+  const restored = restoreFlow(blind)
+  assert.equal(restored.blind, true)
+  assert.equal(restored.lead, restored.selected[0])
+  for (const option of [
+    { auto: true },
+    { compare: true },
+    { mode: 'single', selected: ['a'] },
+    { mode: 'relay' },
+  ])
+    assert.equal(snapshotFlow({ ...draft, ...option, lead: undefined }, '其他模式').autoLead, undefined)
+})
+
+test('invalid automatic lead settings cannot replace a pinned lead or change the saved execution mode', () => {
+  const flow = snapshotFlow({ ...draft, lead: undefined }, '自动选主')
+  for (const patch of [
+    { lead: 0 },
+    { autoLead: 'true' },
+    { autoLead: 1 },
+    { auto: true },
+    { compare: true },
+    { mode: 'relay', tokenLimit: 512 },
+    { blind: true, rounds: 1 },
+  ]) {
+    const data = JSON.stringify([{ ...flow, ...patch }, flow])
+    assert.deepEqual(readFlows(sources, { getItem: () => data }), [flow])
+  }
 })
 
 test('live reply budgets persist without changing older round-based combinations', () => {

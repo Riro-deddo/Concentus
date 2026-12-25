@@ -97,7 +97,7 @@ jobs:
         env:
           CONCENTUS_MACOS_SIGNING: ${{ inputs.signing || 'adhoc' }}
       - name: Check discussion and budget invariants with the installed runtime
-        run: '"$APP/Contents/MacOS/node" --test test/auto-plan.test.mjs test/deliberation.test.mjs test/review-evidence.test.mjs test/team-quality.test.mjs'
+        run: '"$APP/Contents/MacOS/node" --test test/auto-plan.test.mjs test/answer-checks.test.mjs test/answer-review.test.mjs test/model-performance.test.mjs test/deliberation.test.mjs test/review-evidence.test.mjs test/team-quality.test.mjs'
         env:
           APP: ${{ steps.desktop.outputs.app }}
       - name: Install real CLI packages in isolation and refresh the installed client

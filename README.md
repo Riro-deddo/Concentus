@@ -7,10 +7,10 @@ Connect multiple AI models on your computer. Compare answers, discuss a plan as 
 
 [下载 / Download](#download) · [中文手册](docs/guide.md) · [User guide](docs/guide.en.md) · [English only](README.en.md) · [发行说明 / Releases](https://github.com/Riro-deddo/Concentus/releases/latest)
 
-> **v0.33.0 · 先独立作答，再交叉核对 / Independent drafts and cross-checks**<br>
-> 选好候选模型，试试「自动」。发送前能看到谁会收到任务，完成后能看出哪条意见改变了答案。<br>
-> Pick your candidates and try Auto. See who receives the task before sending, then follow the changes back to the original replies.<br>
-> [更新说明 / Release notes](docs/releases/v0.33.0.md) · [质量评测 / Evaluation](docs/quality.md)
+> **v0.33.1 · 自动选模与本地校验 / Adaptive model selection and local checks**<br>
+> 查看模型为什么入选、哪些要求通过了校验，并在发送前控制额外复核。<br>
+> See how models are selected, check answer constraints and control optional reviews before sending.<br>
+> [更新说明 / Release notes](docs/releases/v0.33.1.md) · [质量评测 / Evaluation](docs/quality.md)
 
 ![和声工作台，可选择模型、分工与调用预算 / Concentus task editor with model selection, roles and a call budget](docs/workbench.png)
 
@@ -55,9 +55,17 @@ Imagine building a signup page for a weekend book club.
 
 ### 自动模式怎么选 · How Auto chooses
 
-本地规则根据任务文字和你排列的候选模型规划调用。直接任务通常调用 1 次，比较和分析通常由两位成员先独立回答，再由最后一位检验，合计 3 至 5 次。复杂任务通常选三位，合计 4 至 7 次。指定的附件收件人会保留，候选不足时只使用已选模型。发送前请核对接收人、上下文和上限，想固定人选可切回手动模式。
+「自动」先按问题难度确定人数，再从已选模型中参考任务类型、本机校验记录、成功次数和响应速度选择答题者与检验者。记录不足时，明确的小参数量标记只是一项参考，同分时保留候选顺序。指定的附件接收人会保留。直接任务通常调用 1 次，两人协作通常 3 至 5 次，三人协作通常 4 至 7 次。并行协作可根据以往分工是否有效自动选主模型，也可手动指定。
 
-Local rules use the task text and your ordered shortlist. A direct task normally takes one call. Comparisons typically use two independent drafts and a final review by the last participant, for 3–5 calls. Complex tasks normally use three participants and 4–7 calls. Named attachment recipients stay in the plan. A smaller shortlist limits participation. Check recipients, context and limits before confirming, or select a manual mode to fix the lineup.
+只对能明确判断的要求检查 JSON 语法、单行、长度和简单四则等式。若直接任务有合适的备选，发送前会列出模型名和最多调用次数。可取消复核。开启后，校验失败最多再调用一次，只发原题和纠错提示。含附件、历史问答、手动网页步骤或已设置任务预算的任务不会追加调用。
+
+在「设置 → 本地存储 → 模型能力档案」查看或清空统计。档案只保留本机汇总，最多 256 条模型与类别记录，不保存题目和回答。通过格式或算式校验不能证明事实正确。
+
+Auto uses task complexity to size the team. It chooses from your candidates using the task category, local check results, completed calls and response time. With little history, an explicit small parameter count is one signal. Ties retain shortlist order. Named attachment recipients keep their place. Direct tasks normally take one call, teams of two take 3–5 and teams of three take 4–7. Team mode can choose the lead from past assignment success. You can still set the lead and reviewer yourself.
+
+Local checks cover JSON syntax, single-line output, length and simple arithmetic equalities where the requirement is clear. If a direct task has an eligible alternate, the confirmation shows its name and call limit. You can switch off review. A failed check can trigger at most one extra call with just the question and correction instructions. Attachments, prior turns, manual web tasks and explicit task limits disable the extra call.
+
+View or clear up to 256 model and category records in **Settings → Local storage → Model performance**. These local aggregates contain no questions or answers. Passing a format or arithmetic check does not establish factual accuracy.
 
 ### 为什么改了答案 · Why the answer changed
 

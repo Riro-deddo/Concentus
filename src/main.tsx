@@ -1,4 +1,6 @@
-import { autoDescription, autoPlan } from '../shared/auto-plan.mjs'
+import { correctionRequest } from '../shared/answer-review.mjs'
+import { routingContext, rememberTask } from './modelProfiles'
+import { autoDescription, autoPlan, pickLead } from '../shared/auto-plan.mjs'
 import { language, systemText, t, useLanguage } from './i18n'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -19,13 +21,11 @@ import { TokenEstimate } from './TokenEstimate'
 import { maxCalls, validateBudget } from '../shared/budget.mjs'
 import { exceedsLegacyCapacity, runMixed } from '../shared/web-tasks.mjs'
 import { budgetSteps, validateLimits, validateRoutes } from '../shared/budget-controls.mjs'
-import { BudgetControls, BudgetReport, RelayLimitPreview } from './BudgetControls'
 import { useBudgetPlan } from './useWorkspacePlan'
 import { hideRecent } from '../shared/recent-combinations.mjs'
 import { autoPool, restoreFlow, snapshotFlow, type SavedFlow } from '../shared/saved-flows.mjs'
 import { useFlowLibrary } from './Flows'
 import { continueThread, maxPrompt, maxQuestion, question, threadPrompt } from '../shared/conversation.mjs'
-import { FollowUp } from './FollowUp'
 import { BrowserQuotes } from './BrowserQuote'
 import { chooseModelWithReason } from '../shared/policy.mjs'
 import { portableDraft } from '../shared/draft-cache.mjs'
@@ -102,6 +102,10 @@ import './style.css'
 import './views.css'
 import './composer.css'
 
+const FollowUp = onDemand(() => import('./FollowUp').then((m) => m.FollowUp))
+const BudgetControls = onDemand(() => import('./BudgetControls').then((m) => m.BudgetControls))
+const BudgetReport = onDemand(() => import('./BudgetControls').then((m) => m.BudgetReport))
+const RelayLimitPreview = onDemand(() => import('./BudgetControls').then((m) => m.RelayLimitPreview))
 const Materials = onDemand(() => import('./Materials').then((m) => m.default))
 const TaskBoard = onDemand(() => import('./TaskBoard').then((m) => m.default))
 const Connections = onDemand(() => import('./Connections').then((m) => m.Connections))
@@ -277,7 +281,16 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   const finalizeSaved = useRef<(() => void) | undefined>(undefined)
   const viewing = useRef(0)
   // The confirmation can belong to New task or to a follow-up below a result.
-  const reviewed = useRef<{ draft: Draft; patch: (change: Partial<Draft>) => void } | undefined>(undefined)
+  const [allowCorrection, setAllowCorrection] = useState(true)
+  const reviewed = useRef<
+    | {
+        draft: Draft
+        patch: (change: Partial<Draft>) => void
+        plan?: ReturnType<typeof autoPlan>
+        backup?: Step
+      }
+    | undefined
+  >(undefined)
   const timer = useRef(0)
   const controller = useRef<AbortController | null>(null)
   const running = useRef<Promise<void> | undefined>(undefined)
@@ -881,7 +894,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           : t('已清空历史记录', 'History cleared'),
     )
   }
-  async function run(spec: Spec, source?: Run) {
+  async function run(spec: Spec, source?: Run, backup?: Step) {
     if (!independent && spec.team?.independent)
       return notify(
         t(
@@ -921,7 +934,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     setReview(null)
     const start = () => {
       if (controller.current || unwritten.current) return
-      const job = dispatchTask(spec, source, approvedStamp)
+      const job = dispatchTask(spec, source, approvedStamp, source ? undefined : backup)
       running.current = job
       return job.finally(() => {
         if (running.current === job) running.current = undefined
@@ -937,7 +950,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       )
     }
   }
-  async function dispatchTask(spec: Spec, source?: Run, approvedStamp?: string) {
+  async function dispatchTask(spec: Spec, source?: Run, approvedStamp?: string, backup?: Step) {
     if (controller.current) return
     const followId = !source && view === 'results' ? current?.id : undefined
     const submitted = revisionDraft.current
@@ -1147,6 +1160,24 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           : adaptive || (!spec.team?.live && supportsDiscussions && !exceedsLegacyCapacity(spec)),
         englishService,
       )
+      const correction = correctionRequest(spec, task.results[0], backup)
+      if (correction && !cancel.signal.aborted) {
+        // Keep both calls and both usage records. Only the new, independently
+        // constructed single request leaves this browser. No recursive retry.
+        const first = task.results[0]
+        task = {
+          ...task,
+          steps: [...task.steps, ...correction.steps],
+          results: [first, { status: 'waiting' }],
+        }
+        setActive(task)
+        if (!(await checkpoint(taskSnapshot(task))))
+          throw Error(
+            t('无法保存复核记录，未发起额外调用。', 'Could not save the review. No extra call was made.'),
+          )
+        cancel.signal.throwIfAborted()
+        await stream(correction, cancel.signal, (_, row) => update(1, row))
+      }
     } catch (e) {
       const error = cancel.signal.aborted ? t('已手动停止。', 'Stopped manually.') : (e as Error).message
       task = {
@@ -1173,6 +1204,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       unwritten.current = recorded ? undefined : task
       setUnsaved(unwritten.current)
       const finishDraft = () => {
+        rememberTask(task)
         if (task.interrupted) return
         if (source) {
           const restored = retire?.()
@@ -1206,7 +1238,8 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         ),
       )
     }
-    const plan = draft.auto ? autoPlan(draft) : undefined
+    const routing = routingContext(draft)
+    const plan = draft.auto ? autoPlan(draft, routing) : undefined
     const requested = plan?.selected ?? draft.selected
     const steps = requested.map((id) => draft.slots.find((s) => s.id === id)!)
     if (plan && draft.selected.length) {
@@ -1298,7 +1331,34 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       )
     const routed = plan ? { ...draft, selected: requested } : draft
     setReviewNote(notes)
-    reviewed.current = { draft, patch }
+    let backup: Step | undefined
+    if (plan?.backup && !draft.demo && !context && !draft.materials?.length) {
+      const slot = draft.slots.find((s) => s.id === plan.backup)
+      if (slot && !isWeb(slot.provider)) {
+        try {
+          const { step } = chooseModelWithReason(slot, items, clients, language())
+          const available = routeAvailable(
+            step,
+            clients.find((c) => c.id === step.provider),
+          )
+          const same =
+            step.provider === selected[0].provider &&
+            step.model.toLowerCase() === selected[0].model.toLowerCase()
+          const retired =
+            step.provider === 'openrouter' &&
+            items.some((m) => m.router === step.model && inactive(m, new Date().toISOString().slice(0, 10)))
+          if (available && !same && !retired)
+            backup = { provider: step.provider, model: step.model, instruction: '' }
+        } catch {
+          // An unavailable optional route must not block the selected model.
+        }
+      }
+    }
+    setAllowCorrection(
+      !backup ||
+        (selected[0].provider === backup.provider && !['openrouter', 'openwebui'].includes(backup.provider)),
+    )
+    reviewed.current = { draft, patch, plan, backup }
     const spec: Spec = {
       language: language(),
       mode: plan ? (steps.length === 1 ? 'single' : 'parallel') : draft.mode,
@@ -1327,7 +1387,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         callBudget: plan.maxCalls + 1,
       }
     } else if (spec.mode === 'parallel' && !draft.compare) {
-      const lead = Math.max(0, draft.selected.indexOf(draft.lead ?? ''))
+      const lead = Math.max(0, draft.selected.indexOf(pickLead(draft, routing) ?? ''))
       const reviewer = draft.selected.indexOf(draft.reviewer ?? '')
       const rounds = draft.rounds ?? defaultRounds
       spec.team = {
@@ -1396,6 +1456,8 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     }
     // Warm the lazy view during review without starting a task.
     void Results.prepare().catch(() => {})
+    void BudgetControls.prepare().catch(() => {})
+    void FollowUp.prepare().catch(() => {})
     if (spec.demo) void run(spec)
     else setReview(spec)
   }
@@ -1549,11 +1611,23 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     budgetPlan.plan?.budget.calls ?? Infinity,
   )
   const confirmRecipients = !!review && (cascading(review) || (review.automatic && hasInputs(review)))
-  const proposedPlan = review?.automatic && reviewed.current ? autoPlan(reviewed.current.draft) : undefined
+  const proposedPlan = review?.automatic ? reviewed.current?.plan : undefined
+  const backup = proposedPlan?.backup ? reviewed.current?.backup : undefined
+  const approvedBackup =
+    allowCorrection &&
+    !review?.limits &&
+    backup &&
+    routeAvailable(
+      backup,
+      clients.find((c) => c.id === backup.provider),
+    )
+      ? backup
+      : undefined
+  const recipients = review ? [...review.steps, ...(approvedBackup ? [approvedBackup] : [])] : []
   const manual = calls.filter((s) => isWeb(s.provider)).length
   const fixedManual = fixed.filter((s) => isWeb(s.provider)).length
   const manualCount = Math.min(manual, budget - fixed.length + fixedManual)
-  const autoCount = Math.min(calls.length - manual, budget - fixedManual)
+  const autoCount = Math.min(calls.length - manual, budget - fixedManual) + (approvedBackup ? 1 : 0)
   async function openRun(run: Run) {
     if (run.id === unsaved?.id) run = unsaved
     if (active)
@@ -2113,11 +2187,43 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
                   {autoDescription(
                     {
                       ...proposedPlan,
-                      maxCalls: Math.max(proposedPlan.base, Math.min(proposedPlan.maxCalls, budget)),
+                      backup: approvedBackup ? proposedPlan.backup : undefined,
+                      maxCalls: approvedBackup
+                        ? 2
+                        : Math.max(proposedPlan.base, Math.min(proposedPlan.maxCalls, budget)),
                     },
                     t,
                   )}
                 </p>
+              )}
+              {backup && (
+                <label className="material-consent">
+                  <input
+                    type="checkbox"
+                    checked={!!approvedBackup}
+                    disabled={
+                      !!review.limits ||
+                      !routeAvailable(
+                        backup,
+                        clients.find((c) => c.id === backup.provider),
+                      )
+                    }
+                    onChange={(e) => setAllowCorrection(e.target.checked)}
+                  />
+                  <span>
+                    {t('本地校验失败时，允许以下模型复核一次', 'If a local check fails, allow one review by')}{' '}
+                    <b>{display(backup)}</b>
+                    <br />
+                    <small>
+                      {review.limits
+                        ? t('任务预算已启用，不追加调用。', 'Disabled while task limits are set.')
+                        : t(
+                            '仅发送原题与纠错提示，不转发首答。',
+                            'Only the question and check instructions will be sent.',
+                          )}
+                    </small>
+                  </span>
+                </label>
               )}
               <MaterialSummary spec={review} />
               {confirmRecipients && (
@@ -2145,7 +2251,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
               />
               {budgetSupported && (
                 <BudgetControls
-                  steps={review.steps}
+                  steps={recipients}
                   items={catalog?.items}
                   value={review.limits}
                   onChange={(limits) => setReview({ ...review, limits })}
@@ -2304,7 +2410,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
                 <p>
                   {(review.tokenLimit || !!review.team?.rounds) && t('最多 ', 'Up to ')}
                   {manualCount}{' '}
-                  {review.steps.some((s) => s.provider === 'museManual')
+                  {recipients.some((s) => s.provider === 'museManual')
                     ? t(
                         '个步骤需在官网或 Muse Code 手动发送并回填。',
                         manualCount === 1
@@ -2332,7 +2438,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
               {reviewNote.map((text) => (
                 <small key={text}>{text}</small>
               ))}
-              {review.steps.some((s) => s.provider === 'openrouter') && (
+              {recipients.some((s) => s.provider === 'openrouter') && (
                 <p>
                   {t(
                     'OpenRouter 会把任务转发给模型服务商。单价上限用于筛选，实际费用取决于用量和供应商。',
@@ -2372,10 +2478,10 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
                             '主模型也参与并行。分工会发给各参与者，检验模型会收到分工和各方报告。',
                             'The lead also completes a subtask. Each participant gets their own assignment. The reviewer receives all assignments and reports. ',
                           ))}
-                {review.steps.some(
+                {recipients.some(
                   (s) => !isWeb(s.provider) && s.provider !== 'ollama' && s.provider !== 'openwebui',
                 ) && t('云端模型将收到所选内容。', 'Cloud models receive the selected content. ')}
-                {review.steps.some((s) => s.provider === 'openwebui') &&
+                {recipients.some((s) => s.provider === 'openwebui') &&
                   t(
                     '本机 Open WebUI 也可能将内容转发到云端。',
                     'Local Open WebUI may also forward content to cloud services.',
@@ -2388,7 +2494,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
                 <button
                   className="primary"
                   disabled={budgetPlan.blocked || (confirmRecipients && consent !== review)}
-                  onClick={() => run(review)}
+                  onClick={() => run(review, undefined, approvedBackup)}
                 >
                   {t('确认执行', 'Confirm run')}
                 </button>

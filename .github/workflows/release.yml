@@ -145,6 +145,7 @@ jobs:
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-recovery.cjs
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-history.cjs
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-autonomy.cjs
+          NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-answer-review.cjs
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-model-limits.cjs
       - name: Package tracked files and the built UI, then test the extracted ZIP
         shell: bash
@@ -169,7 +170,7 @@ jobs:
       - name: Check the browser ZIP with the minimum supported Node runtime
         run: |
           cd "$RUNNER_TEMP/check/Concentus"
-          node --test test/auto-plan.test.mjs test/deliberation.test.mjs test/review-evidence.test.mjs test/team-quality.test.mjs
+          node --test test/auto-plan.test.mjs test/answer-checks.test.mjs test/answer-review.test.mjs test/model-performance.test.mjs test/deliberation.test.mjs test/review-evidence.test.mjs test/team-quality.test.mjs
           node --test test/workspace-{context,preview,terminal,verify}.test.mjs test/*budget*.test.mjs test/client-setup.test.mjs test/update-resume.test.mjs test/desktop-updates.test.mjs
           node --test test/board*.test.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

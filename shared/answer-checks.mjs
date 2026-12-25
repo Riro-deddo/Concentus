@@ -1,0 +1,255 @@
+// These are local, reproducible checks, not an assessment of factual correctness.
+// Prefer no signal over an ambiguous one. Only keys, never user text, leave this module.
+const jsonRequest =
+  /(?:输出|返回|生成|给出|回复|提供|写成|转为|转换为|转成|转换成|用|以)\s*(?:一个|一份|一行|单行|纯|合法的?|有效的?|严格的?|标准的?|紧凑的?|仅|只|为|\s){0,6}json(?![a-z0-9_])|\b(?:return|respond|output|reply|provide|give|write|generate|convert to|answer)\s+(?:(?:with|only|as|in|a|an|valid|strict|raw|plain|compact|one-line|single-line|single|line|of|one|containing)\s+){0,6}json\b|\bjson\s+only\b|json\s*格式(?:返回|输出|作答|回复)/i
+const jsonOnly = /^\s*(?:(?:please\s+)?only\s+|请?只(?:要|需)\s*)json(?:\s+(?:please|output))?\s*$/i
+const lineRequest =
+  /(?:用|写成|只需|仅需|输出|返回|回复|只写|只要|必须|限|压缩成|在|仅|只)\s*(?:单行|一行|1行)|(?:一行|单行)(?:中文|英文|内)?(?:作答|回答|回复|输出|返回|写完)|\b(?:in|on|return|write|output|reply with|respond with|give|provide|to|use|answer with)\s+(?:(?:only|just|a|exactly)\s+){0,2}(?:one|single|1)[ -]line\b|\b(?:one|single)[ -]line only\b/i
+const lengthRequest =
+  /(不超过|不多于|至多|最多|限制在|上限为?|限|至少|不少于|不低于|恰好|正好|少于|小于|多于|超过|\b(?:at most|no more than|not more than|not exceeding|do not exceed|up to|within|maximum(?: of)?|max\.?|limit(?:ed)? to|at least|no fewer than|minimum(?: of)?|exactly|under|fewer than|less than|more than|over))\s*([1-9]\d{0,5})\s*(?:个)?(字符|字(?!节)|单词|characters?\b|chars?\b|words?\b)/i
+const lengthSuffix =
+  /(?:^|[^\d.])([1-9]\d{0,5})\s*(?:个)?(字符|字(?!节)|单词|characters?\b|chars?\b|words?\b)\s*(以内|之内|以下|以上|or less\b|or fewer\b|max(?:imum)?\b)/i
+
+function lengthLimit(clause) {
+  // A limit on each title, field, etc. says nothing about total answer length.
+  if (/每|标题|字段|正文|\b(?:each|per|title|field|paragraph|heading)\b/i.test(clause)) return
+  const prefix = lengthRequest.exec(clause)
+  const match = prefix ?? lengthSuffix.exec(clause)
+  if (!match) return
+  const op = match[prefix ? 1 : 3]
+  const size = Number(match[prefix ? 2 : 1])
+  const words = /^(?:单词|word)/i.test(match[prefix ? 3 : 2])
+  if (/^(?:少于|小于|under|fewer than|less than)$/i.test(op)) return { words, max: size - 1 }
+  if (/^(?:超过|多于|more than|over)$/i.test(op)) return { words, min: size + 1 }
+  if (/至少|不少于|不低于|以上|at least|no fewer than|minimum/i.test(op)) return { words, min: size }
+  if (/恰好|正好|exactly/i.test(op)) return { words, min: size, max: size }
+  return { words, max: size }
+}
+
+function normalizeMath(text) {
+  return text
+    .replaceAll('\\times', '*')
+    .replaceAll('\\div', '/')
+    .replace(/[×·]/g, '*')
+    .replaceAll('÷', '/')
+    .replace(/[−－]/g, '-')
+    .replaceAll('＋', '+')
+    .replaceAll('＝', '=')
+    .replaceAll('（', '(')
+    .replaceAll('）', ')')
+}
+
+// Accept a small, complete grammar of decimal arithmetic. No eval, identifiers,
+// exponents, code, or substring extraction. Bound both bigint sizes and nesting.
+function calculate(text) {
+  if (!text || text.length > 240 || /[^0-9.+*/()\s-]|\d\s+\d/.test(text)) return
+  const source = text.replace(/\s/g, '')
+  let pos = 0
+  let operations = 0
+  const decimal = /(\d{1,18})(?:\.(\d{1,12}))?/y
+  function factor(depth) {
+    const sign = source[pos] === '-' ? -1n : 1n
+    if (source[pos] === '-' || source[pos] === '+') pos++
+    if (source[pos] === '(' && depth < 12) {
+      pos++
+      const value = expression(depth + 1)
+      if (!value || source[pos++] !== ')') return
+      return [sign * value[0], value[1]]
+    }
+    decimal.lastIndex = pos
+    const match = decimal.exec(source)
+    if (!match) return
+    pos = decimal.lastIndex
+    const fraction = match[2] ?? ''
+    return [sign * BigInt(match[1] + fraction), 10n ** BigInt(fraction.length)]
+  }
+  function term(depth) {
+    const left = factor(depth)
+    if (!left) return
+    let [a, b] = left
+    while (source[pos] === '*' || source[pos] === '/') {
+      const operator = source[pos++]
+      const right = factor(depth)
+      if (!right || (operator === '/' && !right[0])) return
+      operations++
+      a *= operator === '*' ? right[0] : right[1]
+      b *= operator === '*' ? right[1] : right[0]
+    }
+    return [a, b]
+  }
+  function expression(depth) {
+    const left = term(depth)
+    if (!left) return
+    let [a, b] = left
+    while (source[pos] === '+' || source[pos] === '-') {
+      const operator = source[pos++]
+      const right = term(depth)
+      if (!right) return
+      operations++
+      a = a * right[1] + (operator === '+' ? 1n : -1n) * b * right[0]
+      b *= right[1]
+    }
+    return [a, b]
+  }
+  const result = expression(0)
+  return result && pos === source.length ? { value: result, operations } : undefined
+}
+
+function equality(left, right) {
+  if (!left?.operations || !right || right.operations) return
+  const [a, b] = left.value
+  const [c, d] = right.value
+  // An inexact decimal may be a rounded result rather than an error.
+  const diff = a * d - c * b
+  const abs = (n) => (n < 0n ? -n : n)
+  if (diff !== 0n && abs(diff) < abs(b)) return
+  return a * d === c * b
+}
+
+function directCalculation(prompt) {
+  if (prompt.length > 320 || /^\d{4}[-/]\d\d?[-/]\d\d?$/.test(prompt)) return
+  const expr = normalizeMath(prompt)
+    .replace(
+      /^(?:请|帮我)?(?:计算|求值|算一下|求|what is|calculate|compute|evaluate|solve)?\s*[:：]?\s*/i,
+      '',
+    )
+    .replace(/(?:等于多少|是多少|=)?\s*[?？。]?\s*$/, '')
+  return calculate(expr)
+}
+
+function arithmetic(prompt, answer, direct) {
+  if (answer.length > 32_000 || /错误|错例|举反例|纠错|incorrect|false|wrong|counterexample/i.test(prompt))
+    return
+  const normalized = normalizeMath(answer)
+  if (direct?.operations) {
+    const number = normalized
+      .replace(/^(?:答案|结果|answer|result)\s*(?:为|是|is|[:：])\s*/i, '')
+      .replace(/[。.]$/, '')
+    const result = equality(direct, calculate(number))
+    if (result !== undefined) return result
+  }
+  // Ignore code and quotes. Verify only standalone equalities with a numeric RHS.
+  if (!normalized.includes('=')) return
+  let passed
+  let fenced = false
+  let count = 0
+  for (const line of normalized.split(/\r\n?|\n/)) {
+    if (/^\s*(?:~~~|\x60\x60\x60)/.test(line)) {
+      fenced = !fenced
+      continue
+    }
+    if (fenced || /^\s*>/.test(line) || /[≈≠]|错误|举例|错例|不对|原式|incorrect|wrong|false/i.test(line))
+      continue
+    for (let part of line.split(/[，。；;：:]/)) {
+      if (part.length > 300 || !part.includes('=') || ++count > 64) continue
+      part = part
+        .trim()
+        .replace(/^\\\((.*)\\\)$/, '$1')
+        .replace(/\.$/, '')
+      const sides = part.split('=')
+      if (sides.length !== 2) continue
+      const lhs = sides[0].replace(/^[\p{Script=Han}]{1,20}(?:是|为|共)/u, '')
+      const rhs = sides[1].replace(/(?:个|件|元|千克|人|次|本|杯|箱|天|小时|分钟|秒)$/, '')
+      const ok = equality(calculate(lhs), calculate(rhs))
+      if (ok === false) return false
+      if (ok === true) passed = true
+    }
+  }
+  return passed
+}
+
+function instructions(prompt) {
+  const keys = new Set()
+  const limits = []
+  const direct = directCalculation(prompt)
+  const text = prompt
+    .replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+    .replace(/不(?:可以|能|可|得|要)(超过|少于|多于|低于)/g, '不$1')
+    .replace(/“[^“”\n]*”|"[^"\n]*"|\x60[^\x60\n]+\x60/g, ' ')
+  let fenced = false
+  for (const line of text.split(/\r\n?|\n/)) {
+    if (/^\s*(?:~~~|\x60\x60\x60)/.test(line)) {
+      fenced = !fenced
+      continue
+    }
+    if (fenced || /^\s*>/.test(line)) continue
+    for (const clause of line.split(/[。；，;！？?!]|[,.](?!\d)/)) {
+      if (
+        /不要|不必|无需|禁止|避免|不用|不得|\b(?:do not|don't|never|avoid)\b/i.test(clause) &&
+        !/do not exceed/i.test(clause)
+      )
+        continue
+      if (
+        jsonOnly.test(clause) ||
+        (jsonRequest.test(clause) && !/json\s*(?:schema|lines|l\b|示例|文件)|代码块|code block/i.test(clause))
+      )
+        keys.add('json')
+      if (lineRequest.test(clause) && !/每|\b(?:each|per)\b/i.test(clause)) keys.add('line')
+      const limit = lengthLimit(clause)
+      if (limit) limits.push(limit)
+      if (/算式|计算(?!机|器)|列式|求和|\b(?:calculate|compute|arithmetic|equation)\b/i.test(clause))
+        keys.add('arithmetic')
+    }
+  }
+  if (limits.length === 1) keys.add('length')
+  if (direct?.operations) keys.add('arithmetic')
+  return { keys, limit: limits[0], direct }
+}
+
+export function checkInstructions(prompt) {
+  if (typeof prompt !== 'string' || prompt.length > 12000) return []
+  return [...instructions(prompt.trim()).keys]
+}
+
+export function checkAnswer(prompt, answer) {
+  const checked = [],
+    failed = []
+  if (
+    typeof prompt !== 'string' ||
+    typeof answer !== 'string' ||
+    prompt.length > 12000 ||
+    answer.length > 1_048_576
+  )
+    return { checked, failed }
+  const { keys, limit, direct } = instructions(prompt.trim())
+  const text = answer.trim()
+  function record(key, ok) {
+    if (ok === undefined) return
+    checked.push(key)
+    if (!ok) failed.push(key)
+  }
+  if (keys.has('json')) {
+    try {
+      JSON.parse(text)
+      record('json', true)
+    } catch {
+      record('json', false)
+    }
+  }
+  if (keys.has('line')) record('line', !!text && !/[\n\r\u2028\u2029]/.test(text))
+  if (keys.has('length')) {
+    let size = 0
+    if (limit.words) {
+      for (const _ of text.matchAll(/\S+/g)) size++
+    } else {
+      for (const _ of text) size++
+    }
+    record('length', size >= (limit.min ?? 0) && size <= (limit.max ?? Infinity))
+  }
+  if (!keys.has('json')) record('arithmetic', arithmetic(prompt, text, direct))
+  return { checked, failed }
+}
+
+export function checkMessage(failed, language) {
+  const en = language === 'en'
+  const messages = {
+    json: en ? 'Return only valid JSON, without code fences.' : '仅返回合法 JSON，不加代码围栏。',
+    line: en ? 'Use a single line.' : '只用一行回答。',
+    length: en ? 'Respect the requested length.' : '遵守题目规定的长度。',
+    arithmetic: en ? 'Recalculate and verify the arithmetic.' : '重新计算并核对算式。',
+  }
+  return [...new Set(failed)]
+    .filter((key) => Object.hasOwn(messages, key))
+    .map((key) => messages[key])
+    .join(en ? ' ' : '')
+}

@@ -1,5 +1,6 @@
 .local-store {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1em;
   font-size: 0.93em;
 }
@@ -41,4 +42,59 @@
 }
 .storage-buttons button {
   min-height: 2.4em;
+}
+.model-profiles {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 0.75em 1em;
+  overflow-wrap: anywhere;
+}
+.model-profiles summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.model-profiles > :not(summary),
+.model-profiles .storage-buttons {
+  margin-top: 0.75em;
+}
+.profile-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: min(22em, 42dvh);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  font-size: 0.93em;
+}
+.profile-list li {
+  padding: 0.75em;
+  border-radius: var(--radius);
+  background: var(--soft);
+}
+.profile-list li + li {
+  margin-top: 0.6em;
+}
+.profile-heading,
+.profile-list dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4em 0.75em;
+  justify-content: space-between;
+}
+.profile-heading span {
+  color: var(--blue);
+}
+.local-store .profile-list dl {
+  padding: 0.6em 0 0;
+  color: var(--muted);
+}
+.local-store .profile-list dl div {
+  display: block;
+  flex: 1 0 5.6em;
+  border: 0;
+  padding: 0;
+}
+.profile-list dd {
+  color: var(--ink);
 }

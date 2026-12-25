@@ -1,4 +1,4 @@
-import { contentKey } from './live-policy.mjs'
+import { contentKey, quietReply } from './live-policy.mjs'
 import { originalTask } from './relay.mjs'
 
 export function publicationRules(t) {
@@ -56,7 +56,7 @@ export function hasConcern(report) {
     /^(?:未决[：:] *(?:无|没有)|open issues?: *(?:none|n\/a)|no open issues)[。.!！]? *$/gimu,
     '',
   )
-  return /未决|尚未解决|待核实|无法核实|证据不足|依据不足|不同意|不赞同|反对|有分歧|不确定|\b(?:open issues?|unresolved|unverified|uncertain|disagree|dispute|insufficient evidence|cannot verify|object to|(?:do not|don['’]t) agree)\b/iu.test(
+  return /未决|尚未解决|待核实|无法核实|仍有保留|存疑|证据不足|依据不足|不同意|不赞同|反对|有分歧|不确定|\b(?:open issues?|unresolved|unverified|uncertain|unsure|disagree|dispute|insufficient evidence|cannot (?:verify|confirm)|not convinced|i object|object to|(?:do not|don['’]t) agree)\b/iu.test(
     text,
   )
 }
@@ -102,10 +102,10 @@ export function focusDrafts(drafts, prompt, sharedMaterial) {
 }
 
 export function noNewPoints(previous, replies) {
-  const old = new Set(previous.map((p) => p.report && contentKey(p.report).trim()))
+  const old = new Set(previous.filter((p) => p.report && !p.shortened).map((p) => contentKey(p.report)))
   return replies.every(({ report, shortened }) => {
     if (shortened || !report) return false
-    const key = contentKey(report).trim()
-    return old.has(key) || /^(暂无补充|没有新观点|无补充|nothing to add|no new points)[.!。！]?$/iu.test(key)
+    const key = contentKey(report)
+    return old.has(key) || quietReply(key)
   })
 }

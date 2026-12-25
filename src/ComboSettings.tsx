@@ -105,7 +105,7 @@ export function ComboSettings({ draft, change, clients, custom }: Props) {
             ? t('单选', 'Choose one')
             : t(`已选 ${selected.length} 个`, `${selected.length} selected`) +
               (draft.auto
-                ? t(' · 按顺序优先选用', ' · In priority order')
+                ? t(' · 同分时按顺序选用', ' · Order breaks ties')
                 : selected.length < 2
                   ? t(' · 至少 2 个', ' · Min. 2')
                   : '')}
@@ -215,11 +215,14 @@ export function ComboSettings({ draft, change, clients, custom }: Props) {
             {leadLabel}
             <select
               aria-label={leadLabel}
-              value={draft.lead ?? selected[0]?.id ?? ''}
+              value={draft.lead ?? (draft.blind ? (selected[0]?.id ?? '') : '')}
               disabled={!selected.length}
-              onChange={(e) => change({ ...draft, lead: e.target.value })}
+              onChange={(e) => change({ ...draft, lead: e.target.value || undefined })}
             >
               {!selected.length && <option value="">{t('请先选择模型', 'Choose')}</option>}
+              {!!selected.length && !draft.blind && (
+                <option value="">{t('自动选主模型', 'Choose lead automatically')}</option>
+              )}
               {roleOptions()}
             </select>
           </label>

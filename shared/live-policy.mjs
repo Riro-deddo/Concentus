@@ -46,8 +46,24 @@ export function publicStream(emit) {
 export function contentKey(text) {
   const key = text
     .replace(/\r\n/g, '\n')
-    .replace(/^(?:回应|reply(?: to)?)[ \t]*#[ \t]*\d+[ \t]*[,:，：、。—]?[ \t]*/iu, '')
+    .replace(/^(?:回应|reply(?: to)?)[ \t]*#[ \t]*\d+[ \t]*[,:，：、。—]?[ \t]*\n?/iu, '')
   return key.replace(/^(\p{Script=Han}{2,}|[a-z]+(?: [a-z]+)+)[。.!！]$/iu, '$1')
+}
+
+// Only whole, unqualified filler phrases are quiet. An objection, question
+// mark or new evidence after an apparent agreement must remain visible.
+export function quietReply(key) {
+  if (key.length > 120) return false
+  const phrase = key.trim().replace(/[。.!！]+$/u, '')
+  return (
+    /^(?:同意|赞同|无异议|同上|(?:i )?agree|agreed|no objections?|same here)$/iu.test(phrase) ||
+    /^(?:(?:同意|赞同|无异议)[，,。 ]+)?(?:无|暂无|没有)(?:任何|其他|其它|更多|新的?)?(?:补充|观点|意见|建议|内容)$/u.test(
+      phrase,
+    ) ||
+    /^(?:(?:(?:i )?agree|agreed|no objections?)[., ]+)?(?:nothing (?:else |more )?to add|no (?:new|further|additional) (?:ideas?|points?|comments?|suggestions?))$/iu.test(
+      phrase,
+    )
+  )
 }
 
 export function livePolicy(team, count, prompt, language) {
@@ -75,6 +91,9 @@ export function livePolicy(team, count, prompt, language) {
     get unanimous() {
       return approvals.size === count
     },
+    get hasVotes() {
+      return approvals.size > 0
+    },
     needsConfirmation(speaker, revision) {
       // Only the latest author may have no new peer to answer. Ask them once
       // to confirm after everyone else has approved, never poll a quiet voter.
@@ -95,13 +114,7 @@ export function livePolicy(team, count, prompt, language) {
       if (body === agree && current && !prompt.includes(agree)) {
         approvals.add(speaker.id)
         note = t(...notices.confirmed)
-      } else if (
-        body === pass ||
-        (!(team.independent && opening) &&
-          /^(?:同意|赞同|无异议|无补充|没有新观点|暂无补充|同上|(?:i )?agree|agreed|no objections?|nothing to add|no new (?:ideas?|points?)|same here)$/iu.test(
-            key.trim().replace(/[。.!！]+$/u, ''),
-          ))
-      ) {
+      } else if (body === pass || (!(team.independent && opening) && quietReply(key))) {
         note = t(...notices.pass)
       } else if (body === agree || /^<concentus-(?:agree|pass)/i.test(answer.text)) {
         note = t(...notices.outdated)

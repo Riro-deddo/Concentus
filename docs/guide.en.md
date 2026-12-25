@@ -53,7 +53,7 @@ On Mac, move the app from the disk image to a writable Applications folder. The 
 3. Open [the workspace](http://127.0.0.1:43121/) and select **My models**. Choose a connected model or add a connection. To explore without using account credits, choose **Offline demo** and then **Start demo**.
 4. Select a mode above the prompt in **New task**. Type your request or use + for attachments, project folders or references. Select models in the lower left of the composer, then use the blue arrow to review providers and call counts before confirming.
 
-**Auto** uses your candidate order and previews the participant count and call range below the prompt. **Team** shows lead, reviewer and discussion settings. **Relay** shows the model order and token limit per step. On small screens, use the top left button to open the sidebar and the bookmark icon to save a preset.
+**Auto** ranks selected candidates locally and previews the participant count and call range below the prompt. **Team** shows lead, reviewer and discussion settings. **Relay** shows the model order and token limit per step. On small screens, use the top left button to open the sidebar and the bookmark icon to save a preset.
 
 When upgrading, stop the old service before launching the new one. Keep the same browser profile and port to retain history, presets and language preferences. Set the `PORT` environment variable before launch if you need a different port.
 
@@ -125,6 +125,12 @@ Use **+** in New task or a follow-up to add files, paste screenshots, drop files
 - Local extraction supports UTF-8 text, code and CSV up to 1 MiB each. Text PDFs (up to 150 pages), DOCX body text, visible XLSX sheets and static PNG, JPEG or WebP files can be up to 12 MiB each. Images are limited to 12 megapixels and 8192 pixels per side. Only recognized Chinese and English text is used. Check OCR output and convert scanned pages to images first. Encrypted files and macros are unsupported. Formulas do not run. Extraction stops at 200,000 characters per item.
 - Attach up to 12 items. Click a name to edit excerpts. Share up to 12,000 characters total, including file names and separators. Choose recipients explicitly and recheck them after changing modes or participants. Unsubmitted attachments stay in the tab and are lost on reload. Shared text can appear in local history, checkpoints and history exports.
 - Expand the confirmation to inspect direct inputs. A model can quote its material in a team response or a handoff. Directed assignments in these modes require approval for group circulation. Use independent comparison or a single model for confidential data. Follow-ups do not automatically reattach source text but may include answers that quote it.
+Auto uses task complexity to size the team. It chooses from your candidates using the task category, local check results, completed calls and response time. With little history, an explicit small parameter count is one signal. Ties retain shortlist order. Named attachment recipients keep their place. Direct tasks normally take one call, teams of two take 3–5 and teams of three take 4–7. Team mode can choose the lead from past assignment success. You can still set the lead and reviewer yourself.
+
+Local checks cover JSON syntax, single-line output, length and simple arithmetic equalities where the requirement is clear. If a direct task has an eligible alternate, the confirmation shows its name and call limit. You can switch off review. A failed check can trigger at most one extra call with just the question and correction instructions. Attachments, prior turns, manual web tasks and explicit task limits disable the extra call.
+
+View or clear up to 256 model and category records in **Settings → Local storage → Model performance**. These local aggregates contain no questions or answers. Passing a format or arithmetic check does not establish factual accuracy.
+
 - In **Auto**, editing your request can change who participates. Named attachment recipients keep their place. **All participants** sends the material to the confirmed lineup for this task. Confirm attachment sharing separately before sending. Reassign the material if you removed its recipient.
 
 ## Task boards

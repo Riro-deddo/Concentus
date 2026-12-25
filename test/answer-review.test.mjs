@@ -1,0 +1,236 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { autoPlan } from '../shared/auto-plan.mjs'
+import { checkMessage } from '../shared/answer-checks.mjs'
+import { correctionRequest, learnTask } from '../shared/answer-review.mjs'
+
+const primary = { provider: 'codex', model: 'model-a', instruction: '' }
+const reserve = { provider: 'ollama', model: 'model-b', instruction: '' }
+const manual = { provider: 'deepseekWeb', model: '', instruction: '' }
+const spec = {
+  prompt: 'Return only valid JSON.',
+  language: 'en',
+  mode: 'single',
+  demo: false,
+  automatic: true,
+  routing: 'direct',
+  steps: [primary],
+}
+const valid = { attempted: true, status: 'done', elapsedMs: 450, output: '{"ok":true}' }
+const invalid = { ...valid, output: 'PRIVATE FIRST ANSWER' }
+const failure = { ...valid, status: 'error', output: undefined, error: 'PRIVATE PROVIDER ERROR' }
+
+test('a failed deterministic check can request exactly one new, independent answer', () => {
+  const draft = { prompt: spec.prompt, selected: ['a', 'b'] }
+  const route = autoPlan(draft, { models: { a: primary, b: reserve }, profiles: [] })
+  assert.deepEqual(route.selected, ['a'])
+  assert.equal(route.backup, 'b')
+  assert.equal(route.maxCalls, 2)
+  const review = correctionRequest(
+    { ...spec, source: 'PRIVATE SOURCE', steps: [{ ...primary, instruction: 'PRIVATE INSTRUCTION' }] },
+    { ...invalid, error: failure.error, note: 'PRIVATE NOTE' },
+    { ...reserve, instruction: 'PRIVATE MODEL INSTRUCTION', id: 'PRIVATE SLOT' },
+  )
+  assert.deepEqual(review, {
+    language: 'en',
+    mode: 'single',
+    demo: false,
+    prompt: spec.prompt + '\n\n' + checkMessage(['json'], 'en'),
+    steps: [reserve],
+  })
+  assert.doesNotMatch(JSON.stringify(review), /PRIVATE/)
+  assert.equal(correctionRequest(review, invalid, primary), undefined)
+  assert.equal(correctionRequest(spec, invalid, undefined), undefined)
+  assert.equal(correctionRequest(spec, valid, reserve), undefined)
+  assert.equal(correctionRequest({ ...spec, prompt: 'Write a story.' }, invalid, reserve), undefined)
+})
+
+test('use the task language and never truncate original instructions to add a hint', () => {
+  const zh = { ...spec, prompt: '请用一行作答', language: 'zh' }
+  const multiline = { ...valid, output: 'first\nsecond' }
+  const request = correctionRequest(zh, multiline, reserve)
+  assert.equal(request.prompt, zh.prompt + '\n\n' + checkMessage(['line'], 'zh'))
+  const prompt = 'Return JSON only. '.padEnd(12_000, 'a')
+  assert.equal(correctionRequest({ ...spec, prompt }, invalid, reserve).prompt, prompt)
+})
+
+test('never expand recipients for private context, a budgeted run, manual handoff, or recovery', () => {
+  const patches = [
+    { automatic: false },
+    { routing: 'review' },
+    { mode: 'parallel' },
+    { steps: [primary, reserve] },
+    { demo: true },
+    { team: { lead: 0, reviewer: 0 } },
+    { limits: { calls: 1 } },
+    { limits: { usd: 1 } },
+    { limits: { outputTokens: 500 } },
+    { tokenLimit: 1024 },
+    { handoff: true },
+    { resume: [{ output: 'previous answer' }] },
+    { resumeTeam: { rows: [] } },
+    { prompt: 'Return JSON only. Prior turns included.', thread: { question: spec.prompt, turns: [] } },
+    { sharedMaterial: 'confidential shared attachment' },
+    { steps: [{ ...primary, material: 'private assignment' }] },
+    { steps: [manual] },
+  ]
+  for (const patch of patches)
+    assert.equal(correctionRequest({ ...spec, ...patch }, invalid, reserve), undefined, JSON.stringify(patch))
+  for (const backup of [
+    primary,
+    { ...primary, model: 'MODEL-A' },
+    manual,
+    { ...reserve, material: 'secret' },
+  ])
+    assert.equal(correctionRequest(spec, invalid, backup), undefined)
+})
+
+test('carried, partial, failed and empty results cannot authorize a correction', () => {
+  for (const patch of [
+    { attempted: false },
+    { attempted: undefined },
+    { budget: { calls: 1, reservedUsd: 0.5 } },
+    { carried: true },
+    { output: '' },
+    { status: 'waiting' },
+    { status: 'running' },
+    { status: 'stopped' },
+    { status: 'handoff' },
+    { status: 'skipped', duplicateOf: 1 },
+    { status: 'error', error: 'local failure' },
+  ])
+    assert.equal(correctionRequest(spec, { ...invalid, ...patch }, reserve), undefined, JSON.stringify(patch))
+})
+
+test('learn only aggregated attempted results and separate successful transport from valid output', () => {
+  const prior = learnTask([], { ...spec, results: [invalid] })
+  assert.deepEqual(prior, [
+    {
+      provider: primary.provider,
+      model: primary.model,
+      kind: 'structured',
+      attempts: 1,
+      successes: 1,
+      timed: 1,
+      totalMs: 450,
+      checks: 1,
+      passed: 0,
+      plans: 0,
+      planned: 0,
+    },
+  ])
+  const next = learnTask(prior, { ...spec, results: [valid] })
+  const final = learnTask(next, { ...spec, results: [failure] })
+  assert.deepEqual(final, [
+    { ...prior[0], attempts: 3, successes: 2, timed: 2, totalMs: 900, checks: 2, passed: 1 },
+  ])
+  assert.equal(prior[0].attempts, 1)
+  assert.doesNotMatch(JSON.stringify(final), /PRIVATE|Return only|output|prompt/)
+  for (const patch of [
+    { attempted: undefined },
+    { attempted: false },
+    { carried: true },
+    { status: 'running' },
+    { status: 'stopped' },
+    { status: 'skipped', duplicateOf: 1 },
+    { status: 'waiting' },
+  ])
+    assert.deepEqual(learnTask(final, { ...spec, results: [{ ...valid, ...patch }] }), final)
+  for (const patch of [{ demo: true }, { handoff: true }, { steps: [manual] }])
+    assert.deepEqual(learnTask(final, { ...spec, ...patch, results: [valid] }), final)
+})
+
+test('local history is never learned as a current instruction or retained in a profile', () => {
+  const [sample] = learnTask([], {
+    ...spec,
+    prompt: 'Private past turn. Return JSON only.',
+    thread: { question: 'Write a poem.', turns: [{ question: 'Private past turn' }] },
+    results: [invalid],
+  })
+  assert.equal(sample.kind, 'writing')
+  assert.equal(sample.successes, 1)
+  assert.equal(sample.checks, 0)
+  assert.doesNotMatch(JSON.stringify(sample), /Private|poem|JSON/)
+})
+
+test('only the lead and reviewer own their respective outcomes, skipping drafts and quiet turns', () => {
+  const opening = { ...invalid, tasks: ['angle A', 'angle B'], elapsedMs: 10 }
+  const teamRun = {
+    ...spec,
+    mode: 'parallel',
+    steps: [primary, reserve],
+    team: { lead: 1, reviewer: 0, rounds: 1 },
+    results: [
+      opening,
+      failure,
+      invalid,
+      { ...invalid, status: 'skipped' },
+      invalid,
+      { ...valid, final: true },
+    ],
+  }
+  const rows = learnTask([], teamRun)
+  assert.equal(rows.length, 2)
+  const [lead, reviewer] = [reserve, primary].map((step) => rows.find((r) => r.model === step.model))
+  assert.equal(lead.plans, 1)
+  assert.equal(lead.planned, 1)
+  assert.equal(lead.attempts, 1)
+  assert.equal(lead.totalMs, 10)
+  assert.equal(lead.checks, 0)
+  assert.equal(reviewer.attempts, 1)
+  assert.equal(reviewer.totalMs, 450)
+  assert.equal(reviewer.passed, 1)
+  assert.equal(reviewer.plans, 0)
+  for (const patch of [{ auto: true }, { blind: true }])
+    assert.deepEqual(learnTask([], { ...teamRun, team: { ...teamRun.team, ...patch } }), [reviewer])
+  for (const opener of [
+    { ...opening, note: 'default assignments' },
+    { ...opening, tasks: undefined },
+    failure,
+  ]) {
+    const learned = learnTask([], { ...teamRun, results: [opener, valid, valid, failure] })
+    const host = learned.find((r) => r.model === reserve.model)
+    assert.equal(host.plans, 1)
+    assert.equal(host.planned, 0)
+    assert.equal(learned.find((r) => r.model === primary.model).successes, 0)
+  }
+})
+
+test('relay fragments cannot earn answer credit and a carried final cannot count twice', () => {
+  const relay = { ...spec, mode: 'relay', steps: [primary, reserve] }
+  const [summary] = learnTask([], {
+    ...relay,
+    results: [
+      { ...invalid, continued: true },
+      { ...valid, final: true },
+    ],
+  })
+  assert.equal(summary.model, reserve.model)
+  assert.equal(summary.passed, 1)
+  assert.deepEqual(
+    learnTask([], {
+      ...relay,
+      results: [
+        { ...invalid, continued: true },
+        { ...valid, final: true, carried: true },
+      ],
+    }),
+    [],
+  )
+})
+
+test('a failed, stopped or pending conditional review cannot reuse the rejected draft or occupy a checkpoint', async () => {
+  const { finalAnswer } = await import('../shared/conversation.mjs')
+  const { taskSnapshot } = await import('../shared/task-checkpoint.mjs')
+  const review = { ...spec, steps: [primary, reserve] }
+  for (const status of ['error', 'running', 'waiting', 'stopped']) {
+    const saved = taskSnapshot({ ...review, results: [invalid, { ...failure, status }] })
+    assert.equal(saved.interrupted, undefined)
+    assert.equal(saved.results.length, 2)
+    assert.equal(saved.results[0].output, invalid.output)
+    assert.equal(finalAnswer(saved), '')
+  }
+  const fixed = taskSnapshot({ ...review, results: [invalid, valid] })
+  assert.equal(finalAnswer(fixed), valid.output)
+  assert.equal(taskSnapshot({ ...spec, results: [failure] }).interrupted, true)
+})

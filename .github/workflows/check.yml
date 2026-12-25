@@ -29,6 +29,7 @@ jobs:
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-recovery.cjs
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-history.cjs
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-autonomy.cjs
+          NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-answer-review.cjs
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-model-limits.cjs
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-planning.cjs
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-client-refresh.cjs

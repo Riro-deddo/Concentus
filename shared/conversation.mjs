@@ -21,6 +21,9 @@ function independentAnswers(run, label) {
 // Only a finished answer can be continued. Interrupted work has its own resume
 // action, and a draft must not be passed on as though it had been reviewed.
 export function finalAnswer(run, label) {
+  // A failed review must not silently turn a rejected draft into context.
+  if (run.automatic && run.mode === 'single' && run.results.length === 2 && run.results[1].status !== 'done')
+    return ''
   const done = run.results.filter((r) => r.status === 'done' && r.output?.trim())
   const final = done.find((r) => r.final)
   if (final) return final.output

@@ -37,6 +37,8 @@ const views = [
   'TaskBoard',
   'LocalStoragePanel',
   'HealthPanel',
+  'ModelEditor',
+  'FollowUp',
 ]
 for (const view of views) {
   const chunk = chunks.find((item) => item.isDynamicEntry && basename(item.facadeModuleId) === view + '.tsx')

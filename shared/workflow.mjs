@@ -1,3 +1,4 @@
+import { checkAnswer, checkInstructions, checkMessage } from './answer-checks.mjs'
 import { joinedRelay, validateResume } from './relay-checkpoint.mjs'
 import { assignmentText, autoScope, validateTeamCheckpoint } from './team-checkpoint.mjs'
 import { blindReview, validateBlind } from './blind-review.mjs'
@@ -108,10 +109,18 @@ function contribution(answer, cap, t, sequence) {
   return { report: excerpt(answer.text, cap, t), shortened: answer.shortened || answer.text.length > cap }
 }
 
-async function discuss({ prompt, sharedMaterial, team, language }, proposals, cap, request, skip) {
+async function discuss(
+  { prompt, sharedMaterial, team, language, resumeTeam },
+  proposals,
+  cap,
+  request,
+  skip,
+) {
   const t = translator(language)
   const count = proposals.length
   const exchanges = []
+  const history = team.independent ? [...proposals] : []
+  const lastSaved = resumeTeam?.rows.at(-1)?.index ?? 0
   let previous = proposals
   for (let round = 1; round <= team.rounds; round++) {
     const start = round * count + 1
@@ -174,12 +183,20 @@ async function discuss({ prompt, sharedMaterial, team, language }, proposals, ca
       }),
     )
     exchanges.push({ round, replies })
-    if (team.independent && round < team.rounds && noNewPoints(previous, replies)) {
+    // An older checkpoint may already have a later reply. Replay it even
+    // when today's duplicate checks would otherwise end this round early.
+    if (
+      team.independent &&
+      round < team.rounds &&
+      lastSaved < start + count &&
+      noNewPoints(history, replies)
+    ) {
       const stop = t(...notices.noChanges)
       exchanges.at(-1).stop = stop
       skip(start + count, (team.rounds + 1) * count, stop)
       break
     }
+    if (team.independent && round < team.rounds) history.push(...replies)
     previous = replies
   }
   return exchanges
@@ -202,7 +219,7 @@ function freshPeer(speaker, speakers) {
 }
 
 async function liveDiscussion(
-  { prompt, sharedMaterial, team, language, resumeTeam },
+  { prompt, sharedMaterial, steps, team, language, resumeTeam },
   tasks,
   cap,
   propose,
@@ -368,6 +385,21 @@ async function liveDiscussion(
       return
     }
     const attempts = speakers.reduce((n, s) => n + s.turns - 1, 0)
+    // With identical complete drafts, let one peer challenge the shared
+    // conclusion before polling the whole group. Never collapse the drafts
+    // themselves or assume that matching answers constitute agreement.
+    const probeOnly =
+      !team.auto &&
+      policy &&
+      !partialPlan &&
+      !shortened &&
+      !steps.some((s) => s.material) &&
+      drafts.length === speakers.length &&
+      messages.length === drafts.length &&
+      !speakers.some((s) => s.failed) &&
+      !hasConcern(drafts[0].report) &&
+      !/[?？]/u.test(drafts[0].report) &&
+      drafts.every((d) => d.report === drafts[0].report)
     let target
     if (!attempts) {
       const focus = focusDrafts(drafts, prompt, sharedMaterial)
@@ -377,7 +409,13 @@ async function liveDiscussion(
       }
       target = focus.target ?? drafts[0].id
     } else {
-      if (!team.auto) return
+      if (!team.auto) {
+        // A real vote still needs explicit confirmation from everyone else.
+        // A silent or duplicate check has already consumed its slot, even
+        // on resume, and there is no new message for the others to address.
+        if (probeOnly && !policy.hasVotes) stoppedBecause = t(...notices.noChanges)
+        return
+      }
       const latest = messages.at(-1)
       // Replayed quiet turns still consume a slot and must never be polled again.
       if (speakers.some((s) => s.failed && s.turns > 1)) {
@@ -398,7 +436,7 @@ async function liveDiscussion(
     const speaker = speakers.find(
       (s) => s !== peer && s.proposed && !s.failed && s.turns === 1 && peer.last.sequence > s.seen,
     )
-    return speaker && { speaker, peer }
+    return speaker && { speaker, peer, probeOnly }
   }
 
   // A single wake-up per batch avoids attaching another Promise.race listener
@@ -434,6 +472,7 @@ async function liveDiscussion(
             if (check) {
               policy?.reserve()
               launch(check.speaker, check.peer)
+              if (check.probeOnly) return
             }
           }
           if (team.auto || stoppedBecause) {
@@ -618,7 +657,7 @@ async function collaborate(
       return {}
     }
     const exchanges = rounds
-      ? await discuss({ prompt, sharedMaterial, team, language }, reports, cap, request, skip)
+      ? await discuss({ prompt, sharedMaterial, team, language, resumeTeam }, reports, cap, request, skip)
       : []
     const replies = exchanges.flatMap((e) => e.replies)
     const note = [
@@ -642,7 +681,7 @@ async function collaborate(
   }
   const { material, note: outcome } = team.live
     ? await liveDiscussion(
-        { prompt, sharedMaterial, team, language, resumeTeam },
+        { prompt, sharedMaterial, steps, team, language, resumeTeam },
         sharedTasks,
         cap,
         propose,
@@ -654,6 +693,18 @@ async function collaborate(
     : await byRound()
   if (!material) return skip(review, review, outcome || t(...notices.noReports))
   const note = [outcome, partialPlan ? t(...notices.shortPlan) : ''].filter(Boolean).join(t('', ' '))
+  // The final call is already reserved. Check complete drafts only and do
+  // not treat a discussion message as the user's formatted deliverable.
+  const requirements = team.independent ? checkInstructions(prompt) : []
+  const drafts = team.live ? material.messages : material.proposals
+  const mistakes =
+    team.independent &&
+    drafts?.some(
+      (m) =>
+        m.seenThrough === undefined &&
+        !m.shortened &&
+        checkAnswer(prompt, m.report).failed.includes('arithmetic'),
+    )
   const reviewer = await request({
     index: review,
     stepIndex: team.reviewer,
@@ -697,6 +748,23 @@ async function collaborate(
           ]
         : []),
       ...(team.independent && rounds ? [finalCheck(t)] : []),
+      ...(mistakes
+        ? [
+            t(
+              '本地检查发现提案中有不成立的等式，请从原始数据独立复算。',
+              'A draft contains an invalid equation. Recompute independently from the original data.',
+            ),
+          ]
+        : []),
+      ...(requirements.length ? [checkMessage(requirements, language)] : []),
+      ...(requirements.includes('length')
+        ? [
+            t(
+              '字符上限包括代码、标点、空格和换行。请预留余量。',
+              'For character limits include code, punctuation, spaces and newlines. Leave a margin.',
+            ),
+          ]
+        : []),
       reviewInstructions(prompt, t, team.independent),
       reference(t) + '\n' + JSON.stringify(material),
     ].join('\n\n'),

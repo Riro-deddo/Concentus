@@ -1,4 +1,5 @@
-import { autoDescription, autoPlan } from '../shared/auto-plan.mjs'
+import { routingContext } from './modelProfiles'
+import { autoDescription, autoPlan, pickLead } from '../shared/auto-plan.mjs'
 import { locale, t, systemText } from './i18n'
 import { useId, useState } from 'react'
 import { maxCalls, validateBudget } from '../shared/budget.mjs'
@@ -25,11 +26,15 @@ function Role({
   steps,
   current,
   review = false,
+  automatic = false,
+  blind = false,
   patch,
 }: {
   steps: Slot[]
   current?: Slot
   review?: boolean
+  automatic?: boolean
+  blind?: boolean
   patch: Patch
 }) {
   const followLead = t('跟随主模型', 'Use lead')
@@ -45,16 +50,21 @@ function Role({
         }
       >
         {current && <ModelLogo model={current} />}
-        <b>{current ? modelName(current) : followLead}</b>
+        <b>
+          {automatic && t('自动 · ', 'Auto · ')}
+          {current ? modelName(current) : followLead}
+        </b>
         <ChevronDown className="down" />
         <select
-          value={current?.id ?? ''}
+          value={automatic ? '' : (current?.id ?? '')}
           aria-label={name}
           onChange={(e) =>
-            patch(review ? { reviewer: e.target.value || undefined } : { lead: e.target.value })
+            patch(review ? { reviewer: e.target.value || undefined } : { lead: e.target.value || undefined })
           }
         >
-          {review && <option value="">{followLead}</option>}
+          {(review || !blind) && (
+            <option value="">{review ? followLead : t('自动选主模型', 'Choose lead automatically')}</option>
+          )}
           {steps.map((s, i) => (
             <option key={s.id} value={s.id}>
               {i + 1}. {modelName(s)} · {sources[s.provider].name}
@@ -214,14 +224,14 @@ export function Roles({
   const threshold = Math.floor(Number(value) * 0.85) || 0
   const mode = currentMode(draft)
   if (mode === 'auto') {
-    const plan = autoPlan(draft)
+    const plan = autoPlan(draft, routingContext(draft))
     return (
       <small className="mode-description" aria-live="polite">
         {draft.prompt.trim() && steps.length
           ? autoDescription(plan, t)
           : t(
-              '只从已选模型中按顺序选择，发送前可核对方案。',
-              'Uses your selected models in priority order. Review the plan before sending.',
+              '根据任务和本机记录从候选中选择，发送前可核对。',
+              'Uses the task and local performance to choose among your candidates.',
             )}
       </small>
     )
@@ -240,11 +250,18 @@ export function Roles({
         {t('请选择至少两个模型', 'Choose at least two models')}
       </button>
     )
+  const lead = draft.mode === 'parallel' ? pickLead(draft, routingContext(draft)) : undefined
   if (draft.mode === 'parallel')
     return (
       <>
         <div className="role-bar">
-          <Role steps={steps} current={steps.find((s) => s.id === draft.lead) ?? steps[0]} patch={patch} />
+          <Role
+            steps={steps}
+            blind={draft.blind}
+            automatic={!draft.blind && !steps.some((s) => s.id === draft.lead)}
+            current={steps.find((s) => s.id === lead) ?? steps[0]}
+            patch={patch}
+          />
           <Role steps={steps} current={steps.find((s) => s.id === draft.reviewer)} review patch={patch} />
           <label className="role-switch discuss-switch">
             {t('讨论', 'Discussion')}
@@ -380,7 +397,7 @@ export function ModelPicker({ draft, clients, toggle, edit, connect, close, patc
         <div className="line">
           <small>
             {draft.auto
-              ? t('按优先级选择，至少 1 个', 'Choose at least one, in priority order')
+              ? t('至少选 1 个，同分时按顺序', 'Choose at least one. Order breaks ties.')
               : mode === 'single'
                 ? t('选择一个模型', 'Choose one model')
                 : relay

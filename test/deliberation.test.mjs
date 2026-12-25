@@ -229,6 +229,131 @@ test('Manual live agreement needs every affirmative vote even when independent a
   }
 })
 
+test('Matching independent drafts pay for one challenge before a quiet handoff to review', async () => {
+  for (const [language, reply] of [
+    ['en', pass],
+    ['en', 'Reply to #1:\r\nEast gate'],
+    ['en', 'Reply to #1: Agreed. Nothing else to add.'],
+    ['zh', '回应 #1：同意，暂无其他补充。'],
+  ]) {
+    const input = { ...spec(4, { live: true, callBudget: 14 }), language }
+    const { calls, review, results } = await run(input, ({ index }) => (index <= 4 ? 'East gate' : reply))
+    assert.deepEqual(
+      calls.map((r) => r.index),
+      [0, 1, 2, 3, 4, 6, 13],
+    )
+    assert.match(calls[5].prompt, /Counterexample check|反例审查/)
+    assert.equal(results[6].status, 'skipped')
+    assert.equal(results[6].attempted, true)
+    assert.equal(results[5].attempted, undefined)
+    assert.equal(review.messages.length, 4)
+    assert.equal(review.unanimous, false)
+    assert.match(runMessage(review.stop, 'en'), /no new points/i)
+    assert.match(runMessage(review.stop, 'zh'), /没有新增观点/)
+  }
+})
+
+test('A published objection reopens matching drafts, even after an agreement phrase', async () => {
+  for (const concern of [
+    'Agreed. Nothing else to add.\nOpen issue: Weekend times are uncertain.',
+    '同意，暂无补充。不过我仍有保留，周末开放时间存疑。',
+  ]) {
+    const input = spec(3, { live: true, callBudget: 10 })
+    const { calls, review } = await run(input, ({ index }) =>
+      index <= 3 ? 'Gate A' : index === 5 ? concern : agree,
+    )
+    assert.equal(review.unanimous, false)
+    assert.equal(review.messages[3].report, concern)
+    const readers = calls.slice(5, -1)
+    assert.deepEqual(
+      readers.map((r) => r.index),
+      [4, 6],
+    )
+    assert.ok(readers.every((r) => packet(r).messages.at(-1).report === concern))
+  }
+})
+
+test('Never batch away distinct proposals, concerns, missing context or recipient-only materials', async () => {
+  for (const [one, two, attachment] of [
+    ['Gate A', 'Gate B'],
+    ['Gate A?', 'Gate A?'],
+    ['Open issue: hours', 'Open issue: hours'],
+    ['apply()\n    next()', 'apply()\n  next()'],
+    ['X'.repeat(65_000), 'X'.repeat(65_000)],
+    ['Same', 'Same', 'Private source'],
+  ]) {
+    const input = spec(2, { live: true, callBudget: 8 })
+    if (attachment) input.steps[0].material = attachment
+    const { calls, review } = await run(input, ({ index }) => (index === 1 ? one : index === 2 ? two : pass))
+    assert.equal(calls.length, 6)
+    assert.equal(review.unanimous, false)
+    assert.equal(review.messages.length, 2)
+  }
+})
+
+test('Resume never pays again for a completed quiet probe or treats it as a vote', async () => {
+  const input = spec(3, { live: true, callBudget: 11 })
+  const { results } = await run(input, ({ index }) => (index <= 3 ? 'Gate A' : pass))
+  // Interrupt after the probe settles but before the dispatcher skips unused slots.
+  for (const [i, row] of results.entries()) {
+    if (i > 3 && i !== 5) results[i] = { status: 'pending' }
+  }
+  const resumeTeam = teamCheckpoint({ ...input, results })
+  assert.equal(resumeTeam.reviewOnly, undefined)
+  assert.deepEqual(resumeTeam.quiet, [{ index: 5, seenThrough: 3 }])
+  const restored = await run({ ...input, resumeTeam }, () => assert.fail('unnecessary replay'))
+  assert.deepEqual(
+    restored.calls.map((c) => c.index),
+    [10],
+  )
+  assert.equal(restored.review.unanimous, false)
+  assert.equal(restored.results[5].carried, true)
+  assert.match(restored.review.stop, /Occupied 6 of 11 discussion slots including reused steps/)
+})
+
+test('Auto stops on a multiline echo of an existing concern without losing the concern', async () => {
+  const issue = 'Open issue: Closing time is unverified.'
+  const { calls, review, results } = await run(auto(3), ({ index }) =>
+    index <= 3 ? (index === 1 ? issue : 'Use gate A') : 'Reply to #1:\n' + issue,
+  )
+  assert.equal(calls.length, 5)
+  assert.equal(results[5].duplicateOf, 1)
+  assert.equal(review.messages[0].report, issue)
+  assert.equal(review.unanimous, false)
+  assert.match(results.at(-1).note, /concerns for review/)
+})
+
+test('Fixed rounds stop when a second exchange cycles back to the independent drafts', async () => {
+  const { calls, review } = await run(
+    spec(2, { rounds: 3 }),
+    ({ index }) => ['', 'Use A', 'Use B', 'Try C', 'Try D', 'Reply to #2:\nUse B', '暂无新观点。'][index],
+  )
+  assert.equal(calls.length, 8)
+  assert.equal(review.exchanges.length, 2)
+  assert.match(review.exchanges.at(-1).stop, /no new points/)
+})
+
+test('New early stops do not discard a later objection saved by a previous version', async () => {
+  const input = spec()
+  const tasks = ['a', 'b']
+  const saved = [
+    assignmentText(tasks),
+    'Use gate A',
+    'Use gate B',
+    'No further comments.',
+    'Nothing more to add.',
+    'Open issue: gate A closes at noon.',
+    'Check the Saturday schedule.',
+  ]
+  const resumeTeam = { tasks, rows: saved.map((output, index) => ({ index, output })) }
+  const { calls, review } = await run({ ...input, resumeTeam }, () => assert.fail('unexpected retry'))
+  assert.deepEqual(
+    calls.map((r) => r.index),
+    [7],
+  )
+  assert.equal(review.exchanges[1].replies[0].report, saved[5])
+})
+
 test('Auto replay keeps local opening, exact positions and quiet turns without paying twice', async () => {
   const input = auto()
   const { results } = await run(input, ({ index }) => (index <= 2 ? 'Gate ' + index : pass))
