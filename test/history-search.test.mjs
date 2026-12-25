@@ -1,6 +1,25 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { groupHistory, searchHistory } from '../shared/history-search.mjs'
+import { conversationRows, groupHistory, searchHistory } from '../shared/history-search.mjs'
+
+test('sidebar links only direct follow-ups and keeps interrupted, branched and orphaned records reachable', () => {
+  const root = { id: 'a', prompt: 'same' }
+  const unrelated = { id: 'b', prompt: 'same' }
+  const next = { id: 'c', thread: { parentId: 'a' } }
+  const last = { id: 'd', thread: { parentId: 'c' } }
+  const stopped = { id: 'e', thread: { parentId: 'd' }, interrupted: true }
+  const branch = { id: 'f', thread: { parentId: 'c' } }
+  const all = [stopped, last, branch, next, unrelated, root]
+  const rows = conversationRows(all)
+  assert.deepEqual([...rows.keys()], [stopped, last, branch, unrelated])
+  assert.deepEqual(rows.get(last), [root, next, last])
+  assert.deepEqual(conversationRows([last, root]).get(last), [last])
+  const cycle = [
+    { id: 'one', thread: { parentId: 'two' } },
+    { id: 'two', thread: { parentId: 'one' } },
+  ]
+  assert.equal(new Set([...conversationRows(cycle).values()].flat()).size, 2)
+})
 
 test('history groups use local calendar days, keep row order and omit empty groups', () => {
   const now = new Date(2026, 0, 1, 1).getTime()

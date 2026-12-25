@@ -1,8 +1,8 @@
+import { ChatStream, type SendOrigin } from './ChatStream'
 import { MaterialSummary } from './MaterialSummary'
-import { locale, systemText, t } from './i18n'
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { locale, systemText, t, useLanguage } from './i18n'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
-  ArrowDown,
   BookmarkPlus,
   Check,
   ChevronRight,
@@ -11,7 +11,6 @@ import {
   GitCompareArrows,
   MessagesSquare,
   Pencil,
-  Square,
 } from 'lucide-react'
 import {
   display,
@@ -45,6 +44,7 @@ import { WebReply, type Replies } from './Web'
 import './conversation.css'
 import './execution-log.css'
 import './web.css'
+import './chat.css'
 
 const AnswerDiff = onDemand(() => import('./AnswerDiff').then((m) => m.AnswerDiff))
 
@@ -161,27 +161,71 @@ function Prompt({ text }: { text: string }) {
   )
 }
 
-function EarlierTurns({ run }: { run: Run }) {
-  const turns = run.thread?.turns
-  if (!turns?.length) return null
+type VisibleTurn = { question: string; answer: string; speaker?: Step }
+
+// Only a direct single-model follow-up keeps a full display copy in this
+// mounted conversation. It is never saved or used as a request. For a
+// comparison the user's chosen excerpts are the only source of prior turns.
+function EarlierTurns({ run, active, parent }: { run: Run; active: boolean; parent?: string }) {
+  const [memory, remember] = useState<{ id: string; turns: VisibleTurn[]; previous?: VisibleTurn[] }>()
+  // Stored context only guarantees these two fields. Only a response from
+  // this mounted session can supply the speaker shown above an older reply.
+  const saved = useMemo(
+    () => run.thread?.turns.map(({ question, answer }) => ({ question, answer })),
+    [run.thread?.turns],
+  )
+  const prior = memory && memory.id === parent && memory.turns.length ? memory.turns : saved
+  const turns = memory?.id === run.id ? memory.previous : prior
+  useLayoutEffect(() => {
+    if (active || memory?.id === run.id) return
+    const result = run.results[0]
+    if (run.mode !== 'single' || result?.status !== 'done' || !result.output) {
+      remember({ id: run.id, turns: [], previous: prior })
+      return
+    }
+    const { provider, model } = run.steps[0]
+    const speaker = { provider, model, instruction: '' }
+    const recent: VisibleTurn[] = [
+      ...(prior ?? []),
+      { question: question(run), answer: result.output, speaker },
+    ]
+    let size = 0
+    const retained = []
+    for (let i = recent.length - 1; i >= 0 && retained.length < 24; i--) {
+      size += recent[i].question.length + recent[i].answer.length
+      if (size > 512000) break
+      retained.unshift(recent[i])
+    }
+    remember({ id: run.id, turns: retained, previous: prior })
+  }, [run, active, parent])
+  return turns?.length ? <PreviousMessages turns={turns} /> : null
+}
+
+// A streaming token should not re-render the Markdown and controls of old replies.
+const PreviousMessages = memo(function PreviousMessages({ turns }: { turns: VisibleTurn[] }) {
+  useLanguage()
   return (
     <section className="earlier-turns" aria-label={t('先前对话', 'Earlier conversation')}>
-      {turns.map((turn, i) => (
+      {turns.map((turn: VisibleTurn, i) => (
         <div key={i}>
           <Prompt text={turn.question} />
-          <details className="earlier-answer">
-            <summary>
-              <ChevronRight />
-              <b>{t('第 ' + (i + 1) + ' 轮回答', 'Answer ' + (i + 1))}</b>
-              <span>{turn.answer.replace(/[#*|`>\s]+/g, ' ').slice(0, 100)}</span>
-            </summary>
-            <AnswerBody text={turn.answer} />
-          </details>
+          <article className="turn earlier-answer">
+            <div className="line turn-head">
+              <div className="name">
+                {turn.speaker ? <ModelLogo model={turn.speaker} /> : <MessagesSquare aria-hidden />}
+                <h3>{turn.speaker ? display(turn.speaker) : t('先前回答', 'Earlier answer')}</h3>
+              </div>
+            </div>
+            <div className="turn-response">
+              <AnswerBody text={turn.answer} />
+              <CopyButton text={turn.answer} />
+            </div>
+          </article>
         </div>
       ))}
     </section>
   )
-}
+})
 
 function roleName(run: Run, index: number, item: Result) {
   if (item.carried && run.mode !== 'relay')
@@ -306,7 +350,7 @@ function Turn({ run, index, step, active, replies }: TurnProps) {
       {active && item.status === 'handoff' && item.webPrompt && isWeb(step.provider) && (
         <WebReply {...replies} index={index} run={run} provider={step.provider} prompt={item.webPrompt} />
       )}
-      {item.status === 'running' && !live && (
+      {item.status === 'running' && !live && !item.output && (
         <p className="waiting">
           <i className="spinner" />
           {t('等待结果…', 'Waiting for a reply…')}
@@ -318,7 +362,9 @@ function Turn({ run, index, step, active, replies }: TurnProps) {
           {item.status === 'done' ? (
             <AnswerBody key={run.id} text={item.output} />
           ) : (
-            <pre className="turn-text">{item.output}</pre>
+            <pre className="turn-text" data-streaming={item.status === 'running' || undefined}>
+              {item.output}
+            </pre>
           )}
           {(!live || item.final) && <CopyButton text={item.output} />}
         </div>
@@ -350,9 +396,8 @@ function discussionCount(proposals: number, replies: number) {
 function LiveDiscussion({ run, active, render }: DiscussionProps) {
   const feed = useRef<HTMLDivElement>(null)
   const firstPending = useRef<number | undefined>(undefined)
-  const [following, setFollowing] = useState(true)
-  const [showAll, setShowAll] = useState<boolean>()
-  const wasActive = useRef(active)
+  // Preserve the reader's place at completion. History opens on the review.
+  const [showAll, setShowAll] = useState(active)
   const review = run.results.length - 1
   const final = run.results[review].final
   const messages = run.results.flatMap((item, index) =>
@@ -368,7 +413,7 @@ function LiveDiscussion({ run, active, render }: DiscussionProps) {
   const pending = handoffs.at(0)
   const spoken = messages.filter((i) => i > 0 && i < review && run.results[i].status === 'done')
   const replies = spoken.filter((i) => i > run.steps.length).length
-  const transcript = active || !final || (showAll ?? !following)
+  const transcript = active || !final || showAll
   const skipped = new Set(
     run.results
       .filter((r) => r.status === 'skipped' && r.note && (!run.team?.callBudget || r.attempted || !final))
@@ -376,35 +421,17 @@ function LiveDiscussion({ run, active, render }: DiscussionProps) {
   )
 
   useLayoutEffect(() => {
-    // Start a long final answer at the top unless the reader chose to stay in the discussion.
-    if (wasActive.current && !active && !transcript) window.scrollTo(0, 0)
-    wasActive.current = active
-  }, [active, transcript])
-
-  useEffect(() => {
-    if (!active) return
-    const track = () => {
-      if (feed.current) setFollowing(feed.current.getBoundingClientRect().bottom <= window.innerHeight + 48)
-    }
-    window.addEventListener('scroll', track, { passive: true })
-    return () => window.removeEventListener('scroll', track)
-  }, [active])
-
-  useLayoutEffect(() => {
-    // Never pull someone away from a reply form or a passage they are reading.
-    if (!active || !feed.current || !following || !window.getSelection()?.isCollapsed) return
-    const changed = firstPending.current !== pending
+    if (!active || !feed.current || pending === undefined || firstPending.current === pending) return
     firstPending.current = pending
-    if (pending !== undefined) {
-      const form = feed.current.querySelector('.live-handoffs .turn')
-      if (changed && form && !feed.current.querySelector('textarea:focus')) {
-        form.scrollIntoView({ block: 'nearest' })
-      }
+    const el = feed.current.closest('.chat-scroll')
+    if (
+      !el ||
+      el.scrollHeight - el.scrollTop - el.clientHeight > 48 ||
+      feed.current.querySelector('textarea:focus')
+    )
       return
-    }
-    const overflow = feed.current.getBoundingClientRect().bottom - window.innerHeight + 22
-    if (overflow > 0) window.scrollBy(0, overflow)
-  }, [active, following, pending, run.results])
+    feed.current.querySelector('.live-handoffs .turn')?.scrollIntoView({ block: 'nearest' })
+  }, [active, pending])
 
   return (
     <div className="discussion live-discussion">
@@ -440,20 +467,12 @@ function LiveDiscussion({ run, active, render }: DiscussionProps) {
       ) : (
         <div className="discussion-final">{render(review)}</div>
       )}
-      {active && !following && (
+      {!!handoffs.length && (
         <button
           className="live-follow"
-          onClick={() => {
-            const log = feed.current
-            if (handoffs.length) log?.querySelector('.live-handoffs')?.scrollIntoView({ block: 'start' })
-            else {
-              setFollowing(true)
-              log?.scrollIntoView({ block: 'end' })
-            }
-          }}
+          onClick={() => feed.current?.querySelector('.live-handoffs')?.scrollIntoView({ block: 'start' })}
         >
-          <ArrowDown />
-          {handoffs.length ? t('查看待回填', 'View pending replies') : t('跟随最新发言', 'Follow latest')}
+          {t('查看待回填', 'View pending replies')}
         </button>
       )}
     </div>
@@ -648,20 +667,18 @@ export function Results({
   run,
   unsaved,
   active,
-  stop,
+  entryPoint,
   edit,
   saveFlow,
   resumeProps,
   followUp,
-  boardButton,
   ...replies
 }: {
-  boardButton?: ReactNode
+  entryPoint?: SendOrigin
   followUp?: ReactNode
   unsaved?: boolean
   run: Run
   active: boolean
-  stop: () => void
   edit: () => void
   saveFlow: () => void
   resumeProps: { clients: Client[]; native: boolean; teamSupported: boolean; execute: (spec: Spec) => void }
@@ -697,105 +714,123 @@ export function Results({
   const saveLabel = t('保存为常用组合', 'Save as preset')
   const exportLabel = t('导出', 'Export')
   return (
-    <div
-      className={
-        'conversation' + (compare ? ' compare' : '') + (active && run.team?.live ? ' live-active' : '')
-      }
-    >
-      <div className="line conversation-bar">
-        <h1>
-          {ModeIcon && <ModeIcon aria-hidden />}
-          {runTitle(run)}
-        </h1>
-        {boardButton}
-        {active ? (
-          <button className="danger" onClick={stop}>
-            <Square />
-            {t('停止执行', 'Stop')}
-          </button>
-        ) : (
-          <div className="tools">
-            <button onClick={edit} aria-label={editLabel} title={editLabel}>
-              <Pencil />
-              <span>{editLabel}</span>
-            </button>
-            <button onClick={saveFlow} aria-label={saveLabel} title={saveLabel}>
-              <BookmarkPlus />
-              <span>{saveLabel}</span>
-            </button>
-            <button
-              onClick={() => exportRun(run, usageMarkdown(run), traceMarkdown(run))}
-              aria-label={exportLabel}
-              title={exportLabel}
-            >
-              <Download />
-              <span>{exportLabel}</span>
-            </button>
-          </div>
-        )}
-      </div>
-      <div className="result-summary">
-        <div className="conversation-state" role="status">
-          {active
-            ? waiting
-              ? t('等待回填回复', 'Awaiting your reply')
-              : phase(run) + (limit ? '' : t(' · 已完成 ', ' · Completed ') + count + ' / ' + rows.length)
-            : completionLabel(run)}
-          {limit &&
-            ' · ' +
-              (run.demo ? t('模拟 ', 'Simulated ') : t('讨论进度 ', 'Discussion slots ')) +
-              attempted +
-              ' / ' +
-              limit +
-              t(' 步', ' steps')}
-          {active &&
-            !run.budget &&
-            !run.demo &&
-            !limit &&
-            freshCalls > 0 &&
-            ' · ' + t('调用 ' + freshCalls + ' 次', freshCalls + (freshCalls === 1 ? ' call' : ' calls'))}
-          {inFlight > 1 && ' · ' + inFlight + t(' 个模型并发中', ' models running')}
-          {run.demo && t(' · 离线演练（未调用模型）', ' · Offline demo (no models called)')}
-        </div>
-        {active && <Elapsed key={run.id} start={run.time} />}
-        {answers.length >= 2 && (
-          <button type="button" aria-expanded={open} onClick={() => setDiffRun(open ? undefined : run.id)}>
-            <GitCompareArrows />
-            {open ? t('收起差异', 'Hide changes') : t('查看差异', 'Show changes')}
-          </button>
-        )}
-        {run.budget && <BudgetReport summary={run.budget} limits={run.limits} />}
-        {!active && <UsageSummary run={run} />}
-      </div>
-      {!run.demo && <ExecutionLog key={'log-' + run.id} run={run} rows={rows} />}
-      <EarlierTurns key={'turns-' + run.id} run={run} />
-      <Prompt text={question(run)} />
-      <MaterialSummary spec={run} />
-      {!active && !unsaved && <ResumeTask key={'resume-' + run.id} source={run} {...resumeProps} />}
-      {open && <AnswerDiff key={'diff-' + run.id} answers={answers} />}
+    <div className={'conversation' + (compare ? ' compare' : '') + (run.mode === 'single' ? ' solo' : '')}>
+      <ChatStream id={run.id} active={active} origin={entryPoint} composer={followUp}>
+        <EarlierTurns run={run} active={active} parent={entryPoint?.parent} />
+        <section key={run.id} className="chat-latest" aria-label={t('当前问答', 'Current exchange')}>
+          <Prompt text={question(run)} />
+          <MaterialSummary spec={run} />
+          {!active && !unsaved && <ResumeTask key={'resume-' + run.id} source={run} {...resumeProps} />}
 
-      {run.team?.live ? (
-        <LiveDiscussion key={'live-' + run.id} run={run} active={active} render={(i) => turn(rows[i], i)} />
-      ) : run.team?.rounds ? (
-        <Discussion key={'discussion-' + run.id} run={run} active={active} render={(i) => turn(rows[i], i)} />
-      ) : collaborative ? (
-        <>
-          <details key={run.id} className="exchange" open={active || final < 0}>
-            <summary>
-              <ChevronRight />
-              <b>{run.team ? t('模型交流记录', 'Discussion log') : t('接力记录', 'Relay log')}</b>
-              <small>{recordSummary(run)}</small>
-            </summary>
-            <div className="exchange-log">{rows.map((step, i) => (i === final ? null : turn(step, i)))}</div>
-          </details>
-          {final >= 0 && turn(rows[final], final)}
-        </>
-      ) : (
-        <div className={compare ? 'outputs parallel' + (trio ? ' web-trio' : '') : 'plain-results'}>
-          {rows.map(turn)}
-        </div>
-      )}
-      {!active && followUp}
+          {run.team?.live ? (
+            <LiveDiscussion
+              key={'live-' + run.id}
+              run={run}
+              active={active}
+              render={(i) => turn(rows[i], i)}
+            />
+          ) : run.team?.rounds ? (
+            <Discussion
+              key={'discussion-' + run.id}
+              run={run}
+              active={active}
+              render={(i) => turn(rows[i], i)}
+            />
+          ) : collaborative ? (
+            <>
+              <details key={run.id} className="exchange" open={active || final < 0}>
+                <summary>
+                  <ChevronRight />
+                  <b>{run.team ? t('模型交流记录', 'Discussion log') : t('接力记录', 'Relay log')}</b>
+                  <small>{recordSummary(run)}</small>
+                </summary>
+                <div className="exchange-log">
+                  {rows.map((step, i) => (i === final ? null : turn(step, i)))}
+                </div>
+              </details>
+              {final >= 0 && turn(rows[final], final)}
+            </>
+          ) : (
+            <div className={compare ? 'outputs parallel' + (trio ? ' web-trio' : '') : 'plain-results'}>
+              {rows.map(turn)}
+            </div>
+          )}
+
+          <footer className="chat-activity">
+            <div className="line conversation-bar">
+              <h1>
+                {ModeIcon && <ModeIcon aria-hidden />}
+                {runTitle(run)}
+              </h1>
+              {!active && (
+                <div className="tools">
+                  <button onClick={edit} aria-label={editLabel} title={editLabel}>
+                    <Pencil />
+                    <span>{editLabel}</span>
+                  </button>
+                  <button onClick={saveFlow} aria-label={saveLabel} title={saveLabel}>
+                    <BookmarkPlus />
+                    <span>{saveLabel}</span>
+                  </button>
+                  <button
+                    onClick={() => exportRun(run, usageMarkdown(run), traceMarkdown(run))}
+                    aria-label={exportLabel}
+                    title={exportLabel}
+                  >
+                    <Download />
+                    <span>{exportLabel}</span>
+                  </button>
+                </div>
+              )}
+            </div>
+            <div className="result-summary">
+              <div className="conversation-state" role="status">
+                {active
+                  ? waiting
+                    ? t('等待回填回复', 'Awaiting your reply')
+                    : phase(run) +
+                      (limit || run.mode === 'single'
+                        ? ''
+                        : t(' · 已完成 ', ' · Completed ') + count + ' / ' + rows.length)
+                  : run.mode === 'single' && count === 1 && !run.demo
+                    ? null
+                    : completionLabel(run)}
+                {limit &&
+                  ' · ' +
+                    (run.demo ? t('模拟 ', 'Simulated ') : t('讨论进度 ', 'Discussion slots ')) +
+                    attempted +
+                    ' / ' +
+                    limit +
+                    t(' 步', ' steps')}
+                {active &&
+                  !run.budget &&
+                  !run.demo &&
+                  !limit &&
+                  freshCalls > 0 &&
+                  ' · ' +
+                    t('调用 ' + freshCalls + ' 次', freshCalls + (freshCalls === 1 ? ' call' : ' calls'))}
+                {inFlight > 1 && ' · ' + inFlight + t(' 个模型并发中', ' models running')}
+                {run.demo && t(' · 离线演练（未调用模型）', ' · Offline demo (no models called)')}
+              </div>
+              {active && <Elapsed key={run.id} start={run.time} />}
+              {answers.length >= 2 && (
+                <button
+                  type="button"
+                  aria-expanded={open}
+                  onClick={() => setDiffRun(open ? undefined : run.id)}
+                >
+                  <GitCompareArrows />
+                  {open ? t('收起差异', 'Hide changes') : t('查看差异', 'Show changes')}
+                </button>
+              )}
+              {run.budget && <BudgetReport summary={run.budget} limits={run.limits} />}
+              {!active && <UsageSummary run={run} />}
+            </div>
+            {!run.demo && <ExecutionLog key={'log-' + run.id} run={run} rows={rows} />}
+          </footer>
+          {open && <AnswerDiff key={'diff-' + run.id} answers={answers} />}
+        </section>
+      </ChatStream>
     </div>
   )
 }

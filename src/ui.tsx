@@ -29,7 +29,7 @@ import {
 } from 'lucide-react'
 import github from '@lobehub/icons-static-svg/icons/github.svg'
 import { recentCombinations } from '../shared/recent-combinations.mjs'
-import { groupHistory } from '../shared/history-search.mjs'
+import { conversationRows, groupHistory } from '../shared/history-search.mjs'
 import type { SavedFlow } from '../shared/saved-flows.mjs'
 import {
   brand,
@@ -192,6 +192,7 @@ type ShellProps = {
   openRun: (run: Run) => void
   removeRun: (run?: Run) => void
   removeRecent: (flow?: SavedFlow) => void
+  conversationTitle?: string
   currentId?: string
   flows: SavedFlow[]
   selectedFlow?: SavedFlow
@@ -271,6 +272,59 @@ function RecentRow({
   )
 }
 
+function HistoryShortcut({ turns, p }: { turns: Run[]; p: ShellProps }) {
+  const [open, setOpen] = useState(false)
+  const row = (r: Run) => (
+    <div
+      key={r.id}
+      className={'history-entry' + (p.view === 'results' && r.id === p.currentId ? ' active' : '')}
+    >
+      <button onClick={() => p.openRun(r)} title={question(r).slice(0, 120)}>
+        {r.interrupted && !r.resumedBy && (
+          <span className="interrupted-mark" aria-label={t('未完成', 'Interrupted')} />
+        )}
+        <span>{question(r).slice(0, 120)}</span>
+      </button>
+      <button
+        className="flow-more side-remove"
+        title={t('删除记录', 'Delete task')}
+        aria-label={t('删除历史记录 ', 'Delete task ') + question(r).slice(0, 40)}
+        onClick={() => p.removeRun(r)}
+      >
+        <Trash2 />
+      </button>
+    </div>
+  )
+  if (turns.length === 1) return row(turns[0])
+  const title = question(turns[0]).slice(0, 120)
+  const label = t(
+    '查看对话记录，共 ' + turns.length + ' 轮',
+    'Conversation history, ' + turns.length + ' turns',
+  )
+  const current = p.view === 'results' && turns.some((r) => r.id === p.currentId)
+  return (
+    <div className="history-thread">
+      <div className={'history-entry' + (current && !open ? ' active' : '')}>
+        <button onClick={() => p.openRun(turns[turns.length - 1])} title={title}>
+          <span>{title}</span>
+        </button>
+        <button
+          type="button"
+          className="expand-turns"
+          onClick={() => setOpen(!open)}
+          aria-expanded={open}
+          aria-label={label}
+          title={label}
+        >
+          {turns.length}
+          <ChevronDown />
+        </button>
+      </div>
+      {open && <div className="history-turns">{turns.map(row)}</div>}
+    </div>
+  )
+}
+
 export function Shell(p: ShellProps) {
   const drawer = p.mobile && p.menu
   const closeDrawer = useRef<HTMLButtonElement>(null)
@@ -295,7 +349,8 @@ export function Shell(p: ShellProps) {
   const recent = useMemo(() => recentCombinations(p.history, sources), [p.history])
   const [hideHistory, setHideHistory] = useState(false)
   const selected = p.view === 'compose' ? p.selectedFlow : undefined
-  const groups = groupHistory(p.history)
+  const threads = useMemo(() => conversationRows(p.history), [p.history])
+  const groups = groupHistory(Array.from(threads.keys()))
   const browserLabel = t('打开或收起浏览器', 'Show or hide browser')
   const serviceStatus =
     p.online === undefined
@@ -368,7 +423,7 @@ export function Shell(p: ShellProps) {
             <LayoutGrid />
             {t('我的模型', 'My models')}
           </button>
-          {p.active && (
+          {p.active && p.view !== 'results' && (
             <button className="active" onClick={() => p.nav('results')}>
               <i className="spinner" />
               {t('执行中', 'Running')}
@@ -476,30 +531,10 @@ export function Shell(p: ShellProps) {
                 groups.map(({ label, runs }) => (
                   <div key={label} className="recent-group">
                     <small>{systemText(label)}</small>
-                    {runs.map((r) => (
-                      <div
-                        key={r.id}
-                        className={
-                          'history-entry' +
-                          (p.view === 'results' && !p.active && r.id === p.currentId ? ' active' : '')
-                        }
-                      >
-                        <button onClick={() => p.openRun(r)} title={question(r).slice(0, 120)}>
-                          {r.interrupted && !r.resumedBy && (
-                            <span className="interrupted-mark" aria-label={t('未完成', 'Interrupted')} />
-                          )}
-                          <span>{question(r).slice(0, 120)}</span>
-                        </button>
-                        <button
-                          className="flow-more side-remove"
-                          title={t('删除记录', 'Delete task')}
-                          aria-label={t('删除历史记录 ', 'Delete task ') + question(r).slice(0, 40)}
-                          onClick={() => p.removeRun(r)}
-                        >
-                          <Trash2 />
-                        </button>
-                      </div>
-                    ))}
+                    {runs.map((r) => {
+                      const turns = threads.get(r)!
+                      return <HistoryShortcut key={turns[0].id} turns={turns} p={p} />
+                    })}
                   </div>
                 ))}
             </nav>
@@ -621,7 +656,9 @@ export function Shell(p: ShellProps) {
           >
             <PanelLeft />
           </button>
-          <b title={selected?.name}>{selected?.name ?? pages[p.view]}</b>
+          <b title={p.conversationTitle ?? selected?.name}>
+            {p.conversationTitle || selected?.name || pages[p.view]}
+          </b>
           <span
             className="service"
             data-workbench-mounted="true"

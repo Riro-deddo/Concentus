@@ -1,5 +1,5 @@
 import { language, systemText, t, useLanguage } from './i18n'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { fetchClients, startScan } from './clientRefresh'
 import { carriedResults } from '../shared/relay-checkpoint.mjs'
@@ -74,6 +74,7 @@ import {
   sameRun,
   isSummary,
   readHistory,
+  prepareHistory,
   changeHistory,
   flushHistory,
   discardUnsavedHistory,
@@ -81,7 +82,7 @@ import {
   watchHistory,
   unreadableHistory,
 } from './historyStore'
-import { MessagesSquare, Plus } from 'lucide-react'
+import { Plus } from 'lucide-react'
 import {
   attachToSpec,
   cascading,
@@ -260,6 +261,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     for (const item of previousHistory.current) if (!kept.has(item.id)) forgetFollowUp(item.id)
     previousHistory.current = history
   }, [history])
+  const [entryPoint, setEntryPoint] = useState<import('./ChatStream').SendOrigin>()
   const [active, setActive] = useState<Run | null>(null)
   const [draftReplies, setReplies] = useState<Record<number, string>>({})
   const pendingReplies = useRef(new Map<number, (value: string | null) => void>())
@@ -438,7 +440,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     if (page === 'results' && active) setCurrent(null)
     show(page)
     if (narrow()) setMenu(false)
-    window.scrollTo(0, 0)
+    if (page !== 'results') window.scrollTo(0, 0)
   }
   function patch(change: Partial<Draft>) {
     changingDraft()
@@ -751,7 +753,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       tokenLimit: run.tokenLimit,
     }
   }
-  function followUpDraft(run: Run): Draft {
+  function followUpDraft(run: Run, turns = continueThread(run, display, t)): Draft {
     const saved =
       followDrafts.current.get(run.id) ?? portableDraft(readLocalDraft('follow:' + run.id), sources)
     const next = saved ?? draftFromRun(run)
@@ -762,7 +764,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       ...next,
       prompt: saved?.prompt ?? '',
       slots: reconcileSlots([...next.slots, ...extra], next.selected, clients),
-      turns: continueThread(run, display, t),
+      turns,
       // A legacy sequential rewrite has no roles or token budget to carry on.
       tokenLimit: next.tokenLimit ?? 4096,
     }
@@ -942,31 +944,51 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     let task: Run = {
       ...base,
       ...(source && { prior: continuationTotals(source) }),
-      ...(thread && { thread }),
+      ...(thread && { thread: followId ? { ...thread, parentId: followId } : thread }),
       time: Date.now(),
       id: crypto.randomUUID(),
       results: runRows(spec).map((_, i) => carried[i] ?? { status: 'waiting' }),
     }
     const priorRoom = source || followId ? runRooms.current.get(source?.id ?? followId!) : room.current
-    if (priorRoom) runRooms.current.set(task.id, priorRoom)
-    setCurrent(null)
-    setActive(task)
-    nav('results')
-    // Never dispatch a paid request unless its output and stop controls can load.
+    // Keep the editor on screen until the conversation and stop controls are ready.
+    const ticket = viewing.current
     try {
       await Results.prepare()
     } catch {
       controller.current = null
-      setActive(null)
-      nav('compose')
       notify(
         t(
-          '结果页加载失败，任务未发送。请检查本地服务并刷新。',
-          'Results could not load. Nothing was sent. Check the local service and reload.',
+          '对话加载失败，任务未发送。请检查本地服务并刷新。',
+          'Conversation could not load. Nothing was sent. Check the local service and reload.',
         ),
       )
       return
     }
+    try {
+      await prepareHistory()
+    } catch {
+      controller.current = null
+      notify(
+        t(
+          '无法打开本地任务记录，任务未发送。请检查本机存储后重试。',
+          'Could not open local task history. Nothing was sent. Check storage and retry.',
+        ),
+      )
+      return
+    }
+    if (viewing.current !== ticket || cancel.signal.aborted) {
+      controller.current = null
+      return
+    }
+    if (priorRoom) runRooms.current.set(task.id, priorRoom)
+    const box = source ? undefined : document.querySelector('.task-home .composer')?.getBoundingClientRect()
+    const questionTop = followId
+      ? document.querySelector('.chat-latest > .user-message')?.getBoundingClientRect().top
+      : undefined
+    setEntryPoint({ id: task.id, parent: followId, box, questionTop })
+    setCurrent(null)
+    setActive(task)
+    nav('results')
     // Never dispatch a continuation until its source and the new run ID
     // have been committed together. Also protects clients without Web Locks.
     function persist(snapshot: Run, first = false) {
@@ -1040,7 +1062,8 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       }
       const old = task.results[index]
       if (result.delta !== undefined) {
-        if (!spec.team?.live || old.status !== 'running' || typeof result.delta !== 'string') return
+        if (old.status !== 'running' || typeof result.delta !== 'string') return
+        if (!spec.team?.live && (spec.team || spec.mode === 'relay')) return
         const output = (old.output ?? '') + result.delta
         task = { ...task, results: task.results.map((r, i) => (i === index ? { ...old, output } : r)) }
         if (!frame)
@@ -1300,6 +1323,8 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       previewKey.current = materialKey
       setConsent(undefined)
     }
+    // Warm the lazy view during review without starting a task.
+    void Results.prepare().catch(() => {})
     if (spec.demo) void run(spec)
     else setReview(spec)
   }
@@ -1328,6 +1353,11 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       return !routeAvailable(s, c, true)
     }) || []
   const result = active || current
+  // A partially completed comparison must never become the next question's context.
+  const nextTurns = useMemo(
+    () => (!active && current && view === 'results' ? continueThread(current, display, t) : undefined),
+    [active, current, uiLanguage, view],
+  )
   const interrupted = history.find((task) => task.interrupted && !task.resumedBy)
   const only = review?.steps.filter((s) => !missing.includes(s)) || []
   const leadMissing = !!review?.team && !only.includes(review.steps[review.team.lead])
@@ -1846,16 +1876,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       )}
       {view === 'results' && result && (
         <Results
-          boardButton={
-            <button
-              className="open-task-board"
-              onClick={showBoard}
-              title={t('任务留言板', 'Task board')}
-              aria-label={t('任务留言板', 'Task board')}
-            >
-              <MessagesSquare />
-            </button>
-          }
+          entryPoint={entryPoint?.id === result.id ? entryPoint : undefined}
           run={result}
           unsaved={result.id === unsaved?.id}
           resumeProps={{
@@ -1876,31 +1897,30 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           }}
           submit={(index, value) => pendingReplies.current.get(index)?.(value)}
           active={!!active}
-          stop={() => controller.current?.abort()}
           edit={() => edit(result)}
           saveFlow={() => library.saveFlow(draftFromRun(result))}
           followUp={
-            continueThread(result, display, t) && (
-              <FollowUp
-                key={'follow-' + result.id + '-' + followRefresh}
-                openBoard={showBoard}
-                openProject={(pick) => project(pick)}
-                remember={(draft) => {
-                  draftChanged()
-                  const { turns: _history, ...pending } = draft
-                  followDrafts.current.set(result.id, pending)
-                  if (rememberDrafts) saveFollowUp(result.id, pending)
-                }}
-                initial={() => followUpDraft(result)}
-                clients={clients}
-                start={start}
-                saveFlow={(next) => library.saveFlow(next)}
-                connect={connect}
-                busy={!!active || workspaceBusy}
-                notify={notify}
-                outdated={!!online && !supportsWorkflows}
-              />
-            )
+            <FollowUp
+              turns={nextTurns}
+              stop={active ? () => controller.current?.abort() : undefined}
+              key={'follow-' + result.id + '-' + followRefresh}
+              openBoard={showBoard}
+              openProject={(pick) => project(pick)}
+              remember={(draft) => {
+                draftChanged()
+                const { turns: _history, ...pending } = draft
+                followDrafts.current.set(result.id, pending)
+                if (rememberDrafts) saveFollowUp(result.id, pending)
+              }}
+              initial={() => followUpDraft(result, nextTurns ?? [])}
+              clients={clients}
+              start={start}
+              saveFlow={(next) => library.saveFlow(next)}
+              connect={connect}
+              busy={!!active || workspaceBusy}
+              notify={notify}
+              outdated={!!online && !supportsWorkflows}
+            />
           }
         />
       )}
@@ -2354,6 +2374,11 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   const shell = (
     <Shell
       view={view}
+      conversationTitle={
+        view === 'results' && result
+          ? (result.thread?.turns[0]?.question ?? question(result)).slice(0, 80)
+          : undefined
+      }
       menu={menu}
       mobile={mobile}
       toggleMenu={() => setMenu(!menu)}
@@ -2385,7 +2410,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       openRun={openRun}
       removeRun={(run) => askRemoval({ kind: 'history', run })}
       removeRecent={(flow) => askRemoval({ kind: 'recent', flow })}
-      currentId={current?.id}
+      currentId={active ? entryPoint?.parent : current?.id}
       flows={library.flows}
       selectedFlow={selectedFlow}
       loadFlow={loadFlow}

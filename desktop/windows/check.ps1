@@ -22,7 +22,9 @@ $zip = Join-Path $root 'Concentus-Windows-x64.zip'
 Assert-ConcentusSignature $setup $signer
 if ((Get-Item -LiteralPath $setup).VersionInfo.FileVersion -ne "$Version.0") { throw 'Wrong installer version.' }
 
-$scratch = Join-Path ([IO.Path]::GetTempPath()) ('Concentus-' + [Guid]::NewGuid().ToString('N'))
+# WebView2 appends its own profile and IndexedDB paths. Leave it enough
+# room even under long per-session Windows temp directories.
+$scratch = (New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ('c-' + [Guid]::NewGuid().ToString('N').Substring(0,16)))).FullName
 Expand-Archive -LiteralPath $zip -DestinationPath $scratch
 $portable = Join-Path $scratch 'Concentus'
 $verifiedFiles = @(

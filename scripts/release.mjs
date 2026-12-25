@@ -91,7 +91,13 @@ export function checkAssets(actual, expected) {
 
 function notes({ version, windows, macos }, repo, sha, extra) {
   const url = 'https://github.com/' + repo + '/releases/download/v' + version + '/'
-  const labels = ['macOS 通用版', 'Windows 安装版', 'Windows 免安装版', '浏览器版', 'SHA-256']
+  const labels = [
+    'macOS 通用版 / Universal',
+    'Windows 安装版 / Installer',
+    'Windows 免安装版 / Portable',
+    '浏览器版 / Browser',
+    'SHA-256',
+  ]
   const links = [...releaseFiles(version), manifest].map(
     (file, i) => '[' + labels[i] + '](' + url + file + ')',
   )

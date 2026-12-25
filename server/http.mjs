@@ -536,6 +536,8 @@ export function createApp(
             ? process.env.CONCENTUS_RECOVERY_PASS
             : undefined,
         executionDetails: body.executionDetails === true,
+        // Browser-managed relays and workflows also use the single-call route.
+        streamAnswers: body.streamAnswers === true && body.handoff !== true,
         invoke: clients.invoke,
         quote: clients.quote,
         budget,

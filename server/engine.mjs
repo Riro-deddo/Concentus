@@ -165,6 +165,7 @@ export async function execute(
     quote,
     budget = prepareTaskBudget(spec, { invoke, quote }),
     executionDetails = false,
+    streamAnswers = false,
     signal,
     emit: send,
     manual,
@@ -327,6 +328,7 @@ export async function execute(
     })
   }
   async function run(index, previous) {
+    let streaming = streamAnswers === true && spec.mode !== 'relay'
     try {
       const output = await schedule(index, () => {
         signal.throwIfAborted()
@@ -344,6 +346,12 @@ export async function execute(
                 ...language,
                 signal: combined,
                 onUsage: onUsage(index),
+                ...(streaming && {
+                  onDelta(delta) {
+                    if (streaming && !combined.aborted && typeof delta === 'string' && delta)
+                      emit({ index, status: 'running', delta })
+                  },
+                }),
               }),
         )
       })
@@ -354,6 +362,9 @@ export async function execute(
       signal.throwIfAborted()
       emit({ index, status: 'error', error: error?.message || '模型调用失败。' })
       return null
+    } finally {
+      // A late provider callback must never reopen a settled comparison row.
+      streaming = false
     }
   }
 

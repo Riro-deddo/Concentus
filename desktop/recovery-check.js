@@ -263,15 +263,38 @@ async function checkRecovery(again, root, inspectClient = false, prior = '', fin
     const preview = document.querySelectorAll('dialog[open] .resume-used pre')
     assert(preview.length === saved.rows.length, 'resume preview lost completed steps')
     saved.rows.forEach((row, i) => assert(preview[i].textContent === row.output, 'wrong preview content'))
-    await click('dialog[open] .resume-confirm')
-    const result = await wait(() => {
-      const run = history()[0]
-      if (!run || run.id === previous.id) return
-      if (finish) return !run.interrupted && !query('[data-task-active]') && run
-      if (run.results.some((r) => r.status === 'done' && !r.carried)) return run
-    }, finish ? 'resumed task completion' : 'fresh work on resumed task')
+    // The first launch may use an older client in upgrade tests. Exercise
+    // the new dock on both resumes. Observe the render rather than racing
+    // WebKit's throttled timers against the last, short offline step.
+    const followUp = 'Unsent question while the final review runs. 等待时的草稿。'
+    let editor, transcript, stop, result
+    const watch = new MutationObserver(() => {
+      editor = query('.chat-dock .writing .composer textarea')
+      if (!editor) return
+      watch.disconnect()
+      transcript = query('.chat-scroll')
+      stop = query('.chat-dock .stop-reply')
+      if (finish) type(editor, followUp)
+    })
+    watch.observe(document.body, { childList: true, subtree: true })
+    try {
+      await click('dialog[open] .resume-confirm')
+      result = await wait(() => {
+        const run = history()[0]
+        if (!run || run.id === previous.id) return
+        if (finish) return !run.interrupted && !query('[data-task-active]') && run
+        if (run.results.some((r) => r.status === 'done' && !r.carried)) return run
+      }, finish ? 'resumed task completion' : 'fresh work on resumed task')
+    } finally {
+      watch.disconnect()
+    }
     verify(result, saved, true)
+    assert(stop && !stop.disabled, 'missing stop control while running')
+    assert(editor?.isConnected && !editor.readOnly && !editor.disabled, 'lost the writable chat editor')
+    assert(transcript?.isConnected && !transcript.contains(editor), 'editor scrolls with the transcript')
+    assert(transcript.querySelector('.chat-latest .user-message')?.textContent === prompt, 'lost original question')
     if (!finish) {
+      assert(stop.isConnected && !query('.chat-dock .send-task'), 'incorrect controls on the running task')
       assert(result.interrupted && result.results.some((r) => r.status === 'stopped'), 'task already ended (carried ' + saved.rows.length + ', total ' + result.results.length + ')')
       assert(query('[data-task-active]'), 'resumed demo ended before second shutdown')
       // No fault injection and no flush here. Shut down with the demo active.
@@ -281,6 +304,11 @@ async function checkRecovery(again, root, inspectClient = false, prior = '', fin
       result.results.some((r) => r.final && r.status === 'done' && !r.carried),
       'no fresh final result',
     )
+    assert(query('.chat-dock .follow-up textarea') === editor, 'replaced editor on completion')
+    assert(editor.value === followUp, 'lost the pending follow-up draft')
+    // React may reuse the same button node when switching from Stop to Send.
+    assert(!query('.chat-dock .stop-reply') && query('.chat-dock .send-task:enabled'), 'send control did not return')
+    assert(!JSON.stringify(history()).includes(followUp), 'unsent follow-up leaked into task history')
     assert(typeof window.concentusFlushHistory === 'function', 'missing native quit handshake')
     await click('aside .bottom > button')
     await click('dialog[open] .storage-setting')

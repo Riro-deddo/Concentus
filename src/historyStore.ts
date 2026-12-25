@@ -60,6 +60,12 @@ function connect(): Promise<IDBDatabase> {
   return pending
 }
 
+// Reuse the open connection, or retry after an unavailable startup profile.
+// This does not publish a checkpoint or replace the transaction at dispatch.
+export async function prepareHistory() {
+  await connect()
+}
+
 // Without Web Locks a second window can mistake a running checkpoint for a
 // crashed task. Compare and reserve the owner in one IndexedDB transaction,
 // before advancing a parent or deleting anything. No task content goes here.
@@ -239,7 +245,9 @@ function headline(run: Run): Run {
     ...base,
     // Summaries must not keep a finished writer's large step cache alive.
     steps: [...run.steps],
-    ...(thread && { thread: { question: thread.question, turns: [] } }),
+    ...(thread && {
+      thread: { question: thread.question, turns: [], ...(thread.parentId && { parentId: thread.parentId }) },
+    }),
     results: results.map(({ status, final, note }) => ({ status, final, ...(note && { note: '…' }) })),
   }
 }

@@ -59,6 +59,10 @@ When upgrading, stop the old service before launching the new one. Keep the same
 
 ## Follow-ups and browser excerpts
 
+After you confirm a request, the composer stays at the bottom. You can start drafting while the model replies. Pressing Enter during a run does not queue a request. Once the task ends, review the context and confirm before sending. If you stop without a complete answer to include, the composer tells you the next message will start separately.
+
+Single and Compare show partial replies from providers that support streaming. Scroll up to pause automatic scrolling and select the down arrow to return to the latest message. Usage, the execution log and export controls sit below the replies. In the sidebar, select the turn count to expand a thread of completed follow-ups and open or delete individual turns.
+
 Ask another question below a result. Keep the same participants or switch models and modes. Teams and relays use the final answer by default. For comparisons, open **Include answers** and select one or more responses. Each gets its own share of space. Preview the full text or excerpts before sharing them with a new provider.
 
 A follow-up accepts 8,000 characters. The combined request fits within 12,000 characters, so older turns may be shortened or omitted. Each follow-up stores its own copy of earlier exchanges. Search matches the current question and results. Exports include context. Deleting the original entry leaves copies in later records.

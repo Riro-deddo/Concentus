@@ -16,7 +16,7 @@ Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://gi
 
 Desktop apps include Node.js. Windows binaries are unsigned. The Mac app has an ad hoc signature and has not been notarized. Check the [SHA-256 file](https://github.com/Riro-deddo/Concentus/releases/latest/download/SHA256SUMS.txt) for your release. Version 0.23.0 and later support in-app updates from Settings.
 
-> **v0.32.0** Use + to add files, paste screenshots, quote a prior answer or open a project. All four modes have task boards. Get local file and test suggestions in Workspace and approve the scope before running. [Guide](docs/guide.en.md#task-entry-and-attachments) · [Release notes](docs/releases/v0.32.0.md)
+> **v0.32.1 · Continuous conversations** Stay in the conversation after sending. Draft your next question while the model replies, scroll up without losing your place and expand a thread in the sidebar to revisit a turn. [Guide](docs/guide.en.md#follow-ups-and-browser-excerpts) · [Release notes](docs/releases/v0.32.1.md)
 
 Choose **My models → Offline demo → Start demo** to explore with sample data. No account or model calls are needed. For a real task, choose a connected model, write a prompt and check the participants and estimated call count before sending.
 

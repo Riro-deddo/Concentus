@@ -337,6 +337,7 @@ export type Slot = Step & {
   budget?: number
 }
 export type Thread = {
+  parentId?: string
   question: string
   turns: import('../shared/conversation.mjs').ThreadTurn[]
 }
@@ -417,7 +418,7 @@ export const pages = {
     return t('我的模型', 'My models')
   },
   get results() {
-    return t('执行结果', 'Results')
+    return t('对话', 'Conversation')
   },
   get guide() {
     return brand
@@ -644,6 +645,7 @@ export async function stream(
       ...spec,
       ...(materialKey && (spec.sharedMaterial || spec.steps.some((s) => s.material)) && { materialKey }),
       executionDetails: true,
+      ...(!spec.demo && !spec.team && spec.mode !== 'relay' && { streamAnswers: true }),
       ...(spec.limits && { budgetStamp }),
     },
     signal,
@@ -745,7 +747,8 @@ export function decodeHistory(value: unknown) {
           !Array.isArray(r.limits) &&
           Object.values(r.limits).every((n) => typeof n === 'number' && Number.isFinite(n)))) &&
       (!r.thread ||
-        (typeof r.thread.question === 'string' &&
+        ((r.thread.parentId === undefined || typeof r.thread.parentId === 'string') &&
+          typeof r.thread.question === 'string' &&
           Array.isArray(r.thread.turns) &&
           r.thread.turns.every(
             (turn: Thread['turns'][number]) =>

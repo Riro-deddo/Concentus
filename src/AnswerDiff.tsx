@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeftRight, Minus, Plus } from 'lucide-react'
 import { diffAnswers } from './diffText'
 import { t } from './i18n'
@@ -51,6 +51,11 @@ function Difference({ base, comparison }: { base: string; comparison: string }) 
 
 export function AnswerDiff({ answers }: { answers: Answer[] }) {
   const [[first, second], select] = useState([0, 1])
+  const panel = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    // The comparison may be much taller than the chat viewport.
+    panel.current?.scrollIntoView({ block: 'start' })
+  }, [])
   if (answers.length < 2) {
     return <small role="status">{t('需要两份已完成的回答。', 'Two completed answers are needed.')}</small>
   }
@@ -83,7 +88,7 @@ export function AnswerDiff({ answers }: { answers: Answer[] }) {
     )
   }
   return (
-    <div className="answer-diff">
+    <div className="answer-diff" ref={panel}>
       <div className="diff-pair">
         {picker(true)}
         <button

@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { maxPrompt, maxQuestion, threadPrompt, type ThreadTurn } from '../shared/conversation.mjs'
 import { FollowUpContext } from './FollowUpContext'
 import { comboMode } from '../shared/combo-selection.mjs'
-import { ArrowUp, BookmarkPlus, ChevronDown, MessagesSquare, Plus, Trash2 } from 'lucide-react'
+import { ArrowUp, BookmarkPlus, ChevronDown, MessagesSquare, Plus, Square, Trash2 } from 'lucide-react'
 import {
   available,
   defaultRounds,
@@ -22,7 +22,7 @@ import {
 import { Modal } from './ui'
 import { onDemand } from './onDemand'
 import type { Material } from './materialDraft'
-import { ModeSelect } from './ModeSelect'
+import { currentMode, executionModes, ModeSelect } from './ModeSelect'
 import { ModelLogo } from './ModelLogo'
 import { TokenEstimate } from './TokenEstimate'
 import { useQuoteTarget } from './BrowserQuote'
@@ -55,6 +55,7 @@ type Props = {
   openProject: (pick: boolean) => void
   recovery?: React.ReactNode
   followUp?: boolean
+  stop?: () => void
   draft: Draft
   patch: (data: Partial<Draft>) => void
   clients: Client[]
@@ -270,9 +271,13 @@ export function Composer({
   outdated,
   recovery,
   followUp = false,
+  stop,
 }: Props) {
   const { prompt, mode, slots, selected, demo, turns } = draft
-  const limit = turns?.length ? maxQuestion : maxPrompt
+  const limit = followUp || turns?.length ? maxQuestion : maxPrompt
+  const [settings, setSettings] = useState(false)
+  const [, modeName, ModeIcon] = executionModes().find(([id]) => id === currentMode(draft))!
+  const modeLabel = t('切换模式及设置', 'Mode and settings') + ' · ' + modeName
   const slotsById = new Map(slots.map((s) => [s.id, s]))
   const steps = selected.map((id) => slotsById.get(id)!)
   const invalidBudget = !!callBudgetError(draft)
@@ -338,10 +343,15 @@ export function Composer({
       ? t('开始演练', 'Start demo')
       : t('开始执行', 'Run task')
   return (
-    <div className={'task-home' + (followUp ? ' follow-up' : '')}>
-      {followUp ? (
-        <h2>{t('继续对话', 'Continue the conversation')}</h2>
-      ) : (
+    <div
+      className={
+        'task-home' +
+        (followUp
+          ? ' chat-composer' + (stop ? ' writing' : turns?.length ? ' follow-up' : ' independent')
+          : '')
+      }
+    >
+      {!followUp && (
         <>
           <HarmonyWave />
           <h1>{t('今天想完成什么？', 'What would you like to do today?')}</h1>
@@ -376,7 +386,15 @@ export function Composer({
           change={(answerSelection) => patch({ answerSelection })}
         />
       )}
-      <ModeSelect draft={draft} change={changeMode} />
+      {followUp && !stop && !turns?.length && (
+        <small className="separate-question">
+          {t(
+            '没有可引用的完整回答，下一条将独立发送。',
+            'No finished answer to include. Your next message will start separately.',
+          )}
+        </small>
+      )}
+      {(!followUp || settings) && <ModeSelect draft={draft} change={changeMode} />}
       <div
         className="composer"
         onDragOver={(e) => {
@@ -407,9 +425,11 @@ export function Composer({
         <textarea
           aria-label={followUp ? t('继续提问', 'Follow-up question') : t('任务描述', 'Task description')}
           placeholder={
-            followUp
-              ? t('接着问，模型会参考前面的问答…', 'Ask a follow-up. Earlier answers are included…')
-              : t('输入任务，或添加文件…', 'Describe a task or add a file…')
+            stop
+              ? t('可以先写下一条消息…', 'Draft your next message…')
+              : followUp
+                ? t('继续对话…', 'Ask a follow-up…')
+                : t('输入任务，或添加文件…', 'Describe a task or add a file…')
           }
           rows={1}
           value={prompt}
@@ -429,7 +449,7 @@ export function Composer({
               return
             if (window.matchMedia('(pointer: coarse)').matches) return
             e.preventDefault()
-            if (!invalidBudget && !context?.error) start()
+            if (!busy && !invalidBudget && !context?.error) start()
           }}
         />
         <div className="compose-tools">
@@ -464,6 +484,20 @@ export function Composer({
             </span>
             <ChevronDown className="down" />
           </button>
+          {followUp && (
+            <button
+              className="chat-mode"
+              type="button"
+              aria-label={modeLabel}
+              title={modeLabel}
+              aria-expanded={settings}
+              onClick={() => setSettings(!settings)}
+            >
+              <ModeIcon />
+              <span>{modeName}</span>
+              <ChevronDown className="down" />
+            </button>
+          )}
           {!!prompt.length && (
             <small className="near-cap draft-count">
               <TokenEstimate
@@ -487,27 +521,37 @@ export function Composer({
             <BookmarkPlus />
             <span>{saveLabel}</span>
           </button>
-          {!followUp && (
+          <button
+            className="open-task-board"
+            aria-label={t('任务留言板', 'Task board')}
+            title={t('任务留言板', 'Task board')}
+            onClick={openBoard}
+          >
+            <MessagesSquare />
+          </button>
+          {stop ? (
             <button
-              className="open-task-board"
-              aria-label={t('任务留言板', 'Task board')}
-              title={t('任务留言板', 'Task board')}
-              onClick={openBoard}
+              type="button"
+              className="stop-reply"
+              onClick={stop}
+              aria-label={t('停止执行', 'Stop')}
+              title={t('停止执行', 'Stop')}
             >
-              <MessagesSquare />
+              <Square fill="currentColor" />
+            </button>
+          ) : (
+            <button
+              className="send-task"
+              aria-label={action}
+              title={
+                action + t(' · Enter 发送，Shift+Enter 换行', ' · Enter to send, Shift+Enter for a new line')
+              }
+              disabled={busy || !clients.length || invalidBudget || !!context?.error}
+              onClick={start}
+            >
+              <ArrowUp />
             </button>
           )}
-          <button
-            className="send-task"
-            aria-label={action}
-            title={
-              action + t(' · Enter 发送，Shift+Enter 换行', ' · Enter to send, Shift+Enter for a new line')
-            }
-            disabled={busy || !clients.length || invalidBudget || !!context?.error}
-            onClick={start}
-          >
-            <ArrowUp />
-          </button>
         </div>
       </div>
       {batch && (
@@ -522,9 +566,11 @@ export function Composer({
           openProject={openProject}
         />
       )}
-      <div className="task-details">
-        <Roles draft={draft} patch={patch} steps={steps} choose={() => choose(true)} />
-      </div>
+      {(!followUp || settings || invalidBudget) && (
+        <div className="task-details">
+          <Roles draft={draft} patch={patch} steps={steps} choose={() => choose(true)} />
+        </div>
+      )}
       {recovery}
       {choosing && !editing && (
         <ModelPicker

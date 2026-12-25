@@ -5,7 +5,8 @@ const assert = require('node:assert/strict')
   const { createApp } = await import('../server/http.mjs')
   let calls = 0,
     answer = '离线回答',
-    hold
+    hold,
+    stream
   const errors = []
   const clients = ['codex', 'agy'].map((id) => ({
     id,
@@ -16,8 +17,9 @@ const assert = require('node:assert/strict')
   }))
   const app = createApp({
     discover: async () => clients,
-    invoke: async () => {
+    invoke: async ({ onDelta }) => {
       calls++
+      if (stream) return stream(onDelta)
       if (hold) await hold
       return answer
     },
@@ -108,6 +110,107 @@ const assert = require('node:assert/strict')
       await page.locator('aside .bottom > button').click()
       await button(page, '本地存储').click()
       await page.locator('.local-store').waitFor()
+    }
+    {
+      const { context, page } = await open('storage-unavailable-at-send')
+      await page.addInitScript(() => {
+        const open = indexedDB.open.bind(indexedDB)
+        indexedDB.open = (name, ...args) => {
+          if (name === 'concentus-history' && !window.storageReady)
+            throw new DOMException('History unavailable', 'UnknownError')
+          return open(name, ...args)
+        }
+      })
+      const before = calls
+      await load(page)
+      await page.evaluate(() => {
+        new MutationObserver(() => {
+          if (document.querySelector('.page-results')) window.leftEditor = true
+        }).observe(document.body, { childList: true, subtree: true })
+      })
+      await submit(page)
+      await page.getByText(/无法打开本地任务记录/).waitFor()
+      assert.equal(await page.evaluate(() => !!window.leftEditor), false)
+      assert.equal(await page.locator('.composer textarea').inputValue(), '验证这条任务能否正确保存')
+      assert.equal(calls, before)
+      await page.evaluate(() => {
+        window.storageReady = true
+      })
+      await page.locator('button.send-task').click()
+      await page.locator('dialog[open] .primary').click()
+      await page.locator('.follow-up').waitFor()
+      assert.equal(calls, before + 1)
+      await context.close()
+      console.log('PASS unavailable storage keeps the editor in place until an explicit retry')
+    }
+    {
+      const { context, page } = await open('reading-a-stream')
+      const gate = Promise.withResolvers()
+      const before = calls
+      const body = '测试逐段显示的长回答。\n'.repeat(60)
+      const extra = '阅读时收到新的段落。\n'.repeat(10)
+      const feed = page.locator('.chat-scroll')
+      const next = page.locator('.follow-up textarea')
+      try {
+        await load(page)
+        await submit(page)
+        await next.fill('请继续解释')
+        stream = async (write) => {
+          write(body)
+          await gate.promise
+          write(extra)
+          return body + extra
+        }
+        await next.press('Enter')
+        await page.locator('dialog[open] .primary').click()
+        await page.locator('.chat-latest [data-streaming]').filter({ hasText: '测试逐段' }).waitFor()
+        assert.equal(await page.locator('.chat-flow .user-message').count(), 2)
+        await page.waitForFunction(() => {
+          const el = document.querySelector('.chat-scroll')
+          return el.scrollTop > 0 && el.scrollHeight - el.clientHeight - el.scrollTop < 32
+        })
+        await feed.evaluate((el) => {
+          el.scrollTop = 64
+        })
+        const jump = page.locator('.chat-jump')
+        await jump.waitFor()
+        gate.resolve()
+        await next.waitFor()
+        assert.equal(await feed.evaluate((el) => el.scrollTop), 64)
+        await jump.click()
+        assert.ok(await feed.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop < 2))
+        await page.locator('.expand-turns').click()
+        assert.equal(await page.locator('.history-turns .history-entry').count(), 2)
+        assert.equal(calls, before + 2)
+      } finally {
+        gate.resolve()
+        stream = undefined
+        await context.close()
+      }
+      console.log('PASS follow-up grouping and reading position during streamed replies')
+    }
+    {
+      const comparison = {
+        ...seeded,
+        mode: 'parallel',
+        steps: ['codex', 'agy'].map((provider) => ({ provider, model: '' })),
+        results: ['one', 'two'].map((ending) => ({
+          status: 'done',
+          output: 'A shared line of text.\n'.repeat(100) + ending,
+        })),
+      }
+      const { context, page } = await open('show-long-difference', [comparison])
+      await load(page)
+      await page.locator('.history-entry > button:first-child').click()
+      await button(page, '查看差异').click()
+      await page.locator('.diff-pair').waitFor()
+      await page.waitForFunction(() => {
+        const view = document.querySelector('.chat-scroll').getBoundingClientRect()
+        const picker = document.querySelector('.diff-pair').getBoundingClientRect()
+        return picker.top >= view.top && picker.bottom <= view.bottom
+      })
+      await context.close()
+      console.log('PASS comparison controls open in view after long answers')
     }
     {
       const { context, page } = await open('stale-clear', [seeded])

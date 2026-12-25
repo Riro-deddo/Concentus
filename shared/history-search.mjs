@@ -1,5 +1,29 @@
 import { question } from './conversation.mjs'
 
+// A transcript is a presentation of explicitly linked, completed turns.
+// Keep each record independent for search, deletion and checkpoint recovery.
+// Never match by prompt text or traverse an imported chain recursively.
+export function conversationRows(runs) {
+  const byId = new Map(runs.map((r) => [r.id, r]))
+  const included = new Set()
+  const rows = new Map()
+  for (const head of runs) {
+    if (included.has(head)) continue
+    const turns = [head]
+    included.add(head)
+    let current = head
+    while (current.thread?.parentId && !current.interrupted && !current.resumedBy) {
+      const parent = byId.get(current.thread.parentId)
+      if (!parent || included.has(parent) || parent.interrupted || parent.resumedBy) break
+      turns.push(parent)
+      included.add(parent)
+      current = parent
+    }
+    rows.set(head, turns.reverse())
+  }
+  return rows
+}
+
 export function groupHistory(runs, now = Date.now()) {
   // Use local midnight on each calendar day, even when the clocks change.
   const start = new Date(now)

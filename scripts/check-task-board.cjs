@@ -107,6 +107,12 @@ async function check() {
     }
     await click('button.send-task')
     await btn('确认执行').click()
+    const nextQuestion = l('.chat-composer textarea')
+    await nextQuestion.fill('Draft while waiting')
+    const editor = await nextQuestion.elementHandle()
+    await nextQuestion.press('Enter')
+    assert.equal(await l('dialog[open]').count(), 0)
+    assert.ok(await l('.chat-composer .stop-reply').isVisible())
     await open()
     await body(privateNote).waitFor()
     assert.ok(await l('.board-use').isDisabled())
@@ -116,6 +122,8 @@ async function check() {
     await body('Annotation while running').waitFor()
     finish.resolve()
     await l('.follow-up').waitFor()
+    assert.ok(await editor.evaluate((el) => el === document.querySelector('.follow-up textarea')))
+    assert.equal(await nextQuestion.inputValue(), 'Draft while waiting')
     assert.equal(questions.length, 2)
     assert.ok(
       !questions.some((text) => text.includes(privateNote) || text.includes(first) || text.includes(second)),
