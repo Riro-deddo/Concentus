@@ -140,7 +140,6 @@ function ProjectBoard({ folder, choices, disabled, onUse, draft, onBusy }: Props
     if (receipt && board?.messages.some((m) => m.requestId === receipt.requestId)) {
       remember(empty)
       setProposed(undefined)
-      showLatest()
       dismiss()
     }
   }, [receipt, board])
@@ -215,6 +214,9 @@ function ProjectBoard({ folder, choices, disabled, onUse, draft, onBusy }: Props
   async function post() {
     if (!valid || busy) return
     const attempt = receipt ?? { requestId: crypto.randomUUID(), revision }
+    // Navigate on the user's action. A delayed receipt or a reconciliation
+    // poll must not reset a newer search, filter or reading position.
+    showLatest()
     remember({ text, to, reply, receipt: attempt })
     if (
       await change({ action: 'post', ...attempt, text: text.trim(), to, replyTo: reply?.id }, () =>
@@ -222,8 +224,9 @@ function ProjectBoard({ folder, choices, disabled, onUse, draft, onBusy }: Props
       )
     ) {
       remember(empty)
-      showLatest()
-      requestAnimationFrame(() => editor.current?.focus())
+      requestAnimationFrame(() => {
+        if (document.activeElement === document.body) editor.current?.focus({ preventScroll: true })
+      })
     }
   }
   const searchLabel = t('搜索留言或成员', 'Search messages or members')

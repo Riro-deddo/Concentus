@@ -249,7 +249,23 @@ async function check() {
       assert.match(await el('.board-pinned').innerText(), /Pinned.*1/)
       await member.click()
       assert.equal(await el('.board-send select').inputValue(), 'codex:')
-      await post(direct)
+      // The sender may already be searching when an acknowledgement arrives.
+      // It must not overwrite the search or move focus back to the composer.
+      const sending = delayResponse('post')
+      await textarea.fill(direct)
+      await click('.board-post')
+      await sending.saved
+      const search = el('.board-search input')
+      await search.fill('PRIVATE_NOTE')
+      sending.resume()
+      await body(direct).waitFor()
+      await page.evaluate(
+        () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+      )
+      assert.equal(await search.inputValue(), 'PRIVATE_NOTE')
+      assert.ok(await search.evaluate((input) => document.activeElement === input))
+      await click('.board-latest')
+      assert.equal(await textarea.inputValue(), '')
       await member.filter({ hasText: '1 unread' }).waitFor()
       await layout(390)
       await click('.board-once')
