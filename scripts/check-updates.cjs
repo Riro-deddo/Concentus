@@ -70,6 +70,17 @@ async function check() {
     // Skip only takes effect after deletion is confirmed, even when the user
     // closes the panel and opens Settings while a Windows file lock persists.
     await notice.click()
+    // The update panel and sidebar must not share gradient IDs.
+    await panel.locator('.chorus').waitFor()
+    const logos = page.locator('.chorus')
+    assert.equal(await logos.count(), 2)
+    const ids = await logos.locator('linearGradient').evaluateAll((items) => items.map((item) => item.id))
+    assert.equal(new Set(ids).size, 6)
+    assert.equal(await panel.locator('.chorus path').count(), 3)
+    assert.equal(
+      await panel.locator('.chorus').evaluate((mark) => mark.getAnimations({ subtree: true }).length),
+      0,
+    )
     await Promise.all([posted(), button('跳过此版本').click()])
     assert.equal(state.clearing, true)
     await panel.getByRole('status').filter({ hasText: '正在清理' }).waitFor()

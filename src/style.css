@@ -200,13 +200,57 @@ aside {
   flex-shrink: 0;
   margin-bottom: 0.4em;
 }
-.wordmark img {
+.wordmark .chorus {
   width: 1.4em;
   height: 1.4em;
   flex-shrink: 0;
 }
-.dark .wordmark img {
-  filter: brightness(1.36) saturate(0.9);
+.dark .chorus .high {
+  --start: #57e6ff;
+  --end: #5298ff;
+}
+.dark .chorus .mid {
+  --start: #8784ff;
+  --end: #4768ff;
+}
+.dark .chorus .low {
+  --start: #f491ff;
+  --end: #8771ff;
+}
+.dark .chorus stop:first-child {
+  stop-color: var(--start);
+}
+.dark .chorus stop:last-child {
+  stop-color: var(--end);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .wordmark .chorus path {
+    --rise: -3.4px;
+    --settle: 1.2px;
+    animation: chorus 3s cubic-bezier(0.42, 0, 0.46, 1) infinite both;
+  }
+  .wordmark .chorus path.mid {
+    --rise: -4.1px;
+    --settle: 1.45px;
+    animation-delay: 160ms;
+  }
+  /* The last ribbon lives in a rotated coordinate system. */
+  .wordmark .chorus path.low {
+    --rise: 3.4px;
+    --settle: -1.2px;
+    animation-delay: 320ms;
+  }
+  @keyframes chorus {
+    0%, 56%, 100% {
+      transform: translateY(0);
+    }
+    18% {
+      transform: translateY(var(--rise));
+    }
+    38% {
+      transform: translateY(var(--settle));
+    }
+  }
 }
 .wordmark .close-drawer {
   margin-left: auto;

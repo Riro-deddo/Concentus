@@ -73,6 +73,53 @@ async function check() {
     }
     await page.goto(url)
     await l('.service .on').waitFor({ state: 'attached' })
+    // The favicon stays static. Only the visible sidebar plays Chorus.
+    const icon = await l('link[rel="icon"]').getAttribute('href')
+    assert.match(icon, /^\/assets\/mark-small-[\w-]+\.svg$/)
+    const favicon = await page.request.get(new URL(icon, url).href)
+    assert.equal(favicon.status(), 200)
+    assert.doesNotMatch(await favicon.text(), /@keyframes|<animate/)
+    const mark = l('.wordmark .chorus')
+    assert.equal(await mark.isVisible(), true)
+    const voices = mark.locator('path')
+    assert.equal(await voices.count(), 3)
+    const motion = () =>
+      voices.evaluateAll((nodes) => nodes.map((node) => getComputedStyle(node).animationName))
+    assert.deepEqual(await motion(), ['none', 'none', 'none'])
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+    await page.waitForFunction(
+      () => document.querySelector('.wordmark .chorus').getAnimations({ subtree: true }).length === 3,
+    )
+    const timings = await voices.evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const animation = node.getAnimations()[0]
+        const { delay, duration } = animation.effect.getTiming()
+        animation.pause()
+        animation.currentTime = delay + 0.18 * duration
+        return [delay, duration, Math.round(new DOMMatrix(getComputedStyle(node).transform).m42 * 10)]
+      }),
+    )
+    assert.deepEqual(timings, [
+      [0, 3000, -34],
+      [160, 3000, -41],
+      [320, 3000, 34],
+    ])
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await page.waitForFunction(
+      () => !document.querySelector('.wordmark .chorus').getAnimations({ subtree: true }).length,
+    )
+    const firstColor = () =>
+      mark
+        .locator('stop')
+        .first()
+        .evaluate((node) => getComputedStyle(node).stopColor)
+    assert.equal(await firstColor(), 'rgb(44, 180, 253)')
+    await l('.bottom button').click()
+    const theme = l('.settings-list > button[role=switch]')
+    await theme.click()
+    assert.equal(await firstColor(), 'rgb(87, 230, 255)')
+    await theme.click()
+    await page.keyboard.press('Escape')
     await reload()
     const composer = l('.task-home textarea')
     await composer.fill('unfinished task')

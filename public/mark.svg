@@ -1,14 +1,23 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
   <defs>
-    <linearGradient id="azure" gradientUnits="userSpaceOnUse" x1="6" y1="28" x2="57" y2="12">
-      <stop stop-color="#1338ff"/>
-      <stop offset="1" stop-color="#339aff"/>
+    <linearGradient gradientUnits="userSpaceOnUse" id="hi" x1="8" y1="10" x2="20" y2="43">
+      <stop offset="0" stop-color="#2CB4FD"/>
+      <stop offset="1" stop-color="#1356F9"/>
     </linearGradient>
-    <linearGradient id="cobalt" gradientUnits="userSpaceOnUse" x1="8" y1="42" x2="58" y2="56">
-      <stop stop-color="#133bff"/>
-      <stop offset="1" stop-color="#2271ff"/>
+    <linearGradient gradientUnits="userSpaceOnUse" id="mi" x1="8" y1="10" x2="20" y2="43">
+      <stop offset="0" stop-color="#5358FD"/>
+      <stop offset="1" stop-color="#1F2FE4"/>
+    </linearGradient>
+    <linearGradient gradientUnits="userSpaceOnUse" id="lo" x1="8" y1="10" x2="20" y2="43">
+      <stop offset="0" stop-color="#CA50F5"/>
+      <stop offset="1" stop-color="#504BFF"/>
     </linearGradient>
   </defs>
-  <path fill="url(#azure)" d="M4.37 36.7A30 30 0 0 1 56.29 11.93A8 8 0 0 1 44.4 22.63C34.6 11.7 14.6 22.4 4.37 36.7Z"/>
-  <path fill="url(#cobalt)" d="M6.15 43.15Q11 33.4 21.8 25.13A14 14 0 0 0 44.4 41.37A8 8 0 0 1 56.29 52.07A30 30 0 0 1 6.15 43.15Z"/>
+  <g transform="rotate(0 32 32)">
+  <path d="M1.2 36.8C9.4 30.1 2.7 8.2 18.5 8.2Q22 8.2 25.2 11.3C17.4 17.9 23.8 42.7 8.8 42.7Q3.5 42.7 1.2 36.8Z" fill="url(#hi)"/>
+  <g transform="rotate(180 32 32)">
+  <path d="M1.2 36.8C9.4 30.1 2.7 8.2 18.5 8.2Q22 8.2 25.2 11.3C17.4 17.9 23.8 42.7 8.8 42.7Q3.5 42.7 1.2 36.8Z" fill="url(#lo)"/>
+  </g>
+  <path d="M16.2 49.5C26.7 42.6 20.4 8.3 36.2 8.3C41.8 8.3 45.2 10.1 47.8 14.5C37.3 21.4 43.6 55.7 27.8 55.7C22.2 55.7 18.8 53.9 16.2 49.5Z" fill="url(#mi)"/>
+  </g>
 </svg>

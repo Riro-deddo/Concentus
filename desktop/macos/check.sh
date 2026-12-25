@@ -42,7 +42,10 @@ for file in "$assets"/{ocrCore.js,ocrText.js,pdfText.js,chi_sim.traineddata,eng.
   [[ -s "$file" ]] || { echo "Missing attachment reader: $(basename "$file")" >&2; exit 1; }
 done
 echo 'Offline attachment readers and language assets present in the installed Mac client.'
-[[ -s "$app/Contents/Resources/Concentus.icns" ]]
+cmp public/mark.svg "$app/Contents/Resources/app/dist/mark.svg"
+[[ $(plutil -extract CFBundleIconFile raw "$app/Contents/Info.plist") == Concentus.icns ]]
+iconutil -c iconset "$app/Contents/Resources/Concentus.icns" -o "$stage/installed.iconset"
+xcrun swift desktop/macos/icon.swift "$stage/installed.iconset" desktop/mark.png --verify
 version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
 [[ "$version" == "$("$bin/node" -p "require('./package.json').version")" ]]
 

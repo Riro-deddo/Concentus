@@ -1,8 +1,12 @@
-# Concentus · 和声
+# <img src="public/mark.svg" width="36" height="36" align="middle" alt=""> Concentus · 和声
 
 **One local workspace for multiple AI models.** Compare independent answers, let a team discuss a proposal, or hand unfinished work to the next model.
 
 Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://github.com/RS0077) · [简体中文](README.md) · [User guide](docs/guide.en.md) · [Release notes](https://github.com/Riro-deddo/Concentus/releases/latest)
+
+> **v0.33.2 · Introducing Chorus**<br>
+> In the sidebar, three blue and violet ribbons rise and fall in sequence. Enable reduced motion on your device to keep the mark still.<br>
+> [Release notes](docs/releases/v0.33.2.md) · [v0.33.1](docs/releases/v0.33.1.md) · [Evaluation](docs/quality.md)
 
 ![Concentus task editor with model selection, lead and reviewer roles, discussion options and a call budget](docs/workbench-en.png)
 
@@ -15,8 +19,6 @@ Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://gi
 | Browser | [Versioned ZIP](https://github.com/Riro-deddo/Concentus/releases/latest) | Install Node.js 22.12+, extract the archive and run `node server/index.mjs --open` |
 
 Desktop apps include Node.js. Windows binaries are unsigned. The Mac app has an ad hoc signature and has not been notarized. Check the [SHA-256 file](https://github.com/Riro-deddo/Concentus/releases/latest/download/SHA256SUMS.txt) for your release. Version 0.23.0 and later support in-app updates from Settings.
-
-> **v0.33.1 · Adaptive model selection and local checks** Inspect model performance and control optional reviews before sending. [Release notes](docs/releases/v0.33.1.md) · [Evaluation](docs/quality.md)
 
 Choose **My models → Offline demo → Start demo** to explore with sample data. No account or model calls are needed. For a real task, choose a connected model, write a prompt and check the participants and estimated call count before sending.
 

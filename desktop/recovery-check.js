@@ -124,6 +124,17 @@ async function checkRecovery(
   }
   try {
     await element('.service .on')
+    // A cross-version test can start on a previous build. Check the new
+    // sidebar after the first relaunch, inside WebView2 or WKWebView.
+    if (again) {
+      const mark = await element('.wordmark .chorus')
+      const ribbons = mark.querySelectorAll('path')
+      assert(ribbons.length === 3, 'missing Chorus ribbons')
+      const animate = matchMedia('(prefers-reduced-motion: no-preference)').matches
+      for (const ribbon of ribbons) {
+        assert((getComputedStyle(ribbon).animationName !== 'none') === animate, 'incorrect Chorus motion')
+      }
+    }
     if (!again) {
       const row = '.connection-list article[aria-label="Antigravity"]'
       if (inspectClient) {

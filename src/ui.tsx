@@ -46,6 +46,7 @@ import {
 import { useDesktopUpdates } from './desktopUpdates'
 import { setDraftPreference, useDraftPreference } from './draftStorage'
 import { onDemand } from './onDemand'
+import { Chorus } from './Chorus'
 
 const UpdatePanel = onDemand(() => import('./UpdatePanel').then((m) => m.default))
 const HealthPanel = onDemand(() => import('./HealthPanel').then((m) => m.default))
@@ -379,7 +380,7 @@ export function Shell(p: ShellProps) {
         }}
       >
         <div className="wordmark">
-          <img src="/mark.svg" alt="" />
+          <Chorus />
           {brand}
           {drawer && (
             <button

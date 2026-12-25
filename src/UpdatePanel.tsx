@@ -2,6 +2,7 @@ import { updateReceipt } from './updateReceipt'
 import { Download, RefreshCw } from 'lucide-react'
 import { downloadPercent, type UpdateControls } from './desktopUpdates'
 import { language, locale, t } from './i18n'
+import { Chorus } from './Chorus'
 import './update.css'
 
 function size(bytes: number) {
@@ -105,7 +106,7 @@ export default function UpdatePanel(props: UpdateControls) {
   return (
     <div className="update-panel">
       <div className="update-header">
-        <img src="/mark.svg" alt="" />
+        <Chorus />
         <div>
           <h3 role="status">{title}</h3>
           {current && (

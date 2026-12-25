@@ -1,4 +1,4 @@
-# Concentus · 和声
+# <img src="public/mark.svg" width="36" height="36" align="middle" alt=""> Concentus · 和声
 
 **在本机连接多个 AI 模型，比较回答、分工讨论，或让下一个模型接着写。**<br>
 Connect multiple AI models on your computer. Compare answers, discuss a plan as a team, or hand unfinished work to the next model.
@@ -7,10 +7,10 @@ Connect multiple AI models on your computer. Compare answers, discuss a plan as 
 
 [下载 / Download](#download) · [中文手册](docs/guide.md) · [User guide](docs/guide.en.md) · [English only](README.en.md) · [发行说明 / Releases](https://github.com/Riro-deddo/Concentus/releases/latest)
 
-> **v0.33.1 · 自动选模与本地校验 / Adaptive model selection and local checks**<br>
-> 查看模型为什么入选、哪些要求通过了校验，并在发送前控制额外复核。<br>
-> See how models are selected, check answer constraints and control optional reviews before sending.<br>
-> [更新说明 / Release notes](docs/releases/v0.33.1.md) · [质量评测 / Evaluation](docs/quality.md)
+> **v0.33.2 · 新标志「合奏」 / Introducing Chorus**<br>
+> 侧栏的三条蓝紫色音带依次轻轻起伏。开启系统的「减少动态效果」后，标志保持静止。<br>
+> In the sidebar, three blue and violet ribbons rise and fall in sequence. Enable reduced motion on your device to keep the mark still.<br>
+> [更新说明 / Release notes](docs/releases/v0.33.2.md) · [v0.33.1](docs/releases/v0.33.1.md) · [质量评测 / Evaluation](docs/quality.md)
 
 ![和声工作台，可选择模型、分工与调用预算 / Concentus task editor with model selection, roles and a call budget](docs/workbench.png)
 

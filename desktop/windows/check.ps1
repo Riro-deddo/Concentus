@@ -28,6 +28,7 @@ $scratch = (New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPat
 Expand-Archive -LiteralPath $zip -DestinationPath $scratch
 $portable = Join-Path $scratch 'Concentus'
 $verifiedFiles = @(
+    'Concentus.ico','app\dist\mark.svg',
     'Concentus.exe','app\package.json','app\dist\index.html','app\server\desktop.mjs','runtime\node.exe',
     'app\server\workspace.mjs','app\server\workspace-reviews.mjs','app\server\desktop-updates.mjs',
     'app\server\update-download.mjs','app\shared\draft-cache.mjs','app\shared\update-events.mjs',
@@ -52,6 +53,10 @@ if ((Get-Item -LiteralPath "$portable\Concentus.exe").VersionInfo.FileVersion -n
     throw 'Wrong portable application version.'
 }
 Assert-ConcentusSignature "$portable\Concentus.exe" $signer
+. "$PSScriptRoot\icon.ps1"
+New-ConcentusIcon "$scratch\expected.ico"
+& node "$PSScriptRoot\icon-check.mjs" "$scratch\expected.ico" $portable $setup
+if ($LASTEXITCODE) { throw 'Packaged Windows icons failed validation.' }
 Write-Output "Concentus $Version installer and portable version and signature checks passed."
 if ($env:GITHUB_OUTPUT) { Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "portable=$portable" -Encoding utf8 }
 . "$PSScriptRoot\update-check.ps1"
@@ -123,7 +128,7 @@ Test-ConcentusUpdateRounds -Scratch $scratch -Package $zip -Version $Version -In
 Assert-ConcentusInstallation
 Invoke-ConcentusSetup "$dir\Uninstall.exe"
 for ($i = 0; $i -lt 30 -and (Test-Path -LiteralPath $key); $i++) { Start-Sleep -Milliseconds 500 }
-foreach ($path in $key,$link,"$dir\Concentus.exe","$dir\runtime\node.exe","$dir\app\dist\index.html","$dir\Uninstall.exe") {
+foreach ($path in $key,$link,"$dir\Concentus.exe","$dir\Concentus.ico","$dir\runtime\node.exe","$dir\app\dist\index.html","$dir\Uninstall.exe") {
     if (Test-Path -LiteralPath $path) { throw "Uninstall left $path behind." }
 }
 if ((Get-Content -LiteralPath "$data\keep.txt") -ne 'profile' -or (Get-Content -LiteralPath "$dir\keep.txt") -ne 'user file') {
