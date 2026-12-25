@@ -1,6 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
+import io from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { link, lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
@@ -87,6 +89,70 @@ test('concurrent polling readers only see complete revisions during replacement'
     }),
   ])
   assert.equal((await store.read(key)).revision, 6)
+})
+
+test('polling retries a path replaced twice during open, but never reads unverified snapshots', async (t) => {
+  const { store } = await setup(t)
+  const published = await store.change(key, 0, (draft) => draft.cards.push('kept'))
+  // Force the same observed identities as stat(A), open(B), stat(C).
+  // Keep real file handles and the real payload. No timing assumptions.
+  const original = io.lstat
+  let checks = 0
+  let stableAfter = 2
+  const stat = t.mock.method(io, 'lstat', async (path, ...args) => {
+    const info = await original(path, ...args)
+    if (path.endsWith('board.json') && ++checks <= stableAfter) info.ino = -checks
+    return info
+  })
+  syncBuiltinESMExports()
+  try {
+    assert.deepEqual(await store.read(key), published)
+    assert.ok(checks >= 3)
+    stableAfter = Infinity
+    checks = 0
+    await assert.rejects(store.read(key), invalid)
+    assert.ok(checks > 1 && checks <= 10)
+    checks = 0
+    await assert.rejects(
+      store.change(key, 1, () => assert.fail('must not mutate')),
+      invalid,
+    )
+    assert.ok(checks <= 2)
+  } finally {
+    stat.mock.restore()
+    syncBuiltinESMExports()
+  }
+  assert.deepEqual(await store.read(key), published)
+})
+
+test('a disappearing board after a valid stat must never be reset to an empty board', async (t) => {
+  const { store } = await setup(t)
+  const state = await store.change(key, 0, (draft) => draft.cards.push('one'))
+  const original = io.open
+  let opens = 0
+  const missing = () => Object.assign(Error('moved'), { code: 'ENOENT' })
+  const opened = t.mock.method(io, 'open', async (path, ...args) => {
+    if (path.endsWith('board.json') && ++opens === 1) throw missing()
+    return original(path, ...args)
+  })
+  const originalStat = io.lstat
+  let gone = false
+  const stat = t.mock.method(io, 'lstat', async (path, ...args) => {
+    if (gone && opens > 0 && path.endsWith('board.json')) throw missing()
+    return originalStat(path, ...args)
+  })
+  syncBuiltinESMExports()
+  try {
+    assert.deepEqual(await store.read(key), state)
+    assert.equal(opens, 2)
+    opens = 0
+    gone = true
+    await assert.rejects(store.read(key), invalid)
+  } finally {
+    opened.mock.restore()
+    stat.mock.restore()
+    syncBuiltinESMExports()
+  }
 })
 
 test('the whole 500-message board fits even with full-length multilingual text', async (t) => {

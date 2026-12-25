@@ -61,6 +61,19 @@ ln -s "$resources/server" "$stage/server"
 ln -s "$resources/shared" "$stage/shared"
 echo "Checking installed Concentus $version workspace on $(uname -m)"
 (cd "$stage" && "$bin/node" --test --test-reporter=spec test/*.test.mjs)
+# Independent processes can replace the file between path and handle checks.
+# Every pass must succeed. Run against the installed app, with a fresh store each time.
+(
+  cd "$stage"
+  for pass in {1..25}; do
+    "$bin/node" --test --test-name-pattern='concurrent polling readers|polling retries|disappearing board' \
+      test/board-store.test.mjs > "$stage/board-polling.log" || {
+      cat "$stage/board-polling.log"
+      exit 1
+    }
+  done
+  echo "Board polling and replacement checks passed 25/25 on $expected."
+)
 "$bin/node" desktop/client-check.mjs "$resources" "$out/CLI fixture"
 
 cd "$out"

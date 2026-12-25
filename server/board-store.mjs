@@ -69,22 +69,47 @@ function sameFile(before, after) {
   )
 }
 
-async function load(dir, initial, validate) {
+// A different process can replace the path more than once between lstat,
+// open and fstat. Only readers may retry, and only before consuming any data.
+const replaced = Symbol('board replaced')
+async function readSnapshot(dir, initial, validate) {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    if (attempt) await wait(attempt * 2)
+    const snapshot = await load(dir, initial, validate, attempt)
+    if (snapshot !== replaced) return snapshot
+  }
+  throw storageError()
+}
+
+async function load(dir, initial, validate, readAttempt) {
   const path = join(dir, 'board.json')
   const info = await existing(path)
+  const polling = readAttempt !== undefined
   if (!info) {
+    // Once a file has been observed, disappearance cannot mean a new board.
+    if (readAttempt > 0) return replaced
     const empty = initial()
     if (empty.revision !== 0) throw storageError()
     validate(empty)
     return { state: empty }
   }
-  if (!info.isFile() || info.nlink !== 1 || info.size > limit) throw storageError()
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  if (!info.isFile() || info.nlink > 1 || info.size > limit) throw storageError()
+  if (polling && info.nlink === 0) return replaced
+  if (info.nlink !== 1) throw storageError()
+  let file
+  try {
+    file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  } catch (error) {
+    if (polling && ['ENOENT', 'ESTALE'].includes(error.code)) return replaced
+    throw error
+  }
   try {
     const stat = await file.stat()
     if (!stat.isFile() || stat.nlink > 1 || stat.size > limit) throw storageError()
-    // O_NOFOLLOW is not available on every platform. If the path changed
-    // during open, only accept a regular replacement visible at this path.
+    // O_NOFOLLOW is unavailable on some platforms. Never read a handle
+    // whose identity differs from the regular file we checked. Writers keep
+    // their original conflict checks and never replay a mutation.
+    if (polling && (stat.nlink === 0 || !sameIdentity(info, stat))) return replaced
     if (!sameIdentity(info, stat) && !sameFile(stat, await existing(path))) throw storageError()
     // Read at most the checked length, even if the file grows behind us.
     const bytes = Buffer.allocUnsafe(stat.size)
@@ -235,7 +260,7 @@ export function createBoardStore(dataDir, { initial, validate }) {
   return {
     async read(key) {
       const dir = await disk(() => locate(dataDir, key))
-      const { state } = await serialized(dir, () => disk(() => load(dir, initial, validate)))
+      const { state } = await serialized(dir, () => disk(() => readSnapshot(dir, initial, validate)))
       return state
     },
     async change(key, revision, mutate) {
