@@ -24,6 +24,7 @@ export type BoardState = {
     spent: number
     reserved: number
     unknown: number
+    silent?: number
     status: 'active' | 'stopped' | 'limit' | 'error' | 'budget' | 'interrupted'
     reason?: string
   }

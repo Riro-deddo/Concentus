@@ -71,6 +71,11 @@ function RunInfo({ run }: { run: NonNullable<BoardState['run']> }) {
       </small>
       {!!run.reserved && <small>{t('其中预留 $', 'Includes reserved $') + run.reserved}</small>}
       {!!run.unknown && <small>{run.unknown + t(' 次费用未知', ' with unknown cost')}</small>}
+      {!!run.silent && (
+        <small>
+          {run.silent + t(' 次已读未发言，计入调用次数', ' read without a reply, counted toward the limit')}
+        </small>
+      )}
       {run.reason && <small className={run.status === 'error' ? 'error' : ''}>{run.reason}</small>}
     </div>
   )

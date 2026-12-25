@@ -69,8 +69,14 @@ test('public prompts contain only public material and can ask an exact selected 
   const data = JSON.parse(prompt.split('\n').at(-1))
   assert.equal(data.you, me)
   assert.deepEqual(data.recipients, ['user', '*', peer, 'codex:'])
-  assert.deepEqual(data.pinnedDecisions.map((m) => m.id), [1])
-  assert.deepEqual(data.recent.map((m) => m.id), [5])
+  assert.deepEqual(
+    data.pinnedDecisions.map((m) => m.id),
+    [1],
+  )
+  assert.deepEqual(
+    data.recent.map((m) => m.id),
+    [5],
+  )
   assert.equal(data.trigger.id, 6)
 })
 
@@ -97,6 +103,22 @@ test('a directed turn can only answer its own peer or the user, including when a
   const personal = messages.concat(row(6, 'user', me, 'For you alone'))
   assert.equal((await run({ messages: personal })).to, 'user')
   assert.doesNotMatch(requests.at(-1).prompt, /双方决定|请回复/)
+})
+
+test('one complete JSON fence is readable and keeps directed replies private', async () => {
+  const wrap = (text) => '```json\r\n' + text + '\r\n```'
+  let answer = wrap(post('user', '书海探秘'))
+  const { run, requests } = fixture(() => answer)
+  const messages = [row(1, 'user', me, 'Suggest a book club name')]
+  assert.deepEqual(await run({ messages }), { to: 'user', text: '书海探秘', replyTo: 1 })
+  assert.match(requests[0].prompt, /Do not stay silent/)
+  answer = wrap(post('*', 'Directed text'))
+  assert.equal((await run({ messages })).to, 'user')
+  assert.equal((await run()).to, '*')
+  answer = 'Note\n' + answer
+  assert.equal((await run()).to, 'user')
+  answer = wrap(post('*', 'One')) + '\n' + wrap(post('*', 'Two'))
+  assert.equal((await run()).to, 'user')
 })
 
 test('silence is explicit, and ambiguous or oversized JSON cannot schedule peers or publish', async () => {
@@ -174,14 +196,17 @@ test('invalid routes, stale messages and invalid budgets stop before admission',
 })
 
 test('persist reservations before dispatch, release only reported bills, and guard the remaining budget', async () => {
-  const { run, starts, requests, charges } = fixture(({ onCost, onUsage }) => {
-    if (requests.length === 1) {
-      onCost(0.004)
-      onCost(0.002)
-      onCost(0.002)
-    } else onUsage({ inputTokens: 200, outputTokens: 10 })
-    return silent
-  }, { members: [router], usd: 0.014048 })
+  const { run, starts, requests, charges } = fixture(
+    ({ onCost, onUsage }) => {
+      if (requests.length === 1) {
+        onCost(0.004)
+        onCost(0.002)
+        onCost(0.002)
+      } else onUsage({ inputTokens: 200, outputTokens: 10 })
+      return silent
+    },
+    { members: [router], usd: 0.014048 },
+  )
   await run()
   assert.deepEqual(starts[0], { spent: 0, reserved: 0.012048, unknown: 1 })
   assert.equal(requests[0].outputLimit, 1024)
@@ -195,10 +220,13 @@ test('persist reservations before dispatch, release only reported bills, and gua
 })
 
 test('price drift blocks dispatch and failed calls retain their reported costs', async () => {
-  const { run, clients, requests, starts, charges } = fixture(({ onCost }) => {
-    onCost(0.02)
-    throw Error('connection dropped')
-  }, { members: [router], usd: 0.02 })
+  const { run, clients, requests, starts, charges } = fixture(
+    ({ onCost }) => {
+      onCost(0.02)
+      throw Error('connection dropped')
+    },
+    { members: [router], usd: 0.02 },
+  )
   clients.quote = (model) => ({ ...quote(model), outputPrice: 3 })
   await assert.rejects(run(), BudgetError)
   clients.quote = () => undefined
@@ -288,10 +316,13 @@ test('sub-nanodollar receipts stay exact while admission rounds up and enforces 
 
 test('local models are free, other unpriced calls count once, and stopped replies stay off the board', async () => {
   const controller = new AbortController()
-  const { run, charges, requests } = fixture(({ provider }) => {
-    if (provider === 'codex') controller.abort()
-    return post('*', 'late')
-  }, { calls: 2 })
+  const { run, charges, requests } = fixture(
+    ({ provider }) => {
+      if (provider === 'codex') controller.abort()
+      return post('*', 'late')
+    },
+    { calls: 2 },
+  )
   await run({ member: local })
   assert.deepEqual(charges.at(-1), { spent: 0, reserved: 0, unknown: 0 })
   await assert.rejects(run({ member: cli, signal: controller.signal }), { name: 'AbortError' })

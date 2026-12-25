@@ -124,6 +124,7 @@ test('model-to-model question is delivered to that peer only, with the original 
   assert.equal(board.messages.at(-1).to, codex)
   assert.equal(board.messages.at(-1).replyTo, 2)
   assert.equal(board.messages.length, 3)
+  assert.equal(board.run.silent, 2)
 })
 test('offline recipient waits without charge, survives restart and needs new consent', async (t) => {
   const f = await setup(t)

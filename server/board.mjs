@@ -86,6 +86,8 @@ function validate(board) {
       !amount(run.spent) ||
       !amount(run.reserved) ||
       !integer(run.unknown) ||
+      !integer(run.silent ?? 0) ||
+      (run.silent ?? 0) > run.calls ||
       run.unknown > run.calls ||
       !['active', 'stopped', 'budget', 'limit', 'error', 'interrupted'].includes(run.status))
   )
@@ -314,6 +316,7 @@ export function createBoardService({
         inspect(s)
         Object.assign(run, s.totals)
         if (reply) append(b, id, reply.to, reply.text, trigger.id)
+        else run.silent = (run.silent ?? 0) + 1
         b.read[id] = trigger.id
         if (run.usd !== undefined && run.spent + run.reserved >= run.usd) run.status = 'budget'
         else if (run.calls >= run.limit) run.status = 'limit'
