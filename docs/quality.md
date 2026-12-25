@@ -76,3 +76,24 @@ Use any subset of `single`, `baseline`, `independent` and `auto`. Include the sa
 JSON 用 `[分子, 分母]` 表示比例。分母为零时没有可评数据。`unknown` 单列无法判定的最终结论数。调用次数必填。耗时、输入输出 Token 和美元费用分别求和，某项有缺失时该项合计为 `null`。
 
 JSON ratios are `[count, eligible]`. A zero denominator indicates no eligible claims. The separate `unknown` count covers inconclusive final verdicts. Call counts are required. Elapsed milliseconds, input and output tokens and USD are totaled individually. Missing values make the corresponding total `null`.
+
+## v0.33.1 本机实测 / Local comparison
+
+同一台 Windows 电脑使用已登录的 Codex 和本机 Qwen2.5-Coder 1.5B（CPU）。每个版本各跑 6 组，两种模式各做一次，交换先后顺序。题目依次为公告信息提取、库存核算、套餐比较、候选版本筛选、灰度回滚、异步请求乱序排查。每题 5 项，匿名复核最终回答，格式与内容均计分。
+
+The same Windows PC ran six pairs per version with a signed-in Codex client and local Qwen2.5-Coder 1.5B on CPU. Each mode ran once per task, alternating which went first. Tasks covered announcement extraction, stock arithmetic, plan pricing, release selection, a rollout threshold and an asynchronous race. An anonymized review scored each final answer on five criteria including content and format.
+
+| 版本 / Version | 模式 / Mode | 检查通过 / Criteria met | 平均耗时 / Mean seconds | 总 Token / Total tokens | 调用 / Calls |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 0.33.0 | 自动 / Auto | 23/30 | 14.65 | 112,328 | 18 |
+| 0.33.1 | 自动 / Auto | 29/30 | 14.67 | 128,351 | 18 |
+| 0.33.0 | 普通并行 / Team | 29/30 | 29.20 | 213,147 | 45 |
+| 0.33.1 | 普通并行 / Team | 28/30 | 29.40 | 282,078 | 47 |
+
+千问排在首位，Codex 排在第二位。普通并行固定 Codex 终审，主持人从上版默认千问变为本版自动选择的 Codex。两个模式分别从空档案开始。自动模式改选 Codex 完成两道简单题，改正 JSON 格式和库存数。普通并行分工回退从 6 次降到 0 次，未产生新发言的调用从 11 次降到 6 次，总调用反而增加了 2 次。复核分支另用受控样例测试，这组真实任务没有触发额外复核。
+
+Qwen came first on the shortlist, followed by Codex. Team kept Codex as reviewer. Its lead changed from Qwen by default to Codex by automatic selection. Each mode started with empty profiles. Auto switched the two direct tasks to Codex, fixing the JSON format and stock count. Team fell back to default assignments zero times compared with six previously. Calls without a new contribution dropped from eleven to six, while total calls increased by two. Optional review was tested separately with controlled fixtures. It did not fire in these live runs.
+
+耗时从选模到最终回答，排除预热。新调度器沿用旧版的本机单次调用接口连接 Codex。输入和输出按客户端回报相加，含上下文和可能的缓存。样本很小，不能把百分比当作普遍提速或省钱保证。
+
+Wall time covers routing through final delivery, excluding warm-up. The new scheduler used the previous local single-call interface to reach Codex. Counts sum reported input and output including context and possible cache hits. This small sample cannot establish general speed or billing improvements.
