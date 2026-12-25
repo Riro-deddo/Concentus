@@ -135,7 +135,7 @@ function Test-ConcentusUpdates {
                 $record = [IO.File]::ReadAllText($receipt) | ConvertFrom-Json
                 $expectedResult = if ($testCase -eq 'upgrade') { 'installed' } else { 'pending' }
                 if ($record.id -cne $id -or $record.result -cne $expectedResult) {
-                    throw "Unexpected $($kind.kind) startup receipt for $testCase."
+                    throw "Unexpected $($kind.kind) startup receipt for $testCase (same ID $($record.id -ceq $id), platform $($record.platform), result $($record.result), expected $expectedResult)."
                 }
                 Write-Host "Windows $($kind.kind) startup receipt: $expectedResult."
             }

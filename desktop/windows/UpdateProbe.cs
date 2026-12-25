@@ -17,9 +17,19 @@ static class UpdateProbe
         string status = Environment.GetEnvironmentVariable("CONCENTUS_TEST_STATUS");
         bool failApi = Environment.GetEnvironmentVariable("CONCENTUS_TEST_CASE") == "rollback";
         bool requested = false, rendered = false, online = false;
+        var client = Assembly.LoadFrom(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Concentus.exe"));
+        // Resolve the same known folder as the installer before changing
+        // USERPROFILE. Redirecting it earlier can misclassify an installed
+        // app as portable, so the service (correctly) ignores the receipt.
+        var getTarget = client.GetType("Concentus.ClientUpdate", true)
+            .GetMethod("Target", BindingFlags.Static | BindingFlags.NonPublic);
+        string target = (string)getTarget.Invoke(null, new object[] { AppDomain.CurrentDomain.BaseDirectory });
+        File.WriteAllText(status + ".view", "target=" + target);
+        if (target != Environment.GetEnvironmentVariable("CONCENTUS_TEST_TARGET")) return 3;
+        foreach (string key in new[] { "USERPROFILE", "HOME", "APPDATA", "LOCALAPPDATA" })
+            Environment.SetEnvironmentVariable(key, Path.GetDirectoryName(status));
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
-        var client = Assembly.LoadFrom(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Concentus.exe"));
         var type = client.GetType("Concentus.Workspace", true);
         const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
         var profile = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(status), "offline"));
@@ -72,7 +82,7 @@ static class UpdateProbe
             };
             Application.Run(form);
         }
-        File.WriteAllText(status + ".view", "requested=" + requested + " rendered=" + rendered + " online=" + online);
+        File.AppendAllText(status + ".view", " requested=" + requested + " rendered=" + rendered + " online=" + online);
         return requested && rendered && online != failApi ? 0 : 2;
     }
 }

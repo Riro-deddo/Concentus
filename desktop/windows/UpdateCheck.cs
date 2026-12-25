@@ -89,8 +89,9 @@ static class UpdateCheck
         start.EnvironmentVariables["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] =
             "--disable-background-timer-throttling --disable-backgrounding-occluded-windows";
         string home = Path.GetDirectoryName(Status);
-        foreach (string key in new[] { "USERPROFILE", "HOME", "APPDATA", "LOCALAPPDATA" })
-            start.EnvironmentVariables[key] = home;
+        // The real assembly must resolve the install location before the
+        // probe isolates its child service and WebView profile.
+        start.EnvironmentVariables["CONCENTUS_TEST_TARGET"] = ClientUpdate.Target(root);
         start.EnvironmentVariables["PATH"] = Path.Combine(home, "bin") + ";" + Environment.SystemDirectory;
         using (var ready = new EventWaitHandle(false, EventResetMode.ManualReset, @"Local\Concentus.Update." + id))
         using (var window = Process.Start(start))
