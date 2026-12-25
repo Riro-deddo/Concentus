@@ -16,8 +16,8 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
       <p>
         <b>{t('协作留言板', 'Collaboration board')}</b>{' '}
         {t(
-          '打开项目后切到留言板，添加成员，再选择公开或 @ 某个模型。可置顶决定、加入任务或在讨论中插话。读写本地留言不调用模型。确认次数和预算后才开始回复。离开留言板会停止自动回复，未读留言下次可继续处理。',
-          'Open a project and switch to the board. Add members, post to everyone or address one model. Pin decisions, add a message to a task or intervene. Local reading and writing make no model calls. Confirm a limit to start replies. Leaving stops automation and retains unread messages.',
+          '四种模式都能点气泡打开临时任务板，重启本地服务会清空。长期留言请打开项目后切到留言板，添加成员，再选择公开或 @ 某个模型。可置顶决定、加入任务或在讨论中插话。读写本地留言不调用模型。确认次数和预算后才开始回复。离开留言板会停止自动回复，未读留言下次可继续处理。',
+          'Open the task board in any mode. Restarting the local service clears it. For lasting notes, use the project board. Add members, post to everyone or address one model. Pin decisions, add a message to a task or intervene. Local reading and writing make no model calls. Confirm a limit to start replies. Leaving stops automation and retains unread messages.',
         )}
       </p>
       <p>
@@ -56,8 +56,8 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
       </p>
       <p>
         {t(
-          '在侧栏点「我的模型」查看可用模型。回到「新建任务」输入要求，需要时点回形针添加文本。选择模式和参与模型，再点发送箭头。确认前可以核对模型 ID、调用渠道和次数。',
-          'Open My models in the sidebar to see what is available. In New task, enter a prompt and use the paperclip to add text files. Choose a mode and models, then click the send arrow. Review the model IDs, providers and call counts before confirming.',
+          '在侧栏点「我的模型」查看可用模型。回到「新建任务」输入要求，需要时点「＋」选择文件、文件夹或引用。先核对节选和收件人。选择模式和参与模型，再点发送箭头。确认前可以核对模型 ID、调用渠道和次数。',
+          'Open My models in the sidebar to see what is available. In New task, enter a prompt and use + for files, folders and references. Check excerpts and recipients. Choose a mode and models, then click the send arrow. Review the model IDs, providers and call counts before confirming.',
         )}
       </p>
       <p>

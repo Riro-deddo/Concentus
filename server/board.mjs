@@ -43,7 +43,7 @@ function validAuthor(id) {
 function invalid() {
   throw Error('Invalid board')
 }
-function validate(board) {
+function validate(board, task = false) {
   const { revision, seq, members, messages, read, run } = board
   if (
     !integer(revision) ||
@@ -67,7 +67,7 @@ function validate(board) {
       !integer(at) ||
       !validAuthor(from) ||
       from === to ||
-      (to !== '*' && !validAuthor(to)) ||
+      (to !== '*' && !(task && to === 'local') && !validAuthor(to)) ||
       !validText(text) ||
       (requestId !== undefined && (from !== 'user' || !uuid(requestId) || requests.has(requestId))) ||
       (replyTo !== undefined && (!integer(replyTo) || replyTo >= id || !replyTo)) ||
@@ -113,7 +113,7 @@ function append(board, from, to, text, replyTo, requestId) {
 class Notice extends Error {}
 const conflict = () => Object.assign(Error(), { code: 'conflict' })
 const full = (t) => t('留言已达 500 条，请先删除部分留言。', 'Board is full. Delete some messages first.')
-function edit(board, body, t) {
+function edit(board, body, t, task) {
   const { action, to, text, replyTo } = body
   const ids = new Set(board.members.map(key))
   if (action === 'clear') {
@@ -129,7 +129,7 @@ function edit(board, body, t) {
   } else if (action === 'post') {
     if (body.requestId !== undefined && !uuid(body.requestId)) invalid()
     if (board.messages.length >= 500) throw new Notice(full(t))
-    if (!validText(text) || (to !== '*' && !ids.has(to)))
+    if (!validText(text) || (to !== '*' && !(task && to === 'local') && !ids.has(to)))
       throw new Notice(t('请核对留言和收件人。', 'Check the message and recipient.'))
     if (replyTo !== undefined) {
       const ref = board.messages.find((m) => m.id === replyTo)
@@ -184,7 +184,7 @@ function context(state, { id, trigger }) {
 export function createBoardService({
   dataDir,
   clients,
-  resolve,
+  resolve: resolveFolder,
   acquire,
   now = Date.now,
   heartbeatMs = 30000,
@@ -192,7 +192,47 @@ export function createBoardService({
   delayMs = 900,
   probeMs = 5000,
 }) {
-  const store = createBoardStore(dataDir, { initial, validate })
+  const folders = createBoardStore(dataDir, { initial, validate })
+  // Task IDs are fresh client capabilities, never paths or persisted history
+  // IDs. The project resolver and durable storage only accept project keys.
+  const tasks = new Map()
+  function resolve(id, touch) {
+    if (typeof id === 'string' && id.startsWith('task:')) {
+      if (!uuid(id.slice(5))) invalid()
+      return id
+    }
+    return resolveFolder(id, touch)
+  }
+  // Use the exact same approval, account binding, cancellation and billing
+  // pipeline as project boards. Mutations here are synchronous and atomic.
+  // Clone both ways: presenting a snapshot removes the private run token.
+  const store = {
+    async read(id) {
+      if (!id.startsWith('task:')) return folders.read(id)
+      const state = tasks.get(id)
+      if (!state) return initial()
+      tasks.delete(id)
+      tasks.set(id, state)
+      return structuredClone(state)
+    },
+    async change(id, revision, mutate) {
+      if (!id.startsWith('task:')) return folders.change(id, revision, mutate)
+      if (closed) throw conflict()
+      const state = structuredClone(tasks.get(id) ?? initial())
+      if (state.revision !== revision) throw conflict()
+      mutate(state)
+      state.revision++
+      validate(state, true)
+      if (!tasks.has(id) && tasks.size >= 24) {
+        const idle = [...tasks.keys()].find((key) => !approvals.has(key) && !inUse(tasks.get(key).run))
+        if (!idle) throw conflict()
+        tasks.delete(idle)
+      }
+      tasks.delete(id)
+      tasks.set(id, structuredClone(state))
+      return state
+    },
+  }
   const approvals = new Map()
   const starting = new Set()
   const stampKey = randomUUID()
@@ -605,7 +645,7 @@ export function createBoardService({
         if (!approvals.has(project) && b.run?.status === 'active') b.run.status = 'interrupted'
         // Keep room for the answer being generated.
         if (action === 'post' && approvals.has(project) && b.messages.length >= 499) throw new Notice(full(t))
-        edit(b, body, t)
+        edit(b, body, t, project.startsWith('task:'))
       }
       let board
       try {
@@ -678,6 +718,7 @@ export function createBoardService({
     close() {
       closed = true
       for (const s of approvals.values()) release(s)
+      tasks.clear()
     },
   }
 }

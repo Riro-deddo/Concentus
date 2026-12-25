@@ -33,6 +33,8 @@ const views = [
   'AnswerDiff',
   'Workspace',
   'Board',
+  'Materials',
+  'TaskBoard',
   'LocalStoragePanel',
   'HealthPanel',
 ]

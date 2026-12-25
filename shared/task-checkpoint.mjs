@@ -49,6 +49,7 @@ export function comparisonRequest(spec, remaining) {
   return {
     mode: remaining.length === 1 ? 'single' : 'parallel',
     prompt: spec.prompt,
+    ...(spec.sharedMaterial && { sharedMaterial: spec.sharedMaterial }),
     steps: remaining.map((i) => spec.steps[i]),
     demo: spec.demo,
     language: spec.language,

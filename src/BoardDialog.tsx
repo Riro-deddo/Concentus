@@ -13,6 +13,7 @@ export type BoardDialogState = {
 type Props = {
   dialog: BoardDialogState
   board: BoardState
+  suggested?: Member[]
   choices: Member[]
   online: Set<string>
   connectionStamp?: string
@@ -27,6 +28,7 @@ const memberLimit = 100
 export function BoardDialog({
   dialog,
   board,
+  suggested,
   choices,
   online,
   connectionStamp,
@@ -38,7 +40,9 @@ export function BoardDialog({
   const { kind, message } = dialog
   const stale = dialog.revision !== board.revision
   const [query, setQuery] = useState('')
-  const [members, setMembers] = useState(board.members)
+  const [members, setMembers] = useState(() =>
+    board.members.length || !suggested ? board.members : suggested.slice(0, memberLimit),
+  )
   const [calls, setCalls] = useState(kind === 'once' ? '1' : '6')
   const [usd, setUsd] = useState('')
   const selected = new Set(members.map(memberKey))
@@ -84,6 +88,14 @@ export function BoardDialog({
       <div className="board-dialog">
         {kind === 'members' ? (
           <>
+            {suggested && (
+              <small>
+                {t(
+                  '优先勾选本任务可用的参与模型。保存后仍需单独授权调用，新增成员可以读取既有公开留言。',
+                  'Available participants are suggested for an empty board. New members can read earlier public messages. Model calls require separate approval.',
+                )}
+              </small>
+            )}
             <label className="ws-search">
               <Search />
               <input
@@ -221,10 +233,15 @@ export function BoardDialog({
           </>
         ) : (
           <p>
-            {t(
-              '清空此项目的全部留言、置顶、成员和讨论记录？此操作无法撤销。',
-              'Clear all messages, pins, members and discussion history for this project? This cannot be undone.',
-            )}
+            {suggested
+              ? t(
+                  '清空本任务的留言、笔记、置顶、成员和讨论记录？不会删除任务结果。此操作无法撤销。',
+                  'Clear all task messages, notes, pins, members and discussion history? Task results are kept. This cannot be undone.',
+                )
+              : t(
+                  '清空此项目的全部留言、置顶、成员和讨论记录？此操作无法撤销。',
+                  'Clear all messages, pins, members and discussion history for this project? This cannot be undone.',
+                )}
           </p>
         )}
         {(changed || stale || error) && (

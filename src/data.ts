@@ -1,3 +1,4 @@
+import { validMaterials } from '../shared/materials.mjs'
 import { question } from '../shared/conversation.mjs'
 import {
   called,
@@ -328,7 +329,7 @@ export function setupBusy(client: Client) {
   return client.setupStatus === 'installing' || client.setupStatus === 'starting'
 }
 export type Mode = 'single' | 'parallel' | 'relay'
-export type Step = { provider: Provider; model: string; instruction: string }
+export type Step = { material?: string; provider: Provider; model: string; instruction: string }
 export type Slot = Step & {
   id: string
   detected?: boolean
@@ -340,6 +341,7 @@ export type Thread = {
   turns: import('../shared/conversation.mjs').ThreadTurn[]
 }
 export type Spec = {
+  sharedMaterial?: string
   limits?: import('../shared/budget-controls.mjs').BudgetLimits
   thread?: Thread
   resume?: import('../shared/relay-checkpoint.mjs').CheckpointPart[]
@@ -616,6 +618,7 @@ export async function stream(
   update: (index: number, result: Result) => void,
   handoff?: (index: number, prompt: string) => Promise<string | null>,
   budgetStamp?: string,
+  materialKey?: string,
 ) {
   // An older server must reject the new route instead of silently running independent calls.
   const path = spec.limits
@@ -637,7 +640,12 @@ export async function stream(
                   : 'run'
   const response = await api(
     path,
-    { ...spec, executionDetails: true, ...(spec.limits && { budgetStamp }) },
+    {
+      ...spec,
+      ...(materialKey && (spec.sharedMaterial || spec.steps.some((s) => s.material)) && { materialKey }),
+      executionDetails: true,
+      ...(spec.limits && { budgetStamp }),
+    },
     signal,
   )
   const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader()
@@ -717,6 +725,8 @@ export function decodeHistory(value: unknown) {
       !seen.has(r.id) &&
       (r.resumedBy === undefined || typeof r.resumedBy === 'string') &&
       typeof r.prompt === 'string' &&
+      Array.isArray(r.steps) &&
+      validMaterials(r) &&
       (r.prior === undefined || validTotals(r.prior)) &&
       [r.demo, r.hiddenFromRecent, r.interrupted, r.handoff].every(
         (v) => v === undefined || typeof v === 'boolean',

@@ -37,8 +37,8 @@ async function checkRecovery(again, root, inspectClient = false, prior = '', fin
       assert(source?.resumedBy === run.id, 'missing continuation link')
     }
   }
-  async function wait(read, label) {
-    const deadline = Date.now() + 15000
+  async function wait(read, label, timeout = 15000) {
+    const deadline = Date.now() + timeout
     do {
       const result = read()
       if (result) return result
@@ -55,6 +55,37 @@ async function checkRecovery(again, root, inspectClient = false, prior = '', fin
       if (el && !el.disabled) return el
     }, selector)
     button.click()
+  }
+  async function checkOfflineImage() {
+    // A cross-version recovery test also runs this script with v0.31.1,
+    // whose text-only paperclip predates the attachment picker.
+    const add = await element('.task-home .attach-text')
+    if (!add.classList.contains('add-material')) return
+    add.click()
+    const input = await element('dialog[open] .material-panel input[type=file]')
+    const canvas = document.createElement('canvas')
+    canvas.width = 540
+    canvas.height = 120
+    const ctx = canvas.getContext('2d')
+    ctx.fillStyle = 'white'
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    ctx.fillStyle = 'black'
+    ctx.font = 'bold 54px Arial, sans-serif'
+    ctx.fillText('WELCOME 2026', 20, 80)
+    const image = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'))
+    const transfer = new DataTransfer()
+    transfer.items.add(new File([image], 'screen.png', { type: 'image/png' }))
+    input.files = transfer.files
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+    const text = await wait(() => {
+      const issue = query('dialog[open] .material-panel .error')
+      if (issue) throw Error('Local OCR failed: ' + issue.textContent)
+      return query('dialog[open] .material-entry textarea')?.value
+    }, 'local PNG recognition', 30000)
+    assert(/WELCOME2026/i.test(text.replace(/\s/g, '')), 'wrong PNG text')
+    await click('dialog[open] .dialog-inner > .line > button.icon')
+    await wait(() => !query('dialog[open]'), 'closing image preview')
+    assert(!query('.task-home .material-card'), 'image persisted after cancellation')
   }
   function type(field, value) {
     const prototype =
@@ -158,6 +189,7 @@ async function checkRecovery(again, root, inspectClient = false, prior = '', fin
       window.dispatchEvent(new StorageEvent('storage', { key }))
       await click('.flow-row button[title="Offline restart check"]')
       await element('.task-home .tag')
+      await checkOfflineImage()
       const start = await element('button.send-task')
       assert(/^(Start demo|开始演练)$/.test(start.getAttribute('aria-label')), 'expected offline demo')
       start.click()

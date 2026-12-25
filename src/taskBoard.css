@@ -1,0 +1,145 @@
+dialog:has(> .dialog-inner > .task-board) {
+  width: min(100vw, clamp(38rem, 58vw, 65rem));
+  max-width: 100vw;
+  height: 100dvh;
+  max-height: 100dvh;
+  margin: 0 0 0 auto;
+  border-radius: 0;
+  overscroll-behavior: contain;
+  scroll-padding-top: 5em;
+}
+dialog:has(> .dialog-inner > .task-board)::backdrop {
+  background: #15295126;
+  backdrop-filter: none;
+}
+.dialog-inner:has(> .task-board) {
+  padding: 0 clamp(0.9rem, 2.1vw, 2rem) 1.4rem;
+}
+.dialog-inner:has(> .task-board) > .line {
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+  z-index: 2;
+  border-bottom: 1px solid var(--line);
+  padding-block: 1em;
+}
+.task-board {
+  font-size: 0.93rem;
+  text-align: left;
+  font-weight: 400;
+}
+.task-board-scope {
+  display: flex;
+  gap: 0.55em 0.9em;
+  flex-wrap: wrap;
+  align-items: center;
+  padding-block: 1em 1.3em;
+}
+.task-board-scope b {
+  color: var(--blue);
+  display: inline-flex;
+  gap: 0.4em;
+  align-items: center;
+}
+.task-board-scope small {
+  flex-basis: 100%;
+}
+.task-board-summary {
+  grid-column: 1 / -1;
+  min-width: 0;
+  background: var(--tint);
+  border-radius: 12px;
+  padding: 0.85em 1em;
+}
+.task-board-summary summary {
+  color: var(--blue);
+  cursor: pointer;
+}
+.task-board-summary > small {
+  display: block;
+  margin-top: 0.7em;
+}
+.task-board-list {
+  overflow: auto;
+  max-height: min(42dvh, 28em);
+  padding-right: 0.35em;
+  scrollbar-width: thin;
+}
+.task-board-list > div {
+  padding-block: 0.7em;
+}
+.task-board-list > div + div {
+  border-top: 1px solid var(--line);
+}
+.task-board-list label {
+  display: flex;
+  gap: 0.6em;
+  align-items: center;
+  margin: 0;
+  cursor: pointer;
+}
+.task-board-list input {
+  width: 1.1em;
+  flex: none;
+  height: 1.1em;
+  accent-color: var(--action);
+  margin: 0;
+}
+.task-board-list label small {
+  font-weight: 400;
+  margin-left: auto;
+  text-align: right;
+}
+.task-board-list details {
+  margin: 0.4em 0 0 1.64em;
+  font-size: 0.91em;
+}
+.task-board-list summary {
+  color: var(--sub);
+  overflow-wrap: anywhere;
+}
+.task-board-list p,
+.task-board-picked pre {
+  padding: 0.6em;
+  background: var(--surface);
+  border-radius: 8px;
+  margin-block: 0.65em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.task-board-picked pre {
+  max-height: 20dvh;
+  overflow: auto;
+}
+.task-board-picked .line {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+.task-board .board-tools label,
+.task-board .board-send select {
+  margin: 0;
+  font-weight: 400;
+}
+.task-board .board-send select {
+  width: auto;
+}
+.task-board .board-rail .line {
+  flex-wrap: wrap;
+}
+.task-board .board-rail .board-member {
+  min-width: 0;
+}
+.task-board .board-rail .board-member strong {
+  overflow-wrap: anywhere;
+}
+.task-board .board-compose textarea {
+  margin: 0;
+}
+.task-board .board-feed {
+  height: clamp(12em, 100dvh - 29em, 44em);
+}
+@container project (max-width: 760px) {
+  .task-board .board-feed {
+    height: clamp(9em, 100dvh - 40em, 30em);
+  }
+}

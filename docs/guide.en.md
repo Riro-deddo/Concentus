@@ -51,7 +51,7 @@ On Mac, move the app from the disk image to a writable Applications folder. The 
 1. Install [Node.js](https://nodejs.org/) 22.12 or later. Download and extract the versioned browser ZIP from [Releases](https://github.com/Riro-deddo/Concentus/releases/latest). The automatically generated source archives require a build.
 2. On Windows, double-click `start.cmd`. On macOS or Linux, run `node server/index.mjs --open` in the extracted folder. Keep the terminal open. Press Ctrl+C to stop the service.
 3. Open [the workspace](http://127.0.0.1:43121/) and select **My models**. Choose a connected model or add a connection. To explore without using account credits, choose **Offline demo** and then **Start demo**.
-4. Select a mode above the prompt in **New task**. Type your request or use the paperclip to insert a UTF-8 text file. Select models in the lower left of the composer, then use the blue arrow to review providers and call counts before confirming.
+4. Select a mode above the prompt in **New task**. Type your request or use + for attachments, project folders or references. Select models in the lower left of the composer, then use the blue arrow to review providers and call counts before confirming.
 
 **Team** shows lead, reviewer and discussion settings below the prompt. **Relay** shows the model order and token limit per step. On small screens, use the top left button to open the sidebar and the bookmark icon to save a preset.
 
@@ -113,6 +113,22 @@ Use **Workspace → Project memory** to save conventions and next steps. **Extra
 Workspace records the last task’s time, status, file and model counts, and execution settings locally. You can reuse settings manually. Automatic write permission never carries over. Project memory does not automatically save files, replies or pending changes.
 
 Reload the same window to return to a pending review while the session is valid. The update panel also links back to the workspace. On desktop, enable local drafts and separately confirm **Save review locally** to encrypt the proposal, original files and selected dependencies for up to seven days. The local profile holds the recovery key. Reopen the same folder to review or delete it. Applying changes requires a file check and your confirmation. Disabling local drafts removes the key. The service cleans up expired files.
+
+## Task entry and attachments
+
+Use **+** in New task or a follow-up to add files, paste screenshots, drop files, quote web text or select a past answer. Opening a folder carries the task description into Workspace. The original draft stays available. File attachments and chat history do not transfer automatically. In Workspace, **Add material** inserts reviewed text into the project prompt for all project participants.
+
+- Local extraction supports UTF-8 text, code and CSV up to 1 MiB each. Text PDFs (up to 150 pages), DOCX body text, visible XLSX sheets and static PNG, JPEG or WebP files can be up to 12 MiB each. Images are limited to 12 megapixels and 8192 pixels per side. Only recognized Chinese and English text is used. Check OCR output and convert scanned pages to images first. Encrypted files and macros are unsupported. Formulas do not run. Extraction stops at 200,000 characters per item.
+- Attach up to 12 items. Click a name to edit excerpts. Share up to 12,000 characters total, including file names and separators. Choose recipients explicitly and recheck them after changing modes or participants. Unsubmitted attachments stay in the tab and are lost on reload. Shared text can appear in local history, checkpoints and history exports.
+- Expand the confirmation to inspect direct inputs. A model can quote its material in a team response or a handoff. Directed assignments in these modes require approval for group circulation. Use independent comparison or a single model for confidential data. Follow-ups do not automatically reattach source text but may include answers that quote it.
+
+## Task boards
+
+Open the message icon on a task or result, or choose it under **+**. Notes are private by default. Select text to quote it in the draft. Files and model outputs do not enter discussions automatically. Add members and authorize a separate budget for model replies. You can take notes during an active task. Already dispatched requests do not change.
+
+Use the board for single-model notes, team contributions or relay handoffs. Review suggested decisions and disagreements against the original messages. In comparison mode choose which answers to post after independent runs finish. The local service holds up to 24 temporary boards in memory. Restart clears them and reloading the tab can lose the link. Review and save important decisions as project memory. Project boards persist separately.
+
+In Workspace, request local file suggestions based on paths, text excerpts, direct references and matching tests. Review up to ten suggestions and their reasons. Select files explicitly. Where applicable, review the recommended JavaScript test and dependencies and confirm verification in separate copies before applying edits.
 
 ## Collaboration board
 

@@ -146,6 +146,58 @@
     transform: scaleX(0.8) scaleY(0.45);
   }
 }
+.compose-tools .open-task-board,
+.conversation-bar .open-task-board {
+  color: var(--sub);
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  flex-shrink: 0;
+}
+.compose-tools .open-task-board:hover,
+.conversation-bar .open-task-board:hover {
+  color: var(--blue);
+  background: var(--tint);
+}
+.compose-tools .add-material {
+  border-radius: 50%;
+  background: var(--tint);
+  border-color: transparent;
+}
+.compose-tools .add-material svg {
+  width: 22px;
+  height: 22px;
+}
+.compose-tools .open-task-board svg,
+.conversation-bar .open-task-board svg {
+  width: 20px;
+  height: 20px;
+}
+.material-consent {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6em;
+  font-size: 0.92em;
+  line-height: 1.6;
+  margin: 0.7em 0;
+}
+.material-consent input {
+  accent-color: var(--blue);
+  flex: none;
+}
+@container (max-width: 590px) {
+  .compose-tools .save-flow span {
+    display: none;
+  }
+  .compose-tools .open-task-board {
+    width: 29px;
+  }
+}
+@container (max-width: 390px) {
+  .compose-tools .open-task-board {
+    display: none;
+  }
+}
 .task-home h1 {
   text-wrap: balance;
   font-family: 'Avenir Next', 'Noto Sans', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif;

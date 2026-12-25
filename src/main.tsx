@@ -81,6 +81,17 @@ import {
   watchHistory,
   unreadableHistory,
 } from './historyStore'
+import { MessagesSquare, Plus } from 'lucide-react'
+import {
+  attachToSpec,
+  cascading,
+  hasInputs,
+  inputError,
+  localMaterial,
+  mergeDraft,
+  unshare,
+} from './materialDraft'
+import { MaterialSummary } from './MaterialSummary'
 import { Composer, type Draft } from './Composer'
 import { onDemand } from './onDemand'
 import { Modal, Shell } from './ui'
@@ -89,6 +100,8 @@ import './style.css'
 import './views.css'
 import './composer.css'
 
+const Materials = onDemand(() => import('./Materials').then((m) => m.default))
+const TaskBoard = onDemand(() => import('./TaskBoard').then((m) => m.default))
 const Connections = onDemand(() => import('./Connections').then((m) => m.Connections))
 const Workspace = onDemand(() => import('./Workspace').then((m) => m.default))
 const Guide = onDemand(() => import('./Guide').then((m) => m.Guide))
@@ -172,6 +185,22 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   const [visitedWorkspace, setVisitedWorkspace] = useState(reviewOpen)
   const [workspaceBusy, setWorkspaceBusy] = useState(false)
   const [workspacePending, setWorkspacePending] = useState(false)
+  const [entry, setEntry] = useState<{ id: string; prompt: string; pick: boolean; decision?: boolean }>()
+  const [projectFiles, setProjectFiles] = useState<{
+    files: File[]
+    append: (text: string) => void
+    prompt: string
+  }>()
+  const [boardOpen, setBoardOpen] = useState<string>()
+  const [boardBusy, setBoardBusy] = useState(false)
+  const [followRefresh, setFollowRefresh] = useState(0)
+  const [consent, setConsent] = useState<Spec>()
+  const room = useRef<string>('')
+  const runRooms = useRef(new Map<string, string>())
+  const [materialKey, setMaterialKey] = useState('')
+  const previewKey = useRef('')
+  const currentKey = useRef('')
+
   const [hasWorkspace, setHasWorkspace] = useState(false)
   const [previewSupported, setPreviewSupported] = useState(false)
   const [budgetSupported, setBudgetSupported] = useState(false)
@@ -403,6 +432,8 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   const selectedFlow = library.flows.find((f) => f.id === flowId)
   function nav(page: View) {
     viewing.current++
+    setBoardOpen(undefined)
+    if (page !== 'workspace') setProjectFiles(undefined)
     if (page === 'workspace') setVisitedWorkspace(true)
     if (page === 'results' && active) setCurrent(null)
     show(page)
@@ -421,7 +452,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       setUndo(undefined)
       setMessage('')
     }
-    setDraft((old) => ({ ...old, ...change }))
+    setDraft((old) => mergeDraft(old, change))
   }
   const refresh = useCallback(
     async (reason: 'normal' | 'return' | 'manual' | 'change' = 'normal') => {
@@ -454,6 +485,16 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         setHasWorkspace(data.workspaceSpeed === true)
         setPreviewSupported(data.workspacePreview === true)
         setBudgetSupported(data.budgetControls === true)
+        const key = typeof data.materialKey === 'string' ? data.materialKey : ''
+        if (currentKey.current && currentKey.current !== key) {
+          setDraft((old) => (old.materials?.length ? { ...old, materials: unshare(old.materials) } : old))
+          for (const [id, row] of followDrafts.current)
+            if (row.materials?.length)
+              followDrafts.current.set(id, { ...row, materials: unshare(row.materials) })
+          setFollowRefresh((v) => v + 1)
+        }
+        currentKey.current = key
+        setMaterialKey(key)
         setSupportsDiscussions(data.discussions === true)
         setSupportsResume(data.resumeRelay === true)
         setSupportsTeamResume(data.resumeTeam === true)
@@ -480,7 +521,8 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         const first = !seeded.current
         seeded.current = true
         setDraft((d) => {
-          if (!first || d.slots.length) return { ...d, slots: reconcileSlots(d.slots, d.selected, list) }
+          if (!first || d.slots.length)
+            return mergeDraft(d, { slots: reconcileSlots(d.slots, d.selected, list) })
           const slots = initialSlots(list)
           return {
             ...d,
@@ -728,7 +770,15 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   function edit(run: Run) {
     changingDraft()
     composeSource.current = run.thread ? run.id : undefined
+    room.current = runRooms.current.get(run.id) ?? ''
     setDraft(draftFromRun(run))
+    if (hasInputs(run))
+      notify(
+        t(
+          '附件未随修改任务自动带入，请按需重新选择。',
+          'Materials are not reattached when editing. Add them again as needed.',
+        ),
+      )
     setFlowId(undefined)
     if (run.mode === 'relay' && !run.tokenLimit)
       notify(
@@ -820,7 +870,17 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   }
   async function run(spec: Spec, source?: Run) {
     if (unwritten.current) return notify(t('请先处理未保存的回答。', 'Resolve the unsaved answer first.'))
-    if (workspaceBusy) return notify(t('请等待工作区任务结束。', 'Wait for the workspace task to finish.'))
+    if (
+      hasInputs(spec) &&
+      (!materialKey || currentKey.current !== (source ? materialKey : previewKey.current))
+    ) {
+      setReview(null)
+      return notify(
+        t('附件连接已变化，请刷新并重新核对。', 'Attachment routes changed. Refresh and review again.'),
+      )
+    }
+    if (boardBusy || workspaceBusy)
+      return notify(t('请等待工作区任务结束。', 'Wait for the workspace task to finish.'))
     if (controller.current) return
     const approvedStamp = spec.limits ? budgetPlan.plan?.stamp : undefined
     if (spec.limits) {
@@ -887,6 +947,8 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       id: crypto.randomUUID(),
       results: runRows(spec).map((_, i) => carried[i] ?? { status: 'waiting' }),
     }
+    const priorRoom = source || followId ? runRooms.current.get(source?.id ?? followId!) : room.current
+    if (priorRoom) runRooms.current.set(task.id, priorRoom)
     setCurrent(null)
     setActive(task)
     nav('results')
@@ -952,9 +1014,10 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       )
       return
     }
-    const retire = source || submitted === revisionDraft.current
-      ? submittedDraft(followId ? 'follow:' + followId : 'compose', task.id, source?.id)
-      : undefined
+    const retire =
+      source || submitted === revisionDraft.current
+        ? submittedDraft(followId ? 'follow:' + followId : 'compose', task.id, source?.id)
+        : undefined
     // Paint partial text at most once per frame. Never put stream fragments
     // into the history, even while waiting for an earlier disk commit.
     let frame = 0
@@ -1029,7 +1092,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         comparison ? comparisonRequest(spec, comparison.remaining) : request,
         cancel.signal,
         (index, row) => update(originalIndex(index), row),
-        (s, signal, update, reply) => stream(s, signal, update, reply, approvedStamp),
+        (s, signal, update, reply) => stream(s, signal, update, reply, approvedStamp, materialKey),
         (index, prompt) => handoff(originalIndex(index), prompt),
         spec.team?.blind
           ? supportsBlind
@@ -1212,6 +1275,31 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           'Restart the updated service to enforce the token limit for this relay.',
         ),
       )
+    if (draft.materials?.length) {
+      if (!draft.materials.some((m) => m.to))
+        return notify(
+          t(
+            '资料仍仅自己可见。请选择接收人或移除资料。',
+            'All materials are local. Select recipients or remove them.',
+          ),
+        )
+      if (spec.demo || !materialKey)
+        return notify(
+          t(
+            '发送附件需要连接新版服务并退出离线演练。',
+            'Attachments require an updated service and a real task.',
+          ),
+        )
+      try {
+        attachToSpec(draft, spec)
+      } catch {
+        return notify(inputError())
+      }
+      if (!spec.team && !spec.tokenLimit && spec.mode === 'relay')
+        return notify(t('请使用新版接力。', 'Use a token-based relay.'))
+      previewKey.current = materialKey
+      setConsent(undefined)
+    }
     if (spec.demo) void run(spec)
     else setReview(spec)
   }
@@ -1246,6 +1334,15 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   function useOnlineMembers(replacement = 0) {
     const source = reviewed.current
     if (!source || !review || !only.length) return
+    if (hasInputs(review)) {
+      setReview(null)
+      return notify(
+        t(
+          '附件已绑定原接收人，请在原稿中调整参与者并重新确认。',
+          'Files are bound to their recipients. Edit the participants in the draft and review again.',
+        ),
+      )
+    }
     const selected = only.map((s) => source.draft.selected[review.steps.indexOf(s)])
     const team = only.length > 1 && review.team ? { ...review.team } : undefined
     if (team) {
@@ -1384,12 +1481,17 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   function replaceDraft(next: Draft, id?: string, source?: string) {
     changingDraft()
     composeSource.current = source
+    if (!next.materials?.length) room.current = ''
     setDraft({ ...next, slots: reconcileSlots(next.slots, next.selected, clients) })
     setFlowId(id)
     nav('compose')
   }
   function loadFlow(flow: SavedFlow) {
-    if (flow.prompt.trim() && unsent.current && (draft.prompt.trim() || draft.turns?.length)) {
+    if (
+      flow.prompt.trim() &&
+      unsent.current &&
+      (draft.prompt.trim() || draft.turns?.length || draft.materials?.length)
+    ) {
       setPendingFlow(flow)
       return
     }
@@ -1403,6 +1505,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       next.prompt = draft.prompt
       next.turns = draft.turns
       next.answerSelection = draft.answerSelection
+      Object.assign(next, { materials: unshare(draft.materials) })
     }
     const unavailable =
       !next.demo &&
@@ -1436,13 +1539,14 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     const source = composeSource.current
     replaceDraft({
       ...draft,
+      materials: undefined,
       prompt: '',
       turns: undefined,
       answerSelection: undefined,
       demo: false,
       slots: draft.slots.map((s) => ({ ...s, instruction: '' })),
     })
-    if (draft.prompt || draft.demo || draft.turns || flowId) {
+    if (draft.prompt || draft.demo || draft.turns || draft.materials?.length || flowId) {
       notify(t('已新建任务', 'New task created'))
       setUndo({ draft, flowId, source })
     } else if (undo) {
@@ -1477,8 +1581,100 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       setSaving(false)
     }
   }
+  const quoting = view === 'results' ? result : undefined
+  const boardDraft = quoting && boardOpen ? followUpDraft(quoting) : draft
+  function showBoard() {
+    if (quoting) {
+      const key = runRooms.current.get(quoting.id) ?? crypto.randomUUID()
+      runRooms.current.set(quoting.id, key)
+      setBoardOpen(key)
+    } else {
+      room.current ||= crypto.randomUUID()
+      setBoardOpen(room.current)
+    }
+  }
+  function project(pick: boolean, decision?: string) {
+    if (active || workspaceBusy || workspacePending || boardBusy || !hasWorkspace)
+      return notify(
+        t(
+          '请先连接工作区并处理正在运行或待确认的任务。',
+          'Connect Workspace and finish running or pending tasks first.',
+        ),
+      )
+    const prompt = decision ?? (quoting ? followUpDraft(quoting).prompt : draft.prompt)
+    setBoardOpen(undefined)
+    setEntry({ id: crypto.randomUUID(), prompt, pick, decision: !!decision })
+    nav('workspace')
+    if (!decision && boardDraft.materials?.length)
+      notify(
+        t(
+          '已保留原稿。项目仅带入任务描述，请在项目内另选资料。',
+          'Draft kept. Only the description was copied. Select project materials separately.',
+        ),
+      )
+  }
+  function useNote(text: string) {
+    if ((boardDraft.materials?.length ?? 0) >= 12)
+      return notify(t('请先移除一份资料。', 'Remove an attachment first.'))
+    const materials = [
+      ...(boardDraft.materials ?? []),
+      localMaterial(t('留言摘录', 'Board excerpt'), text, 'board'),
+    ]
+    if (quoting) {
+      if (!continueThread(quoting, display, t))
+        return notify(t('请在回答完成后引用。', 'Quote this after the answer is complete.'))
+      const { turns, ...pending } = boardDraft
+      followDrafts.current.set(quoting.id, { ...pending, materials })
+      draftChanged()
+      setFollowRefresh((v) => v + 1)
+      requestAnimationFrame(() => document.querySelector('.follow-up')?.scrollIntoView({ block: 'center' }))
+    } else patch({ materials })
+    setBoardOpen(undefined)
+    notify(
+      t(
+        '已作为仅自己可见的引用加入，请核对接收人。',
+        'Added as a local-only reference. Pick recipients before sending.',
+      ),
+    )
+  }
   const content = (
     <BrowserQuotes desktop={desktop} notify={notify}>
+      {boardOpen && (view === 'compose' || quoting) && (
+        <TaskBoard
+          key={boardOpen}
+          taskId={boardOpen}
+          mode={quoting?.mode ?? draft.mode}
+          compare={quoting ? quoting.mode === 'parallel' && !quoting.team : draft.compare}
+          demo={quoting?.demo ?? draft.demo}
+          clients={clients}
+          run={quoting ?? undefined}
+          suggested={quoting?.steps ?? draft.selected.map((id) => draft.slots.find((s) => s.id === id)!)}
+          quoteUnavailable={
+            (boardDraft.materials?.length ?? 0) >= 12
+              ? t('请先移除一份资料。', 'Remove an attachment first.')
+              : undefined
+          }
+          draft={boardDraft.prompt}
+          busy={!!active || workspaceBusy || workspacePending}
+          onBusy={setBoardBusy}
+          onUse={useNote}
+          onDecision={(text) => project(false, text)}
+          close={() => setBoardOpen(undefined)}
+        />
+      )}
+      {projectFiles && view === 'workspace' && (
+        <Materials
+          project
+          prompt={projectFiles.prompt}
+          files={projectFiles.files}
+          items={[]}
+          steps={[]}
+          close={() => setProjectFiles(undefined)}
+          commit={(items) =>
+            projectFiles.append(items.map((m) => '[' + m.name + ']\n' + m.text.trim()).join('\n\n'))
+          }
+        />
+      )}
       {unsaved && (
         <section className="save-warning" role="alert">
           <strong>{t('最新进度未能保存', 'Latest result not saved')}</strong>
@@ -1548,6 +1744,19 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           {hasWorkspace ? (
             <Workspace
               visible={view === 'workspace'}
+              entry={entry}
+              onEntry={(id) => setEntry((old) => (old?.id === id ? undefined : old))}
+              tools={(prompt, append) => (
+                <button
+                  type="button"
+                  className="outline project-add"
+                  onClick={() => setProjectFiles({ files: [], prompt, append })}
+                >
+                  <Plus />
+                  {t('添加资料', 'Add material')}
+                </button>
+              )}
+              onFiles={(files, append, prompt) => setProjectFiles({ files, append, prompt })}
               clients={clients}
               items={catalog?.items}
               previewSupported={previewSupported && budgetSupported}
@@ -1568,6 +1777,8 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       )}
       {view === 'compose' && (
         <Composer
+          openBoard={showBoard}
+          openProject={(pick) => project(pick)}
           recovery={
             interrupted &&
             !active &&
@@ -1631,6 +1842,16 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       )}
       {view === 'results' && result && (
         <Results
+          boardButton={
+            <button
+              className="open-task-board"
+              onClick={showBoard}
+              title={t('任务留言板', 'Task board')}
+              aria-label={t('任务留言板', 'Task board')}
+            >
+              <MessagesSquare />
+            </button>
+          }
           run={result}
           unsaved={result.id === unsaved?.id}
           resumeProps={{
@@ -1657,7 +1878,9 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           followUp={
             continueThread(result, display, t) && (
               <FollowUp
-                key={'follow-' + result.id}
+                key={'follow-' + result.id + '-' + followRefresh}
+                openBoard={showBoard}
+                openProject={(pick) => project(pick)}
                 remember={(draft) => {
                   draftChanged()
                   const { turns: _history, ...pending } = draft
@@ -1782,7 +2005,25 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
             </>
           ) : (
             <>
-              <TokenEstimate text={review.prompt} />
+              <MaterialSummary spec={review} />
+              {cascading(review) && (
+                <label className="material-consent">
+                  <input
+                    type="checkbox"
+                    checked={consent === review}
+                    onChange={(e) => setConsent(e.target.checked ? review : undefined)}
+                  />
+                  {t(
+                    '允许回复和交接内容在本组内流转。',
+                    'Allow answers and handoffs to circulate in this group.',
+                  )}
+                </label>
+              )}
+              <TokenEstimate
+                text={[review.prompt, review.sharedMaterial, ...review.steps.map((s) => s.material)]
+                  .filter(Boolean)
+                  .join('\n')}
+              />
               {budgetSupported && (
                 <BudgetControls
                   steps={review.steps}
@@ -1989,7 +2230,11 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
                 <button className="outline" onClick={() => setReview(null)}>
                   {t('取消', 'Cancel')}
                 </button>
-                <button className="primary" disabled={budgetPlan.blocked} onClick={() => run(review)}>
+                <button
+                  className="primary"
+                  disabled={budgetPlan.blocked || (cascading(review) && consent !== review)}
+                  onClick={() => run(review)}
+                >
                   {t('确认执行', 'Confirm run')}
                 </button>
               </div>
@@ -2120,7 +2365,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       manageStorage={() => setStorageOpen(true)}
       workspacePending={workspacePending}
       active={!!active}
-      workspaceBusy={workspaceBusy}
+      workspaceBusy={workspaceBusy || boardBusy}
       toggle={() => {
         try {
           localStorage.setItem('concentus:theme', dark ? 'light' : 'dark')

@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs'
+import { gunzipSync } from 'node:zlib'
 import { defineConfig } from 'vite'
 
 // Some upstream SVG titles name another product or omit the publisher's casing.
@@ -61,6 +62,26 @@ export default defineConfig({
   // Embed only URLs in the lookup tables. The browser fetches a logo when it is rendered.
   build: { assetsInlineLimit: 0 },
   plugins: [
+    {
+      // The OCR runtime, trained models and PDF worker have no CDN fallback.
+      // Stable paths use the local server's default no-store policy.
+      name: 'attachment-readers',
+      apply: 'build',
+      buildStart() {
+        const asset = (file, source) =>
+          this.emitFile({ type: 'asset', fileName: 'assets/' + file, source })
+        const pdf = 'node_modules/pdfjs-dist/'
+        asset('pdfText.js', readFileSync(pdf + 'legacy/build/pdf.worker.min.mjs'))
+        for (const name of readdirSync(pdf + 'cmaps'))
+          if (/^[\w-]+\.bcmap$/.test(name)) asset(name, readFileSync(pdf + 'cmaps/' + name))
+        asset('ocrText.js', readFileSync('src/ocrText.js'))
+        asset('ocrCore.js', readFileSync('node_modules/tesseract.js-core/tesseract-core-lstm.wasm.js'))
+        for (const lang of ['eng', 'chi_sim']) {
+          const folder = 'node_modules/@tesseract.js-data/' + lang + '/4.0.0_best_int/'
+          asset(lang + '.traineddata', gunzipSync(readFileSync(folder + lang + '.traineddata.gz')))
+        }
+      },
+    },
     {
       name: 'publisher-icons',
       resolveId(id) {

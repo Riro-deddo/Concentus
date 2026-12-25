@@ -30,11 +30,21 @@ $verifiedFiles = @(
     'app\server\workspace.mjs','app\server\workspace-reviews.mjs','app\server\desktop-updates.mjs',
     'app\server\update-download.mjs','app\shared\draft-cache.mjs','app\shared\update-events.mjs',
     'app\server\client-locations.mjs','app\server\providers.mjs','app\server\login-terminal.mjs',
-    'app\server\client-setup.mjs','app\server\client-packages.json'
+    'app\server\client-setup.mjs','app\server\client-packages.json','THIRD_PARTY_NOTICES.md',
+    'app\dist\assets\ocrCore.js','app\dist\assets\ocrText.js','app\dist\assets\pdfText.js',
+    'app\dist\assets\chi_sim.traineddata','app\dist\assets\eng.traineddata','app\dist\assets\Adobe-GB1-UCS2.bcmap'
 )
-foreach ($file in $verifiedFiles) {
-    if (!(Test-Path -LiteralPath "$portable\$file" -PathType Leaf)) { throw "Missing portable $file" }
+foreach ($module in 'extractAttachment','officeText','pdfText') {
+    $chunks = @(Get-ChildItem -LiteralPath "$portable\app\dist\assets" -File -Filter "$module-*.js")
+    if ($chunks.Count -ne 1 -or !$chunks[0].Length) { throw "Missing or ambiguous $module chunk." }
+    $verifiedFiles += ('app\dist\assets\' + $chunks[0].Name)
 }
+foreach ($file in $verifiedFiles) {
+    if (!(Test-Path -LiteralPath "$portable\$file" -PathType Leaf) -or !(Get-Item -LiteralPath "$portable\$file").Length) {
+        throw "Missing or empty portable $file"
+    }
+}
+Write-Output 'Offline attachment readers and language assets present in the portable client.'
 if ((Get-Item -LiteralPath "$portable\Concentus.exe").VersionInfo.FileVersion -ne "$Version.0" -or
     (Get-Content -Raw -LiteralPath "$portable\app\package.json" | ConvertFrom-Json).version -ne $Version) {
     throw 'Wrong portable application version.'

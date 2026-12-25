@@ -223,7 +223,7 @@ async function read(root, path, onMode) {
   }
 }
 
-export async function openFolder(absolutePath) {
+export async function openFolder(absolutePath, inspect, signal) {
   try {
     const root = await folder(absolutePath)
     const files = []
@@ -242,6 +242,7 @@ export async function openFolder(absolutePath) {
         continue
       }
       for await (const item of handle) {
+        signal?.throwIfAborted()
         if (++visited > 3000 || files.length >= 500) {
           truncated = true
           break scan
@@ -251,16 +252,23 @@ export async function openFolder(absolutePath) {
         if (path.length > 240) continue
         if (item.isDirectory()) dirs.push(path)
         else if (item.isFile() && allowedPath(path)) {
+          let content
           try {
-            if ((await read(root, path)) !== null) files.push(path)
+            content = await read(root, path)
           } catch {
             /* Unreadable, binary, oversized or linked. */
+            continue
+          }
+          if (content !== null) {
+            files.push(path)
+            inspect?.(path, content)
           }
         }
       }
     }
     return { root, files: files.sort(), truncated }
   } catch (e) {
+    signal?.throwIfAborted()
     throw safeError(e)
   }
 }

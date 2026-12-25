@@ -1,3 +1,4 @@
+import { MaterialSummary } from './MaterialSummary'
 import { locale, systemText, t } from './i18n'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
@@ -652,8 +653,10 @@ export function Results({
   saveFlow,
   resumeProps,
   followUp,
+  boardButton,
   ...replies
 }: {
+  boardButton?: ReactNode
   followUp?: ReactNode
   unsaved?: boolean
   run: Run
@@ -704,6 +707,7 @@ export function Results({
           {ModeIcon && <ModeIcon aria-hidden />}
           {runTitle(run)}
         </h1>
+        {boardButton}
         {active ? (
           <button className="danger" onClick={stop}>
             <Square />
@@ -766,6 +770,7 @@ export function Results({
       {!run.demo && <ExecutionLog key={'log-' + run.id} run={run} rows={rows} />}
       <EarlierTurns key={'turns-' + run.id} run={run} />
       <Prompt text={question(run)} />
+      <MaterialSummary spec={run} />
       {!active && !unsaved && <ResumeTask key={'resume-' + run.id} source={run} {...resumeProps} />}
       {open && <AnswerDiff key={'diff-' + run.id} answers={answers} />}
 

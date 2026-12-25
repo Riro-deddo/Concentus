@@ -59,6 +59,7 @@ export function providerOf(key: string) {
 export function nameOf(key: string) {
   if (key === '*') return t('所有成员', 'Everyone')
   if (key === 'user') return t('我', 'You')
+  if (key === 'local') return t('仅自己', 'Only me')
   const id = providerOf(key)
   return id ? sources[id].name + ' · ' + (key.slice(id.length + 1) || t('默认模型', 'Default')) : key
 }

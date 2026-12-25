@@ -19,7 +19,7 @@ data="$HOME/Library/Application Support/Concentus/Data"
 mkdir "$stage/Update Fixture"
 previous=0.0.1
 if [[ $round == 3 ]]; then
-  previous=0.31.0
+  previous=0.31.1
   mkdir "$stage/previous"
   hdiutil attach -readonly -nobrowse -mountpoint "$stage/previous" "$out/previous.dmg"
   trap 'hdiutil detach "$stage/previous" || true' EXIT
@@ -101,17 +101,26 @@ hdiutil create -volname Broken -srcfolder "$stage/Broken" -fs HFS+ -format UDZO 
 for pass in corrupt rollback upgrade; do
   image="$PWD/Concentus-macOS.dmg"
   if [[ $pass == rollback ]]; then image="$stage/broken.dmg"; fi
-  "$node" --input-type=module - "$data" "$image" "$version" "$pass" <<'NODE'
+  "$node" --input-type=module - "$data" "$image" "$version" "$pass" "$previous" <<'NODE'
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
-const [dir, image, version, scenario] = process.argv.slice(2)
+const [dir, image, version, scenario, from] = process.argv.slice(2)
 const updates = join(dir, 'updates')
 mkdirSync(updates, { recursive:true, mode:0o700 })
 const path = join(updates, randomUUID()+'.dmg')
 copyFileSync(image, path)
 const sha256 = scenario === 'corrupt' ? '0'.repeat(64) : createHash('sha256').update(readFileSync(path)).digest('hex')
 writeFileSync(join(dir, 'probe-payload'), JSON.stringify({path,sha256,version}), {flag:'wx'})
+// The smoke fixture emits the native request directly. Seed the pending
+// service receipt normally created by createUpdates before that request.
+if (scenario !== 'corrupt') {
+  const id = randomUUID(), start = Date.now()
+  writeFileSync(join(dir, 'probe-id'), id)
+  writeFileSync(join(dir, 'update-health-v1.json'), JSON.stringify({
+    id, from, version, platform: 'macos', result: 'pending', stage: 'restart', start, at: start,
+  }))
+}
 NODE
   log="$stage/$pass.log"
   python3 "$probe" "$app/Contents/MacOS/Concentus" "$data/probe-payload" "$log" "$pass"
@@ -119,8 +128,23 @@ NODE
   case "$pass" in
     corrupt) grep -q 'Update refused' "$log" ;;
     rollback) grep -Fq "Rollback health confirmed $previous" "$log" ;;
-    upgrade) grep -q "Update health confirmed $version" "$log"; expected=$version ;;
+    upgrade) grep -Fq "Update health confirmed $version" "$log"; expected=$version ;;
   esac
+  if [[ $pass != corrupt ]]; then
+    "$node" --input-type=module - "$data" "$pass" "$previous" "$version" <<'NODE'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import assert from 'node:assert/strict'
+const [dir, scenario, from, version] = process.argv.slice(2)
+const receipt = JSON.parse(readFileSync(join(dir, 'update-health-v1.json'), 'utf8'))
+assert.equal(receipt.id, readFileSync(join(dir, 'probe-id'), 'utf8'))
+assert.equal(receipt.platform, 'macos')
+assert.equal(receipt.from, from)
+assert.equal(receipt.version, version)
+assert.equal(receipt.result, scenario === 'rollback' ? 'restored' : 'installed')
+console.log('Mac service startup receipt:', receipt.result)
+NODE
+  fi
   [[ $(plutil -extract CFBundleShortVersionString raw "$config") == "$expected" ]]
   [[ $(cat "$data/service-port") == "$port" ]]
   codesign --verify --deep --strict "$app"

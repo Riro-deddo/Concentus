@@ -1,3 +1,4 @@
+import { mergeDraft } from './materialDraft'
 import { useEffect, useState } from 'react'
 import { Composer, type Draft } from './Composer'
 import { reconcileSlots, type Client } from './data'
@@ -19,7 +20,7 @@ export function FollowUp({ initial, remember, start, saveFlow, ...props }: Props
     setDraft((d) => ({ ...d, slots: reconcileSlots(d.slots, d.selected, clients) }))
   }, [clients])
   const patch = (change: Partial<Draft>) => {
-    const next = { ...draft, ...change }
+    const next = mergeDraft(draft, change)
     remember(next)
     setDraft(next)
   }

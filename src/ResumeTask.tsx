@@ -1,3 +1,4 @@
+import { MaterialSummary } from './MaterialSummary'
 import { useState } from 'react'
 import { Play } from 'lucide-react'
 import { teamCheckpoint, teamRemaining } from '../shared/team-checkpoint.mjs'
@@ -27,8 +28,21 @@ export function ResumeTask(props: Props) {
   if (!source.interrupted || typeof source.demo !== 'boolean') return null
   const { mode, prompt, language, demo, tokenLimit, team } = source
   if (mode === 'relay' && !tokenLimit) return null
-  const steps = source.steps.map(({ provider, model }) => ({ provider, model, instruction: '' }))
-  const spec: Spec = { mode, prompt, steps, language, demo, tokenLimit }
+  const steps = source.steps.map(({ provider, model, material }) => ({
+    provider,
+    model,
+    material,
+    instruction: '',
+  }))
+  const spec: Spec = {
+    mode,
+    prompt,
+    steps,
+    language,
+    demo,
+    tokenLimit,
+    sharedMaterial: source.sharedMaterial,
+  }
   const all = runRows(source)
   let oversized = false
   const teamData =
@@ -210,6 +224,7 @@ export function ResumeTask(props: Props) {
               </p>
             )
           )}
+          <MaterialSummary spec={spec} />
           <div className="actions">
             <button className="outline" onClick={close}>
               {t('取消', 'Cancel')}

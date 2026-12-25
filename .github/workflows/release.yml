@@ -135,6 +135,10 @@ jobs:
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-workbench.cjs
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-planning.cjs
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-board.cjs
+          NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-task-board.cjs
+          NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-smart-workspace.cjs
+          NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-attachments.cjs
+          NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-materials.cjs
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-client-refresh.cjs
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-health.cjs
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-updates.cjs

@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowUp,
+  FileSearch,
   FileText,
   FolderOpen,
   MessagesSquare,
@@ -39,6 +40,7 @@ import { WorkspaceContext } from './WorkspaceContext'
 import { useWorkspacePlan } from './useWorkspacePlan'
 import WorkspaceVerify, { type Verification } from './WorkspaceVerify'
 import WorkspaceSnapshots from './WorkspaceSnapshots'
+import { WorkspaceSteps, WorkspaceSuggestions, type Suggestions } from './WorkspaceSuggestions'
 import type { BudgetLimits, BudgetSummary } from '../shared/budget-controls.mjs'
 import { normalizeContext, type ContextOptions } from '../shared/context-plan.mjs'
 import './workspace.css'
@@ -47,6 +49,10 @@ import { onDemand } from './onDemand'
 const Board = onDemand(() => import('./Board').then((m) => m.Board))
 
 type Props = {
+  entry?: { id: string; prompt: string; pick: boolean; decision?: boolean }
+  onEntry?: (id: string) => void
+  tools?: (prompt: string, append: (text: string) => void) => React.ReactNode
+  onFiles?: (files: File[], append: (text: string) => void, prompt: string) => void
   visible: boolean
   items?: Item[]
   previewSupported: boolean
@@ -57,6 +63,7 @@ type Props = {
   onPending?: (pending: boolean) => void
 }
 type Folder = {
+  smartFiles?: boolean
   collaborationBoard?: boolean
   id: string
   receipts?: boolean
@@ -185,6 +192,10 @@ function Changes({ changes }: { changes: Change[] }) {
 }
 
 export default function Workspace({
+  entry,
+  onEntry,
+  tools,
+  onFiles,
   visible: pageVisible,
   clients,
   busy,
@@ -195,6 +206,9 @@ export default function Workspace({
   previewSupported,
 }: Props) {
   const [folder, setFolder] = useState<Folder>()
+  const [suggestions, setSuggestions] = useState<Suggestions>()
+  const [carry, setCarry] = useState<Props['entry']>()
+  const received = useRef('')
   const [boardOpen, setBoardOpen] = useState(false)
   const [boardBusy, setBoardBusy] = useState(false)
   const onBoardBusy = (value: boolean) => {
@@ -223,11 +237,11 @@ export default function Workspace({
   const [restoring, setRestoring] = useState(activeReview)
   const [unavailable, setUnavailable] = useState<ReviewRef>()
   const restored = useRef(false)
-  function changePrompt(next: string) {
+  function changePrompt(next: string, projectKey = folder?.projectKey) {
     draftChanged()
     setPrompt(next)
-    if (!folder?.projectKey || !drafts) return
-    const key = 'workspace:' + folder.projectKey
+    if (!projectKey || !drafts) return
+    const key = 'workspace:' + projectKey
     if (!next) releaseDraft(key)
     else if (!saveLocalDraft(key, next))
       setError(t('工作区草稿未能保存。', 'Could not save the workspace draft.'))
@@ -280,6 +294,38 @@ export default function Workspace({
   const pending = result?.status === 'pending'
   const expired = pending && expiry === 'expired'
   const locked = !!operation || busy || !!restoring || !!unavailable?.receiptId
+  // A file reader may finish after further typing, a review, or a project
+  // switch. Never append to the previous render's text or to another folder.
+  const latest = useRef({ prompt, id: folder?.id, limit: 12000, editable: false })
+  useLayoutEffect(() => {
+    latest.current = {
+      prompt,
+      id: folder?.id,
+      limit: 12000 - (memory.shared ? memory.record.notes.length : 0),
+      editable: pageVisible && !locked && !pending && !boardOpen && !editing,
+    }
+  })
+  function appendText(text: string) {
+    const state = latest.current
+    if (!text.trim()) return
+    if (!state.editable || !folder || state.id !== folder.id || controller.current) {
+      setError(t('工作区已变更，未插入内容。', 'Workspace changed. Nothing was inserted.'))
+      return
+    }
+    const next = state.prompt ? state.prompt + '\n\n' + text : text
+    if (next.length > state.limit) {
+      setError(
+        t(
+          '合计超过 12,000 个字符，请缩短任务或附件。',
+          'Over 12,000 characters. Shorten the task or attachment.',
+        ),
+      )
+      return
+    }
+    state.prompt = next
+    setError('')
+    changePrompt(next)
+  }
   // Read the server's remaining lease without extending it. Sleeping tabs
   // recheck when foregrounded. A transient network error never discards work.
   useEffect(() => {
@@ -475,7 +521,7 @@ export default function Workspace({
     if (controller.current || busy) return
     const current = new AbortController()
     controller.current = current
-    const active = ['run', 'terminal', 'apply', 'undo', 'verify'].includes(action)
+    const active = ['run', 'terminal', 'apply', 'undo', 'verify', 'suggest'].includes(action)
     if (active) onBusy?.(true)
     setOperation(action)
     setError('')
@@ -510,6 +556,7 @@ export default function Workspace({
     setTicket(next.canPark ? readLocalDraft<string>('proposal:' + next.projectKey) : undefined)
     setConflict(false)
     setTestAfterApply(false)
+    setSuggestions(undefined)
   }
   function showReview(saved: Recovery, ref?: ReviewRef) {
     setError('')
@@ -694,7 +741,36 @@ export default function Workspace({
       setResult(undefined)
     })
   }
-  function open(pick: boolean, reopen = false) {
+  function receivePrompt(next: Folder, incoming: string, previous: string) {
+    if (!incoming.trim() || incoming === previous) return
+    const combined = previous ? previous + '\n\n' + incoming : incoming
+    if (combined.length > 12000) {
+      setError(
+        t(
+          '合并后超过 12,000 个字符，已保留原草稿。请在新建任务中缩短内容后重试。',
+          'Combined text exceeds 12,000 characters. The existing draft was kept. Shorten the original task and retry.',
+        ),
+      )
+      return
+    }
+    const accept = () => {
+      setMode('review')
+      memory.share(false)
+      changePrompt(combined, next.projectKey)
+    }
+    if (!previous) return accept()
+    setConfirm({
+      title: t('保留原草稿并追加任务？', 'Append to the existing draft?'),
+      message: t(
+        '取消会保留原草稿。新建任务里的文字不会被删除。',
+        'Cancel to keep the draft unchanged. The original task remains available.',
+      ),
+      label: t('追加到草稿', 'Append to draft'),
+      details: [next.root, incoming],
+      accept,
+    })
+  }
+  function open(pick: boolean, reopen = false, incoming = carry) {
     if (pending && !expired) return
     void perform('open', async () => {
       const root = reopen
@@ -703,6 +779,11 @@ export default function Workspace({
           ? (await request<{ path: string | null }>('pick')).path
           : path.trim()
       if (!root) return
+      if (folder && root === folder.root && !reopen && !pending && !editing) {
+        setEditing(false)
+        setCarry(incoming)
+        return
+      }
       const next = await request<Folder>('open', {
         path: root,
         replace: !!folder,
@@ -710,6 +791,7 @@ export default function Workspace({
       const sameProject = expired && !!folder?.projectKey && folder.projectKey === next.projectKey
       setPreviousDiff(sameProject ? result.changes : undefined)
       loadFolder(next)
+      setCarry(sameProject ? undefined : incoming)
       if (sameProject) {
         setPrompt(prompt)
         setLimits(limits)
@@ -726,6 +808,65 @@ export default function Workspace({
       setUndo(undefined)
       setScript('')
       setOutput(undefined)
+    })
+  }
+  useEffect(() => {
+    if (!entry || !pageVisible || received.current === entry.id) return
+    received.current = entry.id
+    onEntry?.(entry.id)
+    if (locked || pending || boardBusy || confirm || memory.draft || suggestions || editing || preview) {
+      setError(
+        t(
+          '请先完成当前操作或处理待审修改，再从新建任务打开项目。',
+          'Finish the current operation or review before opening a project from New task.',
+        ),
+      )
+      return
+    }
+    setBoardOpen(false)
+    setError('')
+    if (!folder) {
+      setCarry(entry)
+      if (entry.pick) open(true, false, entry)
+    } else if (!entry.pick) setCarry(entry)
+    else
+      setConfirm({
+        title: t('重新选择项目？', 'Choose another project?'),
+        message: t(
+          '打开其他项目会清空当前任务和本次撤销记录。取消可留在当前项目。',
+          'Switching projects clears the current task and undo history. Cancel to stay in the current project.',
+        ),
+        label: t('选择文件夹', 'Choose folder'),
+        details: [folder.root],
+        accept: () => open(true, false, entry),
+      })
+  }, [entry, pageVisible])
+
+  // Wait for both the project's stored draft and its memory to load. A
+  // decision always opens the memory editor and can never become task text.
+  useEffect(() => {
+    if (!pageVisible || !folder || !carry || locked || pending) return
+    setCarry(undefined)
+    if (carry.decision) {
+      memory.share(false)
+      memory.open(carry.prompt)
+    } else receivePrompt(folder, carry.prompt, prompt)
+  }, [carry, folder, pageVisible, locked, pending])
+
+  function recommend() {
+    if (!folder || !folder.smartFiles || locked || pending) return
+    void perform('suggest', async () => {
+      const value = await request<Suggestions>('suggest', {
+        prompt,
+        paths: selected,
+        excluded: allocation.excluded ?? [],
+      })
+      // Suggestions come from a fresh scan. Do not introduce files that
+      // the current explorer cannot display or let the user uncheck.
+      if (value.suggestions.some((item) => !folder.files.includes(item.path))) {
+        throw Error(t('项目有新文件，请先刷新文件列表。', 'New files found. Refresh the file list first.'))
+      }
+      setSuggestions(value)
     })
   }
   function refresh(changes: Change[] = []) {
@@ -967,6 +1108,24 @@ export default function Workspace({
           )}
         </p>
         {recoverReview}
+        {carry?.prompt.trim() && (
+          <div className="ws-row">
+            <small>
+              {carry.decision
+                ? t(
+                    '选择项目后先审阅记忆草稿，不会自动保存。',
+                    'Choose a project to review the memory draft before saving.',
+                  )
+                : t(
+                    '选好项目后带入任务文字，仍需确认文件和模型。',
+                    'Bring the task text into the chosen project. Review files and models there.',
+                  )}
+            </small>
+            <button className="text" disabled={locked} onClick={() => setCarry(undefined)}>
+              {t('不带入', 'Skip transfer')}
+            </button>
+          </div>
+        )}
         {openForm}
       </div>
     )
@@ -1056,6 +1215,12 @@ export default function Workspace({
           draft={prompt}
           disabled={locked || pending}
           onBusy={onBoardBusy}
+          onDecision={(text) => {
+            if (locked || pending) return
+            setBoardOpen(false)
+            memory.share(false)
+            memory.open(text)
+          }}
           onUse={(text) => {
             const next = prompt ? prompt + '\n\n' + text : text
             if (next.length > 12000 || pending) {
@@ -1208,6 +1373,16 @@ export default function Workspace({
             )}
           </div>
           <div className="ws-main">
+            <WorkspaceSteps
+              mode={mode}
+              running={operation === 'run'}
+              team={!!team}
+              pending={pending}
+              verifying={operation === 'verify'}
+              verified={result?.verification?.status === 'passed'}
+              applied={result?.status === 'applied'}
+              answered={result?.status === 'answered'}
+            />
             {folder.projectKey && (
               <ProjectMemory
                 memory={memory}
@@ -1225,7 +1400,20 @@ export default function Workspace({
                 ref={editor}
                 aria-label={t('工作区任务', 'Workspace task')}
                 value={prompt}
-                disabled={!!operation || pending}
+                disabled={locked || pending}
+                onDragOver={(event) => {
+                  if (onFiles && event.dataTransfer.types.includes('Files')) event.preventDefault()
+                }}
+                onDrop={(event) => {
+                  if (!event.dataTransfer.files.length) return
+                  event.preventDefault()
+                  if (!locked && !pending) onFiles?.([...event.dataTransfer.files], appendText, prompt)
+                }}
+                onPaste={(event) => {
+                  if (!onFiles || !event.clipboardData.files.length) return
+                  event.preventDefault()
+                  if (!locked && !pending) onFiles([...event.clipboardData.files], appendText, prompt)
+                }}
                 maxLength={12000}
                 placeholder={t(
                   '描述要完成的工作，例如为所选模块添加测试。',
@@ -1233,6 +1421,25 @@ export default function Workspace({
                 )}
                 onChange={(e) => changePrompt(e.target.value)}
               />
+              {!pending && (
+                <div className="ws-attach">
+                  {!locked && tools?.(prompt, appendText)}
+                  {folder.smartFiles && (
+                    <button
+                      className="ws-recommend"
+                      title={t(
+                        '根据任务和已选文件，在本机查找相关代码、依赖和测试',
+                        'Find related code, imports and tests locally from the task and selected files',
+                      )}
+                      disabled={locked || (!prompt.trim() && !sharedPaths.length) || selected.length >= 32}
+                      onClick={recommend}
+                    >
+                      <FileSearch />
+                      {t('推荐文件', 'Suggest files')}
+                    </button>
+                  )}
+                </div>
+              )}
               <WorkspaceModels models={models} disabled={locked || pending} connect={connect} />
               {!previewSupported && (
                 <small className="error" role="alert">
@@ -1377,7 +1584,7 @@ export default function Workspace({
                   {operation === 'terminal'
                     ? t('正在执行命令…', 'Running command…')
                     : t('正在处理…', 'Working…')}
-                  {operation === 'terminal' && stop}
+                  {(operation === 'terminal' || operation === 'suggest') && stop}
                 </div>
               )
             )}
@@ -1625,6 +1832,19 @@ export default function Workspace({
             </div>
           </div>
         </div>
+        {suggestions && pageVisible && (
+          <WorkspaceSuggestions
+            value={suggestions}
+            selected={selected}
+            disabled={locked || pending}
+            close={() => setSuggestions(undefined)}
+            add={(paths) => {
+              setSelected([...selected, ...paths])
+              setQuery('')
+              setSuggestions(undefined)
+            }}
+          />
+        )}
         {editing && (
           <Modal
             title={t('切换目录', 'Switch folder')}
@@ -1647,7 +1867,7 @@ export default function Workspace({
             <pre className="ws-code">{preview.content || t('空文件', 'Empty file')}</pre>
           </Modal>
         )}
-        {confirm && (
+        {confirm && pageVisible && (
           <Modal title={confirm.title} close={() => setConfirm(undefined)}>
             <p>{confirm.message}</p>
             <pre className="ws-code">{confirm.details.join('\n')}</pre>

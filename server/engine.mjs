@@ -5,6 +5,7 @@ import { translator } from '../shared/language.mjs'
 import { validModel } from '../shared/model-id.mjs'
 import { validateResume } from '../shared/relay-checkpoint.mjs'
 import { validateTeamCheckpoint } from '../shared/team-checkpoint.mjs'
+import { validMaterials, materialPrompt } from '../shared/materials.mjs'
 import { relayPrompt } from '../shared/relay.mjs'
 import web from '../shared/web.json' with { type: 'json' }
 import { validateRounds, workflow } from '../shared/workflow.mjs'
@@ -67,16 +68,22 @@ export function validate(input) {
   }
   const resume = validateResume(input.resume, mode, tokenLimit, steps.length)
   if (resume) options.resume = resume
+  if (!validMaterials(input))
+    throw Error(
+      translator(language)('附件无效或超过 12000 字符。', 'Invalid attachments or over 12,000 characters.'),
+    )
+  if (input.sharedMaterial) options.sharedMaterial = input.sharedMaterial
   const clean = steps.map((step) => {
+    const attachment = step?.material ? { material: step.material } : {}
     const { provider, model = '', instruction = '' } = step ?? {}
     if ((team || tokenLimit) && typeof provider === 'string' && Object.hasOwn(web, provider))
-      return { provider, model: '', instruction: '' }
+      return { provider, model: '', instruction: '', ...attachment }
     if (!providers.has(provider)) throw Error('不支持这个客户端。')
     if (typeof model !== 'string' || (model && !validModel.test(model))) throw Error('模型 ID 格式无效。')
     if (!cli.has(provider) && !model) throw Error('请指定模型 ID。')
     if (typeof instruction !== 'string' || instruction.length > 1000)
       throw Error('每一步的要求最多 1000 个字符。')
-    return { provider, model, instruction: instruction.trim() }
+    return { provider, model, instruction: instruction.trim(), ...attachment }
   })
   if (team) validateBlind(team, clean, demo)
   const limits = validateLimits(input.limits, language)
@@ -161,6 +168,7 @@ export async function execute(
     signal,
     emit: send,
     manual,
+    checkMaterials,
     timeoutMs = 300_000,
     recoveryPass,
     resources = hostResources,
@@ -212,6 +220,7 @@ export async function execute(
     })
   }
   function dispatch(index, step) {
+    checkMaterials?.()
     if (!meter) return invoke(step)
     return meter.invoke(
       step,
@@ -293,7 +302,11 @@ export async function execute(
         signal.throwIfAborted()
         const { provider, model } = spec.steps[stepIndex]
         if (spec.demo) return sample(spec, index, signal, replyTo, recoveryPass)
-        if (Object.hasOwn(web, provider)) return manual(index, prompt)
+        prompt = materialPrompt(spec, stepIndex, prompt)
+        if (Object.hasOwn(web, provider)) {
+          checkMaterials?.()
+          return manual(index, prompt)
+        }
         return timed((combined) =>
           dispatch(index, {
             provider,
@@ -318,7 +331,8 @@ export async function execute(
       const output = await schedule(index, () => {
         signal.throwIfAborted()
         const { provider, model } = spec.steps[index]
-        const prompt = spec.mode === 'relay' ? relayPrompt(spec, index, previous) : spec.prompt
+        const original = spec.mode === 'relay' ? relayPrompt(spec, index, previous) : spec.prompt
+        const prompt = materialPrompt(spec, index, original)
         emit({ index, status: 'running' })
         return timed((combined) =>
           spec.demo

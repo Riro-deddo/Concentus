@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Plus, Square, Trash2 } from 'lucide-react'
 import { t } from './i18n'
 import { Modal } from './ui'
+import { pairedFiles, isTestPath } from '../shared/workspace-tests.mjs'
 import './workspace-verify.css'
 
 type Check = { kind: 'check' | 'test'; path: string }
@@ -86,6 +87,14 @@ export default function WorkspaceVerify({
   const status = initial?.status ?? report?.status
   if (!scripts.length && !status) return null
   const entries = new Set(checks.map((c) => c.path).filter(Boolean))
+  const relatedTests = [
+    ...new Set(
+      changes
+        .filter((c) => c.after !== null && !isTestPath(c.path))
+        .flatMap((c) => pairedFiles(c.path, scripts))
+        .filter((path) => !entries.has(path)),
+    ),
+  ].slice(0, 4)
   const paths = extra.filter((p) => !entries.has(p))
   const all = new Set([...included, ...entries, ...paths])
   const options = readable.filter((p) => !included.has(p) && !entries.has(p))
@@ -221,6 +230,22 @@ export default function WorkspaceVerify({
                 )}
               </div>
             ))}
+            {checks.length < 4 && relatedTests.length > 0 && (
+              <div className="ws-row">
+                <small>{t('与修改文件同名的测试', 'Tests matching the changed modules')}</small>
+                {relatedTests.map((path) => (
+                  <button
+                    className="text ws-related-test"
+                    key={path}
+                    disabled={locked || checks.some((c) => !c.path)}
+                    onClick={() => setChecks([...checks, { kind: 'test', path }])}
+                  >
+                    <Plus />
+                    {path}
+                  </button>
+                ))}
+              </div>
+            )}
             {checks.length < 4 && (
               <button
                 className="text"

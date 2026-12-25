@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { maxPrompt, maxQuestion, threadPrompt, type ThreadTurn } from '../shared/conversation.mjs'
 import { FollowUpContext } from './FollowUpContext'
 import { comboMode } from '../shared/combo-selection.mjs'
-import { ArrowUp, BookmarkPlus, ChevronDown, Paperclip, Trash2 } from 'lucide-react'
+import { ArrowUp, BookmarkPlus, ChevronDown, MessagesSquare, Plus, Trash2 } from 'lucide-react'
 import {
   available,
   defaultRounds,
@@ -20,6 +20,8 @@ import {
   type Slot,
 } from './data'
 import { Modal } from './ui'
+import { onDemand } from './onDemand'
+import type { Material } from './materialDraft'
 import { ModeSelect } from './ModeSelect'
 import { ModelLogo } from './ModelLogo'
 import { TokenEstimate } from './TokenEstimate'
@@ -28,7 +30,10 @@ import { policyLabels } from './catalog'
 import { HarmonyWave } from './HarmonyWave'
 import { callBudgetError, ModelPicker, Roles } from './TaskControls'
 
+const Materials = onDemand(() => import('./Materials').then((m) => m.default))
+const MaterialCards = onDemand(() => import('./Materials').then((m) => m.MaterialCards))
 export type Draft = {
+  materials?: Material[]
   prompt: string
   mode: Mode
   slots: Slot[]
@@ -46,6 +51,8 @@ export type Draft = {
   answerSelection?: number[]
 }
 type Props = {
+  openBoard: () => void
+  openProject: (pick: boolean) => void
   recovery?: React.ReactNode
   followUp?: boolean
   draft: Draft
@@ -250,6 +257,8 @@ function Editor({
 }
 
 export function Composer({
+  openBoard,
+  openProject,
   draft,
   patch,
   clients,
@@ -271,7 +280,10 @@ export function Composer({
   const context = turns?.length && options ? threadPrompt(prompt, turns, t, draft.answerSelection) : undefined
   const [editing, edit] = useState<string | null>(null)
   const [choosing, choose] = useState(false)
-  const file = useRef<HTMLInputElement>(null)
+  const [batch, pick] = useState<File[]>()
+  function addFiles(files: File[]) {
+    if (files.length) pick(files)
+  }
   const input = useRef<HTMLTextAreaElement>(null)
   useQuoteTarget(input, {
     label: followUp ? t('继续提问', 'Follow-up question') : t('任务描述', 'Task description'),
@@ -318,28 +330,7 @@ export function Composer({
     if (selected.includes(id)) return patch({ selected: selected.filter((s) => s !== id) })
     patch({ selected: [...selected, id] })
   }
-  async function attach(f: File) {
-    if (f.size > 48000)
-      return notify(t('文件过大，请选取所需段落。', 'File too large. Try adding just the passages you need.'))
-    try {
-      const text = new TextDecoder('utf-8', { fatal: true }).decode(await f.arrayBuffer())
-      if (!text.trim() || text.includes('\0')) throw Error()
-      const next = [input.current?.value, text].filter(Boolean).join('\n\n')
-      if (next.length > limit)
-        return notify(
-          t(
-            '加入文件后将超过 ' + limit + ' 字符，请缩短内容。',
-            'Adding this file would exceed the ' + limit + '-character limit. Shorten the text first.',
-          ),
-        )
-      patch({ prompt: next })
-      notify(t('文本已加入任务，可直接编辑。', 'File text added. You can edit it here.'))
-    } catch {
-      notify(t('请添加非空的 UTF-8 文本文件。', 'Choose a nonempty UTF-8 text file.'))
-    }
-  }
-
-  const addTextLabel = t('添加文本文件', 'Add text file')
+  const addTextLabel = t('添加文件、项目或引用', 'Add files, a project or references')
   const saveLabel = t('保存为常用组合', 'Save as preset')
   const action = busy
     ? t('执行中', 'Running')
@@ -386,7 +377,33 @@ export function Composer({
         />
       )}
       <ModeSelect draft={draft} change={changeMode} />
-      <div className="composer">
+      <div
+        className="composer"
+        onDragOver={(e) => {
+          if (e.dataTransfer.types.includes('Files')) e.preventDefault()
+        }}
+        onDrop={(e) => {
+          if (e.dataTransfer.files.length) {
+            e.preventDefault()
+            addFiles([...e.dataTransfer.files])
+          }
+        }}
+        onPaste={(e) => {
+          if (e.clipboardData.files.length) {
+            e.preventDefault()
+            addFiles([...e.clipboardData.files])
+          }
+        }}
+      >
+        {!!draft.materials?.length && (
+          <MaterialCards
+            items={draft.materials}
+            steps={steps}
+            prompt={prompt}
+            commit={(materials) => patch({ materials })}
+            fill={(prompt) => patch({ prompt })}
+          />
+        )}
         <textarea
           aria-label={followUp ? t('继续提问', 'Follow-up question') : t('任务描述', 'Task description')}
           placeholder={
@@ -416,24 +433,13 @@ export function Composer({
           }}
         />
         <div className="compose-tools">
-          <input
-            type="file"
-            accept=".txt,.md,.csv,.json,.log,.yaml,.yml,.ts,.py,.js,.html,text/*"
-            hidden
-            ref={file}
-            onChange={(e) => {
-              const f = e.target.files?.[0]
-              if (f) void attach(f)
-              e.target.value = ''
-            }}
-          />
           <button
-            className="attach-text"
+            className="attach-text add-material"
             aria-label={addTextLabel}
             title={addTextLabel}
-            onClick={() => file.current?.click()}
+            onClick={() => pick([])}
           >
-            <Paperclip />
+            <Plus />
           </button>
           <button
             className="select-models"
@@ -460,7 +466,10 @@ export function Composer({
           </button>
           {!!prompt.length && (
             <small className="near-cap draft-count">
-              <TokenEstimate text={prompt} compact />
+              <TokenEstimate
+                text={[prompt, ...(draft.materials ?? []).filter((m) => m.to).map((m) => m.text)].join('\n')}
+                compact
+              />
               {prompt.length >= limit * 0.9 && (
                 <span>
                   {prompt.length} / {limit}
@@ -478,6 +487,16 @@ export function Composer({
             <BookmarkPlus />
             <span>{saveLabel}</span>
           </button>
+          {!followUp && (
+            <button
+              className="open-task-board"
+              aria-label={t('任务留言板', 'Task board')}
+              title={t('任务留言板', 'Task board')}
+              onClick={openBoard}
+            >
+              <MessagesSquare />
+            </button>
+          )}
           <button
             className="send-task"
             aria-label={action}
@@ -491,6 +510,18 @@ export function Composer({
           </button>
         </div>
       </div>
+      {batch && (
+        <Materials
+          items={draft.materials ?? []}
+          files={batch}
+          steps={steps}
+          prompt={prompt}
+          close={() => pick(undefined)}
+          commit={(materials) => patch({ materials })}
+          openBoard={openBoard}
+          openProject={openProject}
+        />
+      )}
       <div className="task-details">
         <Roles draft={draft} patch={patch} steps={steps} choose={() => choose(true)} />
       </div>

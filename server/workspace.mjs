@@ -19,6 +19,7 @@ import { prepareWorkspace, runModels, workspacePaths } from './workspace-team.mj
 import { createTaskBudget, BudgetError } from './task-budget.mjs'
 import { checkVerification, verificationSummary, verifyWorkspace } from './workspace-verify.mjs'
 import { runTerminal } from './workspace-terminal.mjs'
+import { suggestFiles } from './workspace-suggestions.mjs'
 import { cleanReviews, loadReview, requireReviewCheck, saveReview } from './workspace-reviews.mjs'
 
 function fail(zh, en) {
@@ -270,6 +271,7 @@ export function createWorkspace(clients, resources, dataDir, { canPark = !!dataD
   pruneArchives()
   const archiveCleanup = dataDir && setInterval(pruneArchives, 3600000).unref()
   const features = {
+    smartFiles: true,
     ...(dataDir && { collaborationBoard: true }),
     ...(dataDir && { canSnapshot: true }),
     ...(canPark && { canPark: true }),
@@ -493,6 +495,12 @@ export function createWorkspace(clients, resources, dataDir, { canPark = !!dataD
       return { ready: !!(await clients.warmOllama?.(body.model, signal)) }
     }
     if (action === 'list') return openFolder(root)
+    if (action === 'suggest') {
+      const suggestions = await suggestFiles(root, body, signal)
+      signal.throwIfAborted()
+      if ((await identity(root)) !== session.projectKey) expired()
+      return suggestions
+    }
     if (action === 'read') {
       const [file] = await snapshotFiles(root, [body.path])
       if (file.content === null) stale()

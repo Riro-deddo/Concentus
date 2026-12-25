@@ -17,6 +17,8 @@ const types = {
   svg: 'image/svg+xml; charset=utf-8',
   png: 'image/png',
   webp: 'image/webp',
+  bcmap: 'application/octet-stream',
+  traineddata: 'application/octet-stream',
 }
 const budgetPaths = ['/api/budget-run', '/api/budget-preview']
 const taskPaths = [
@@ -153,7 +155,17 @@ export function createApp(
     const revision = createHash('sha256').update(JSON.stringify(stable)).digest('hex')
     return { clients: list, revision }
   }
+  // A draft must not silently follow a new connection or a restarted service.
+  // This proof only travels with a confirmed request, never with saved history.
+  const materialSession = randomUUID()
+  const seenRoutes = new Set()
+  function materialKey(rows = []) {
+    for (const { id } of rows) seenRoutes.add(id)
+    const epochs = [...seenRoutes].sort().map((id) => [id, clients.connectionRevision?.(id)])
+    return createHash('sha256').update(materialSession).update(JSON.stringify(epochs)).digest('hex')
+  }
   const state = (data) => ({
+    materialKey: materialKey(data.clients),
     ...data,
     ...(desktopKey && { desktop: true }),
     ...(updates && { desktopUpdates: true }),
@@ -183,7 +195,9 @@ export function createApp(
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
     res.setHeader(
       'Content-Security-Policy',
-      "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'",
+      url === '/assets/ocrText.js'
+        ? "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"
+        : "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'",
     )
     function json(code, data) {
       res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' })
@@ -214,7 +228,9 @@ export function createApp(
 
     if (
       method === 'GET' &&
-      (url === '/' || /^\/assets\/[a-zA-Z0-9_-]+\.(js|css|svg|png|webp)$/.test(url) || url === '/mark.svg')
+      (url === '/' ||
+        /^\/assets\/[a-zA-Z0-9_-]+\.(js|css|svg|png|webp|bcmap|traineddata)$/.test(url) ||
+        url === '/mark.svg')
     ) {
       const path = url === '/' ? '/index.html' : url
       if (session && url === '/') {
@@ -277,7 +293,7 @@ export function createApp(
     if (headers.origin !== 'http://' + host || headers['content-type']?.split(';')[0] !== 'application/json')
       return json(403, { error: '来源或内容类型不正确。' })
 
-    let body, spec, budget
+    let body, spec, budget, checkMaterials
     try {
       body = await readBody(req)
       if (
@@ -290,6 +306,20 @@ export function createApp(
         return json(409, { error: '客户端正在安装或切换，请稍后再试。' })
       if (taskPaths.includes(url)) {
         spec = validate(body)
+        if (
+          url !== '/api/budget-preview' &&
+          (spec.sharedMaterial || spec.steps.some((step) => step.material))
+        ) {
+          checkMaterials = () => {
+            if (body.materialKey !== materialKey())
+              throw Error(
+                spec.language === 'en'
+                  ? 'Connection changed. Refresh and approve the attachments again.'
+                  : '连接已变化，请刷新并重新确认附件范围。',
+              )
+          }
+          checkMaterials()
+        }
         if (budgetPaths.includes(url) !== !!spec.limits)
           throw Error(
             spec.language === 'en'
@@ -500,6 +530,7 @@ export function createApp(
     res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8' })
     try {
       await execute(spec, {
+        checkMaterials,
         recoveryPass:
           desktopKey && process.env.CONCENTUS_OFFLINE === '1'
             ? process.env.CONCENTUS_RECOVERY_PASS

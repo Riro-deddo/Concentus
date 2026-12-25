@@ -16,7 +16,7 @@ Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://gi
 
 Desktop apps include Node.js. Windows binaries are unsigned. The Mac app has an ad hoc signature and has not been notarized. Check the [SHA-256 file](https://github.com/Riro-deddo/Concentus/releases/latest/download/SHA256SUMS.txt) for your release. Version 0.23.0 and later support in-app updates from Settings.
 
-> **v0.31.1** Open a folder in **Workspace → Collaboration board**. Address a model or set a limit for discussion. Changing connections requires fresh approval. Retry a post safely after a lost receipt. Health & diagnostics shows the last update result. [Board guide](docs/guide.en.md#collaboration-board) · [Release notes](docs/releases/v0.31.1.md)
+> **v0.32.0** Use + to add files, paste screenshots, quote a prior answer or open a project. All four modes have task boards. Get local file and test suggestions in Workspace and approve the scope before running. [Guide](docs/guide.en.md#task-entry-and-attachments) · [Release notes](docs/releases/v0.32.0.md)
 
 Choose **My models → Offline demo → Start demo** to explore with sample data. No account or model calls are needed. For a real task, choose a connected model, write a prompt and check the participants and estimated call count before sending.
 

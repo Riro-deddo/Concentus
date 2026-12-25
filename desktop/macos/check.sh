@@ -35,6 +35,13 @@ expected=arm64
 if [[ $(uname -m) == x86_64 ]]; then expected=x64; fi
 [[ $("$bin/node" -p process.arch) == "$expected" ]]
 [[ -s "$app/Contents/Resources/app/dist/index.html" ]]
+[[ -s "$app/Contents/Resources/THIRD_PARTY_NOTICES.md" ]]
+assets="$app/Contents/Resources/app/dist/assets"
+for file in "$assets"/{ocrCore.js,ocrText.js,pdfText.js,chi_sim.traineddata,eng.traineddata,Adobe-GB1-UCS2.bcmap} \
+            "$assets"/{extractAttachment,officeText,pdfText}-*.js; do
+  [[ -s "$file" ]] || { echo "Missing attachment reader: $(basename "$file")" >&2; exit 1; }
+done
+echo 'Offline attachment readers and language assets present in the installed Mac client.'
 [[ -s "$app/Contents/Resources/Concentus.icns" ]]
 version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
 [[ "$version" == "$("$bin/node" -p "require('./package.json').version")" ]]
@@ -106,8 +113,8 @@ unset CONCENTUS_PREVIEW_CHECK_PORT
 echo "Three native launches and shutdown checks passed on $(uname -m)."
 # Read-only previous release. Never launch an unverified download.
 curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 --max-time 100 \
-  https://github.com/Riro-deddo/Concentus/releases/download/v0.31.0/Concentus-macOS.dmg -o previous.dmg
-echo '06b37a67dad0ec6c0f7b8c8716b139a23675c19412fa59b00c158b8166048b9e  previous.dmg' | shasum -a 256 -c -
+  https://github.com/Riro-deddo/Concentus/releases/download/v0.31.1/Concentus-macOS.dmg -o previous.dmg
+echo '159b50b689706437eb736d97cf7329f96d6b125f9ba467f33d7ce80e778ab32a  previous.dmg' | shasum -a 256 -c -
 for round in 1 2 3; do
   python3 - "$out/../desktop/macos/test-update.sh" "$stage" "$version" "$saved" "$round" <<'PY'
 import os, signal, subprocess, sys

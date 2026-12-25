@@ -4,6 +4,7 @@ import {
   ArrowUp,
   ArrowUpRight,
   AtSign,
+  BookMarked,
   CircleUserRound,
   ClipboardPaste,
   ListFilter,
@@ -36,18 +37,30 @@ import {
 } from './boardState'
 import './board.css'
 
+export type BoardTools = {
+  board: BoardState
+  room: number
+  locked: boolean
+  insert: (text: string) => void
+}
 type Props = {
   folder: { id: string; projectKey: string }
   choices: Member[]
   disabled: boolean
   onUse: (text: string) => void
+  onDecision?: (text: string) => void
+  task?: {
+    suggested: Member[]
+    quoteUnavailable?: string
+    demo?: boolean
+    tools: (options: BoardTools) => React.ReactNode
+  }
   draft: string
   onBusy: (busy: boolean) => void
 }
 const maxLength = 4000
 type Address = { to: string; reply?: Pick<Message, 'from' | 'to' | 'id' | 'at'> }
 type Draft = Address & { text: string; receipt?: { requestId: string; revision: number } }
-const empty: Draft = { text: '', to: '*' }
 // Unsent board messages belong to this tab only, including the recipient and
 // reply identity. Never fall back to a public post if a member disappears.
 const drafts = new Map<string, Draft>()
@@ -86,7 +99,8 @@ export function Board(props: Props) {
   return <ProjectBoard key={props.folder.id} {...props} />
 }
 
-function ProjectBoard({ folder, choices, disabled, onUse, draft, onBusy }: Props) {
+function ProjectBoard({ folder, choices, disabled, onUse, onDecision, draft, onBusy, task }: Props) {
+  const empty: Draft = { text: '', to: task ? 'local' : '*' }
   const session = useBoard(folder.id, onBusy)
   const {
     board,
@@ -166,8 +180,11 @@ function ProjectBoard({ folder, choices, disabled, onUse, draft, onBusy }: Props
     )
 
   const { messages, members, run, revision } = board
-  const busy = disabled || !!pending
-  const locked = busy || !!active
+  // An ordinary task in progress may still have local annotations. A
+  // separate grant is required to call anyone on its board afterwards.
+  const busy = (!task && disabled) || !!pending
+  const editingLocked = busy || !!active
+  const locked = editingLocked || disabled
   const keys = members.map(memberKey)
   const counts = new Map(keys.map((key) => [key, unreadMessages(board, key).length]))
   const unreadAny = [...counts.values()].some(Boolean)
@@ -186,7 +203,8 @@ function ProjectBoard({ folder, choices, disabled, onUse, draft, onBusy }: Props
       (!needle || [m.text, nameOf(m.from), nameOf(m.to)].some((s) => s.toLowerCase().includes(needle))),
   )
   const restricted = !!reply && reply.to !== '*'
-  const allowed = restricted ? keys.filter((key) => key === reply.from || key === reply.to) : keys
+  const allowed = restricted ? keys.filter((key) => key === reply.from || key === reply.to) : [...keys]
+  if (task && (!restricted || reply?.to === 'local')) allowed.unshift('local')
   const missing = to !== '*' && !allowed.includes(to)
   const parent = reply && all.get(reply.id)
   const deleted = !!reply && (parent?.at !== reply.at || parent.from !== reply.from || parent.to !== reply.to)
@@ -210,6 +228,10 @@ function ProjectBoard({ folder, choices, disabled, onUse, draft, onBusy }: Props
     }
     if (text.trim() && to !== '*' && key !== to) setProposed(next)
     else accept(next)
+  }
+  function insert(value: string) {
+    remember({ to, reply, text: text ? text + '\n\n' + value : value })
+    editor.current?.focus()
   }
   async function post() {
     if (!valid || busy) return
@@ -246,15 +268,16 @@ function ProjectBoard({ folder, choices, disabled, onUse, draft, onBusy }: Props
   const cancel = t('取消回复', 'Cancel reply')
   return (
     <div className="ws-board" role="region" aria-label={t('协作留言板', 'Collaboration board')}>
+      {task?.tools({ board, room: maxLength - (text ? text.length + 2 : 0), locked, insert })}
       <div className="board-rail">
         <div className="line">
           <h3>
-            {t('项目成员', 'Members')} · {members.length}
+            {task ? t('讨论成员', 'Discussion members') : t('项目成员', 'Members')} · {members.length}
           </h3>
           <button
             className="text board-manage"
             aria-haspopup="dialog"
-            disabled={locked}
+            disabled={editingLocked}
             onClick={() => show('members')}
           >
             <Users />
@@ -262,12 +285,28 @@ function ProjectBoard({ folder, choices, disabled, onUse, draft, onBusy }: Props
           </button>
         </div>
         <div className="board-members">
+          {!!task &&
+            members.length > 0 &&
+            (members.length !== task.suggested.length ||
+              members.some((m) => !task.suggested.some((s) => memberKey(s) === memberKey(m)))) && (
+              <small>
+                {t(
+                  '讨论成员与当前任务的可用模型不同。开始讨论前请核对成员和留言范围。',
+                  'The board and task have different participants. Check members and message visibility before starting.',
+                )}
+              </small>
+            )}
           {!members.length && (
             <small>
-              {t(
-                '添加模型即可 @ 成员。成员列表与本项目的任务分开保存。',
-                'Add models to @mention them. This project’s board has its own member list.',
-              )}
+              {task
+                ? t(
+                    '可先写私人笔记，也可添加已连接的模型参与讨论。',
+                    'Write a private note or invite connected models to discuss it.',
+                  )
+                : t(
+                    '添加模型即可 @ 成员。成员列表与本项目的任务分开保存。',
+                    'Add models to @mention them. This project’s board has its own member list.',
+                  )}
             </small>
           )}
           {members.map((m) => {
@@ -334,7 +373,7 @@ function ProjectBoard({ folder, choices, disabled, onUse, draft, onBusy }: Props
             <>
               <button
                 className="outline board-once"
-                disabled={locked || !unreadAny || full}
+                disabled={locked || task?.demo || !unreadAny || full}
                 aria-haspopup="dialog"
                 onClick={() => show('once')}
               >
@@ -343,7 +382,7 @@ function ProjectBoard({ folder, choices, disabled, onUse, draft, onBusy }: Props
               </button>
               <button
                 className="outline board-auto"
-                disabled={locked || !members.length || full}
+                disabled={locked || task?.demo || !members.length || full}
                 aria-haspopup="dialog"
                 onClick={() => show('auto')}
               >
@@ -369,10 +408,15 @@ function ProjectBoard({ folder, choices, disabled, onUse, draft, onBusy }: Props
       <div className="board-main">
         {disabled && (
           <small role="status">
-            {t(
-              '请先完成当前任务或处理待审修改。',
-              'Finish the current task or review pending edits to continue.',
-            )}
+            {task
+              ? t(
+                  '现在可记下补充要求，不会改变已发出的请求。任务结束后可引用或另行发起讨论。',
+                  'Add notes now. Sent requests stay unchanged. Quote notes or start a separate discussion afterwards.',
+                )
+              : t(
+                  '请先完成当前任务或处理待审修改。',
+                  'Finish the current task or review pending edits to continue.',
+                )}
           </small>
         )}
         <div className="board-tools">
@@ -435,7 +479,7 @@ function ProjectBoard({ folder, choices, disabled, onUse, draft, onBusy }: Props
           ref={feed}
           className="board-feed"
           role="log"
-          aria-label={t('项目留言', 'Project messages')}
+          aria-label={task ? t('任务留言', 'Task messages') : t('项目留言', 'Project messages')}
           onScroll={track}
         >
           {!visible.length && (
@@ -443,7 +487,11 @@ function ProjectBoard({ folder, choices, disabled, onUse, draft, onBusy }: Props
               <MessagesSquare />
               {!messages.length ? (
                 <>
-                  <strong>{t('记录项目的第一条留言', 'Leave the first project note')}</strong>
+                  <strong>
+                    {task
+                      ? t('记录第一条任务留言', 'Write a task note')
+                      : t('记录项目的第一条留言', 'Leave the first project note')}
+                  </strong>
                   <small>
                     {t(
                       '可以先写下问题或决定。置顶的留言可在后续任务中继续使用。',
@@ -465,15 +513,17 @@ function ProjectBoard({ folder, choices, disabled, onUse, draft, onBusy }: Props
             const provider = providerOf(m.from)
             const pin = m.pinned ? t('取消置顶', 'Unpin') : t('置顶留言', 'Pin message')
             const recipient = m.from === 'user' ? m.to : m.from
-            const tooLong = (draft ? draft.length + 2 : 0) + m.text.length > 12000
+            const tooLong = !task && (draft ? draft.length + 2 : 0) + m.text.length > 12000
             return (
               <article className="board-message" key={m.id} data-message={m.id} tabIndex={-1}>
                 <div className="board-avatar">{provider ? <Logo id={provider} /> : <CircleUserRound />}</div>
                 <div>
                   <div className="board-byline">
                     <strong>{nameOf(m.from)}</strong>
-                    <span>{m.to === '*' ? t('公开', 'Public') : '@' + nameOf(m.to)}</span>
-                    {m.to !== '*' && m.to !== 'user' && (
+                    <span>
+                      {m.to === '*' ? t('公开', 'Public') : (m.to === 'local' ? '' : '@') + nameOf(m.to)}
+                    </span>
+                    {m.to !== '*' && m.to !== 'user' && m.to !== 'local' && (
                       <small>
                         {(board.read[m.to] ?? 0) >= m.id ? t('已读', 'Read') : t('未读', 'Unread')}
                       </small>
@@ -502,13 +552,19 @@ function ProjectBoard({ folder, choices, disabled, onUse, draft, onBusy }: Props
                     </button>
                     <button
                       className="board-use"
-                      title={tooLong ? taskLimit : undefined}
-                      disabled={locked || tooLong}
+                      title={tooLong ? taskLimit : task?.quoteUnavailable}
+                      disabled={locked || tooLong || !!task?.quoteUnavailable}
                       onClick={() => onUse(m.text)}
                     >
                       <ArrowUpRight />
-                      {t('加入任务', 'Add to task')}
+                      {task ? t('引用', 'Quote') : t('加入任务', 'Add to task')}
                     </button>
+                    {onDecision && (
+                      <button className="board-decision" disabled={locked} onClick={() => onDecision(m.text)}>
+                        <BookMarked />
+                        {t('转为项目记忆草稿', 'Draft project memory')}
+                      </button>
+                    )}
                     {filtered && (
                       <button
                         className="icon board-context"
@@ -566,7 +622,7 @@ function ProjectBoard({ folder, choices, disabled, onUse, draft, onBusy }: Props
                 title={cancel}
                 aria-label={cancel}
                 disabled={busy}
-                onClick={() => accept({ to: text ? to : '*' })}
+                onClick={() => accept({ to: text ? to : empty.to })}
               >
                 <X />
               </button>
@@ -606,20 +662,13 @@ function ProjectBoard({ folder, choices, disabled, onUse, draft, onBusy }: Props
               )}
               {allowed.map((key) => (
                 <option key={key} value={key}>
-                  @{nameOf(key)}
-                  {!online.has(key) && t('（离线）', ' (offline)')}
+                  {key === 'local' ? nameOf(key) : '@' + nameOf(key)}
+                  {key !== 'local' && !online.has(key) && t('（离线）', ' (offline)')}
                 </option>
               ))}
             </select>
             {draft.trim() && (
-              <button
-                className="text board-insert"
-                disabled={busy || over}
-                onClick={() => {
-                  remember({ to, reply, text: text ? text + '\n\n' + draft : draft })
-                  editor.current?.focus()
-                }}
-              >
+              <button className="text board-insert" disabled={busy || over} onClick={() => insert(draft)}>
                 <ClipboardPaste />
                 {t('插入任务草稿', 'Insert task draft')}
               </button>
@@ -630,7 +679,9 @@ function ProjectBoard({ folder, choices, disabled, onUse, draft, onBusy }: Props
                 ? t('发布中…', 'Posting…')
                 : receipt
                   ? t('重试发布', 'Retry post')
-                  : t('发布留言', 'Post')}
+                  : to === 'local'
+                    ? t('保存笔记', 'Save note')
+                    : t('发布留言', 'Post')}
             </button>
           </div>
           <small className={missing || deleted || over || full ? 'error' : ''}>
@@ -648,22 +699,24 @@ function ProjectBoard({ folder, choices, disabled, onUse, draft, onBusy }: Props
                         '成员已移除，请重新选择收件人。',
                         'This member was removed. Choose another recipient.',
                       )
-                    : to === '*' && /^\s*[@＠]/.test(text)
-                      ? t(
-                          '正文中的 @ 不改变公开范围。请从菜单中选择收件人。',
-                          'This post is public. Choose a recipient from the menu to direct it.',
-                        )
-                      : to === '*'
+                    : to === 'local'
+                      ? t('仅自己可见，置顶也不会发送给模型。', 'Private to you, even when pinned.')
+                      : to === '*' && /^\s*[@＠]/.test(text)
                         ? t(
-                            '之后加入的模型也可读取公开留言。',
-                            'Future members can also read public messages.',
+                            '正文中的 @ 不改变公开范围。请从菜单中选择收件人。',
+                            'This post is public. Choose a recipient from the menu to direct it.',
                           )
-                        : !online.has(to)
+                        : to === '*'
                           ? t(
-                              '上次检查时成员离线。获批后可在重连时读取。',
-                              'Offline at the last check. An approved discussion can deliver this on reconnection.',
+                              '之后加入的模型也可读取公开留言。',
+                              'Future members can also read public messages.',
                             )
-                          : t('仅你和收件人可见。', 'Only you and the recipient can see this message.')}
+                          : !online.has(to)
+                            ? t(
+                                '上次检查时成员离线。获批后可在重连时读取。',
+                                'Offline at the last check. An approved discussion can deliver this on reconnection.',
+                              )
+                            : t('仅你和收件人可见。', 'Only you and the recipient can see this message.')}
           </small>
         </div>
       </div>
@@ -686,7 +739,9 @@ function ProjectBoard({ folder, choices, disabled, onUse, draft, onBusy }: Props
               </button>
               <button
                 className="primary board-change-recipient"
-                disabled={busy || (proposed.to !== '*' && !keys.includes(proposed.to))}
+                disabled={
+                  busy || (proposed.to !== '*' && proposed.to !== 'local' && !keys.includes(proposed.to))
+                }
                 onClick={() => accept(proposed)}
               >
                 {proposed.to === '*' ? t('改为公开', 'Make public') : t('更改收件人', 'Change recipient')}
@@ -697,12 +752,13 @@ function ProjectBoard({ folder, choices, disabled, onUse, draft, onBusy }: Props
       )}
       {dialog && (
         <BoardDialog
+          suggested={task?.suggested}
           dialog={dialog}
           board={board}
           choices={choices}
           online={online}
           connectionStamp={connectionStamp}
-          locked={locked}
+          locked={dialog.kind === 'members' ? editingLocked : locked}
           close={() => {
             session.cancelStart()
             setDialog(undefined)

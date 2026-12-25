@@ -1,4 +1,5 @@
 import web from './web.json' with { type: 'json' }
+import { materialPrompt } from './materials.mjs'
 import { relayPrompt } from './relay.mjs'
 
 const isWeb = (step) => Object.hasOwn(web, step.provider)
@@ -95,10 +96,11 @@ export async function runMixed(
   async function automatic(indices, prompt) {
     signal.throwIfAborted()
     const steps = indices.map((index) => {
-      const { provider, model } = spec.steps[index]
-      return { provider, model, instruction: '' }
+      const { provider, model, material } = spec.steps[index]
+      return { provider, model, instruction: '', ...(material && { material }) }
     })
     const request = { mode: steps.length === 1 ? 'single' : 'parallel', steps, prompt, demo: false }
+    if (spec.sharedMaterial) request.sharedMaterial = spec.sharedMaterial
     if (spec.language) request.language = spec.language
     if (spec.mode === 'relay') request.handoff = true
 
@@ -135,7 +137,9 @@ export async function runMixed(
       if (previous === null) update(index, { status: 'skipped' })
       else {
         const prompt = relayPrompt(spec, index, previous)
-        previous = isWeb(step) ? await manual(index, prompt) : await automatic([index], prompt)
+        previous = isWeb(step)
+          ? await manual(index, materialPrompt(spec, index, prompt))
+          : await automatic([index], prompt)
       }
     }
     return
@@ -144,7 +148,7 @@ export async function runMixed(
   const jobs = []
   const indices = []
   for (const [index, step] of spec.steps.entries()) {
-    if (isWeb(step)) jobs.push(manual(index, spec.prompt))
+    if (isWeb(step)) jobs.push(manual(index, materialPrompt(spec, index, spec.prompt)))
     else indices.push(index)
   }
   if (indices.length) {

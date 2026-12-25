@@ -1,3 +1,4 @@
+import { MaterialSummary } from './MaterialSummary'
 import { useState } from 'react'
 import { Play } from 'lucide-react'
 import { joinedRelay, validateResume, type CheckpointPart } from '../shared/relay-checkpoint.mjs'
@@ -80,14 +81,24 @@ function ResumeDialog({
   const last = parts.at(-1)?.handoff
   const start = () => {
     if (!next.length || outdated) return
-    const steps = [...source.steps.slice(0, parts.length), ...next].map(({ model, provider }) => ({
+    const steps = [...source.steps.slice(0, parts.length), ...next].map(({ model, provider, material }) => ({
+      material,
       model,
       provider,
       instruction: '',
     }))
     try {
       const resume = validateResume(parts, 'relay', tokenLimit, steps.length)
-      execute({ mode: 'relay', steps, prompt, demo, language: source.language, tokenLimit, resume })
+      execute({
+        mode: 'relay',
+        steps,
+        prompt,
+        demo,
+        sharedMaterial: source.sharedMaterial,
+        language: source.language,
+        tokenLimit,
+        resume,
+      })
       close()
     } catch (err) {
       setError(systemText((err as Error).message))
@@ -95,6 +106,9 @@ function ResumeDialog({
   }
   return (
     <Modal title={t('继续接力', 'Resume relay')} close={close}>
+      <MaterialSummary
+        spec={{ mode: 'relay', prompt, steps: next, demo, sharedMaterial: source.sharedMaterial }}
+      />
       <p>
         {t(
           '已完成的部分不会重跑。续写会另存一条记录。',
