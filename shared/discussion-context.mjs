@@ -1,4 +1,19 @@
 export const maxContext = 64_000
+
+// Restore exactly the same references that an uninterrupted run would send.
+export function discussionContext(tasks, team, t) {
+  const count = tasks.length
+  const sharedTasks = tasks.map((task) => excerpt(task, Math.floor(8000 / count), t))
+  const taskLength = sharedTasks.reduce((total, task) => total + task.length, 0)
+  const contributions = Math.min(count * ((team.rounds ?? 0) + 1), (team.callBudget ?? Infinity) - 2)
+  return { sharedTasks, cap: Math.floor((maxContext - taskLength) / contributions) }
+}
+
+export function blindContext(text, count, t) {
+  const criteria = excerpt(text, 1600, t)
+  return { criteria, cap: Math.floor((maxContext - criteria.length) / (2 * count)) }
+}
+
 export function excerpt(text, limit, t) {
   const omitted = t('\n[…中间内容已省略…]\n', '\n[…middle omitted…]\n')
   if (text.length <= limit) return text

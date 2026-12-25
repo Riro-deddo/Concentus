@@ -9,6 +9,7 @@ import {
   unreadableHistory,
   historySize,
   legacyBackup,
+  awaitingLegacyHistory,
   sameHistory,
   repairedPreview,
 } from './historyStore'
@@ -210,6 +211,14 @@ export default function LocalStoragePanel({ runs, changed, busy, protectedId }: 
           <dd>{size < 1048576 ? Math.ceil(size / 1024) + ' KiB' : (size / 1048576).toFixed(1) + ' MiB'}</dd>
         </div>
       </dl>
+      {awaitingLegacyHistory() && (
+        <p className="error">
+          {t(
+            '旧记录尚未合并，新任务单独保存。请检查存储权限和可用空间后刷新。当前备份不含未合并的旧记录。',
+            'Older records have not been merged. New tasks are saved separately. Check storage permissions and space, then reload. Backups exclude unmerged records.',
+          )}
+        </p>
+      )}
       {pending >= 16 && (
         <p className="error">
           {t(

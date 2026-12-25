@@ -141,6 +141,7 @@ static class RecoveryCheck
         var path = AppDomain.CurrentDomain.BaseDirectory;
         var script = File.ReadAllText(Path.Combine(dir, "recovery-check.js"));
         Environment.SetEnvironmentVariable("CONCENTUS_OFFLINE", "1");
+        Environment.SetEnvironmentVariable("CONCENTUS_RECOVERY_PASS", args[1]);
         Environment.SetEnvironmentVariable("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
             "--disable-background-timer-throttling --disable-backgrounding-occluded-windows");
         Application.EnableVisualStyles();

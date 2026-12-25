@@ -709,3 +709,26 @@ test('cached downloads reject modified bytes, expire after seven days and yield 
     if (kind !== 'newer') assert.deepEqual(await readdir(dir), [])
   }
 })
+test('offline users can discard a retained package without authorizing a restart or contacting the feed', async (t) => {
+  let online = true
+  const { client, requests, sent } = await fixture(t, {
+    fetch: async (url, options, document) => {
+      if (!online) throw Error('offline')
+      return url === feedURL ? new Response(document) : new Response(content(url.split('/').at(-1)))
+    },
+  })
+  await prepare(client)
+  online = false
+  client.request(check)
+  await waitFor(client, 'error')
+  const n = requests.length
+  assert.ok(client.snapshot().received)
+  assert.equal(client.request({ action: 'discard', version }).clearing, true)
+  for (let i = 0; i < 100 && client.snapshot().clearing; i++) await delay(10)
+  assert.equal(client.snapshot().received, 0)
+  assert.equal(client.snapshot().error, 'check')
+  assert.throws(() => client.request(install))
+  assert.throws(() => client.request(download))
+  assert.equal(requests.length, n)
+  assert.equal(sent.length, 0)
+})

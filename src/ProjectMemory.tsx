@@ -16,7 +16,7 @@ import './project-memory.css'
 
 type Draft = { notes: string; previous: string; excerpt: boolean }
 export type ProjectSettings = Pick<ProjectProgress, 'speed' | 'mode'>
-export type TaskStats = Omit<ProjectProgress, 'time' | 'status'>
+export type TaskStats = Omit<ProjectProgress, 'time' | 'status' | 'restoredAt'>
 
 export function useProjectMemory(projectKey: string | undefined, recipients: readonly unknown[]) {
   const [record, setRecord] = useState<ProjectRecord>({ notes: '' })
@@ -71,6 +71,36 @@ export function useProjectMemory(projectKey: string | undefined, recipients: rea
     write({ last: { ...details, status, time: Date.now() } })
   }
 
+  // Receipts can arrive in another render (or after a reload). A newer
+  // operation in another window, or clearing memory, takes precedence.
+  function progressTime() {
+    try {
+      const last = projectKey ? readMemory(localStorage, projectKey).last : undefined
+      return last?.restoredAt ?? last?.time
+    } catch {
+      return undefined
+    }
+  }
+  function reconcile(
+    key: string | undefined,
+    time: number | undefined,
+    details: TaskStats | undefined,
+    status: ProjectProgress['status'] | 'snapshot',
+  ) {
+    if (!key || !time) return
+    try {
+      const last = readMemory(localStorage, key).last
+      if (!last || (last.restoredAt ?? last.time) !== time) return
+      if (status === 'snapshot')
+        setRecord(saveMemory(localStorage, key, { last: { ...last, restoredAt: Date.now() } }))
+      else if (details)
+        setRecord(saveMemory(localStorage, key, { last: { ...details, status, time: Date.now() } }))
+      setIssue(undefined)
+    } catch {
+      setIssue('save')
+    }
+  }
+
   function consume() {
     if (!shared || !projectKey) return
     approve(undefined)
@@ -99,6 +129,8 @@ export function useProjectMemory(projectKey: string | undefined, recipients: rea
     shared,
     share: (checked: boolean) => approve(checked ? recipients : undefined),
     progress,
+    progressTime,
+    reconcile,
     consume,
     load,
     prepareClear() {
@@ -259,6 +291,7 @@ export function ProjectMemory({ memory, locked, pending, count, reuse }: Props) 
                   <div className="ws-memory-last">
                     <strong>
                       {t('上次任务', 'Last task')} · {statusText(last.status)}
+                      {last.restoredAt && t(' · 此后恢复过快照', ' · Snapshot restored since then')}
                     </strong>
                     <small>
                       {new Date(last.time).toLocaleString(locale(), {

@@ -131,6 +131,7 @@ export function createApp(
         probing = null
       })
     const rows = await (forcing ?? probing)
+    await setup?.restore?.()
     const list = setup ? rows.map(setup.decorate) : rows
     // A slower scan alone doesn't change the available accounts or models.
     const stable = list.map(({ probeMs, probeAttempts, previousProbe, ...row }) => row)
@@ -480,6 +481,10 @@ export function createApp(
     res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8' })
     try {
       await execute(spec, {
+        recoveryPass:
+          desktopKey && process.env.CONCENTUS_OFFLINE === '1'
+            ? process.env.CONCENTUS_RECOVERY_PASS
+            : undefined,
         executionDetails: body.executionDetails === true,
         invoke: clients.invoke,
         quote: clients.quote,

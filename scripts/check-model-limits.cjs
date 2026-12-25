@@ -337,9 +337,14 @@ async function checkAdmission(browser, locale) {
   const app = createApp({
     discover: async () => connected,
     quote: (model) => ({ model, context: 1000, inputPrice: 1, outputPrice: 1, outputLimit: 512 }),
-    async invoke({ outputLimit, tokenLimit, prompt, onCost, signal }) {
+    async invoke({ outputLimit, tokenLimit, prompt, onCost, onUsage, signal }) {
       requests.push({ outputLimit, tokenLimit })
-      if (prompt === 'Hold')
+      if (prompt === 'Billed') {
+        onUsage({ inputTokens: 123, outputTokens: 8 })
+        onCost(0.085)
+        onCost(0.085)
+      }
+      if (prompt === 'Hold' || prompt === 'Billed')
         return new Promise((_, reject) =>
           signal.addEventListener('abort', () => reject(signal.reason), { once: true }),
         )
@@ -441,6 +446,30 @@ async function checkAdmission(browser, locale) {
     await report.waitFor()
     assert.match(await report.innerText(), zh ? /可再预留 \$0(?!\.)/ : /Available to reserve · \$0(?!\.)/)
     await page.waitForFunction(() => !document.querySelector('[data-task-active]'))
+    // A billed request may still be waiting for EOF. Persist it independently
+    // of the final answer, for both an explicit stop and a renderer exit.
+    await prepare([router], 'Billed')
+    await l('dialog .budget-control summary').click()
+    await page.getByLabel(zh ? '任务总额 (USD)' : 'Task total (USD)', { exact: true }).fill('0.07')
+    await approve.click()
+    await report.filter({ hasText: '$0.085' }).waitFor()
+    await page.waitForFunction(() => {
+      const row = JSON.parse(localStorage.getItem('concentus:history:v1'))?.[0]
+      return (
+        row?.prompt === 'Billed' && row.budget?.reportedUsd === 0.085 && row.results[0].outputTokens === 8
+      )
+    })
+    if (zh) {
+      await page.getByRole('button', { name: '停止执行', exact: true }).click()
+      await page.waitForFunction(() => !document.querySelector('[data-task-active]'))
+    }
+    await page.reload()
+    await l('.service .on').waitFor({ state: 'attached' })
+    await l('.history-entry > button:first-child').first().click()
+    await l('.execution-log summary').click()
+    const billed = await l('.execution-totals').innerText()
+    assert.match(billed, /\$0\.085/)
+    assert.doesNotMatch(billed, /unknown cost|费用未知/)
     await prepare([router], 'Hold')
     const before = requests.length
     await approve.click()
@@ -471,9 +500,86 @@ async function checkAdmission(browser, locale) {
   }
 }
 
+async function checkLargeRecovery(browser) {
+  const { createApp } = await import('../server/http.mjs')
+  const { readFile } = require('node:fs/promises')
+  const steps = Array.from({ length: 8 }, (_, i) => ({ ...router, model: 'example/long' + i }))
+  const models = steps.map((s) => s.model)
+  const content = '中'.repeat(90_000)
+  const calls = []
+  const app = createApp({
+    discover: async () => [{ ...client(router), models, verifiedModels: models }],
+    quote: (model) => ({ model, context: 1024000, inputPrice: 1, outputPrice: 2, outputLimit: 128000 }),
+    async invoke({ prompt }) {
+      calls.push(prompt)
+      if (calls.length === 1)
+        return JSON.stringify({ tasks: steps.map((_, i) => ({ id: i + 1, task: '任务' + i })) })
+      if (calls.length === 10) throw Error('review interrupted')
+      if (calls.length > 10) return 'Review complete'
+      return String(calls.length) + content
+    },
+  })
+  const page = await browser.newPage({ locale: 'zh-CN', serviceWorkers: 'block', reducedMotion: 'reduce' })
+  const l = (s) => page.locator(s)
+  page.setDefaultTimeout(15000)
+  try {
+    app.listen(0, '127.0.0.1')
+    await once(app, 'listening')
+    const base = 'http://127.0.0.1:' + app.address().port + '/'
+    await page.route('**/*', (r) => (r.request().url().startsWith(base) ? r.continue() : r.abort()))
+    await page.goto(base)
+    await l('.service .on').waitFor({ state: 'attached' })
+    await page.evaluate((steps) => {
+      const key = 'concentus:flows:v1'
+      localStorage.setItem(
+        key,
+        JSON.stringify([
+          {
+            id: 'long',
+            updatedAt: Date.now(),
+            name: '大任务',
+            prompt: '比较',
+            mode: 'parallel',
+            demo: false,
+            steps,
+            rounds: 0,
+            live: false,
+          },
+        ]),
+      )
+      window.dispatchEvent(new StorageEvent('storage', { key }))
+    }, steps)
+    await page.getByTitle('大任务', { exact: true }).click()
+    await l('button.send-task').click()
+    await l('dialog[open] .primary:enabled').click()
+    await l('.resume-task button').waitFor()
+    await page.reload()
+    await l('.service .on').waitFor({ state: 'attached' })
+    await l('.history-entry > button:first-child').first().click()
+    await l('.resume-task button').click()
+    await l('.resume-used summary').click()
+    assert.match(await l('.resume-used').innerText(), /中间内容已省略/)
+    await l('.resume-confirm').click()
+    await l('.follow-up').waitFor()
+    assert.equal(calls.length, 11)
+    assert.equal(calls[10], calls[9])
+    const ready = page.waitForEvent('download')
+    await l('.conversation-bar').getByRole('button', { name: '导出', exact: true }).click()
+    const body = await readFile(await (await ready).path(), 'utf8')
+    assert.equal(body.split(content).length, 9)
+    console.log('PASS large team recovery reuses the original review context and exports all full answers')
+  } finally {
+    await page.close()
+    app.emit('shutdown')
+    app.closeAllConnections()
+    app.close()
+  }
+}
+
 async function main() {
   const browser = await chromium.launch({ channel: 'chrome' })
   try {
+    await checkLargeRecovery(browser)
     for (const locale of ['zh-CN', 'en-US']) {
       await checkAdmission(browser, locale)
       await run(browser, locale)

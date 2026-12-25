@@ -42,8 +42,8 @@ function outcome(step: Step) {
   if (step.reason === 'empty') return t('未有效验证，无实际通过的测试', 'No tests actually passed')
   if (step.reason === 'unconfirmed')
     return t(
-      '无法确认测试结果，请使用 node:test 注册测试',
-      'Unconfirmed result. Register tests with node:test',
+      '脚本运行成功，验证未确认。请使用 node:test 注册测试',
+      'Script ran, but tests are unconfirmed. Register tests with node:test',
     )
   if (step.reason === 'reduced') return t('原有测试缺失或被替换', 'Original tests are missing or replaced')
   if (step.reason === 'regression')

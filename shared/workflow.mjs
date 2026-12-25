@@ -2,7 +2,7 @@ import { joinedRelay, validateResume } from './relay-checkpoint.mjs'
 import { assignmentText, validateTeamCheckpoint } from './team-checkpoint.mjs'
 import { blindReview, validateBlind } from './blind-review.mjs'
 import { answerPreview, reviewInstructions, reviewResult, verifiedTrace } from './review-trace.mjs'
-import { excerpt, maxContext, reference } from './discussion-context.mjs'
+import { discussionContext, excerpt, maxContext, reference } from './discussion-context.mjs'
 import { notices } from './run-messages.mjs'
 import { translator } from './language.mjs'
 import { originalTask } from './relay.mjs'
@@ -96,7 +96,7 @@ export function validateRounds(rounds = 0) {
 function contribution(answer, cap, t, sequence) {
   if (!answer) return { missing: true }
   answer.finish({ output: answer.text, ...(sequence && { sequence }) })
-  return { report: excerpt(answer.text, cap, t), shortened: answer.text.length > cap }
+  return { report: excerpt(answer.text, cap, t), shortened: answer.shortened || answer.text.length > cap }
 }
 
 async function discuss({ prompt, team, language }, proposals, cap, request, skip) {
@@ -231,13 +231,13 @@ async function liveDiscussion(
         })
         continue
       }
-      policy?.restore(output, sequence)
+      if (!saved.shortened) policy?.restore(output, sequence)
       const message = {
         id: speaker.id,
         sequence,
         ...(opening ? { task: speaker.task } : { ...(replyTo && { replyTo }), seenThrough }),
         report: excerpt(output, cap, t),
-        shortened: output.length > cap,
+        shortened: saved.shortened || output.length > cap,
       }
       shortened ||= message.shortened
       speaker.last = message
@@ -458,11 +458,8 @@ async function collaborate({ prompt, steps, team, language, demo, resumeTeam }, 
 
   // Keep each full assignment locally and send it to its recipient. Sharing a
   // thousand characters per assignment with every peer would crowd out the answers.
-  const sharedTasks = tasks.map((task) => excerpt(task, Math.floor(8000 / count), t))
+  const { sharedTasks, cap } = discussionContext(tasks, team, t)
   const partialPlan = tasks.some((task, i) => task !== sharedTasks[i])
-  const taskLength = sharedTasks.reduce((total, task) => total + task.length, 0)
-  const contributions = Math.min(count * (rounds + 1), (team.callBudget ?? Infinity) - 2)
-  const cap = Math.floor((maxContext - taskLength) / contributions)
   function propose(i, publish) {
     const task = tasks[i]
     return request(
@@ -711,7 +708,7 @@ export async function workflow(
     throw Error('请指定 256 至 32768 的接力 Token 预算。')
 
   const resumed = validateTeamCheckpoint(spec.resumeTeam, spec)
-  const saved = new Map(resumed?.rows.map((row) => [row.index, row.output]))
+  const saved = new Map(resumed?.rows.map((row) => [row.index, row]))
   const transcript = []
   function emit(event) {
     // Resolve sources locally in dispatch order, including restored turns.
@@ -782,7 +779,7 @@ export async function workflow(
     try {
       if (saved.has(args.index)) {
         base.carried = true
-        answer = saved.get(args.index)
+        answer = saved.get(args.index).output
       } else
         answer = await schedule(args.stepIndex, async () => {
           signal.throwIfAborted()
@@ -824,6 +821,7 @@ export async function workflow(
     }
     const result = {
       text,
+      shortened: saved.get(args.index)?.shortened === true,
       limited: limited === true,
       finish(result) {
         signal.throwIfAborted()

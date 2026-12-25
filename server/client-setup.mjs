@@ -7,7 +7,7 @@ import { promisify } from 'node:util'
 import catalog from './client-packages.json' with { type: 'json' }
 import { managedRoot, locateClient, npmEntries } from './client-locations.mjs'
 import { clientDirectory, readChoice, receipt, selectClient } from './client-selection.mjs'
-import { IntegrityError, discardPartial, transfer } from './update-download.mjs'
+import { IntegrityError, discardPartial, savedBytes, transfer } from './update-download.mjs'
 
 const system = process.platform + '-' + process.arch
 const programs = new Set(['agy', 'codex', 'gemini', 'qwencli', 'claude', 'ollama'])
@@ -73,6 +73,116 @@ function componentPart(asset, dir, ready) {
   }
 }
 
+// Only enum codes, counters and times cross the local API boundary.
+const issues = new Set([
+  'dns',
+  'connect',
+  'timeout',
+  'denied',
+  'notFound',
+  'http',
+  'throttled',
+  'upstream',
+  'interrupted',
+  'tls',
+])
+function classify(error, info) {
+  if (issues.has(error?.issue)) return ['network', error.issue]
+  if (['verify', 'storage', 'incomplete', 'start', 'unsupported', 'unavailable'].includes(error?.reason))
+    return [error.reason, error.reason]
+  if (['EPERM', 'EACCES', 'EROFS'].includes(error?.code)) return ['storage', 'permission']
+  if (
+    [
+      'EIO',
+      'ENOSPC',
+      'EDQUOT',
+      'ENOTEMPTY',
+      'EMFILE',
+      'ENFILE',
+      'ENOENT',
+      'EEXIST',
+      'ENOTDIR',
+      'EBUSY',
+      'ETXTBSY',
+    ].includes(error?.code)
+  )
+    return [
+      'storage',
+      ['EBUSY', 'ETXTBSY'].includes(error.code)
+        ? 'locked'
+        : ['ENOSPC', 'EDQUOT'].includes(error.code)
+          ? 'space'
+          : 'storage',
+    ]
+  return ['unavailable', info.stage === 'discover' ? 'discover' : 'unknown']
+}
+
+function operation(action, plan) {
+  const info = {
+    id: randomUUID(),
+    action,
+    version: plan?.version,
+    stage: 'prepare',
+    received: 0,
+    retries: 0,
+    attempts: [],
+  }
+  const start = performance.now()
+  let sample = start,
+    at = 0
+  function progress(bytes) {
+    const now = performance.now()
+    info.received = bytes
+    const attempt = info.attempts.at(-1)
+    if (attempt) attempt.received = Math.max(0, bytes - attempt.offset)
+    if (now - sample >= 300 && bytes > at) {
+      info.speed = Math.round(((bytes - at) * 1000) / (now - sample))
+      at = bytes
+      sample = now
+    }
+    info.elapsedMs = Math.round(now - start)
+  }
+  function report(event) {
+    const { stage, offset, http, issue, ms, waitSeconds } = event
+    info.elapsedMs = Math.round(performance.now() - start)
+    if (stage === 'connect') {
+      sample = performance.now()
+      at = info.received
+      delete info.speed
+      delete info.issue
+      delete info.waitSeconds
+      delete info.retryAt
+      info.attempts.push({ offset, received: 0 })
+      if (info.attempts.length > 12) info.attempts.shift()
+    }
+    const last = info.attempts.at(-1)
+    if (last && http) last.http = http
+    if (last && ms !== undefined) last.ms = ms
+    if (issue) {
+      info.issue = issue
+      if (last) last.issue = issue
+    }
+    if (waitSeconds) info.waitSeconds = waitSeconds
+    if (stage !== 'interruption') info.stage = stage
+    if (stage !== 'receive') delete info.speed
+  }
+  return { info, report, progress }
+}
+
+async function clearParts(plan, cache) {
+  for (const file of plan.files) {
+    for (let n = 0; ; n++) {
+      try {
+        await discardPartial(componentPart(file, cache))
+        break
+      } catch (error) {
+        if (n >= 3 || !['EBUSY', 'EPERM', 'EACCES'].includes(error.code)) throw error
+        await pause(80 * 2 ** n)
+      }
+    }
+  }
+}
+
 export async function downloadFile(
   asset,
   path,
@@ -81,7 +191,8 @@ export async function downloadFile(
     signal = new AbortController().signal,
     progress = () => {},
     cache = join(dirname(path), '.downloads'),
-    retryDelays = [1000, 3000, 8000],
+    retryDelays = [1000, 3000, 8000, 16000].map((ms) => Math.round(ms * (1 + Math.random() * 0.25))),
+    report,
     retry = () => {},
     idleMs,
   },
@@ -97,6 +208,7 @@ export async function downloadFile(
     await transfer(part, signal, fetchImpl, retryDelays, progress, retry, {
       url: url.href,
       component: true,
+      report,
       idleMs,
     })
   } catch (error) {
@@ -143,6 +255,8 @@ export async function installClient(
     resumed,
     installing,
     onPartial,
+    report,
+    onBytes,
     repair = false,
   } = {},
 ) {
@@ -168,7 +282,7 @@ export async function installClient(
   try {
     createdCache = await mkdir(cache, { recursive: true, mode: 0o700 })
     onPartial?.(async () => {
-      for (const file of plan.files) await discardPartial(componentPart(file, cache))
+      await clearParts(plan, cache)
       if (createdCache) await rmdir(cache).catch(() => {})
     })
     let completed = 0
@@ -178,6 +292,7 @@ export async function installClient(
       await downloadFile(file, archive, {
         cache,
         retryDelays,
+        report,
         signal,
         fetchImpl,
         retry: (n, at) => {
@@ -187,14 +302,17 @@ export async function installClient(
         progress: (bytes) => {
           if (first || !bytes) resumed?.(bytes > 0)
           first = false
+          onBytes?.(completed + bytes)
           progress?.(Math.floor(((completed + bytes) * 100) / plan.bytes), bytes > 0)
         },
       })
       signal?.throwIfAborted()
       if (i === plan.files.length - 1) installing?.()
+      report?.({ stage: 'unpack' })
       await unpack(file, archive, stage, plan.entry, signal)
       completed += file.bytes
     }
+    report?.({ stage: 'validate' })
     const exe = join(stage, plan.entry)
     const info = await lstat(exe)
     if (!info.isFile() || info.isSymbolicLink() || !info.size) throw failure('verify')
@@ -217,6 +335,7 @@ export async function installClient(
     })
     await requireVacantDestination()
     signal?.throwIfAborted()
+    report?.({ stage: 'activate' })
     await rename(stage, dest)
     if (repair || (await readChoice(root, id)).source)
       await selectClient(root, id, { source: 'managed', copy })
@@ -274,7 +393,35 @@ export function createClientSetup({
   const partials = new Map()
   const versions = new Map()
   const shutdown = new AbortController()
-  let pending, owned, cancellation
+  let pending, owned, cancellation, restoring
+  // Restore exactly the current pin. No authorization, download or executable
+  // discovery is started as a side effect of reading the cache.
+  async function recoverDownloads() {
+    if (offline) return
+    const cache = join(root, '.downloads')
+    for (const id of programs) {
+      const plan = packagePlan(id, platform)
+      if (!plan) continue
+      const counts = await Promise.all(
+        plan.files.map((f) => savedBytes(componentPart(f, cache)).catch(() => 0)),
+      )
+      const bytes = counts.reduce((a, b) => a + b, 0)
+      if (!bytes || jobs.has(id) || shutdown.signal.aborted) continue
+      const { info } = operation('install', plan)
+      info.received = bytes
+      info.stage = 'paused'
+      jobs.set(id, {
+        setupStatus: 'paused',
+        setupPercent: Math.floor((100 * bytes) / plan.bytes),
+        setupCancellable: true,
+        setupInfo: info,
+      })
+      partials.set(id, () => clearParts(plan, cache))
+    }
+  }
+  function restore() {
+    return (restoring ??= recoverDownloads())
+  }
   function actionFor(row) {
     if (!row || row.status !== 'missing' || !programs.has(row.id)) return
     if (row.cliInstalled) return row.id === 'ollama' ? 'start' : undefined
@@ -295,9 +442,13 @@ export function createClientSetup({
     }
     const job = jobs.get(row.id)
     const action = actionFor(row)
+    if (job?.setupStatus === 'paused' && row.cliInstalled && !action) {
+      job.setupRepair = true
+      job.setupInfo.action = 'repair'
+    }
     if (
       (job?.setupStatus === 'complete' && action) ||
-      (job?.setupStatus === 'failed' && !action && !job.setupRepair)
+      (job?.setupStatus === 'failed' && !action && !job.setupRepair && !job.setupCancellable)
     )
       jobs.delete(row.id)
     if (!jobs.has(row.id) && !action) return row
@@ -305,10 +456,12 @@ export function createClientSetup({
       ...row,
       ...(action && { setupAction: action }),
       ...(action === 'install' && { setupBytes: packagePlan(row.id, platform).bytes }),
-      ...jobs.get(row.id),
+      ...structuredClone(jobs.get(row.id)),
     }
   }
   async function run(id, action, job, discover, cancel) {
+    const { info, report, progress: onBytes } = operation(action, packagePlan(id, platform))
+    job.setupInfo = info
     let partial = false
     // Transfers enforce an idle deadline, not a wall-clock limit on slow links.
     const signal = AbortSignal.any([shutdown.signal, cancel.signal])
@@ -321,13 +474,19 @@ export function createClientSetup({
           repair: action === 'repair',
           signal,
           platform,
+          report,
+          onBytes,
           onPartial: (discard) => partials.set(id, discard),
           resumed: (value) => {
             job.setupResuming = value
           },
           retry: (attempt, at) => {
-            if (at) job.setupRetry = attempt
-            else delete job.setupRetry
+            if (at) {
+              job.setupRetry = attempt
+              info.retries++
+              info.retryAt = at
+              report({ stage: 'waiting' })
+            } else delete job.setupRetry
           },
           installing: () => {
             delete job.setupCancellable
@@ -343,15 +502,18 @@ export function createClientSetup({
         delete job.setupCancellable
         partials.delete(id)
         versions.delete(id)
+        report({ stage: 'discover' })
         await changed(id)
       }
       if (id === 'ollama' && action !== 'repair') {
+        report({ stage: 'start' })
         job.setupStatus = 'starting'
         delete job.setupPercent
         owned = await start(AbortSignal.any([signal, AbortSignal.timeout(60_000)]))
       }
       // A concurrent watcher may finish a scan which started before the atomic rename.
       const refresh = async () => (await discover(true)).find((c) => c.id === id)
+      report({ stage: 'discover' })
       let fresh = await refresh()
       if (!fresh || fresh.status === 'missing') {
         signal.throwIfAborted()
@@ -360,28 +522,35 @@ export function createClientSetup({
       if (!fresh || (fresh.status === 'missing' && !(action === 'repair' && fresh.cliInstalled)))
         throw failure(id === 'ollama' ? 'start' : 'unavailable')
       delete job.setupPercent
+      report({ stage: 'complete' })
+      delete info.issue
       job.setupStatus = 'complete'
     } catch (err) {
       delete job.setupRetry
       delete job.setupResuming
       delete job.setupCancellable
       job.setupStatus = 'failed'
-      job.setupError = ['verify', 'storage', 'incomplete', 'start', 'unsupported', 'unavailable'].includes(
-        err?.reason,
-      )
-        ? err.reason
-        : ['ENOSPC', 'EACCES', 'EPERM', 'EROFS', 'ENOTEMPTY'].includes(err?.code)
-          ? 'storage'
-          : 'network'
+      const [category, issue] = classify(err, info)
+      job.setupError = category
+      info.issue = issue
+      delete info.retryAt
       if (cancel.signal.aborted) {
+        report({ stage: 'cleanup' })
         try {
           await partials.get(id)?.()
           job.setupError = 'cancelled'
+          info.issue = 'cancelled'
+          info.received = 0
         } catch {
           job.setupError = 'storage'
+          info.issue = 'cleanup'
         }
       }
-      if (!cancel.signal.aborted && partials.has(id) && job.setupError === 'network' && partial) {
+      if (
+        partials.has(id) &&
+        (info.issue === 'cleanup' ||
+          (!cancel.signal.aborted && partial && ['network', 'storage'].includes(category)))
+      ) {
         job.setupCancellable = true
       } else {
         delete job.setupPercent
@@ -393,8 +562,10 @@ export function createClientSetup({
   let checking = false
   return {
     decorate,
+    restore,
     busy: () => !!pending || checking,
     async request(body, discover) {
+      await restore()
       if (
         !body ||
         Object.keys(body).length !== 2 ||
@@ -421,6 +592,12 @@ export function createClientSetup({
             delete job.setupCancellable
             delete job.setupPercent
             job.setupError = 'cancelled'
+            job.setupStatus = 'failed'
+            Object.assign(job.setupInfo, { stage: 'cleanup', issue: 'cancelled', received: 0 })
+          } catch {
+            job.setupStatus = 'failed'
+            job.setupError = 'storage'
+            Object.assign(job.setupInfo, { stage: 'cleanup', issue: 'cleanup' })
           } finally {
             checking = false
           }

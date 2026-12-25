@@ -211,7 +211,7 @@ export default function UpdatePanel(props: UpdateControls) {
         <div className="actions">
           {failed ? (
             <>
-              {props.canRetryDownload && saved && (
+              {(props.canRetryDownload || error === 'check') && saved && (
                 <button className="left" disabled={!!requesting} onClick={cancel}>
                   {t('取消更新', 'Cancel update')}
                 </button>

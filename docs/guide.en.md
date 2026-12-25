@@ -25,11 +25,11 @@ Both desktop editions share `%LOCALAPPDATA%\Concentus\Data`. Uninstalling preser
 
 ## In-app updates
 
-If a check fails, the app keeps the last known download progress. Reconnect and verify the update before installing. If another process is holding a file, retry cleanup once it is free. Progress clears after cleanup succeeds.
+If a check fails, the app keeps the last known download progress. You can discard the local copy while offline. Reconnect and verify the update before installing. If another process is holding a file, retry cleanup once it is free. Progress clears after cleanup succeeds.
 
 From v0.30.3, an open browser pane pauses automatic restarts. Save any web form edits before installing. A download making progress can continue. A 30-second stall triggers a retry. After restart, the local service and main UI are checked independently of third-party client scans.
 
-From v0.30.2, browser sign-in and unsaved answers pause restart. Finish or cancel sign-in, handle the unsaved answer and approve installation again. Third-party client downloads can also resume. After 30 seconds without progress, the downloader retries up to three times. Retry manually to continue, or cancel to remove progress. Downloads with different versions or digests are kept separate.
+From v0.30.2, browser sign-in and unsaved answers pause restart. Finish or cancel sign-in, handle the unsaved answer and approve installation again. From v0.30.5, third-party components retry up to four times on transient errors or 30 seconds without progress. When the server asks for more than a minute, wait before retrying manually. Resumption requires the same platform, version and digest. Concentus updates follow the separate policy below.
 
 Coming from v0.22.0 or earlier? Install v0.23.0 or later manually once. The Windows installer, portable app and Mac app then check for stable releases at startup and every six hours. Check manually in **Settings → Check for updates**. Offline mode disables network checks.
 
@@ -71,11 +71,15 @@ On the desktop app, open the browser at the top right. Select up to 4,000 charac
 
 For manual web steps, choose the destination if multiple replies are waiting. Only the selected text goes into a reply. Check the full response, especially JSON, before submitting it. Pasting the task itself or a repeated contribution to a budgeted discussion triggers a warning. Use copy and paste for longer answers or exact formatting.
 
+An independent draft stays detached after reopening. Ambiguous legacy drafts do not attach previous answers automatically.
+
 ## Health & diagnostics
 
 Open **Settings → Health & diagnostics** for local service, six client checks, history storage and update status. A recheck may contact configured account services. Login results can appear before the model list finishes. Manual refresh retries an inconclusive sign-in check once. A confirmed sign-out requires signing in again.
 
-**Export report** saves a local JSON file with platform, version, states, counts and timing and retry information for up to 20 recent scans in this page session. It omits account names, keys, model names, command output, project paths and conversation text. Nothing is uploaded automatically. Inspect the file before sharing.
+During CLI installation, **My models → Clients** shows speed and estimated time left. After restarting, resume or discard a matching partial download less than seven days old. If the file is in use, close the other app and retry cleanup. Health checks list current availability separately from the latest setup attempt in this session.
+
+**Export report** includes the CLI version, local operation ID, phase, attempt timing, bytes, status codes and error categories. It saves a local JSON file with platform, version, states, counts and timing and retry information for up to 20 recent scans in this page session. It omits account names, keys, model names, command output, project paths and conversation text. Nothing is uploaded automatically. Inspect the file before sharing.
 
 ## Local storage and recovery
 
@@ -110,7 +114,7 @@ Reload the same window to return to a pending review while the session is valid.
 
 ## Develop a local project with one or more models
 
-Check the selected files after restoring a snapshot. Verification flags test changes and can run the original tests in another copy. Missing or unverifiable checks cannot earn a pass. On macOS, undoing a deletion or restoring a new snapshot preserves recorded executable permissions.
+If disconnected after applying, undoing or restoring, check the receipt again in the same service session. Confirm scope and limits before the next operation. When tests cannot be confirmed, review their helpers and expected data. Check the selected files after restoring a snapshot. Verification flags test changes and can run the original tests in another copy. Missing or unverifiable checks cannot earn a pass. On macOS, undoing a deletion or restoring a new snapshot preserves recorded executable permissions.
 
 If the final response is interrupted, pause the lookup and keep the receipt. Check again, review or discard the result in the same session without another model call. After a service restart or an expired receipt, check the actual files before running the task again.
 
@@ -171,7 +175,7 @@ A task keeps the coordination instructions it started with. For team discussions
 
 ## Choose how to work
 
-For a spending limit, each call counts at the higher of its reservation and its known reported cost. An overrun blocks further paid calls. Requests already dispatched can still incur charges. Switching a relay to a single model retains applicable output limits. After disconnection, check the execution log for attempted calls and unknown usage.
+For a spending limit, each call counts at the higher of its reservation and its known reported cost. An overrun blocks further paid calls. Requests already dispatched can still incur charges. Switching a relay to a single model retains applicable output limits. After disconnection, check the execution log for attempted calls and unknown usage. Confirmed usage and costs can be preserved during finalization. Blocked requests do not count as calls.
 
 Expand **Execution log** in an answer to see model steps, calls, retries, time and usage. Reported, estimated and unknown values are distinguished. Failed or stopped calls may incur charges. Check your provider’s bill for actual costs. A reused answer does not count as a new call. Logs stay with the task and appear in Markdown exports. Changed rates or effective limits require fresh approval before execution.
 

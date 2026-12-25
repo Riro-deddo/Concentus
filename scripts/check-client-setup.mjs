@@ -94,12 +94,33 @@ try {
     const until = Date.now() + 15 * 60_000
     while (setup.busy() && Date.now() < until) await pause(250)
     verified = await read()
+    const info = verified.setupInfo
+    if (info)
+      console.log(
+        'Component diagnostics ' +
+          JSON.stringify({
+            client: id,
+            status: verified.setupStatus,
+            error: verified.setupError,
+            operation: info.id,
+            version: info.version,
+            phase: info.stage,
+            received: info.received,
+            attempts: info.attempts,
+            retries: info.retries,
+            waitSeconds: info.waitSeconds,
+            elapsedMs: info.elapsedMs,
+            issue: info.issue,
+          }),
+      )
     assert.equal(
       verified.setupStatus,
       'complete',
       id + ' installation: ' + (verified.setupError ?? verified.setupStatus),
     )
     assert.ok(verified.cliInstalled)
+    assert.equal(info?.received, packagePlan(id).bytes, id + ' incorrect downloaded size')
+    assert.ok(info.attempts.length > 0, id + ' missing transfer evidence')
     const [exe, ...args] = await locateClient(id)
     assert.equal(args.at(-1) ?? exe, join(managedRoot(), id, packagePlan(id).entry))
     const { stdout, stderr } = await promisify(execFile)(exe, [...args, '--version'], {
@@ -109,6 +130,7 @@ try {
     })
     const version = (stdout + ' ' + stderr).match(/\d+\.\d+\.\d+/)?.[0]
     assert.ok(version, id + ' returned no version')
+    if (id === 'agy') assert.equal(version, packagePlan(id).version, 'unexpected Antigravity version')
     if (id === 'qwencli') {
       // Check the actual protected loopback endpoint without requesting a
       // device code, opening a browser or sending a model prompt.

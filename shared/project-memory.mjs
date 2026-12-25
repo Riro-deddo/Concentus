@@ -16,7 +16,7 @@ export function validNotes(notes) {
 
 // Project history records only counters and coarse state. Never persist paths,
 // prompts, model identifiers, replies, patches, permissions to write or share.
-function progress({ time, status, files, models, speed, mode }) {
+function progress({ time, status, files, models, speed, mode, restoredAt }) {
   if (
     !Number.isSafeInteger(time) ||
     time <= 0 ||
@@ -30,7 +30,15 @@ function progress({ time, status, files, models, speed, mode }) {
     !['fast', 'balanced', 'deep'].includes(speed)
   )
     throw Error('Invalid project progress')
-  return { time, status, files, models, speed, mode: mode === 'read' ? 'read' : 'review' }
+  return {
+    time,
+    status,
+    files,
+    models,
+    speed,
+    mode: mode === 'read' ? 'read' : 'review',
+    ...(Number.isSafeInteger(restoredAt) && restoredAt >= time && restoredAt <= 8.64e15 && { restoredAt }),
+  }
 }
 
 export function readMemory(storage, projectKey) {

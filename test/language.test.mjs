@@ -43,6 +43,11 @@ test('history notes switch languages without rewriting quoted model text or call
   const pairs = [
     ['全体已达成共识。共调用 12 / 40 次。', 'All participants reached consensus. Used 12 of 40 calls.'],
     [
+      '全体已达成共识。已占用 12 / 40 个讨论步骤。',
+      'All participants reached consensus. Occupied 12 of 40 discussion slots.',
+    ],
+    ['已占用 4 / 7 个讨论步骤（含沿用）。', 'Occupied 4 of 7 discussion slots including reused steps.'],
+    [
       '已达到调用预算。共调用 7 / 7 次。未收到第 1、3 位参与者的提案。',
       'Call budget reached. Used 7 of 7 calls. No proposal from #1, #3.',
     ],

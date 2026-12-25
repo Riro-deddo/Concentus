@@ -55,7 +55,7 @@ test('concurrent English and Chinese tasks keep their own plans, reply controls 
   assert.match(english.calls[3].prompt, /Reply to #2/)
   assert.ok(english.calls[3].prompt.includes(agree) && english.calls[3].prompt.includes(pass))
   assert.match(english.calls.at(-1).prompt, /"unanimous":true/)
-  assert.match(english.rows.at(-1).note, /reached consensus.*6 of 8 calls/)
+  assert.match(english.rows.at(-1).note, /reached consensus.*6 of 8 discussion slots/)
   for (const other of [chinese, legacy]) {
     assert.match(other.calls[0].prompt, /主持讨论/)
     assert.match(other.calls[3].prompt, /回应 #2/)

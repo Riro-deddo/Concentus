@@ -122,6 +122,78 @@ test('a resumed call does not request an earlier web handoff, schedule a paid st
   assert.equal(events.at(-1).output, 'final answer')
 })
 
+test('review-only recovery fits large multilingual teams into the original review context', async () => {
+  for (const [n, char] of [
+    [8, '中'],
+    [32, 'x'],
+  ]) {
+    const input = spec({}, n)
+    const results = [
+      opening(input),
+      ...input.steps.map((_, i) => ({
+        status: 'done',
+        output: i + ' start ' + char.repeat(90_000) + ' end ' + i,
+      })),
+    ]
+    const { resumeTeam, calls, charged } = await resume(input, results)
+    assert.ok(Buffer.byteLength(JSON.stringify(resumeTeam)) < maxTeamBytes)
+    assert.deepEqual(charged, [n + 1])
+    for (const [i, r] of packet(calls[0]).entries()) {
+      assert.ok(r.shortened)
+      assert.ok(r.report.startsWith(i + ' start '))
+      assert.ok(r.report.endsWith(' end ' + i))
+      assert.ok(r.report.includes('middle omitted'))
+    }
+    assert.equal(results[1].output.includes(char.repeat(90_000)), true)
+  }
+})
+
+test('oversized blind and live continuations retain aliases, order and incomplete context markers', async () => {
+  const large = '🧭'.repeat(145000)
+  const blind = spec({ rounds: 1, blind: true })
+  const anonymous = await resume(
+    blind,
+    ['criteria', 'north', 'south', 'review 1', 'review 2'].map((text, i) => ({
+      status: 'done',
+      output: text + large + ' end',
+      ...(i > 0 && i <= 2 && { alias: i === 1 ? 'B' : 'A' }),
+    })),
+  )
+  assert.deepEqual(anonymous.charged, [5])
+  assert.ok(anonymous.resumeTeam.rows.every((row) => row.shortened && row.output.isWellFormed()))
+  const material = packet(anonymous.calls[0])
+  assert.match(material.criteria, /^criteria.*?$/s)
+  assert.match(material.answers.find((a) => a.alias === 'A').text, /^south/)
+  assert.match(anonymous.rows[5].note, /beginning and end/)
+  const live = spec({ rounds: 1, live: true, callBudget: 6 })
+  const restored = await resume(live, [
+    opening(live),
+    { status: 'done', sequence: 2, output: 'second' + large },
+    { status: 'done', sequence: 1, output: 'first' + large },
+    { status: 'done', sequence: 3, seenThrough: 2, replyTo: 2, output: 'reply' + large },
+    { status: 'done', sequence: 4, seenThrough: 3, replyTo: 1, output: 'last' + large },
+  ])
+  assert.deepEqual(restored.charged, [5])
+  const review = packet(restored.calls[0])
+  assert.equal(review.unanimous, false)
+  assert.deepEqual(
+    review.messages.map((row) => row.id),
+    [2, 1, 1, 2],
+  )
+  assert.ok(review.messages.every((row) => row.shortened && row.report.includes('middle omitted')))
+  assert.throws(
+    () =>
+      validate({
+        ...live,
+        resumeTeam: {
+          ...restored.resumeTeam,
+          rows: restored.resumeTeam.rows.map((row) => ({ ...row, shortened: true })),
+        },
+      }),
+    /checkpoint/,
+  )
+})
+
 test('rounds reuse completed peer responses only when their entire input round is intact', async () => {
   const input = spec({ rounds: 2 })
   const prior = [

@@ -103,6 +103,7 @@ async function check() {
     await notice.filter({ hasText: '检查失败' }).click()
     assert.equal(await progress(), '100')
     assert.equal(await panel.locator('button.primary').count(), 0)
+    await button('取消更新').waitFor()
     await page.evaluate(() => window.dispatchEvent(new Event('online')))
     await panel.getByRole('status').filter({ hasText: '正在检查' }).waitFor()
     state = ready

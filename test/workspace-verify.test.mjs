@@ -183,6 +183,67 @@ test('a bare import cannot erase a top-level assertion in a nested test module',
   await assert.rejects(apply(session), WorkspaceFileError)
 })
 
+test('an unchanged print-only entry cannot verify unrelated edits', async (t) => {
+  const session = await workspace(
+    t,
+    'console.log("assert.fail()");console.assert(false); /* assert.ok(true) */',
+  )
+  const result = await verify(session)
+  assert.equal(result.results[0].candidate.exitCode, 0)
+  assert.equal(result.results[0].candidate.reason, 'unconfirmed')
+  await assert.rejects(apply(session), WorkspaceFileError)
+})
+
+test('replay protects named test callbacks, dynamic imports, CommonJS helpers and fixture data', async (t) => {
+  const assertion = 'import assert from "node:assert/strict";assert.equal(2+2,5)'
+  const cases = [
+    [
+      "import test from 'node:test'; import {run} from './checks.mjs';test('math', run)",
+      'checks.mjs',
+      assertion.replace('assert.equal', 'export function run(){assert.equal') + '}',
+      'export function run(){}',
+    ],
+    ["await import('./checks.mjs')", 'checks.mjs', assertion, 'console.log("ok")'],
+    [
+      "import {createRequire} from 'node:module';const require=createRequire(import.meta.url);require('./checks')",
+      'checks.js',
+      "require('node:assert/strict').equal(2+2,5)",
+      'console.log("ok")',
+    ],
+    [
+      "import test from 'node:test';import assert from 'node:assert/strict';import n from './expected.json' with {type:'json'};test('math',()=>assert.equal(2+2,n))",
+      'expected.json',
+      '5',
+      '4',
+    ],
+  ]
+  for (const [source, path, before, after] of cases) {
+    const session = await workspace(t, source)
+    await writeFile(join(session.root, path), before)
+    session.pending.changes.push({ path, before, after })
+    const result = await verify(session)
+    assert.equal(result.status, 'failed', source)
+    assert.equal(result.results[0].originalTests.exitCode, 1, source)
+    await assert.rejects(apply(session), WorkspaceFileError)
+  }
+})
+
+test('a production side-effect import must use the proposed implementation', async (t) => {
+  const session = await workspace(
+    t,
+    "import './startup.mjs';import assert from 'node:assert/strict';assert.equal(globalThis.state,2)",
+  )
+  await writeFile(join(session.root, 'startup.mjs'), 'globalThis.state=1')
+  session.pending.changes.push({
+    path: 'startup.mjs',
+    before: 'globalThis.state=1',
+    after: 'globalThis.state=2',
+  })
+  const result = await verify(session)
+  assert.equal(result.status, 'passed')
+  await apply(session)
+})
+
 test('a newly created file that only prints a message is not a test', async (t) => {
   const session = await workspace(t, '')
   session.pending.changes.push({ path: 'added.mjs', before: null, after: "console.log('ok')" })

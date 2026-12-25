@@ -521,3 +521,98 @@ test('a file blocking the client folder remains untouched and reports a storage 
   })
   assert.equal(await readFile(dest, 'utf8'), 'keep')
 })
+test('component errors identify the failing stage, never expose raw network messages and respect throttling', async (t) => {
+  for (const [kind, expected, attempts] of [
+    ['dns', 'dns', 2],
+    ['http', 'denied', 1],
+    ['busy', 'locked', 0],
+    ['limit', 'throttled', 1],
+    ['idle', 'timeout', 2],
+    ['missing', 'notFound', 1],
+    ['connect', 'connect', 2],
+  ]) {
+    let calls = 0
+    const root = await sandbox(t)
+    const { post, poll } = await api(t, () => [missing()], {
+      root,
+      install: async (id, opts) => {
+        if (kind === 'busy') throw Object.assign(Error('hidden client path'), { code: 'EBUSY' })
+        return installClient(id, {
+          ...opts,
+          retryDelays: [1],
+          fetchImpl: async () => {
+            calls++
+            if (kind === 'dns' || kind === 'idle' || kind === 'connect')
+              throw Object.assign(Error('hidden client path'), {
+                cause: {
+                  code:
+                    kind === 'dns' ? 'ENOTFOUND' : kind === 'idle' ? 'UND_ERR_CONNECT_TIMEOUT' : 'ECONNRESET',
+                },
+              })
+            return new Response(null, {
+              status: kind === 'limit' ? 429 : kind === 'missing' ? 404 : 403,
+              headers: { 'retry-after': '61' },
+            })
+          },
+        })
+      },
+    })
+    assert.equal((await post(install)).status, 200)
+    const row = await poll('failed')
+    assert.equal(calls, attempts)
+    assert.equal(row.setupInfo?.issue, expected)
+    assert.equal(row.setupInfo.attempts.length, attempts)
+    if (kind === 'limit') assert.equal(row.setupInfo.waitSeconds, 61)
+    assert.doesNotMatch(JSON.stringify(row), /hidden client path/)
+  }
+})
+test('a restarted service can inspect and remove an interrupted pinned component without another download', async (t) => {
+  const root = await sandbox(t)
+  const first = await api(t, () => [missing()], {
+    root,
+    install: (id, opts) =>
+      installClient(id, {
+        ...opts,
+        retryDelays: [],
+        fetchImpl: async () =>
+          new Response(new Uint8Array(65536), {
+            headers: { 'content-length': String(packagePlan('agy', 'win32-x64').bytes) },
+          }),
+      }),
+  })
+  await first.post(install)
+  assert.equal((await first.poll('failed')).setupCancellable, true)
+  await first.setup.close()
+  const second = await api(t, () => [missing()], { root })
+  const info = await second.state()
+  assert.equal(info.setupCancellable, true)
+  assert.equal(info.setupInfo.received, 65536)
+  assert.equal((await second.post({ ...install, action: 'cancel' })).status, 200)
+  assert.equal((await second.state()).setupError, 'cancelled')
+  assert.deepEqual(await readdir(join(root, '.downloads')).catch(() => []), [])
+})
+test('failed cleanup remains actionable after a cancelled transfer', async (t) => {
+  let locked = true
+  const { post, poll, state } = await api(t, () => [missing()], {
+    root: await sandbox(t),
+    install: async (id, o) => {
+      o.onPartial(async () => {
+        if (locked) throw Object.assign(Error('busy'), { code: 'EBUSY' })
+      })
+      o.progress(25, true)
+      await once(o.signal, 'abort')
+      o.signal.throwIfAborted()
+    },
+  })
+  await post(install)
+  await poll('installing')
+  const cancel = { ...install, action: 'cancel' }
+  await post(cancel)
+  const row = await state()
+  assert.equal(row.setupCancellable, true)
+  assert.equal(row.setupInfo.issue, 'cleanup')
+  assert.equal(row.setupPercent, 25)
+  locked = false
+  assert.equal((await post(cancel)).status, 200)
+  assert.equal((await state()).setupError, 'cancelled')
+})

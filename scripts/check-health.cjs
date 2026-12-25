@@ -26,6 +26,19 @@ const { version } = require('../package.json')
         {
           ...privateData,
           id: 'agy',
+          setupStatus: 'failed',
+          setupRepair: true,
+          setupError: 'network',
+          setupCancellable: true,
+          setupPercent: 36,
+          setupInfo: {
+            id: 'private-path',
+            action: 'repair',
+            stage: 'connect',
+            received: 2024,
+            issue: 'throttled',
+            attempts: [{ http: 429, received: 0, ms: 34, issue: 'private-data', note: 'private-message' }],
+          },
           cliSource: 'managed',
           ...(accounts
             ? { status: 'ready', probeAttempts: 2, probeMs: 8460, previousProbe: 'timeout' }
@@ -117,6 +130,13 @@ const { version } = require('../package.json')
       assert.equal(data.version, version)
       assert.equal(data.storage.status, blocked ? 'unavailable' : 'ok')
       assert.equal(data.clients.length, 6)
+      const setup = data.clients.find((c) => c.id === 'agy').setup
+      assert.equal(setup.percent, 36)
+      assert.equal(setup.retained, true)
+      assert.equal(setup.action, 'repair')
+      assert.equal(setup.issue, 'throttled')
+      assert.equal(setup.attempts[0].http, 429)
+      assert.match(await panel.innerText(), /HTTP 429/)
       assert.equal(data.clients.find((c) => c.id === 'ollama').status, 'empty')
       assert.equal(data.clients.find((c) => c.id === 'qwencli').status, 'offline')
       assert.equal(data.clients.find((c) => c.id === 'gemini').status, 'missing')

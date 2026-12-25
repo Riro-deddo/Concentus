@@ -45,6 +45,8 @@
 - 仅允许续传同一提交由 GitHub Actions 创建并带有该版本标记的草稿。不会覆盖已发布版本或接管手动草稿。如有名称冲突，请先人工检查。
 - 代码修复使用新的版本和标签。可在 **Windows installer check** 中手动指定已发布的标签，重新检验公开下载的安装程序。
 
+**Client package maintenance** 每天 UTC 04:43 独立检查当前固定地址的分段响应并比较官方元数据。若有变化，就在临时环境生成候选清单，通过 Windows x64 和两种 Mac 的真实安装后输出 `verified-component-change` 补丁。维护者复核后合并。该流程只有读取权限，不发布或替换已安装组件。发布时原生恢复和组件实装分别记录，任一失败都会阻止发布。
+
 ## 以后启用正式签名
 
 两个平台可以分别启用。保留默认配置时 Windows 不签名，Mac 使用临时签名且不向 Apple 提交。**先配置受保护的环境、证书和对应权限，再开启仓库变量。** 设置错误、已过期、签名无效或公证失败会中止正式发布。签名状态由工作流写入每个版本的说明。
@@ -57,6 +59,8 @@
 仅允许受信任的维护者创建和更改发布标签。为签名环境设置允许的发布标签和用于监测的主分支。Windows 签名运行器必须隔离并限制到可信工作流，禁止用其运行公开 PR。不要把长期私钥、证书文件或口令放进项目、仓库变量或聊天记录。若无法提供隔离的运行器，请保留 Windows 无签名模式。
 
 开启对应平台后，**Signing certificate expiry** 每周一检查证书，也可在主分支手动运行。剩余有效期不超过约 30 天时，监测任务会报错提醒，仍有效的证书可以继续发布。请启用 GitHub Actions 失败通知。证书申请、身份核验、续费和密钥轮换仍由维护者处理。
+
+**Client package maintenance** checks pinned sources and official metadata daily at 04:43 UTC. Changes are staged in a disposable runner. The `verified-component-change` patch is available for review after real installations on Windows x64 and both Mac architectures. The read-only workflow cannot publish packages. Both local recovery and external CLI checks must pass for releases.
 
 ## Release checklist
 

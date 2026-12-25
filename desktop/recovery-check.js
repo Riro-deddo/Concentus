@@ -159,6 +159,7 @@ async function checkRecovery(again, root, inspectClient = false, prior = '', fin
         )
       }, 'an unfinished task with completed steps')
       assert(query('[data-task-active]'), 'demo should still be in progress at shutdown')
+      assert(evidence(active).rows.length === 1, 'unexpected work before first shutdown')
       const receipt = evidence(active)
       assert(initial.id === receipt.id, 'initial checkpoint ID changed')
       localStorage.setItem(historyKey, initial.raw)
@@ -215,7 +216,7 @@ async function checkRecovery(again, root, inspectClient = false, prior = '', fin
     }, finish ? 'resumed task completion' : 'fresh work on resumed task')
     verify(result, saved, true)
     if (!finish) {
-      assert(result.interrupted && result.results.some((r) => r.status === 'stopped'), 'task already ended')
+      assert(result.interrupted && result.results.some((r) => r.status === 'stopped'), 'task already ended (carried ' + saved.rows.length + ', total ' + result.results.length + ')')
       assert(query('[data-task-active]'), 'resumed demo ended before second shutdown')
       // No fault injection and no flush here. Shut down with the demo active.
       return 'interrupt:' + JSON.stringify(evidence(result))

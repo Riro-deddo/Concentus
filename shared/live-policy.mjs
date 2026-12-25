@@ -133,7 +133,10 @@ export function livePolicy(team, count, prompt, language) {
             `Occupied ${calls} of ${budget} discussion slots including reused steps.`,
           )
         )
-      return reason + t(`共调用 ${calls} / ${budget} 次。`, ` Used ${calls} of ${budget} calls.`)
+      return (
+        reason +
+        t(`已占用 ${calls} / ${budget} 个讨论步骤。`, ` Occupied ${calls} of ${budget} discussion slots.`)
+      )
     },
   }
 }

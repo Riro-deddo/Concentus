@@ -2,6 +2,7 @@ import { question } from '../shared/conversation.mjs'
 import {
   called,
   cumulativeTotals,
+  discussionTotals,
   runTotals,
   validTotals,
   type ExecutionTotals,
@@ -280,7 +281,20 @@ export type Client = {
   setupRetry?: number
   setupResuming?: boolean
   setupCancellable?: boolean
-  setupStatus?: 'installing' | 'starting' | 'failed' | 'complete'
+  setupStatus?: 'installing' | 'starting' | 'failed' | 'complete' | 'paused'
+  setupInfo?: {
+    id: string
+    action: 'install' | 'repair' | 'start'
+    version?: string
+    stage: string
+    issue?: string
+    speed?: number
+    retries: number
+    elapsedMs?: number
+    waitSeconds?: number
+    received: number
+    attempts: { offset: number; http?: number; ms?: number; received: number; issue?: string }[]
+  }
   setupBytes?: number
   setupPercent?: number
   setupError?:
@@ -793,8 +807,14 @@ export function executionSummary(run: Run) {
   const current = runTotals(run, runRows(run))
   const all = cumulativeTotals(current, run.prior)
   const reused = run.results.filter((row) => row.carried).length
+  const discussion = run.team?.callBudget && discussionTotals(run)
   return [
     t('本次自动调用 · ', 'This run · ') + describeTotals(current),
+    discussion &&
+      t(
+        `本次讨论 · 有效发言 ${discussion.published} · 未补充 ${discussion.passed} · 未发送 ${discussion.blocked}`,
+        `Discussion · Published ${discussion.published} · Passed ${discussion.passed} · Not sent ${discussion.blocked}`,
+      ),
     reused > 0 && t('沿用 ', 'Reused ') + reused + t(' 步，本次未调用', ' steps without a new call'),
     (run.prior || all.partial) && t('历次累计 · ', 'Across runs · ') + describeTotals(all),
     all.partial &&

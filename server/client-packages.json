@@ -11,16 +11,16 @@
       "bytes": 25074423
     },
     "qwencli": {
-      "url": "https://registry.npmjs.org/@qwen-code/qwen-code/-/qwen-code-0.31.0.tgz",
-      "sha512": "716a20a00d657a986126a20dd03b041355d76c8f69450298d0c21c25613a50848e7b87ea4780b1c0e9463f8d9c0571392c8fd3b34a83a1bebffdfaa61c64a619",
-      "bytes": 53394290
+      "url": "https://registry.npmjs.org/@qwen-code/qwen-code/-/qwen-code-0.31.1.tgz",
+      "sha512": "f2927b96169ebbe4ffd6e31806d74ea98a28cddc85167a2270a3432aa726aba5f551686fb8098efd7d21d1931598e2f7e041e732599c6ef7e48a2f08249f65bb",
+      "bytes": 54752053
     }
   },
   "win32-x64": {
     "agy": {
-      "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.3-6436761342181376/windows-x64/cli_windows_x64.exe",
-      "sha512": "b9948976bc16b9afd21d15c049c57402741eabf16510ed892760c706e2474d82004bdf1f72a9adf730b9ace56e01fffd60005a4f11e00f691210c0d87d1b06f8",
-      "bytes": 333421112
+      "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.4-4620199824064512/windows-x64/cli_windows_x64.exe",
+      "sha512": "23a63ac81eac53b55b62f41638b684a38c80a961a875999e71a14279e6e338582264a270c1fa09871006522839c3af8dd1e22a980f14e6e6728c90fced14bb2c",
+      "bytes": 335365632
     },
     "codex": {
       "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-win32-x64.tgz",
@@ -28,21 +28,21 @@
       "bytes": 173135347
     },
     "claude": {
-      "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-win32-x64/-/claude-code-win32-x64-2.1.357.tgz",
-      "sha512": "fc97fee3a6769a20cd19067362e18d0298a44afed99a13b1033330db3d74dafa65ed2cbb132206d006d5d82961a98eb3291bdd47921b001a931df8a1e627d802",
-      "bytes": 168631271
+      "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-win32-x64/-/claude-code-win32-x64-2.1.358.tgz",
+      "sha512": "6fdc92e6012741319b36cbb714885baa5810f60ed8a6573d542656b8e1d1d98e1673df7a899feef3edc113c5b62243c69f4fa2aa7697ffb810f8d65b2f738718",
+      "bytes": 168640030
     },
     "ollama": {
-      "url": "https://github.com/ollama/ollama/releases/download/v0.40.25/ollama-windows-amd64.zip",
-      "sha256": "200af8fb0c11526e1f35fff6302edd18908e571da77d30a228eeed49a73b0ec1",
-      "bytes": 1808745969
+      "url": "https://github.com/ollama/ollama/releases/download/v0.40.26/ollama-windows-amd64.zip",
+      "sha256": "29af00634c3e9122d0c48bc4973b96b5a1fd62ce359b0a25043c36c522bfc891",
+      "bytes": 1812044673
     }
   },
   "darwin-arm64": {
     "agy": {
-      "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.3-6436761342181376/darwin-arm/cli_mac_arm64.tar.gz",
-      "sha512": "715a299e17b68ae6231e33f5759cc96d8f96294bee14b2774d62559e42a97e65cb9663bf8aeb79f50aaadf0277fc1a013a750a180f8fbe42e607bcf22f65e78d",
-      "bytes": 113038671
+      "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.4-4620199824064512/darwin-arm/cli_mac_arm64.tar.gz",
+      "sha512": "e250fdfbb7203499e66f1516668378a42695ce4500808cfc2bed571579c0f567d66fd7918c60782021685642cf4ac1ccb371f8785e5b3c69b6ea97b6b43c31e9",
+      "bytes": 113847356
     },
     "codex": {
       "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-darwin-arm64.tgz",
@@ -50,21 +50,21 @@
       "bytes": 147801584
     },
     "claude": {
-      "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-darwin-arm64/-/claude-code-darwin-arm64-2.1.357.tgz",
-      "sha512": "a223bc4b904a75bd93836d592e306dd3721a6991cb8b4ca30d790421b1232799ebd93e594f2f58110922645bd816fc0c9192e64ace384ff6187cfbde89ea7903",
-      "bytes": 160555552
+      "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-darwin-arm64/-/claude-code-darwin-arm64-2.1.358.tgz",
+      "sha512": "ca00069f604f4a5aebde40028ae3c6e4fde47886f830425a50555621daae1f663eddc4eb23058a0a8c29d47a817d08b75144beab460230ad2fdcbaae70cd10d8",
+      "bytes": 160566728
     },
     "ollama": {
-      "url": "https://github.com/ollama/ollama/releases/download/v0.40.25/ollama-darwin.tgz",
-      "sha256": "156f23311c9c6fe4c103f9f8dcbb9333856993d670991ab77205cfe23eadd988",
-      "bytes": 195338844
+      "url": "https://github.com/ollama/ollama/releases/download/v0.40.26/ollama-darwin.tgz",
+      "sha256": "9398294c675959cbe0e01aa87682dc01efd36a38d307eaa7ce1ba4bae040ab3c",
+      "bytes": 199141603
     }
   },
   "darwin-x64": {
     "agy": {
-      "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.3-6436761342181376/darwin-x64/cli_mac_x64.tar.gz",
-      "sha512": "ddf391a886e021effcdbeee9eabaee4650c76c6211a42c7b0031596a04fe36709b34b8a626974e2b4c832851b6f92b8d6ab4487a7eeeb896bdd5bf5f478dd4b1",
-      "bytes": 121424069
+      "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.4-4620199824064512/darwin-x64/cli_mac_x64.tar.gz",
+      "sha512": "722eef2cb110c311eda0ea161cc87234d87591f52c3af3c87f4f1c64071fd4cbcf273ac4f4670f06d2f17dfc2dfaa493c0eccf3b672d58e97453da4eddc68d3e",
+      "bytes": 122288085
     },
     "codex": {
       "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-darwin-x64.tgz",
@@ -72,14 +72,14 @@
       "bytes": 159255419
     },
     "claude": {
-      "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-darwin-x64/-/claude-code-darwin-x64-2.1.357.tgz",
-      "sha512": "cd18b582558695b3199d6a5640d3f44e74ac5f951e5423e11d1ea1827501a4d61c3f008ae24f65b8d8a38cf8e9b669e3c47b298b939edaa29bf9bca9f34dc248",
-      "bytes": 159661747
+      "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-darwin-x64/-/claude-code-darwin-x64-2.1.358.tgz",
+      "sha512": "e3e285877f51c69e6b5137ed194652e1a6cc6f4aed7f286f45577fe8d5a892d201b04fa599f30c54c9868a9ab534a4bea14211472be9a9f901339e0f600f6abb",
+      "bytes": 159668837
     },
     "ollama": {
-      "url": "https://github.com/ollama/ollama/releases/download/v0.40.25/ollama-darwin.tgz",
-      "sha256": "156f23311c9c6fe4c103f9f8dcbb9333856993d670991ab77205cfe23eadd988",
-      "bytes": 195338844
+      "url": "https://github.com/ollama/ollama/releases/download/v0.40.26/ollama-darwin.tgz",
+      "sha256": "9398294c675959cbe0e01aa87682dc01efd36a38d307eaa7ce1ba4bae040ab3c",
+      "bytes": 199141603
     }
   }
 }

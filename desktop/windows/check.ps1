@@ -41,6 +41,7 @@ if ((Get-Item -LiteralPath "$portable\Concentus.exe").VersionInfo.FileVersion -n
 }
 Assert-ConcentusSignature "$portable\Concentus.exe" $signer
 Write-Output "Concentus $Version installer and portable version and signature checks passed."
+if ($env:GITHUB_OUTPUT) { Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "portable=$portable" -Encoding utf8 }
 . "$PSScriptRoot\update-check.ps1"
 if (!$PortableOnly -or $TestPortableUpdate) {
     $compiler = "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
@@ -52,7 +53,7 @@ if (!$PortableOnly -or $TestPortableUpdate) {
     [void](New-Item -ItemType Directory -Path "$scratch\test","$scratch\scripts")
     Copy-Item -LiteralPath "$PSScriptRoot\..\..\scripts\update-feed.mjs" -Destination "$scratch\scripts"
     foreach ($pattern in 'workspace*.test.mjs','*budget*.test.mjs','cli-verified.test.mjs','update-resume.test.mjs','draft-cache.test.mjs','desktop-updates.test.mjs',
-            'review-trace.test.mjs','history-retention.test.mjs','history-archive.test.mjs','release-health.test.mjs','client-diagnostics.test.mjs','client-refresh.test.mjs','team-checkpoint.test.mjs','relay-checkpoint.test.mjs') {
+            'review-trace.test.mjs','history-retention.test.mjs','history-archive.test.mjs','release-health.test.mjs','client-diagnostics.test.mjs','client-refresh.test.mjs','client-setup.test.mjs','team-checkpoint.test.mjs','relay-checkpoint.test.mjs') {
         Copy-Item -Path "$PSScriptRoot\..\..\test\$pattern" -Destination "$scratch\test"
     }
     Copy-Item -LiteralPath "$portable\app\server","$portable\app\shared" -Destination $scratch -Recurse
@@ -116,4 +117,3 @@ if ((Get-Content -LiteralPath "$data\keep.txt") -ne 'profile' -or (Get-Content -
     throw 'Uninstall did not preserve user files.'
 }
 Write-Output 'Install, same-version upgrade and uninstall checks passed.'
-if ($env:GITHUB_OUTPUT) { Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "portable=$portable" -Encoding utf8 }

@@ -1,7 +1,7 @@
 import { translator } from './language.mjs'
 import { originalTask } from './relay.mjs'
 import { reviewInstructions, reviewResult } from './review-trace.mjs'
-import { excerpt, maxContext, reference } from './discussion-context.mjs'
+import { blindContext, excerpt, reference } from './discussion-context.mjs'
 import { notices } from './run-messages.mjs'
 
 export function validateBlind(team, steps, demo) {
@@ -51,9 +51,8 @@ export async function blindReview({ prompt, steps, team, language, resumeTeam },
   })
   if (!opening) return skip(1, final, t(...notices.noCriteria))
   opening.finish({ output: opening.text })
-  const criteria = excerpt(opening.text, 1600, t)
-  const cap = Math.floor((maxContext - criteria.length) / (2 * count))
-  let shortened = criteria !== opening.text
+  const { criteria, cap } = blindContext(opening.text, count, t)
+  let shortened = criteria !== opening.text || resumeTeam?.rows.some((row) => row.shortened) === true
   function shorten(text) {
     if (text.length > cap) shortened = true
     return excerpt(text, cap, t)

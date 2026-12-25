@@ -17,6 +17,7 @@ type Props = {
   onRestored: (changes: Change[]) => void
   reconciling: boolean
   cancelLookup: () => void
+  retryLookup?: () => void
 }
 function title(e: Entry) {
   return new Date(e.time).toLocaleString(locale(), { dateStyle: 'medium', timeStyle: 'medium' })
@@ -38,6 +39,7 @@ export default function WorkspaceSnapshots({
   onRestored,
   reconciling,
   cancelLookup,
+  retryLookup,
 }: Props) {
   const [open, show] = useState(false)
   const [working, wait] = useState(false)
@@ -278,6 +280,18 @@ export default function WorkspaceSnapshots({
               <p className="error" role="alert">
                 {error}
               </p>
+            )}
+            {retryLookup && !working && (
+              <button
+                className="outline"
+                onClick={() => {
+                  reset()
+                  show(false)
+                  retryLookup()
+                }}
+              >
+                {t('重新核对操作', 'Check operation again')}
+              </button>
             )}
             {info && <p role="status">{info}</p>}
           </section>

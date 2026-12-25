@@ -357,7 +357,7 @@ export function Composer({
         </>
       )}
       {!!turns?.length && !followUp && (
-        <button className="tag" onClick={() => patch({ turns: undefined })}>
+        <button className="tag" onClick={() => patch({ turns: undefined, answerSelection: undefined })}>
           {t(
             '接着 ' + turns.length + ' 轮对话提问 · 改为独立任务',
             'Continuing ' + turns.length + (turns.length === 1 ? ' turn' : ' turns') + ' · Start separately',

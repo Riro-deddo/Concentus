@@ -64,6 +64,7 @@ type Folder = {
 type Result = WorkspaceResult & { stats: TaskStats }
 type Recovery = {
   folder: Folder
+  savedTicket?: string
   result: Result
   selected: string[]
   context?: ContextOptions
@@ -72,7 +73,13 @@ type Recovery = {
   parked?: boolean
 }
 const reviewKey = 'concentus:review'
-type ReviewRef = { id: string; token: string; receiptId?: string }
+type ReviewRef = { id: string; token: string; receiptId?: string; progressTime?: number; operation?: string }
+type RecoveredOperation = {
+  operation: 'undo' | 'snapshot-restore' | 'snapshot-delete' | 'discard'
+  folder: Folder
+  stats?: TaskStats
+  count?: number
+}
 function activeReview(): ReviewRef | undefined {
   try {
     const value = JSON.parse(sessionStorage.getItem(reviewKey) || 'null')
@@ -247,6 +254,7 @@ export default function Workspace({
   const [operation, setOperation] = useState('')
   const [reconciling, setReconciling] = useState(false)
   const lookup = useRef<AbortController | null>(null)
+  const pausedLookup = useRef(false)
   const [error, setError] = useState('')
   const controller = useRef<AbortController | null>(null)
   const pending = result?.status === 'pending'
@@ -349,16 +357,20 @@ export default function Workspace({
     const id = folder.id,
       requestId = crypto.randomUUID()
     let previous: string | null = null
-    const remember = ['develop-v2', 'apply', 'restore'].includes(action)
-    const resume = { id, token: result?.token ?? '', receiptId: requestId }
-    let paused = false
-    if (remember)
-      try {
-        previous = sessionStorage.getItem(reviewKey)
-        sessionStorage.setItem(reviewKey, JSON.stringify(resume))
-      } catch {
-        /* In-window recovery still works without storage. */
-      }
+    const resume: ReviewRef = {
+      id,
+      token: result?.token ?? '',
+      receiptId: requestId,
+      operation: action,
+      progressTime: memory.progressTime(),
+    }
+    pausedLookup.current = false
+    try {
+      previous = sessionStorage.getItem(reviewKey)
+      sessionStorage.setItem(reviewKey, JSON.stringify(resume))
+    } catch {
+      /* In-window recovery still works without storage. */
+    }
     try {
       return await send(requestId)
     } catch (error) {
@@ -397,16 +409,16 @@ export default function Workspace({
         if (state?.status === 'unknown') break
         if (!monitor.signal.aborted) await new Promise((resolve) => setTimeout(resolve, 1000))
       }
-      if (remember && monitor.signal.aborted) {
+      if (monitor.signal.aborted) {
         // Stopping the lookup does not cancel a committed proposal. Keep
         // its session-scoped receipt and block another send until reconciled.
-        paused = true
+        pausedLookup.current = true
         setUnavailable(resume)
         onPending?.(true)
         throw Error(
           t(
-            '查询已暂停。可重试恢复，核对后再应用或放弃，无需重新调用模型。',
-            'Lookup paused. Retry to recover the result, then apply or discard it without another model call.',
+            '查询已暂停。请重新核对操作结果，核对不会重复写入或调用模型。',
+            'Lookup paused. Check the result again without repeating the write or model call.',
           ),
         )
       }
@@ -419,7 +431,7 @@ export default function Workspace({
     } finally {
       lookup.current = null
       setReconciling(false)
-      if (remember && !paused)
+      if (!pausedLookup.current)
         try {
           if (activeReview()?.receiptId === requestId) {
             if (previous) sessionStorage.setItem(reviewKey, previous)
@@ -479,7 +491,7 @@ export default function Workspace({
     setConflict(false)
     setTestAfterApply(false)
   }
-  function showReview(saved: Recovery) {
+  function showReview(saved: Recovery, ref?: ReviewRef) {
     setError('')
     setExposure(undefined)
     setUnavailable(undefined)
@@ -489,28 +501,112 @@ export default function Workspace({
     setContext(saved.context ?? { mode: 'smart' })
     setLimits(saved.limits)
     models.change({ steps: [], lead: 0, reviewer: 0 })
-    setSelected(saved.selected)
+    // An older server can reconstruct the diff without the original
+    // audience. Never turn those paths into a fresh selection.
+    setSelected(saved.context ? saved.selected : [])
     setResult(saved.result, saved.folder)
     setConflict(saved.conflict)
     setMode('review')
     if (saved.result.status === 'applied') setUndo(saved.result)
     else if (folder?.id !== saved.folder.id) setUndo(undefined)
+    if (ref?.operation === 'develop-v2' || ref?.operation === 'apply') {
+      memory.reconcile(saved.folder.projectKey, ref.progressTime, saved.result.stats, saved.result.status)
+    }
+    if (saved.savedTicket) {
+      const key = 'proposal:' + saved.folder.projectKey
+      const existing = readLocalDraft<string>(key)
+      if (
+        drafts &&
+        (existing === saved.savedTicket || (!existing && saveLocalDraft(key, saved.savedTicket)))
+      ) {
+        restored.current = true
+        setTicket(saved.savedTicket)
+      } else {
+        setError(
+          t('暂存凭据未保存，修改仍可在此审阅。', 'Could not save the ticket. The review remains open.'),
+        )
+      }
+    }
     draftChanged()
+  }
+  function showOperation(saved: RecoveredOperation, ref: ReviewRef) {
+    const same = folder?.id === saved.folder.id
+    if (!same) {
+      loadFolder(saved.folder)
+      setSelected([])
+      setUndo(undefined)
+    } else {
+      setFolder(saved.folder)
+      setSelected((paths) => paths.filter((path) => saved.folder.files.includes(path)))
+    }
+    setUnavailable(undefined)
+    setError('')
+    if (!same || saved.operation !== 'snapshot-delete') setResult(undefined, saved.folder)
+    else {
+      onPending?.(!!pending)
+      try {
+        sessionStorage.removeItem(reviewKey)
+      } catch {
+        /* optional */
+      }
+    }
+    if (saved.operation === 'undo' || saved.operation === 'snapshot-restore') {
+      setUndo(undefined)
+      setOutput(undefined)
+      setPreviousDiff(undefined)
+      setRestoredFiles(saved.operation === 'snapshot-restore' ? saved.count : undefined)
+    }
+    if (saved.operation === 'undo' || saved.operation === 'discard')
+      memory.reconcile(
+        saved.folder.projectKey,
+        ref.progressTime,
+        saved.stats,
+        saved.operation === 'undo' ? 'undone' : 'discarded',
+      )
+    if (saved.operation === 'snapshot-restore')
+      memory.reconcile(saved.folder.projectKey, ref.progressTime, undefined, 'snapshot')
   }
   useEffect(() => {
     if (!restoring || busy) return
     let live = true
     if (restoring.receiptId) onPending?.(true)
-    void request<Recovery>('recover', restoring)
+    // Only read the receipt. Storage is untrusted and cannot override the
+    // request action or supply additional arguments to a workspace operation.
+    const { id, token, receiptId } = restoring
+    void request<Recovery | RecoveredOperation | { operation: 'running' }>('recover', {
+      id,
+      token,
+      receiptId,
+    })
       .then((saved) => {
-        if (live) showReview(saved)
+        if (!live) return
+        if ('operation' in saved && saved.operation === 'running') {
+          setUnavailable(restoring)
+          setError(t('操作仍在进行，请稍后重试查询。', 'Still running. Check the receipt again shortly.'))
+          return
+        }
+        if (saved.folder.id !== restoring.id)
+          throw Error(t('项目已变更，请重新核对。', 'Project changed. Review the files again.'))
+        pausedLookup.current = false
+        if ('operation' in saved) showOperation(saved, restoring)
+        else showReview(saved, restoring)
       })
       .catch((error) => {
         if (!live) return
         const expired = error?.status === 400
-        if (expired) onPending?.(!!pending)
+        if (expired) {
+          onPending?.(!!pending)
+          if (restoring.operation === 'undo' || restoring.operation === 'snapshot-restore') setUndo(undefined)
+        }
         setUnavailable(expired ? { id: restoring.id, token: restoring.token } : restoring)
-        setError(error.message)
+        setError(
+          expired && restoring.receiptId
+            ? t(
+                '无法确认结果。请核对项目文件和快照，再决定是否重新执行。',
+                'Result unconfirmed. Check project files and snapshots before deciding whether to run again.',
+              )
+            : error.message,
+        )
       })
       .finally(() => {
         if (live) setRestoring(undefined)
@@ -652,7 +748,7 @@ export default function Workspace({
             setExposure,
           ),
         ).catch((error) => {
-          memory.progress(stats, 'stopped')
+          if (!pausedLookup.current) memory.progress(stats, 'stopped')
           preflight.retry()
           throw error
         })
@@ -796,19 +892,18 @@ export default function Workspace({
       {error}
     </p>
   )
+  function retryLookup() {
+    setUnavailable(undefined)
+    setRestoring(unavailable)
+  }
   const recoverReview = (
     <>
-      {restoring && <small>{t('正在恢复待审修改…', 'Restoring review…')}</small>}
+      {restoring && <small>{t('正在核对操作结果…', 'Checking the result…')}</small>}
       {unavailable && (
-        <button
-          className="outline"
-          disabled={busy || !!operation || !!restoring}
-          onClick={() => {
-            setUnavailable(undefined)
-            setRestoring(unavailable)
-          }}
-        >
-          {t('重试恢复待审修改', 'Retry review recovery')}
+        <button className="outline" disabled={busy || !!operation || !!restoring} onClick={retryLookup}>
+          {unavailable.operation && !['develop-v2', 'apply', 'restore'].includes(unavailable.operation)
+            ? t('重新核对操作', 'Check operation again')
+            : t('重试恢复待审修改', 'Retry review recovery')}
         </button>
       )}
     </>
@@ -874,7 +969,9 @@ export default function Workspace({
             onBusy={onBusy}
             reconciling={reconciling}
             cancelLookup={() => lookup.current?.abort()}
+            retryLookup={unavailable?.operation?.startsWith('snapshot-') ? retryLookup : undefined}
             onRestored={(changes) => {
+              memory.reconcile(folder.projectKey, memory.progressTime(), undefined, 'snapshot')
               setRestoredFiles(changes.length)
               setUndo(undefined)
               setOutput(undefined)

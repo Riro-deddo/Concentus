@@ -210,8 +210,8 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
       <p>
         <b>{t('客户端', 'Clients')}</b>{' '}
         {t(
-          '「我的模型 → 客户端」分别检测桌面应用和命令行组件。若显示「仅桌面版」，点「安装」补齐组件，再点「登录」完成官方授权。展开「登录诊断」可核对授权和具体型号，确认后点「选用」。',
-          'My models → Clients checks for desktop apps and command-line tools separately. For Desktop only, choose Install, then Sign in. Expand Sign-in diagnostics to check authorization and model access. Choose Use once connected.',
+          '「我的模型 → 客户端」分别检测桌面应用和命令行组件。若显示「仅桌面版」，点「安装」补齐组件，再点「登录」完成官方授权。展开「登录诊断」可核对授权和具体型号，确认后点「选用」。安装中断可继续下载或清理缓存。在「设置 → 健康检查与诊断」查看失败步骤。',
+          'My models → Clients checks for desktop apps and command-line tools separately. For Desktop only, choose Install, then Sign in. Expand Sign-in diagnostics to check authorization and model access. Choose Use once connected. Resume interrupted downloads or clear them. Check Settings → Health & diagnostics for the failed step.',
         )}
       </p>
       <p>

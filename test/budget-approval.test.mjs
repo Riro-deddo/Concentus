@@ -86,11 +86,13 @@ test('separate HTTP preview and dispatch bind exact task, rates and step limits 
   assert.equal(calls.length, 1)
   assert.equal(calls[0].budgetStamp, undefined)
   assert.deepEqual(calls[0].maxPrice, { prompt: 2, completion: 2, request: 0 })
-  assert.equal(lines[1].reportedUsd, 0.0012)
-  assert.equal(lines[1].inputTokens, 123)
-  assert.equal(lines[1].effectiveTokenLimit, 512)
-  assert.ok(Number.isSafeInteger(lines[1].elapsedMs))
-  assert.equal(lines[2].elapsedMs, undefined)
+  assert.ok(lines.some((line) => line.status === 'running' && line.reportedUsd === 0.0012))
+  const settled = lines.filter((line) => line.status !== 'running')
+  assert.equal(settled[0].reportedUsd, 0.0012)
+  assert.equal(settled[0].inputTokens, 123)
+  assert.equal(settled[0].effectiveTokenLimit, 512)
+  assert.ok(Number.isSafeInteger(settled[0].elapsedMs))
+  assert.equal(settled[1].elapsedMs, undefined)
 })
 
 test('a rate change within a run halts the next call even when below the hard cap', async () => {
@@ -238,6 +240,29 @@ test('a bill received before stream completion blocks the next paid admission im
   assert.equal(ledger.summary().exposureUsd, 0.02)
 })
 
+test('corrected in-flight costs are replaced per request without losing concurrent reports', async () => {
+  const gate = Promise.withResolvers()
+  const meter = createTaskBudget({
+    steps: [paid, paid],
+    quote,
+    async invoke(step) {
+      if (step.prompt === 'first') {
+        step.onCost(1_000_000)
+        await gate.promise
+        step.onCost(0)
+      } else {
+        step.onCost(0.000000001)
+        gate.resolve()
+      }
+      return 'ok'
+    },
+  })
+  await Promise.all(['first', 'second'].map((prompt) => meter.invoke({ ...paid, prompt })))
+  assert.equal(meter.summary().reportedCalls, 2)
+  assert.equal(meter.summary().reportedUsd, 0.000000001)
+  assert.equal(meter.summary().unpricedCalls, 0)
+})
+
 test('single-model fallback also respects the lower verified output ceiling', async () => {
   const caps = []
   const ledger = createTaskBudget({
@@ -248,6 +273,156 @@ test('single-model fallback also respects the lower verified output ceiling', as
   })
   await ledger.invoke(paid)
   assert.deepEqual(caps, [512])
+})
+
+test('an interrupted stream snapshots acknowledged cost and usage exactly once before finalization', async () => {
+  const abort = new AbortController()
+  const ready = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const spec = validate({ mode: 'single', prompt: 'test', steps: [paid], limits: { usd: 0.02 } })
+  const events = []
+  const running = execute(spec, {
+    signal: abort.signal,
+    executionDetails: true,
+    quote,
+    async invoke(step) {
+      step.onCost(0.031)
+      step.onCost(0.031)
+      step.onUsage({ inputTokens: 123, outputTokens: 8 })
+      ready.resolve()
+      await release.promise
+      return 'ignored'
+    },
+    emit: (e) => events.push(e),
+  })
+  await ready.promise
+  abort.abort()
+  release.resolve()
+  await assert.rejects(running)
+  const last = events.at(-1)
+  assert.equal(last.status, 'running')
+  assert.equal(last.budget.reportedCalls, 1)
+  assert.equal(last.budget.reportedUsd, 0.031)
+  assert.equal(last.budget.exposureUsd, 0.031)
+  assert.equal(last.budget.unpricedCalls, 0)
+  const saved = taskSnapshot({ ...spec, results: [{ ...last, output: 'partial' }] })
+  assert.equal(saved.results[0].status, 'stopped')
+  assert.equal(saved.results[0].reportedUsd, 0.031)
+  assert.equal(saved.results[0].inputTokens, 123)
+  assert.equal(saved.results[0].outputTokens, 8)
+  assert.equal(saved.results[0].output, undefined)
+})
+
+test('post-stop provider errors preserve the bill and counters without declaring success', async () => {
+  for (const code of [429, 503]) {
+    const received = [],
+      costs = []
+    const response = new Response(
+      'data: {"choices":[{"finish_reason":"stop","delta":{"content":"done"}}]}\n\ndata: {"usage":{"prompt_tokens":123,"completion_tokens":8,"cost":0.003}}\n\ndata: {"error":{"code":' +
+        code +
+        '}}\n\n',
+    )
+    await assert.rejects(
+      readCloudStream(
+        response.body,
+        'openrouter',
+        'fixture',
+        () => {},
+        signal(),
+        (r) => received.push(r),
+        (n) => costs.push(n),
+      ),
+      code === 429 ? /频繁/ : /未能完成/,
+    )
+    assert.deepEqual(received, [{ inputTokens: 123, outputTokens: 8 }])
+    assert.deepEqual(costs, [0.003])
+  }
+})
+
+test('a later refusal or billed error cannot turn an earlier stop into success', async () => {
+  for (const trailer of [{ choices: [{ finish_reason: 'content_filter' }] }, { error: { code: 503 } }]) {
+    const counts = [],
+      costs = []
+    const frames = [
+      { choices: [{ finish_reason: 'stop', delta: { content: 'answer' } }] },
+      { ...trailer, usage: { prompt_tokens: 10, completion_tokens: 2, cost: 0.003 } },
+    ]
+    const response = new Response(frames.map((f) => 'data: ' + JSON.stringify(f) + '\n\n').join(''))
+    await assert.rejects(
+      readCloudStream(
+        response.body,
+        'openrouter',
+        'fixture',
+        () => {},
+        signal(),
+        (r) => counts.push(r),
+        (n) => costs.push(n),
+      ),
+    )
+    assert.deepEqual(counts, [{ inputTokens: 10, outputTokens: 2 }])
+    assert.deepEqual(costs, [0.003])
+  }
+})
+
+test('a complete SSE choice cancels heartbeat-only trailers without waiting for the request deadline', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let cancelled = false
+  const received = []
+  const response = new ReadableStream({
+    start(c) {
+      c.enqueue(
+        new TextEncoder().encode(
+          'data: {"choices":[{"finish_reason":"stop","delta":{"content":"done"}}]}\n\ndata: {"usage":{"prompt_tokens":123,"completion_tokens":8}}\n\n: heartbeat\n\n',
+        ),
+      )
+    },
+    cancel() {
+      cancelled = true
+    },
+  })
+  const task = readCloudStream(
+    response,
+    'openrouter',
+    'fixture',
+    () => {},
+    signal(),
+    (r) => received.push(r),
+  )
+  await new Promise((r) => setImmediate(r))
+  t.mock.timers.tick(2100)
+  assert.equal(cancelled, true)
+  assert.equal(await task, 'done')
+  assert.deepEqual(received, [{ inputTokens: 123, outputTokens: 8 }])
+})
+
+test('a declined discussion step occupies a slot but never counts as an admitted call', async () => {
+  for (const language of ['zh', 'en']) {
+    const rows = []
+    const steps = [paid, paid]
+    const spec = validate({
+      mode: 'parallel',
+      prompt: 'discuss',
+      steps,
+      language,
+      team: { lead: 0, reviewer: 1, live: true, rounds: 1, callBudget: 6 },
+      limits: { usd: 0.07 },
+    })
+    await execute(spec, {
+      signal: signal(),
+      quote,
+      executionDetails: true,
+      invoke: async (s) => {
+        s.onCost(0.08)
+        return 'fallback'
+      },
+      emit: (e) => {
+        rows[e.index] = e
+      },
+    })
+    assert.equal(rows.at(-1).budget.calls, 1)
+    assert.match(rows.at(-1).note, language === 'en' ? /3 of 6 discussion slots/ : /3 \/ 6 个讨论步骤/)
+    assert.doesNotMatch(rows.at(-1).note, /共调用 3|3 of 6 calls/)
+  }
 })
 
 test('concurrent costs stay reserved independently, including charges reported before failure', async () => {

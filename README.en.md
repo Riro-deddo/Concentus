@@ -16,7 +16,7 @@ Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://gi
 
 Desktop apps include Node.js. Windows binaries are unsigned. The Mac app has an ad hoc signature and has not been notarized. Check the [SHA-256 file](https://github.com/Riro-deddo/Concentus/releases/latest/download/SHA256SUMS.txt) for your release. Version 0.23.0 and later support in-app updates from Settings.
 
-> **v0.30.4** Sign-in results appear as individual checks finish. Open **Settings → Health & diagnostics** to check connections, storage and updates. Project verification checks the original tests, long tasks save by step, and known cost overruns stop further paid dispatches. See the [release notes](docs/releases/v0.30.4.md).
+> **v0.30.5** Check download speed, resume after a restart or remove a partial download. Open **Settings → Health & diagnostics** to see which step failed. Independent drafts stay detached and recovered project writes preserve file scope and limits. See the [release notes](docs/releases/v0.30.5.md).
 
 Choose **My models → Offline demo → Start demo** to explore with sample data. No account or model calls are needed. For a real task, choose a connected model, write a prompt and check the participants and estimated call count before sending.
 

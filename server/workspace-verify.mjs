@@ -117,25 +117,63 @@ function assess(before, after, baseline, trace, source, edited) {
     after.reason = 'unconfirmed'
   else if (!after.counts.passed || noStatements(source)) after.reason = 'empty'
   else if (stats && !stats.fileOnly && !retainsTests(baseline.names, trace.names)) after.reason = 'reduced'
-  else if (edited && after.counts.fileOnly)
-    // Node cannot distinguish a new top-level assertion from a mere print.
+  else if (after.counts.fileOnly && (edited || !hasCheck(source)))
+    // A file-level pass only proves that the script exited successfully.
     after.reason = 'unconfirmed'
+}
+
+// File-only checks are a compatibility path for existing assertion scripts.
+// Ignore comments and literals, and require an actual check in the entry.
+function hasCheck(source) {
+  const code = source.replace(/\/\/[^\r\n]*|\/\*[\s\S]*?\*\/|(["'\x60])(?:\\[\s\S]|(?!\1)[^\\])*\1/g, ' ')
+  // console.assert only logs a warning and cannot fail a Node script.
+  return (
+    /\bassert(?:\s*\.\s*\w+)*\s*\(/.test(code.replace(/\bconsole\s*\.\s*assert\b/g, ' ')) ||
+    /\bif\s*\([^;]{1,1024}\)\s*\{?\s*throw\b/.test(code)
+  )
 }
 
 function originalTestFiles(files, checks, traces) {
   const tests = new Set(checks.filter((c) => c.kind === 'test').map((c) => c.path))
   for (const trace of traces) for (const source of trace.files ?? []) tests.add(source)
   const sources = new Map(files.map((file) => [file.path, file.before]))
-  // Bare imports of top-level assertion scripts do not emit node:test
-  // events. Conservatively protect these modules too, including nested
-  // suites. Only match imports inside the existing approved file set.
-  for (const path of tests) {
+  // A named test can delegate its assertions to a helper. Follow only local
+  // imports in the approved snapshot, including CommonJS and import().
+  // An unrelated side-effect import may be the very code being fixed.
+  const reachable = new Set(tests)
+  const links = new Map()
+  for (const path of reachable) {
     const source = sources.get(path)
     if (!source) continue
-    const imports = /(?:^|[;\r\n])[ \t]*(?:import\s*|require\s*\(\s*)['"](\.{1,2}\/[^'"\r\n]+)['"]/g
+    const imports = /\b(?:from|import|require)\s*(?:\(\s*)?['"](\.{1,2}\/[^'"\r\n]+)['"]/g
+    const imported = new Set()
+    links.set(path, imported)
     for (const [, name] of source.matchAll(imports)) {
-      const relativePath = posix.join(posix.dirname(path), name)
-      if (sources.has(relativePath)) tests.add(relativePath)
+      const base = posix.join(posix.dirname(path), name)
+      const dependency = [base, base + '.js', base + '.json', base + '/index.js', base + '/index.json'].find(
+        (id) => sources.get(id) != null,
+      )
+      if (!dependency) continue
+      reachable.add(dependency)
+      imported.add(dependency)
+    }
+    if (
+      /\b(?:from|require\s*\()\s*['"](?:node:)?(?:assert(?:\/strict)?|test)['"]/.test(source) ||
+      /(?:^|\/)(?:test[s]?|fixtures?|__tests__|__fixtures__)\/|(?:^|\/)(?:checks?|assertions?|expected)(?:[.-]|$)|\.(?:test|spec)\.[cm]?js$/i.test(
+        path,
+      )
+    )
+      tests.add(path)
+  }
+  // Keep forwarding modules and fixture data from the original suite.
+  // Production modules without a link to a test stay at candidate versions.
+  for (let previous = -1; previous !== tests.size; ) {
+    previous = tests.size
+    for (const [path, imports] of links) {
+      for (const dep of imports) {
+        if (tests.has(dep) && !dep.endsWith('.json')) tests.add(path)
+        if (tests.has(path) && dep.endsWith('.json')) tests.add(dep)
+      }
     }
   }
   return tests

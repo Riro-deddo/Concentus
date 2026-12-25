@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { mkdtemp, writeFile, readFile, rm, realpath, rename, mkdir } from 'node:fs/promises'
+import { mkdtemp, writeFile, readFile, rm, realpath, rename, mkdir, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createWorkspace } from '../server/workspace.mjs'
+import { randomUUID } from 'node:crypto'
+import { cleanReviews, saveReview, requireReviewCheck } from '../server/workspace-reviews.mjs'
 
 async function fixture(t, after = 'export const total = 2') {
   const dir = await realpath(await mkdtemp(join(tmpdir(), 'concentus-preview-')))
@@ -42,6 +44,86 @@ async function fixture(t, after = 'export const total = 2') {
   const run = (changes) => request('develop-v2', { ...spec, stamp: preview.stamp, ...changes })
   return { root, original, file, spec, invoke, discover, preview, run, open, request, dir }
 }
+
+test('a recheck cannot extend the seven-day retention of a parked proposal', async (t) => {
+  const { dir } = await fixture(t)
+  const start = Date.now() - 6 * 86400000
+  let day = 0
+  t.mock.method(Date, 'now', () => start + day * 86400000)
+  const ticket = await saveReview(dir, 'example', { summary: 'test' })
+  await saveReview(dir, 'example', { summary: 'control' })
+  day = 6
+  await requireReviewCheck(dir, 'example', ticket, 'one', { checks: [], paths: [] })
+  await cleanReviews(dir)
+  assert.equal((await readdir(join(dir, 'reviews'))).length, 2)
+  day = 8
+  await cleanReviews(dir)
+  assert.deepEqual(await readdir(join(dir, 'reviews')), [])
+})
+
+for (const mode of ['review', 'auto'])
+  test(mode + ' recovery preserves approved scope, limits and accounting through undo', async (t) => {
+    const { request, spec, invoke, discover, file, original } = await fixture(t)
+    discover.mock.mockImplementation(async () => [
+      { id: 'ollama', status: 'ready', models: ['coder:7b'], verifiedModels: ['coder:7b'] },
+    ])
+    const body = {
+      ...spec,
+      mode,
+      steps: [{ provider: 'ollama', model: 'coder:7b' }],
+      context: { ...spec.context, localOnly: ['sum.mjs'] },
+    }
+    const { stamp } = await request('preview', body)
+    const requestId = randomUUID()
+    const result = await request('develop-v2', { ...body, stamp, requestId })
+    const receiptId = mode === 'auto' ? requestId : randomUUID()
+    if (mode === 'review') await request('apply', { requestId: receiptId, token: result.token })
+    const saved = await request('recover', { receiptId })
+    assert.deepEqual(saved.selected, body.paths)
+    assert.deepEqual(saved.context.localOnly, ['sum.mjs'])
+    assert.deepEqual(saved.context.excluded, ['notes.md'])
+    assert.deepEqual(saved.limits, body.limits)
+    assert.deepEqual(saved.result.reports, result.reports)
+    assert.equal(saved.result.budget.calls, 1)
+    assert.ok(saved.result.durationMs >= 0)
+    const undo = randomUUID()
+    await request('undo', { requestId: undo, token: result.token })
+    assert.equal((await request('recover', { receiptId: undo })).operation, 'undo')
+    await assert.rejects(request('recover', { receiptId }))
+    assert.equal(invoke.mock.callCount(), 1)
+    assert.equal(await readFile(file, 'utf8'), original)
+  })
+
+test('receipt recovery for saved reviews, discards and snapshots is read-only', async (t) => {
+  const { run, request, file, original, invoke } = await fixture(t)
+  const review = await run()
+  const recover = async (action, data) => {
+    const requestId = randomUUID()
+    const response = await request(action, { ...data, requestId })
+    const saved = await request('recover', { receiptId: requestId })
+    await assert.rejects(request(action, { ...data, requestId }))
+    return { response, saved }
+  }
+  const { response, saved } = await recover('park', { token: review.token })
+  assert.equal(saved.savedTicket, response.ticket)
+  assert.equal(saved.result.token, review.token)
+  assert.equal((await recover('discard', { token: review.token })).saved.operation, 'discard')
+  const restored = await recover('restore', response)
+  const token = restored.saved.result.token
+  assert.equal(token, restored.response.result.token)
+  await request('apply', { token })
+  const snapshot = (await request('snapshots')).entries[0].id
+  const { saved: reset } = await recover('snapshot-restore', { snapshot, paths: ['sum.mjs'], confirm: true })
+  assert.equal(reset.operation, 'snapshot-restore')
+  assert.equal(reset.count, 1)
+  await assert.rejects(request('undo', { token }))
+  assert.equal(
+    (await recover('snapshot-delete', { snapshot, confirm: true })).saved.operation,
+    'snapshot-delete',
+  )
+  assert.equal(await readFile(file, 'utf8'), original)
+  assert.equal(invoke.mock.callCount(), 1)
+})
 
 test('a verification started after parking also blocks earlier windows and reopened tickets', async (t) => {
   const { root, dir, file, original, run, request } = await fixture(t)

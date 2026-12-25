@@ -1,3 +1,4 @@
+import { rate, setupIssue, stageName } from './setupDiagnostics'
 import { t, systemText } from './i18n'
 import { useEffect, useState, type ReactNode } from 'react'
 import './cli-management.css'
@@ -76,6 +77,7 @@ function SetupProgress({ starting, client }: { starting: boolean; client: Client
   if (starting) return t('正在启动本机 Ollama 服务…', 'Starting the local Ollama service…')
   if (percent === undefined)
     return t('正在下载并安装官方组件…', 'Downloading and installing the official component…')
+  if (percent >= 100 && client.setupInfo) return stageName(client.setupInfo.stage)
   if (percent >= 100) return t('正在校验并安装…', 'Verifying and installing…')
   const label = setupRetry
     ? t(`等待第 ${setupRetry} 次重试`, `Retry ${setupRetry} pending`)
@@ -84,13 +86,32 @@ function SetupProgress({ starting, client }: { starting: boolean; client: Client
       : t('正在下载', 'Downloading')
   return (
     <div className="setup-progress">
-      {label} {percent}%
+      {label} {percent}%{rate(client)}
       <progress aria-label={label} value={percent} max="100" />
     </div>
   )
 }
 
-function setupFailure({ id, setupError, setupPercent, setupCancellable }: Client) {
+function setupFailure({ id, setupError, setupPercent, setupCancellable, setupStatus, setupInfo }: Client) {
+  if (setupStatus === 'paused')
+    return t(
+      '已保留 ' + setupPercent + '% 进度，可继续下载或清理。',
+      setupPercent + '% saved. Resume or discard the download.',
+    )
+  if (setupInfo?.issue && !['cancelled', 'incomplete', 'start', 'unsupported'].includes(setupInfo.issue)) {
+    const http = setupInfo.attempts?.at(-1)?.http
+    const wait = setupInfo.waitSeconds
+    return [
+      setupIssue(setupInfo.issue),
+      http && http >= 400 ? 'HTTP ' + http : '',
+      wait ? t('建议等待 ' + wait + ' 秒再试。', 'Wait ' + wait + ' seconds before retrying.') : '',
+      setupCancellable && setupPercent !== undefined
+        ? t('已保留 ' + setupPercent + '%', 'Saved ' + setupPercent + '%')
+        : '',
+    ]
+      .filter(Boolean)
+      .join(' ')
+  }
   switch (setupError) {
     case 'cancelled':
       return t('已取消安装，已清理下载进度。', 'Installation cancelled. Partial download removed.')
@@ -130,6 +151,7 @@ function desktopOnly(client: Client) {
 
 function stateLabel(client: Client, retry: boolean) {
   const { id, status, setupAction, setupStatus } = client
+  if (setupStatus === 'paused') return t('下载已暂停', 'Paused')
   if (client.setupError === 'cancelled') return t('已取消', 'Cancelled')
   if (needsRepair(client)) return t('组件不可用', 'CLI unavailable')
   if (retry) return setupAction === 'start' ? t('启动失败', 'Start failed') : t('安装失败', 'Install failed')
@@ -181,7 +203,7 @@ function CliManagement({
   const source = (choice: ManageAction) =>
     choice === 'managed' ? t('和声托管', 'Managed') : t('系统安装', 'System')
   const repair = confirm === 'repair'
-  const failed = client.setupRepair && client.setupStatus === 'failed'
+  const failed = client.setupRepair && (client.setupStatus === 'failed' || client.setupStatus === 'paused')
   return (
     <>
       {failed && !needsRepair(client) && (
@@ -228,7 +250,9 @@ function CliManagement({
             )}
             {cliRepairable && (
               <button className="text" disabled={disabled} onClick={() => setConfirm('repair')}>
-                {t('修复托管组件', 'Repair managed CLI')}
+                {client.setupCancellable
+                  ? t('继续修复', 'Resume repair')
+                  : t('修复托管组件', 'Repair managed CLI')}
               </button>
             )}
             {failed && client.setupCancellable && !client.setupAction && (
@@ -781,7 +805,10 @@ export function ClientList({ clients, canLogin, use: select, notify, refresh }: 
         const starting =
           setupStatus === 'starting' || (setupStatus !== 'installing' && setupAction === 'start')
         const cancelled = client.setupError === 'cancelled'
-        const retry = !!setupAction && !cancelled && (setupStatus === 'failed' || failed[id] === setupAction)
+        const retry =
+          !!setupAction &&
+          !cancelled &&
+          (setupStatus === 'failed' || setupStatus === 'paused' || failed[id] === setupAction)
         const notice = notices[id]
         const authorizing = ['starting', 'waiting', 'verifying'].includes(
           client.browserLogin ?? client.qwenLogin ?? '',
@@ -908,7 +935,11 @@ export function ClientList({ clients, canLogin, use: select, notify, refresh }: 
                   disabled={!!pending || (busy && !installing)}
                   onClick={() => request(id, 'cancelInstall')}
                 >
-                  {installing ? t('取消安装', 'Cancel install') : t('清除下载', 'Discard download')}
+                  {installing
+                    ? t('取消安装', 'Cancel install')
+                    : client.setupInfo?.issue === 'cleanup'
+                      ? t('重试清理', 'Retry cleanup')
+                      : t('清除下载', 'Discard download')}
                 </button>
               )}
               {installing ? (

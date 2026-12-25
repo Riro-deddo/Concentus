@@ -9,6 +9,10 @@ export function taskSnapshot(run) {
         status: 'stopped',
         attempted: row.attempted ?? row.status !== 'waiting',
         ...(row.elapsedMs !== undefined && { elapsedMs: row.elapsedMs }),
+        ...(row.inputTokens !== undefined && { inputTokens: row.inputTokens }),
+        ...(row.outputTokens !== undefined && { outputTokens: row.outputTokens }),
+        ...(row.reportedUsd !== undefined && { reportedUsd: row.reportedUsd }),
+        ...(row.estimatedUsd !== undefined && { estimatedUsd: row.estimatedUsd }),
       }
     const { webPrompt, ticket, delta, ...saved } = row
     return saved

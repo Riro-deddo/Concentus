@@ -123,6 +123,7 @@ export function createUpdates({
       delete state.release
     }
   }
+  let checkRequired = false
   async function clearCache(selected) {
     for (let attempt = 0; ; attempt++) {
       try {
@@ -131,6 +132,10 @@ export function createUpdates({
         })
         await discardPartial(selected)
         state.received = 0
+        if (checkRequired) {
+          state.phase = 'error'
+          state.error = 'check'
+        }
         return
       } catch (e) {
         if (attempt >= 3 || !['EBUSY', 'EACCES', 'EPERM'].includes(e?.code)) {
@@ -159,9 +164,10 @@ export function createUpdates({
         asset &&
         version === state.release?.version &&
         (['available', 'ready', 'downloading'].includes(state.phase) ||
-          ['download', 'discard'].includes(state.error))
+          ['download', 'discard', 'check'].includes(state.error))
       ) {
         const selected = asset
+        checkRequired ||= state.error === 'check'
         state.clearing = true
         pending = pending
           .then(() => clearCache(selected))
@@ -182,9 +188,18 @@ export function createUpdates({
       staged = undefined
       delete state.error
       state.phase = 'checking'
-      pending = pending.then(check).catch((error) => failed('check', error))
+      pending = pending
+        .then(check)
+        .then(() => {
+          checkRequired = false
+        })
+        .catch((error) => {
+          checkRequired = true
+          failed('check', error)
+        })
     } else {
-      if (state.error === 'discard' || state.error === 'check') throw Error('Update unavailable')
+      if (checkRequired || state.error === 'discard' || state.error === 'check')
+        throw Error('Update unavailable')
       if (!state.canInstall || !asset || version !== state.release?.version || !newer(version, current))
         throw Error('Invalid version')
       if (action === 'download') {

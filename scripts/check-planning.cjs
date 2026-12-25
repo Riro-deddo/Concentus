@@ -25,7 +25,10 @@ async function check() {
   const calls = []
   const app = createApp(
     {
-      discover: async () => [{ id: 'codex', status: 'ready', models: [], verifiedModels: [], detail: '' }],
+      discover: async () => [
+        { id: 'codex', status: 'ready', models: [], verifiedModels: [], detail: '' },
+        { id: 'ollama', status: 'ready', models: ['coder:7b'], verifiedModels: ['coder:7b'], detail: '' },
+      ],
       invoke: async ({ prompt }) => {
         calls.push(prompt)
         return JSON.stringify({ summary: 'Patch', files: [{ path: 'sum.mjs', content: proposed }] })
@@ -356,6 +359,99 @@ async function check() {
         await fresh.locator('.ws-open').waitFor({ state: 'detached' })
         assert.equal(calls.length, before + 1)
         assert.equal(await readFile(file, 'utf8'), original)
+        await fresh.close()
+      }
+      // Drop the final response *after* committing each write, then pause the
+      // receipt lookup. Retrying must never change the audience or send again.
+      for (const automatic of [true, false]) {
+        const fresh = await context.newPage()
+        const button = (name) => fresh.getByRole('button', { name, exact: true })
+        const press = (name) => button(name).click()
+        const label = (name) => fresh.getByLabel(name, { exact: true })
+        const before = calls.length
+        let drop = automatic ? 'develop-v2' : 'apply'
+        const writes = []
+        await fresh.route('**/api/workspace', async (route) => {
+          const request = route.request()
+          const { action } = request.postDataJSON()
+          if (action === 'receipt') return route.fulfill({ json: { status: 'running' } })
+          if (action !== drop) return route.fallback()
+          writes.push(action)
+          const reply = await route.fetch({
+            headers: { ...request.headers(), 'x-concentus-desktop': desktopSecret },
+          })
+          assert.ok(reply.ok())
+          return route.fulfill({ response: reply, body: action === 'develop-v2' ? '' : '{' })
+        })
+        await fresh.goto(url)
+        await press('工作区')
+        await label('工作目录').fill(root)
+        await press('打开')
+        await label('选择 sum.mjs').check()
+        await press('选择模型')
+        await fresh
+          .locator('.ws-options label')
+          .filter({ hasText: /Ollama/ })
+          .locator('input')
+          .check()
+        await press('完成')
+        await fresh.locator('.ws-context > summary').click()
+        await label('仅本地 Ollama').check()
+        await label('工作区任务').fill('local only')
+        await fresh.locator('.ws-compose .budget-control summary').click()
+        await label('最多调用次数').fill('1')
+        if (automatic) await label('执行权限').selectOption('auto')
+        await press('开始执行')
+        if (automatic) await press('允许并执行')
+        else {
+          await press('应用修改')
+          await press('确认应用')
+        }
+        await press('停止查询')
+        await press('重试恢复待审修改')
+        const result = fresh.locator('.ws-result').filter({ hasText: '已应用修改' })
+        await result.waitFor()
+        assert.match(await result.innerText(), /Ollama · coder:7b/)
+        assert.equal(await readFile(file, 'utf8'), proposed)
+        assert.equal(await label('选择 sum.mjs').isChecked(), true)
+        assert.equal(await label('最多调用次数').inputValue(), '1')
+        await press('项目记忆')
+        assert.match(await fresh.locator('.ws-memory-last strong').innerText(), /已写入/)
+        await press('关闭')
+        await press('选择模型')
+        await fresh.locator('.ws-options label').filter({ hasText: /Codex/ }).locator('input').check()
+        await press('完成')
+        await label('仅本地 Ollama').waitFor({ state: 'attached' })
+        assert.equal(await label('仅本地 Ollama').isChecked(), true)
+        assert.equal(await button('开始执行').isDisabled(), true)
+        const firstWrite = drop
+        if (automatic) {
+          drop = 'undo'
+          await press('撤销修改')
+          await press('确认撤销')
+          await press('停止查询')
+          await press('重新核对操作')
+        } else {
+          drop = 'snapshot-restore'
+          await press('项目快照')
+          await fresh.locator('.ws-snap-row .text').first().click()
+          await label('恢复 sum.mjs').check()
+          await press('恢复所选 (1)')
+          await press('确认恢复')
+          await fresh.locator('dialog[open] button').filter({ hasText: '停止查询' }).last().click()
+          await fresh.locator('dialog[open]').getByRole('button', { name: '重新核对操作' }).click()
+        }
+        await fresh.locator('.ws-result').waitFor({ state: 'detached' })
+        assert.equal(await button('撤销修改').count(), 0)
+        await press('项目记忆')
+        assert.match(
+          await fresh.locator('.ws-memory-last strong').innerText(),
+          automatic ? /已撤销/ : /此后恢复过快照/,
+        )
+        await press('关闭')
+        assert.deepEqual(writes, [firstWrite, drop])
+        assert.equal(await readFile(file, 'utf8'), original)
+        assert.equal(calls.length, before + 1)
         await fresh.close()
       }
       assert.match(await l('.budget-report:visible').first().innerText(), /费用未知/)

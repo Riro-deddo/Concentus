@@ -133,7 +133,16 @@ async function rehearse(spec, index, signal, previous) {
 }
 
 // Rehearse the actual dispatch, parsing and handoff path without sending user content.
-async function sample(spec, index, signal, replyTo) {
+async function sample(spec, index, signal, replyTo, recoveryPass) {
+  // The isolated native recovery harness must shut down while real work is
+  // pending, even if WebKit coalesces several timer ticks. Never gate user runs.
+  if (recoveryPass) {
+    const pass = recoveryPass
+    if ((pass === 'first' && index > 0) || (pass === 'second' && index >= 3)) {
+      await delay(30000, undefined, { signal })
+      throw Error('Native recovery fixture did not shut down')
+    }
+  }
   await delay(460 + (index % 5) * 90, undefined, { signal })
   return spec.team?.rounds ? sampleDiscussion(spec, index, replyTo) : sampleTask(spec, index)
 }
@@ -153,6 +162,7 @@ export async function execute(
     emit: send,
     manual,
     timeoutMs = 300_000,
+    recoveryPass,
     resources = hostResources,
   },
 ) {
@@ -160,18 +170,23 @@ export async function execute(
   const language = spec.language === 'en' ? { language: 'en' } : {}
   const schedule = createScheduler({ steps: spec.steps, signal, demo: spec.demo, resources })
 
-  // Keep usage out of prompts and provider output. Attach only counters from
-  // this invocation to its terminal event, regardless of completion order.
+  // Keep usage out of prompts and provider output. Persist acknowledged
+  // counters while a provider may still be holding the stream open.
   const counters = new Map()
   function onUsage(index) {
     return (usage) => {
       if (signal.aborted) return
       const row = counters.get(index) ?? {}
+      let changed = false
       for (const key of ['inputTokens', 'outputTokens']) {
         const value = usage?.[key]
-        if (Number.isSafeInteger(value) && value >= 0) row[key] = value
+        if (Number.isSafeInteger(value) && value >= 0 && row[key] !== value) {
+          row[key] = value
+          changed = true
+        }
       }
       counters.set(index, row)
+      if (changed) publishAccounting(index)
     }
   }
   // Attach the reservation to the first running event, before a provider
@@ -182,6 +197,20 @@ export async function execute(
   const details = new Map()
   const meter =
     budget ?? (executionDetails && !spec.demo ? createTaskBudget({ ...spec, invoke, quote }) : undefined)
+  function publishAccounting(index) {
+    const detail = details.get(index)
+    if (!detail || signal.aborted) return
+    const { start, ...cost } = detail
+    send({
+      index,
+      status: 'running',
+      attempted: true,
+      elapsedMs: Math.max(0, Math.round(performance.now() - start)),
+      ...cost,
+      ...counters.get(index),
+      ...(budget && { budget: budget.summary() }),
+    })
+  }
   function dispatch(index, step) {
     if (!meter) return invoke(step)
     return meter.invoke(
@@ -192,7 +221,9 @@ export async function execute(
         starts.delete(index)
       },
       (charge) => {
-        if (executionDetails) Object.assign(details.get(index), charge)
+        if (!details.has(index)) return
+        Object.assign(details.get(index), charge)
+        if (charge.reportedUsd !== undefined) publishAccounting(index)
       },
     )
   }
@@ -261,7 +292,7 @@ export async function execute(
       async call({ index, stepIndex, prompt, tokenLimit, replyTo, onDelta }) {
         signal.throwIfAborted()
         const { provider, model } = spec.steps[stepIndex]
-        if (spec.demo) return sample(spec, index, signal, replyTo)
+        if (spec.demo) return sample(spec, index, signal, replyTo, recoveryPass)
         if (Object.hasOwn(web, provider)) return manual(index, prompt)
         return timed((combined) =>
           dispatch(index, {

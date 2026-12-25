@@ -1,4 +1,5 @@
 import { label } from './blind-review.mjs'
+import { blindContext, discussionContext, excerpt } from './discussion-context.mjs'
 import { translator } from './language.mjs'
 import { notices } from './run-messages.mjs'
 
@@ -31,8 +32,8 @@ function verifyLive(data, count, last, budget, require) {
       fields(
         row,
         row.index <= count
-          ? ['index', 'output', 'sequence']
-          : ['index', 'output', 'sequence', 'seenThrough', 'replyTo'],
+          ? ['index', 'output', 'shortened', 'sequence']
+          : ['index', 'output', 'shortened', 'sequence', 'seenThrough', 'replyTo'],
       ),
     )
     if (budget) require(!/<concentus-(?:agree|pass)\s*\/?>/i.test(row.output))
@@ -88,7 +89,35 @@ function verifyLive(data, count, last, budget, require) {
   require(!budget || slots.size + remainingOpenings + 2 <= budget)
 }
 
+// Count the encoded packet row by row so the UI never needs to allocate
+// another complete copy of a long discussion just to check the wire limit.
+function fits(data) {
+  const encoder = new TextEncoder()
+  const size = (value) => encoder.encode(JSON.stringify(value)).length
+  let bytes = size({ ...data, rows: [] }) + data.rows.length - 1
+  for (const row of data.rows) {
+    if (row.output.length > maxTeamBytes || (bytes += size(row)) > maxTeamBytes) return false
+  }
+  return true
+}
+
+function compact(data, { team, steps, language }) {
+  const t = translator(language)
+  const { cap, criteria } = team.blind
+    ? blindContext(data.rows[0].output, steps.length, t)
+    : discussionContext(data.tasks, team, t)
+  const rows = data.rows.map((row) => {
+    const output = row.index === 0 ? (criteria ?? row.output) : excerpt(row.output, cap, t)
+    return output === row.output ? row : { ...row, output, shortened: true }
+  })
+  return { ...data, rows }
+}
+
 export function validateTeamCheckpoint(data, spec) {
+  return readCheckpoint(data, spec, false)
+}
+
+function readCheckpoint(data, spec, local, onOversize) {
   if (data === undefined) return
   const { team, steps, language } = spec
   function require(ok) {
@@ -114,8 +143,7 @@ export function validateTeamCheckpoint(data, spec) {
     ),
   )
   require(Array.isArray(data.rows) && data.rows.length > 0 && data.rows.length <= last)
-  require(data.rows[0]?.index === 0 && fields(data.rows[0], ['index', 'output']))
-  require(new TextEncoder().encode(JSON.stringify(data)).length <= maxTeamBytes)
+  require(data.rows[0]?.index === 0 && fields(data.rows[0], ['index', 'output', 'shortened']))
 
   // The only assignments accepted are exactly the ones shown in the saved
   // opening. Rebuild every provider request locally from its original slot.
@@ -130,20 +158,30 @@ export function validateTeamCheckpoint(data, spec) {
   for (const [position, row] of data.rows.entries()) {
     require(Number.isInteger(row?.index) && row.index > previous && row.index < last)
     require(typeof row.output === 'string' && row.output.trim())
+    require(row.shortened === undefined || (row.shortened === true && (team.blind || row.index > 0)))
     previous = row.index
     if (team.live) continue
     // A saved reply must have the same complete input round. Partial drafts
     // remain independent, but any dependent round must wait for their retries.
     if (row.index > count) require(position > Math.floor((row.index - 1) / count) * count)
     if (labels && row.index > 0 && row.index <= count) {
-      require(fields(row, ['index', 'output', 'alias']) && labels.delete(row.alias))
-    } else require(fields(row, ['index', 'output']))
+      require(fields(row, ['index', 'output', 'shortened', 'alias']) && labels.delete(row.alias))
+    } else require(fields(row, ['index', 'output', 'shortened']))
   }
   if (team.live) verifyLive(data, count, last, team.callBudget, require)
+  if (!fits(data)) {
+    require(local)
+    const reduced = compact(data, spec)
+    if (!fits(reduced)) {
+      onOversize?.()
+      return
+    }
+    return validateTeamCheckpoint(reduced, spec)
+  }
   return data
 }
 
-export function teamCheckpoint(run) {
+export function teamCheckpoint(run, onOversize) {
   try {
     const { team, results, steps } = run
     if (!team || !Array.isArray(results) || !Array.isArray(steps) || steps.length < 2) return
@@ -196,7 +234,7 @@ export function teamCheckpoint(run) {
     // the user retry the opening proposals instead of repeating a no-op.
     if (team.live && data.rows.length === 1 && data.quiet?.length === count) delete data.quiet
     if (team.live && complete && data.rows.length > 1) data.reviewOnly = true
-    return validateTeamCheckpoint(data, run)
+    return readCheckpoint(data, run, true, onOversize)
   } catch {
     return undefined
   }

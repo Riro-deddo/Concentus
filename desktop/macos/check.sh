@@ -37,6 +37,8 @@ if [[ $(uname -m) == x86_64 ]]; then expected=x64; fi
 version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
 [[ "$version" == "$("$bin/node" -p "require('./package.json').version")" ]]
 
+if [[ -n ${GITHUB_OUTPUT:-} ]]; then printf 'app=%s\n' "$app" >> "$GITHUB_OUTPUT"; fi
+
 # Run workspace, draft and updater tests against installed modules with the bundled runtime.
 # Keep fixtures outside the signed app. All model transports are stubbed.
 resources="$app/Contents/Resources/app"
@@ -44,7 +46,7 @@ mkdir "$stage/test" "$stage/scripts"
 cp scripts/update-feed.mjs "$stage/scripts/"
 cp test/workspace*.test.mjs test/*budget*.test.mjs test/cli-verified.test.mjs test/update-resume.test.mjs \
   test/draft-cache.test.mjs test/desktop-updates.test.mjs test/review-trace.test.mjs \
-  test/history-retention.test.mjs test/history-archive.test.mjs test/release-health.test.mjs test/client-diagnostics.test.mjs test/client-refresh.test.mjs \
+  test/history-retention.test.mjs test/history-archive.test.mjs test/release-health.test.mjs test/client-diagnostics.test.mjs test/client-refresh.test.mjs test/client-setup.test.mjs \
   test/team-checkpoint.test.mjs test/relay-checkpoint.test.mjs "$stage/test/"
 ln -s "$resources/server" "$stage/server"
 ln -s "$resources/shared" "$stage/shared"
@@ -101,4 +103,3 @@ unset CONCENTUS_PREVIEW_CHECK_PORT
 [[ -z $(find 'Project A' 'Project B' -mindepth 1 -print) ]]
 echo "Three native launches and shutdown checks passed on $(uname -m)."
 bash "$out/../desktop/macos/test-update.sh" "$stage" "$version" "$saved"
-if [[ -n ${GITHUB_OUTPUT:-} ]]; then printf 'app=%s\n' "$app" >> "$GITHUB_OUTPUT"; fi

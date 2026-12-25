@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Database, Download, Monitor, RefreshCw, Server, Package } from 'lucide-react'
 import { version } from '../package.json'
 import { confirmedModels } from '../shared/policy.mjs'
+import { diagnostic, diagnosticLabel } from './setupDiagnostics'
 import { scanTrace } from './clientRefresh'
 import { sources, type Client } from './data'
 import { t } from './i18n'
@@ -57,7 +58,7 @@ function summarize(clients: Client[]) {
           : 'unknown'
     const status = clientStatus(c)
     const models = new Set(confirmedModels(c)).size
-    return [{ id, source, status, models }]
+    return [{ id, source, status, models, setup: diagnostic(c) }]
   })
 }
 type LocalClient = ReturnType<typeof summarize>[number]
@@ -225,6 +226,11 @@ export default function HealthPanel({ clients, onRefresh, status, online, watchi
             <small>
               {c.models ? t(c.models + ' 个模型', c.models + (c.models === 1 ? ' model' : ' models')) : '—'}
             </small>
+            {c.setup && (
+              <div className="component-note" data-failed={c.setup.status === 'failed'}>
+                {diagnosticLabel(c.setup)}
+              </div>
+            )}
           </div>
         ))}
         <p>

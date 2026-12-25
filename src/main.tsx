@@ -75,6 +75,7 @@ import {
   readHistory,
   changeHistory,
   flushHistory,
+  discardUnsavedHistory,
   watchHistory,
   unreadableHistory,
 } from './historyStore'
@@ -123,18 +124,30 @@ const initial: Draft = {
 }
 const narrow = () => window.matchMedia('(max-width: 850px)').matches
 
+type SavedComposer = { draft?: unknown; source?: string; context?: 'thread' | 'independent' }
+function linkedSource(value?: SavedComposer) {
+  // Older drafts saved a stale source even after Start separately.
+  return value?.context === 'thread' && typeof value.source === 'string' ? value.source : undefined
+}
 function restoreComposer() {
-  const value = readLocalDraft<{ draft?: unknown; source?: string }>('compose')
+  const value = readLocalDraft<SavedComposer>('compose')
   const draft = portableDraft(value?.draft, sources)
   if (!draft) return
-  const turns = value?.source ? readHistory().find((r) => r.id === value.source)?.thread?.turns : undefined
-  return { draft: { ...draft, turns }, source: value?.source }
+  const source = linkedSource(value)
+  const turns = source ? readHistory().find((r) => r.id === source)?.thread?.turns : undefined
+  if (turns?.length) return { draft: { ...draft, turns }, source }
+  return { draft: { ...draft, answerSelection: undefined }, detached: !!value?.source }
 }
 
 function saveComposer(draft: Draft, source?: string) {
   if (!draft.prompt.trim()) return releaseDraft('compose')
   const stored = portableDraft(draft, sources)
-  if (stored) saveLocalDraft('compose', { draft: stored, source })
+  if (!stored) return
+  if (source && draft.turns?.length) saveLocalDraft('compose', { draft: stored, context: 'thread', source })
+  else {
+    delete stored.answerSelection
+    saveLocalDraft('compose', { draft: stored, context: 'independent' })
+  }
 }
 
 function saveFollowUp(id: string, draft: Draft) {
@@ -290,15 +303,30 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     if (!current || active || unsaved?.id === current.id) return
     const next = history.find((item) => item.id === current.id)
     if (next) {
-      if (!sameRun(next, current)) {
-        if (isSummary(next)) {
-          setCurrent(null)
-          show('history')
-          setReview(null)
-          setRetry(undefined)
-        } else setCurrent(next)
+      if (sameRun(next, current) || view !== 'results') return
+      if (!isSummary(next)) {
+        setCurrent(next)
+        return
       }
-      return
+      // A recent-setup edit can replace the metadata of a large record.
+      // Hydrate it in place and leave any unrelated confirmation alone.
+      const ticket = viewing.current
+      let disposed = false
+      void changeHistory(undefined, false, [next.id]).then(
+        (rows) => {
+          if (disposed || ticket !== viewing.current || controller.current) return
+          setHistory(rows)
+          const row = rows.find((item) => item.id === next.id)
+          if (row && !isSummary(row)) setCurrent(row)
+        },
+        () => {
+          if (!disposed && ticket === viewing.current)
+            notify(t('未能刷新这条记录，请重新打开。', 'Could not refresh this task. Open it again.'))
+        },
+      )
+      return () => {
+        disposed = true
+      }
     }
     setCurrent(null)
     if (view === 'results') {
@@ -306,7 +334,16 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       setRetry(undefined)
       show('history')
     }
-  }, [current, history, active, unsaved, view])
+  }, [current, history, active, unsaved, view, notify])
+  useEffect(() => {
+    if (restored?.detached)
+      notify(
+        t(
+          '未确认旧草稿的对话来源，已恢复为独立任务。需要前文时请从历史记录继续。',
+          'Restored as a separate task because the original context was unclear. Open History to continue that conversation.',
+        ),
+      )
+  }, [restored, notify])
   useEffect(() => {
     if (unreadableHistory().length)
       notify(
@@ -372,6 +409,12 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   }
   function patch(change: Partial<Draft>) {
     changingDraft()
+    if ('turns' in change && !change.turns?.length) {
+      // Retire only our linked revision before saving the replacement. Even
+      // a quota failure must not bring the old context back on reload.
+      if (composeSource.current) releaseDraft('compose')
+      composeSource.current = undefined
+    }
     if (undo) {
       setUndo(undefined)
       setMessage('')
@@ -872,7 +915,9 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           } else if (!all.some((item) => item.id === snapshot.id && !item.resumedBy)) {
             throw new StaleCheckpoint()
           }
-          return retainedHistory(recordTask(all, snapshot, first ? source?.id : undefined))
+          const next = recordTask(all, snapshot, first ? source?.id : undefined)
+          if (first && overflowsCheckpoints(all, next)) throw new CheckpointLimit()
+          return retainedHistory(next)
         },
         false,
         first && source ? [source.id] : [],
@@ -887,6 +932,13 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       setHistory(saved)
       setCurrent(source ?? current)
       nav(view)
+      if (error instanceof CheckpointLimit)
+        return notify(
+          t(
+            '无法保存初始断点，任务未发送。已达到 20 个未完成任务上限，请先续跑或清理一个任务。',
+            'Nothing was sent. All 20 checkpoint slots are in use. Resume or remove an unfinished task first.',
+          ),
+        )
       notify(
         error instanceof StaleCheckpoint
           ? t(
@@ -932,6 +984,12 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           })
         return
       }
+      // Accounting frames update an admitted call without replacing its draft.
+      if (result.status === 'running' && old.status === 'running') result = { ...old, ...result }
+      // A large continuation only transports the excerpts the reviewer sees.
+      // The full source was checked under the history lock before dispatch.
+      if (result.carried && old.carried && result.status === 'done' && old.output !== undefined)
+        result = { ...result, output: old.output }
       task = { ...task, results: task.results.map((r, i) => (i === index ? result : r)) }
       setActive(task)
       if (
@@ -939,8 +997,8 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         (result.status === 'done' ||
           result.status === 'error' ||
           // A provider can bill an uncapped request before any answer arrives.
-          // Only the first dispatch event is durable, never streaming deltas.
-          (result.status === 'running' && old.status !== 'running' && !task.demo) ||
+          // Dispatch and accounting updates are durable, never streaming deltas.
+          (result.status === 'running' && !task.demo) ||
           (result.status === 'skipped' && result.attempted))
       )
         void checkpoint(taskSnapshot(task))
@@ -979,13 +1037,12 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       const error = cancel.signal.aborted ? t('已手动停止。', 'Stopped manually.') : (e as Error).message
       task = {
         ...task,
-        results: task.results.map((r) =>
-          ['running', 'waiting', 'handoff'].includes(r.status)
+        results: taskSnapshot(task).results.map((r, i) =>
+          ['running', 'waiting', 'handoff'].includes(task.results[i].status)
             ? {
+                ...r,
                 status: cancel.signal.aborted ? 'stopped' : 'error',
                 error,
-                attempted: r.attempted ?? r.status !== 'waiting',
-                ...(r.elapsedMs !== undefined && { elapsedMs: r.elapsedMs }),
               }
             : r,
         ),
@@ -1453,6 +1510,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
               onClick={() => {
                 askDiscardAnswer(false)
                 unwritten.current = undefined
+                discardUnsavedHistory()
                 finalizeSaved.current = undefined
                 setUnsaved(undefined)
                 if (current?.id === unsaved.id) {
@@ -2105,7 +2163,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
 // Resolve the committed version before any composer, history entry or
 // continuation dialog can read an older snapshot left by an abrupt exit.
 const root = createRoot(document.getElementById('root')!)
-const sourceDraft = readLocalDraft<{ source?: string }>('compose')?.source
+const sourceDraft = linkedSource(readLocalDraft<SavedComposer>('compose'))
 void changeHistory(undefined, false, sourceDraft ? [sourceDraft] : []).then(
   () => root.render(<App historyUnavailable={false} />),
   () => root.render(<App historyUnavailable={true} />),

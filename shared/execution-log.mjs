@@ -1,4 +1,5 @@
 import web from './web.json' with { type: 'json' }
+import { notices } from './run-messages.mjs'
 
 // Aggregates contain no prompts, credentials, model identifiers or task IDs.
 // Keep them in the new history row so deleting its parent does not turn
@@ -32,6 +33,21 @@ export function called(run, row, step) {
     !Object.hasOwn(web, step.provider) &&
     (row.attempted ?? ['done', 'error', 'running'].includes(row.status))
   )
+}
+
+// Distinguish real discussion activity from the capacity reserved for it.
+export function discussionTotals(run) {
+  let published = 0,
+    passed = 0,
+    blocked = 0
+  for (const [i, row] of run.results.entries()) {
+    if (row.carried) continue
+    if (row.attempted === false && row.status === 'error') blocked++
+    if (!i || i === run.results.length - 1) continue
+    if (row.status === 'done' && row.sequence) published++
+    if (row.status === 'skipped' && row.attempted && notices.pass.includes(row.note)) passed++
+  }
+  return { published, passed, blocked }
 }
 
 export function runTotals(run, rows) {

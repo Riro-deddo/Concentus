@@ -139,6 +139,10 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
         env["NODE_PATH"] = nil
         env["CONCENTUS_DESKTOP_DATA"] = data.path
         env["CONCENTUS_MAC_APP"] = "1"
+        if smoke && CommandLine.arguments.contains("--verify-recovery") {
+            env["CONCENTUS_RECOVERY_PASS"] = CommandLine.arguments.contains("--verify-final") ? "third" :
+                (CommandLine.arguments.contains("--verify-relaunch") ? "second" : "first")
+        }
         env["CONCENTUS_RESTART_ID"] = nil
         env["CONCENTUS_UPDATE_TARGET"] = MacUpdate.canReplace ? "macos" : "macos-readonly"
         // Finder does not run login-shell initializers. Don't source arbitrary user scripts.

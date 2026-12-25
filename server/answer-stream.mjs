@@ -148,8 +148,8 @@ export async function readCloudStream(body, provider, key, onDelta, signal, onUs
   let terminalError,
     trailers = 0,
     trailerBytes = 0
-  // A vendor can keep the connection open after the failure. Do not hold
-  // a discussion slot for the full request timeout waiting for its bill.
+  // A provider can keep sending heartbeats after a terminal choice. Allow a
+  // bounded billing trailer without waiting for the full request timeout.
   async function* chunks() {
     if (!body?.getReader) {
       yield* body
@@ -160,7 +160,7 @@ export async function readCloudStream(body, provider, key, onDelta, signal, onUs
       ended = false
     try {
       while (true) {
-        if (terminalError && !timeout)
+        if ((terminalError || reason) && !timeout)
           timeout = setTimeout(() => {
             void reader.cancel().catch(() => {})
           }, 2000)
@@ -180,13 +180,28 @@ export async function readCloudStream(body, provider, key, onDelta, signal, onUs
   let usage,
     reason,
     assistant = true
+  let published
+  function publishUsage(counts) {
+    if (
+      published &&
+      published.inputTokens === counts.inputTokens &&
+      published.outputTokens === counts.outputTokens
+    )
+      return
+    published = counts
+    onUsage?.(counts)
+  }
   // An interrupted trailer cannot make an answer successful, erase a
   // refusal or discard counters attached to a confirmed terminal choice.
   // Never promote provisional counters from an unfinished stream.
   async function* payloads() {
     try {
       for await (const payload of events(chunks(), signal)) {
-        if (terminalError && (++trailers > 16 || (trailerBytes += Buffer.byteLength(payload)) > 65536)) break
+        if (
+          (terminalError || reason) &&
+          (++trailers > 16 || (trailerBytes += Buffer.byteLength(payload)) > 65536)
+        )
+          throw Error(invalid)
         if (!payload) continue
         if (payload === '[DONE]') {
           if (provider === 'anthropic' || provider === 'openai') throw Error(interrupted)
@@ -194,9 +209,12 @@ export async function readCloudStream(body, provider, key, onDelta, signal, onUs
           break
         }
         yield parse(payload)
+        // Do not wait for EOF to publish trusted counters. A later provider
+        // error, cancellation or connection loss can occur before then.
+        if (terminalError || reason) apiUsage(provider, usage, key, publishUsage)
       }
     } catch (error) {
-      if (terminalError || reason) apiUsage(provider, usage, key, onUsage)
+      if (terminalError || reason) apiUsage(provider, usage, key, publishUsage)
       signal?.throwIfAborted()
       throw terminalError ?? error
     }
@@ -205,6 +223,13 @@ export async function readCloudStream(body, provider, key, onDelta, signal, onUs
     if (terminalError) {
       readTrailer(data.usage)
       continue
+    }
+    // Billing may arrive in the very same event as a late provider error.
+    // Preserve it only after a confirmed terminal choice.
+    const billingTrailer = reason && provider !== 'anthropic' && provider !== 'openai'
+    if (billingTrailer) {
+      readTrailer(data.usage)
+      apiUsage(provider, usage, key, publishUsage)
     }
     if (rateLimited(data) || rateLimited(data.response))
       throw Object.assign(Error('请求过于频繁或额度已用完，请在服务商控制台查看。'), { status: 429 })
@@ -282,13 +307,13 @@ export async function readCloudStream(body, provider, key, onDelta, signal, onUs
           { content: [{ type: 'text', text: answer.finish() }], stop_reason: reason, usage },
           key,
           undefined,
-          onUsage,
+          publishUsage,
         )
     } else {
       // Treat only assistant content as visible. Never forward reasoning_content,
       // tool arguments, heartbeat events, metadata or alternate choices.
       // Compatible providers may send a final usage-only chunk with choices: [].
-      readTrailer(data.usage)
+      if (!billingTrailer) readTrailer(data.usage)
       const choice = data.choices?.[0]
       if (!choice || (choice.index != null && choice.index !== 0)) continue
       if (choice.error && modelDenied(data)) throw Object.assign(Error(interrupted), { modelDenied: true })
@@ -301,6 +326,10 @@ export async function readCloudStream(body, provider, key, onDelta, signal, onUs
         // Only the bounded billing trailer can follow a failed terminal
         // choice. Never publish its text or let a later stop mark success.
         terminalError = error
+        continue
+      }
+      if (reason) {
+        if (part || (choice.finish_reason && choice.finish_reason !== reason)) throw Error(invalid)
         continue
       }
       if (assistant && message?.phase !== 'commentary') answer.append(part)
@@ -317,7 +346,7 @@ export async function readCloudStream(body, provider, key, onDelta, signal, onUs
     onCost?.(reported.cost)
   }
   if (terminalError) {
-    apiUsage(provider, usage, key, onUsage)
+    apiUsage(provider, usage, key, publishUsage)
     throw terminalError
   }
   if (provider === 'openai' || provider === 'anthropic' || !reason) throw Error(interrupted)
@@ -329,6 +358,6 @@ export async function readCloudStream(body, provider, key, onDelta, signal, onUs
     },
     key,
     undefined,
-    onUsage,
+    publishUsage,
   )
 }

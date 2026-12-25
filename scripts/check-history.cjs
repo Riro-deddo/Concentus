@@ -35,9 +35,9 @@ const assert = require('node:assert/strict')
       results: [{ status: 'done', output: '原有记录仅供测试，此处不含用户信息。' }],
     }
     const stored = () => JSON.parse(localStorage.getItem('concentus:history:v1') || '[]')
-    async function open(test, entries = [], viewport = { width: 1200, height: 820 }) {
+    async function open(test, entries = [], viewport = { width: 1200, height: 820 }, locale = 'zh-CN') {
       const context = await browser.newContext({
-        locale: 'zh-CN',
+        locale,
         viewport,
         reducedMotion: 'reduce',
         serviceWorkers: 'block',
@@ -132,9 +132,7 @@ const assert = require('node:assert/strict')
       console.log('PASS submitting in one window keeps another draft')
     }
     calls = 0
-    {
-      const { context, page } = await open('mid-write')
-      await load(page)
+    async function simulateFinalWriteFailure(page) {
       await page.evaluate(() => {
         const put = IDBObjectStore.prototype.put
         IDBObjectStore.prototype.put = function (v, ...args) {
@@ -148,6 +146,11 @@ const assert = require('node:assert/strict')
       })
       await submit(page)
       await page.locator('[data-result-unsaved] .save-warning').waitFor()
+    }
+    {
+      const { context, page } = await open('mid-write')
+      await load(page)
+      await simulateFinalWriteFailure(page)
       assert.equal(await page.evaluate(() => window.concentusFlushHistory()), false)
       assert.equal(await page.locator('[data-task-active]').count(), 0)
       await page.locator('aside nav button').first().click()
@@ -776,6 +779,249 @@ const assert = require('node:assert/strict')
       assert.equal(calls - attempts, 2)
       await context.close()
       console.log('PASS aborted partial step writes roll back and retry without further model calls')
+    }
+    // Verify submitted bytes, including after the preset and undo restore paths.
+    answer = 'fixture result'
+    for (const scenario of ['detached', 'thread', 'legacy', 'detached-en']) {
+      const english = scenario === 'detached-en'
+      const kind = english ? 'detached' : scenario
+      const threaded = {
+        ...seeded,
+        demo: false,
+        id: 'thread-01',
+        thread: {
+          question: 'second question',
+          turns: [{ question: 'EARLIER-QUESTION', answer: 'EARLIER-ANSWER' }],
+        },
+      }
+      const { context, page } = await open(
+        'detach-' + scenario,
+        [threaded],
+        undefined,
+        english ? 'en-US' : 'zh-CN',
+      )
+      await page.addInitScript(() => localStorage.setItem('concentus:keep-drafts:v1', 'yes'))
+      await load(page)
+      await page.locator('.history-entry > button:first-child').first().click()
+      await button(page, english ? 'Edit task' : '重新编辑').click()
+      const chip = page.getByRole('button', { name: english ? /Start separately/ : /改为独立任务/ })
+      await chip.waitFor()
+      if (english) {
+        await page.waitForFunction(() =>
+          localStorage.getItem('concentus:draft:v1:compose')?.includes('thread-01'),
+        )
+        await page.evaluate(() => {
+          const set = Storage.prototype.setItem
+          Storage.prototype.setItem = function (key, value) {
+            if (key === 'concentus:draft:v1:compose') throw new DOMException('quota', 'QuotaExceededError')
+            return set.call(this, key, value)
+          }
+          window.restoreStorage = () => {
+            Storage.prototype.setItem = set
+          }
+        })
+      }
+      if (kind === 'detached') await chip.click()
+      if (english) {
+        await page.getByText(/Draft is in this window only/).waitFor()
+        assert.equal(await page.evaluate(() => localStorage.getItem('concentus:draft:v1:compose')), null)
+        await page.evaluate(() => window.restoreStorage())
+      }
+      const input = page.locator('.composer textarea')
+      await input.fill('new question')
+      const saved = () => JSON.parse(localStorage.getItem('concentus:draft:v1:compose')).value
+      await page.waitForFunction(() =>
+        localStorage.getItem('concentus:draft:v1:compose')?.includes('new question'),
+      )
+      if (kind === 'legacy') {
+        await page.evaluate(() => {
+          const key = 'concentus:draft:v1:compose'
+          const record = JSON.parse(localStorage.getItem(key))
+          delete record.value.context
+          record.value.draft.answerSelection = [1]
+          localStorage.setItem(key, JSON.stringify(record))
+        })
+      } else {
+        await page.evaluate(() => {
+          const key = 'concentus:flows:v1'
+          localStorage.setItem(
+            key,
+            JSON.stringify([
+              {
+                id: 'standalone',
+                name: 'Empty preset',
+                mode: 'single',
+                demo: false,
+                prompt: '',
+                updatedAt: Date.now(),
+                steps: [{ provider: 'codex', model: '' }],
+              },
+            ]),
+          )
+          window.dispatchEvent(new StorageEvent('storage', { key }))
+        })
+        await page.getByTitle('Empty preset', { exact: true }).click()
+        await button(page, english ? 'Undo' : '撤销').click()
+        const stored = await page.evaluate(saved)
+        assert.equal(stored.source, kind === 'thread' ? threaded.id : undefined)
+        assert.equal(stored.context, kind === 'thread' ? 'thread' : 'independent')
+      }
+      await load(page)
+      await input.waitFor()
+      assert.equal(await chip.isVisible(), kind === 'thread')
+      assert.equal(await input.inputValue(), 'new question')
+      await page.locator('button.send-task').click()
+      const req = page.waitForRequest((r) => r.url() === base + 'api/run' && r.method() === 'POST')
+      await page.locator('dialog[open] .primary').click()
+      const payload = (await req).postData()
+      assert.equal(payload.includes('EARLIER-QUESTION'), kind === 'thread')
+      assert.equal(payload.includes('EARLIER-ANSWER'), kind === 'thread')
+      await page.locator('.follow-up').waitFor()
+      await context.close()
+      console.log('PASS composer context survives reload safely', scenario)
+    }
+    {
+      const { context, page } = await open('read-only-orphan', [parent, seeded])
+      await page.addInitScript(() =>
+        Object.defineProperty(window, 'indexedDB', {
+          get() {
+            throw new DOMException('blocked', 'SecurityError')
+          },
+        }),
+      )
+      await load(page)
+      await settings(page)
+      const rows = await backupRows(page)
+      assert.equal(rows[0].resumedBy, undefined)
+      assert.deepEqual(rows[0].results, parent.results)
+      assert.deepEqual(rows[1], seeded)
+      assert.equal(await page.locator('.local-store dd').nth(1).textContent(), '1 / 20')
+      const isolated = JSON.parse(await readDownload(page, () => button(page, '导出隔离记录').click()))
+      assert.deepEqual(isolated.isolated, [parent])
+      assert.deepEqual(await page.evaluate(stored), [parent, seeded])
+      await context.close()
+      console.log('PASS read-only orphan recovery exports readable steps and original without mutation')
+    }
+    {
+      const { context, page } = await open('database-only', [seeded])
+      await page.addInitScript(() =>
+        Object.defineProperty(window, 'localStorage', {
+          get() {
+            throw new DOMException('blocked', 'SecurityError')
+          },
+        }),
+      )
+      await load(page)
+      await page.locator('.composer textarea').fill('independent-db')
+      await page.locator('button.send-task').click()
+      await page.locator('dialog[open] .primary').click()
+      await page.locator('.follow-up').waitFor()
+      await load(page)
+      await entry(page, 'independent-db').waitFor()
+      const full = await context.newPage()
+      await full.addInitScript(() => {
+        const put = IDBObjectStore.prototype.put
+        IDBObjectStore.prototype.put = function (v, k) {
+          if (k === 'index:v2') throw new DOMException('quota', 'QuotaExceededError')
+          return put.call(this, v, k)
+        }
+      })
+      await load(full)
+      await entry(full, 'independent-db').waitFor()
+      assert.deepEqual(await full.evaluate(stored), [seeded])
+      await full.close()
+      const other = await context.newPage()
+      await load(other)
+      await entry(other, 'independent-db').waitFor()
+      await entry(other, seeded.prompt).waitFor()
+      assert.equal((await other.evaluate(stored)).length, 2)
+      await context.close()
+      console.log(
+        'PASS independent IndexedDB writes preserve inaccessible prior history for later reconciliation',
+      )
+    }
+    {
+      const otherRecord = {
+        ...large,
+        demo: false,
+        mode: 'parallel',
+        steps: [
+          { provider: 'codex', model: 'gpt-5' },
+          { provider: 'agy', model: 'gemini-3' },
+        ],
+        prompt: 'large recent',
+        results: [...large.results, { status: 'done', output: 'ok' }],
+      }
+      const { context, page } = await open('recent-metadata', [seeded, otherRecord])
+      await context.addInitScript(() =>
+        Object.defineProperty(window, 'BroadcastChannel', { value: undefined }),
+      )
+      await load(page)
+      await entry(page, otherRecord.prompt).locator('button').first().click()
+      await page.locator('.follow-up textarea').fill('unsent text')
+      const confirming = await context.newPage()
+      await load(confirming)
+      await entry(confirming, otherRecord.prompt).locator('button').first().click()
+      await confirming.locator('.follow-up textarea').waitFor()
+      await confirming.locator('aside nav button').first().click()
+      await confirming.locator('.composer textarea').fill('unrelated draft')
+      await confirming.locator('button.send-task').click()
+      await confirming.locator('dialog[open] .primary').waitFor()
+      const other = await context.newPage()
+      await load(other)
+      await other.locator('aside [aria-label="最近"] .combo-heading').hover()
+      await button(other, '清空最近组合').click()
+      await other.locator('dialog[open] .danger').click()
+      await page.locator('aside [aria-label="最近"]').waitFor({ state: 'detached' })
+      assert.equal(await page.locator('.follow-up textarea').inputValue(), 'unsent text')
+      await confirming.locator('aside [aria-label="最近"]').waitFor({ state: 'detached' })
+      assert.ok(await confirming.locator('dialog[open] .primary').isVisible())
+      await confirming.close()
+      await entry(page, seeded.prompt).locator('button').first().click()
+      await page.getByText(seeded.results[0].output, { exact: true }).first().waitFor()
+      // Simulate a tab suspended during the deletion and missing every notification.
+      await page.evaluate(() => window.addEventListener('storage', (e) => e.stopImmediatePropagation(), true))
+      await entry(other, seeded.prompt).hover()
+      await entry(other, seeded.prompt).locator('.side-remove').click()
+      await other.locator('dialog[open] .danger').click()
+      await entry(other, seeded.prompt).waitFor({ state: 'detached' })
+      await page.bringToFront()
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+      await page.locator('.follow-up').waitFor({ state: 'detached' })
+      await entry(page, seeded.prompt).waitFor({ state: 'detached' })
+      await context.close()
+      console.log('PASS large recent metadata refresh keeps drafts and deletion sync works without broadcast')
+    }
+    {
+      const pending = Array.from({ length: 20 }, (_, i) => ({
+        ...seeded,
+        id: 'pending-' + i,
+        interrupted: true,
+        hiddenFromRecent: true,
+        results: [{ status: 'stopped' }],
+      }))
+      const { context, page } = await open('full-history', pending)
+      await load(page)
+      const before = calls
+      await submit(page)
+      await page.getByText(/无法保存初始断点.*20/).waitFor()
+      assert.equal(await page.evaluate(() => window.concentusFlushHistory(true)), true)
+      assert.equal(calls, before)
+      assert.deepEqual(await page.evaluate(stored), pending)
+      await context.close()
+      console.log('PASS a rejected submission with no model call cannot leave the quit handshake stuck')
+    }
+    {
+      const { context, page } = await open('discard-unsaved')
+      await load(page)
+      await simulateFinalWriteFailure(page)
+      assert.equal(await page.evaluate(() => window.concentusFlushHistory(true)), false)
+      await button(page, '放弃').click()
+      await page.locator('dialog[open] .danger').click()
+      await page.locator('[data-result-unsaved]').waitFor({ state: 'detached' })
+      assert.equal(await page.evaluate(() => window.concentusFlushHistory(true)), true)
+      await context.close()
+      console.log('PASS quit remains blocked until the user confirms discarding the unsaved answer')
     }
     assert.deepEqual(errors, [])
   } finally {

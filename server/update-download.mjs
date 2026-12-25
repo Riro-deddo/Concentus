@@ -12,14 +12,15 @@ const complete = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-
 
 export class IntegrityError extends Error {}
 class Interrupted extends Error {
-  constructor(retryAfter = 0) {
+  constructor(retryAfter = 0, issue = 'interrupted') {
     super('Download interrupted')
     this.retryAfter = retryAfter
+    this.issue = issue
   }
 }
 
 // Start each attempt at GitHub, never at an expired or persisted CDN URL.
-export async function getFile(url, signal, fetchImpl, offset = 0, component = false) {
+export async function getFile(url, signal, fetchImpl, offset = 0, component = false, onStatus) {
   const github = component && new URL(url).hostname === 'github.com'
   for (let i = 0; i < (component ? 4 : 5); i++) {
     signal.throwIfAborted()
@@ -38,22 +39,53 @@ export async function getFile(url, signal, fetchImpl, offset = 0, component = fa
               }
             : undefined,
       })
-    } catch {
+    } catch (error) {
       signal.throwIfAborted()
-      throw new Interrupted()
+      const code = error?.cause?.code ?? error?.code
+      if (
+        [
+          'CERT_HAS_EXPIRED',
+          'ERR_TLS_CERT_ALTNAME_INVALID',
+          'SELF_SIGNED_CERT_IN_CHAIN',
+          'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+          'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+          'DEPTH_ZERO_SELF_SIGNED_CERT',
+        ].includes(code)
+      )
+        throw Object.assign(Error('TLS connection failed'), { issue: 'tls' })
+      throw new Interrupted(
+        0,
+        ['ENOTFOUND', 'EAI_AGAIN'].includes(code)
+          ? 'dns'
+          : ['ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT'].includes(code)
+            ? 'timeout'
+            : 'connect',
+      )
     }
     const { status, headers } = response
+    onStatus?.(status)
     if ((status === 200 || (offset && status === 206)) && response.body) return response
     await response.body?.cancel()
     if (offset && status === 416) return response
     if (status === 408 || status === 429 || (status >= 500 && status < 600)) {
       const retry = headers.get('retry-after') || ''
       const wait = /^\d+$/.test(retry) ? Number(retry) * 1000 : Date.parse(retry) - Date.now()
-      throw new Interrupted(wait || 0)
+      throw new Interrupted(
+        Math.max(0, wait || 0),
+        status === 429 ? 'throttled' : status === 408 ? 'timeout' : 'upstream',
+      )
     }
     if (status === 206) throw new IntegrityError()
     const location = headers.get('location')
-    if (![301, 302, 303, 307, 308].includes(status) || !location) throw Error('Download failed')
+    if (![301, 302, 303, 307, 308].includes(status) || !location)
+      throw Object.assign(Error('Download failed'), {
+        issue:
+          status === 403 || status === 401
+            ? 'denied'
+            : status === 404 || status === 410
+              ? 'notFound'
+              : 'http',
+      })
     const next = new URL(location, url)
     if (
       next.protocol !== 'https:' ||
@@ -93,7 +125,7 @@ export function candidate(dir, name, version, asset) {
 
 async function info(path) {
   try {
-    return await lstat(path)
+    return await lstat(path, { bigint: true })
   } catch (error) {
     if (error.code !== 'ENOENT') throw error
   }
@@ -104,35 +136,51 @@ async function inspect(asset) {
   if (!folder) return
   if (!folder.isDirectory() || folder.isSymbolicLink()) throw new IntegrityError()
   const file = await info(asset.path)
-  if (file && (!file.isFile() || file.nlink !== 1 || file.isSymbolicLink())) throw new IntegrityError()
+  if (file && (!file.isFile() || file.nlink !== 1n || file.isSymbolicLink())) throw new IntegrityError()
+  return file
+}
+
+async function checkedFile(handle, asset, prior) {
+  const file = await handle.stat({ bigint: true })
+  if (!file.isFile() || file.nlink !== 1n || file.size > asset.size) throw new IntegrityError()
+  if (!prior) return file
+  const same = (entry) =>
+    entry?.isFile() && entry.nlink === 1n && entry.ino === file.ino && entry.birthtimeNs === file.birthtimeNs
+  if (!same(prior)) throw new IntegrityError()
+  if (prior.dev === file.dev) return file
+  // Node 22 on Windows may return dev=0 for virtualized temp paths only
+  // on lstat. Require two matching, simultaneously open handles in that case.
+  if (process.platform !== 'win32' || prior.dev || !file.dev || !file.ino) throw new IntegrityError()
+  const again = await inspect(asset)
+  if (!same(again) || (again.dev && again.dev !== file.dev)) throw new IntegrityError()
+  const confirm = await open(asset.path, 'r')
+  try {
+    const other = await confirm.stat({ bigint: true })
+    if (!same(other) || other.dev !== file.dev) throw new IntegrityError()
+  } finally {
+    await confirm.close()
+  }
   return file
 }
 
 export async function savedBytes(asset) {
   const file = await inspect(asset)
-  return file && file.size <= asset.size && Date.now() - file.mtimeMs < 7 * day ? file.size : 0
+  return file && file.size <= asset.size && Date.now() - Number(file.mtimeMs) < 7 * day ? Number(file.size) : 0
 }
 
 export async function savedPackage(asset, signal) {
   const path = asset.ready
   const prior = await inspect({ ...asset, path })
   if (!prior) return
-  if (Date.now() - prior.mtimeMs >= 7 * day) {
+  if (Date.now() - Number(prior.mtimeMs) >= 7 * day) {
     await unlink(path)
     return
   }
   try {
     const handle = await open(path, 'r+')
     try {
-      const file = await handle.stat()
-      if (
-        !file.isFile() ||
-        file.nlink !== 1 ||
-        file.dev !== prior.dev ||
-        file.ino !== prior.ino ||
-        file.size !== asset.size
-      )
-        throw new IntegrityError()
+      const file = await checkedFile(handle, { ...asset, path }, prior)
+      if (file.size !== BigInt(asset.size)) throw new IntegrityError()
       await verify(handle, asset, signal)
       return path
     } finally {
@@ -158,19 +206,12 @@ async function openPartial(asset) {
     if (!age) continue
     const other = join(dir, entry.name)
     const file = await info(other)
-    if (file?.isFile() && Date.now() - file.mtimeMs >= age) await unlink(other).catch(() => {})
+    if (file?.isFile() && Date.now() - Number(file.mtimeMs) >= age) await unlink(other).catch(() => {})
   }
   const prior = await inspect(asset)
   const handle = await open(path, prior ? 'r+' : 'wx+', 0o600)
   try {
-    const file = await handle.stat()
-    if (
-      !file.isFile() ||
-      file.nlink !== 1 ||
-      file.size > asset.size ||
-      (prior && (prior.dev !== file.dev || prior.ino !== file.ino))
-    )
-      throw new IntegrityError()
+    await checkedFile(handle, asset, prior)
     return handle
   } catch (error) {
     await handle.close()
@@ -263,7 +304,7 @@ export async function transfer(
   delays,
   progress,
   retry,
-  { url, component = false, idleMs = 30000 },
+  { url, component = false, idleMs = 30000, report },
 ) {
   try {
     const handle = await openPartial(asset)
@@ -271,6 +312,7 @@ export async function transfer(
       for (let i = 0; ; i++) {
         signal.throwIfAborted()
         const offset = (await handle.stat()).size
+        const began = performance.now()
         progress(offset)
         if (offset === asset.size) break
         const idle = new AbortController()
@@ -278,13 +320,33 @@ export async function transfer(
         const attempt = AbortSignal.any([signal, idle.signal])
         let wait
         try {
-          const response = await getFile(url, attempt, fetchImpl, offset, component)
+          let status
+          report?.({ stage: 'connect', offset })
+          const response = await getFile(url, attempt, fetchImpl, offset, component, (code) => {
+            status = code
+            report?.({ stage: 'headers', http: code })
+          })
+          report?.({ stage: 'receive', http: status })
           await receive(response, handle, asset, offset, attempt, progress, timer)
+          report?.({ stage: 'received', ms: Math.round(performance.now() - began) })
           break
         } catch (error) {
           signal.throwIfAborted()
-          if (!(error instanceof Interrupted) && !idle.signal.aborted) throw error
-          if (i >= delays.length || error.retryAfter > 60000) throw error
+          const idleTimeout = idle.signal.aborted
+          const reason = idleTimeout
+            ? 'timeout'
+            : (error.issue ?? (error instanceof IntegrityError ? 'verify' : undefined))
+          report?.({
+            stage: 'interruption',
+            issue: reason,
+            ms: Math.round(performance.now() - began),
+            waitSeconds: Math.min(86400, Math.ceil((error.retryAfter || 0) / 1000)),
+          })
+          if (!(error instanceof Interrupted) && !idleTimeout) throw error
+          if (i >= delays.length || error.retryAfter > 60000) {
+            if (idleTimeout) throw new Interrupted(0, 'timeout')
+            throw error
+          }
           wait = Math.max(delays[i], error.retryAfter || 0)
         } finally {
           clearTimeout(timer)
@@ -293,6 +355,7 @@ export async function transfer(
         await sleep(wait, undefined, { signal })
         retry(i + 1)
       }
+      report?.({ stage: 'verify' })
       await verify(handle, asset, signal, component && asset.sha512 ? 'sha512' : 'sha256')
     } finally {
       await handle.close()

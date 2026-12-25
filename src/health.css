@@ -1,3 +1,12 @@
+.health-panel [data-client] .component-note {
+  grid-column: 1 / -1;
+  text-align: left;
+  color: var(--muted);
+  font-size: 0.88em;
+}
+.health-panel [data-client] .component-note[data-failed='true'] {
+  color: var(--red);
+}
 dialog:has(.health-panel) {
   width: min(560px, 94%);
 }

@@ -30,7 +30,12 @@ export function ResumeTask(props: Props) {
   const steps = source.steps.map(({ provider, model }) => ({ provider, model, instruction: '' }))
   const spec: Spec = { mode, prompt, steps, language, demo, tokenLimit }
   const all = runRows(source)
-  const teamData = team && teamCheckpoint(source)
+  let oversized = false
+  const teamData =
+    team &&
+    teamCheckpoint(source, () => {
+      oversized = true
+    })
   const comparison = comparisonPlan(source)
   const saved =
     teamData?.rows ??
@@ -46,10 +51,15 @@ export function ResumeTask(props: Props) {
   if (!retained && source.results.some((r) => r.status === 'done')) {
     return (
       <p className="resume-relay">
-        {t(
-          '无法验证这份断点。已保存的结果仍可导出。',
-          'This checkpoint could not be verified. Saved results can still be exported.',
-        )}
+        {oversized
+          ? t(
+              '提取讨论摘要后仍超过 2 MiB 续跑上限。可导出本机保存的完整结果。',
+              'Even with discussion excerpts, this checkpoint exceeds 2 MiB. You can export the full saved results.',
+            )
+          : t(
+              '无法验证这份断点。已保存的结果仍可导出。',
+              'This checkpoint could not be verified. Saved results can still be exported.',
+            )}
       </p>
     )
   }
@@ -112,6 +122,14 @@ export function ResumeTask(props: Props) {
                 ' further steps. This run gets a new history entry.',
             )}
           </p>
+          {teamData?.rows.some((row) => row.shortened) && (
+            <p>
+              {t(
+                '长回复只传递下方可预览的节选，与原讨论的上下文范围一致。完整回复仍保存在本机。',
+                'Long answers use the same excerpts as the original discussion. Preview them below. Full answers stay on this device.',
+              )}
+            </p>
+          )}
           {!!retained && (
             <details className="resume-used">
               <summary>{t('查看沿用结果', 'Review saved results')}</summary>

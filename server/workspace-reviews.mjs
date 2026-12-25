@@ -1,7 +1,7 @@
 // A user explicitly parks one review. Only the opaque retrieval key enters
 // the local draft store. File snapshots never enter browser history or chat.
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto'
-import { lstat, mkdir, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readFile, readdir, rename, unlink, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 const ttl = 7 * 86400000
@@ -21,7 +21,7 @@ export async function cleanReviews(dataDir) {
   if (!(await lstat(join(dataDir, 'reviews')).catch(() => undefined))) return
   const dir = await directory(dataDir)
   for (const entry of await readdir(dir, { withFileTypes: true })) {
-    if (!entry.isFile() || !/^[a-f0-9]{64}\.review$/.test(entry.name)) continue
+    if (!entry.isFile() || !/^[a-f0-9]{64}\.review(?:\.[a-f0-9]{16}\.tmp)?$/.test(entry.name)) continue
     const path = join(dir, entry.name)
     const stat = await lstat(path).catch(() => undefined)
     if (stat?.isFile() && Date.now() - stat.mtimeMs >= ttl) await unlink(path).catch(() => {})
@@ -41,8 +41,17 @@ function seal(key, projectKey, record) {
 export async function saveReview(dataDir, projectKey, pending) {
   const dir = await directory(dataDir)
   const key = randomBytes(32)
-  const envelope = seal(key, projectKey, { time: Date.now(), pending })
-  await writeFile(file(dir, key), envelope, { flag: 'wx', mode: 0o600 })
+  const time = Date.now()
+  const envelope = seal(key, projectKey, { time, pending })
+  const path = file(dir, key)
+  await writeFile(path, envelope, { flag: 'wx', mode: 0o600 })
+  try {
+    const savedAt = new Date(time)
+    await utimes(path, savedAt, savedAt)
+  } catch (error) {
+    await unlink(path).catch(() => {})
+    throw error
+  }
   return key.toString('hex')
 }
 
@@ -66,7 +75,11 @@ async function openReview(dataDir, projectKey, ticket) {
 export async function loadReview(dataDir, projectKey, ticket, remove = false) {
   const { path, time, pending } = await openReview(dataDir, projectKey, ticket)
   if (remove) return unlink(path)
-  if (Date.now() - time >= ttl) throw Error('Expired')
+  if (Date.now() - time >= ttl) {
+    // Also retire old archives whose mtime was extended by earlier clients.
+    await unlink(path).catch(() => {})
+    throw Error('Expired')
+  }
   return pending
 }
 
@@ -81,6 +94,11 @@ export async function requireReviewCheck(dataDir, projectKey, ticket, attempt, p
   const temp = path + '.' + randomBytes(8).toString('hex') + '.tmp'
   await writeFile(temp, envelope, { flag: 'wx', mode: 0o600, flush: true })
   try {
+    // The keyless sweeper uses mtime. Carry the encrypted record's original
+    // timestamp across replacement, including repeated verifications.
+    const savedAt = new Date(time)
+    await utimes(temp, savedAt, savedAt)
+    if (Date.now() - time >= ttl) throw Error('Expired')
     await rename(temp, path)
   } finally {
     await unlink(temp).catch(() => {})

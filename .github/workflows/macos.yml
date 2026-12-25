@@ -97,6 +97,7 @@ jobs:
         env:
           CONCENTUS_MACOS_SIGNING: ${{ inputs.signing || 'adhoc' }}
       - name: Install real CLI packages in isolation and refresh the installed client
+        if: ${{ !cancelled() && (steps.desktop.outcome == 'success' || steps.desktop.outputs.app != '') }}
         shell: bash
         run: '"$APP/Contents/MacOS/node" scripts/check-client-setup.mjs "$APP/Contents/Resources/app"'
         env:

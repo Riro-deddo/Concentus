@@ -42,12 +42,11 @@ export function createTaskBudget(spec) {
   const cap = limits?.usd === undefined ? undefined : BigInt(Math.round(limits.usd * 1e6)) * 1000n
   const perCall = Math.min(limits?.outputTokens ?? Infinity, tokenLimit ?? Infinity)
   const allowed = new Set(remaining.map((step) => JSON.stringify([step.provider, step.model])))
+  const receipts = new Map()
   let calls = 0,
     reserved = 0n,
     overage = 0n,
-    reported = 0,
     estimated = 0n,
-    reportedCalls = 0,
     estimatedCalls = 0,
     local = 0
 
@@ -156,6 +155,9 @@ export function createTaskBudget(spec) {
   }
 
   function summary() {
+    let reported = 0
+    for (const value of receipts.values()) reported += value
+    const reportedCalls = receipts.size
     return {
       calls,
       reservedUsd: dollars(reserved),
@@ -189,6 +191,7 @@ export function createTaskBudget(spec) {
     // Synchronous admission before the first await. Keep reservations even
     // on timeout or cancellation: the provider may have accepted the request.
     calls++
+    const requestId = calls
     reserved += reserve
     if (isLocal) local++
     onReserved?.(summary())
@@ -216,10 +219,14 @@ export function createTaskBudget(spec) {
         ...(strict && { maxPrice: { prompt: rate.inputPrice, completion: rate.outputPrice, request: 0 } }),
         ...(step.provider === 'openrouter' && {
           onCost(value) {
-            if (Number.isFinite(value) && value >= 0 && value <= 1000000) {
+            if (Number.isFinite(value) && value >= 0 && value <= 1000000 && value !== cost) {
+              // A provider may repeat or revise the same request's total.
+              // Make the updated amount visible even while the stream is open.
+              receipts.set(requestId, value)
               cost = value
               // Convert exact decimal dollars to whole nanodollars.
               if (strict) cover(charge(1_000_000, value))
+              onBilled?.({ reportedUsd: cost })
             }
           },
           onUsage(usage) {
@@ -231,11 +238,7 @@ export function createTaskBudget(spec) {
         }),
       })
     } finally {
-      if (cost !== undefined) {
-        reported += cost
-        reportedCalls++
-        onBilled?.({ reportedUsd: cost })
-      } else if (rate && input !== undefined && output !== undefined) {
+      if (cost === undefined && rate && input !== undefined && output !== undefined) {
         const amount = charge(input, rate.inputPrice) + charge(output, rate.outputPrice)
         cover(amount)
         estimated += amount

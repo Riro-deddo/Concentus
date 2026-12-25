@@ -1,0 +1,101 @@
+name: Client package maintenance
+
+on:
+  schedule:
+    - cron: '43 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: component-checks-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  pins:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: node scripts/refresh-client-packages.mjs --offline
+      - run: node scripts/check-package-sources.mjs
+
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      changed: ${{ steps.compare.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Stage a reviewable package list in this runner only
+        id: compare
+        run: |
+          set -euo pipefail
+          node scripts/refresh-client-packages.mjs --write
+          if ! git diff --quiet -- server/client-packages.json; then
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+            git diff -- server/client-packages.json > client-packages.patch
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: steps.compare.outputs.changed == 'true'
+        with:
+          name: component-candidate
+          path: |
+            server/client-packages.json
+            client-packages.patch
+          retention-days: 7
+          if-no-files-found: error
+
+  install:
+    needs: compare
+    if: needs.compare.outputs.changed == 'true'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-15, macos-15-intel]
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: component-candidate
+      - run: npm ci --ignore-scripts
+      - run: node scripts/refresh-client-packages.mjs --offline
+      - run: node scripts/check-client-setup.mjs .
+        env:
+          CONCENTUS_CHECK_CLIENTS: all
+
+  verified:
+    needs: install
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: component-candidate
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: verified-component-change
+          path: client-packages.patch
+          if-no-files-found: error
+          retention-days: 14
+      - run: echo "All three platforms passed. Review the patch before updating the release." >> "$GITHUB_STEP_SUMMARY"

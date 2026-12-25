@@ -2,6 +2,7 @@ import type { WorkspaceSpeed } from './workspace-speed.mjs'
 
 export type ProjectProgress = {
   time: number
+  restoredAt?: number
   status: 'started' | 'stopped' | 'answered' | 'pending' | 'applied' | 'discarded' | 'undone'
   files: number
   models: number

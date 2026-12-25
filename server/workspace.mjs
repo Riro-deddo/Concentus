@@ -101,6 +101,7 @@ async function checkInputs(root, files) {
 }
 
 async function ask(clients, session, body, signal, emit, resources, timings, commit) {
+  const started = performance.now()
   const { mode, paths, prompt } = body
   if (
     !['read', 'review', 'auto'].includes(mode) ||
@@ -197,13 +198,25 @@ async function ask(clients, session, body, signal, emit, resources, timings, com
   signal.throwIfAborted()
   if ((await identity(session.root)) !== session.projectKey) expired()
   const accounting = planned ? { budget: budget.summary() } : {}
+  const scope = planned
+    ? { paths, context: { ...context, memberKeys: steps.map(contextKey) }, limits }
+    : { paths: prepared.context.paths }
+  const stats = {
+    mode: mode === 'read' ? 'read' : 'review',
+    speed: body.speed ?? 'balanced',
+    files: files.length,
+    models: steps.length,
+  }
+  function activity() {
+    return { stats, usage, reports, durationMs: Math.round(performance.now() - started), ...accounting }
+  }
   const plan =
     mode === 'read'
       ? { summary: text.trim(), changes: [] }
       : await proposal(session.root, files, text, context?.excluded)
   // Do not expose raw reviewer JSON as a second copy of every edited file.
   reports.at(-1).summary = plan.summary
-  if (!plan.changes.length) return { ...plan, status: 'answered', usage, reports, ...accounting }
+  if (!plan.changes.length) return { ...plan, status: 'answered', ...activity() }
   // Dependencies can change while the reviewer merges code, even if they
   // aren't part of the final diff. Check them before presenting or applying it.
   const inputs = files.filter((f) => !plan.changes.some((change) => change.path === f.path))
@@ -211,12 +224,6 @@ async function ask(clients, session, body, signal, emit, resources, timings, com
   signal.throwIfAborted()
   const token = randomUUID()
   const edit = { token, changes: plan.changes }
-  const stats = {
-    mode: 'review',
-    speed: body.speed ?? 'balanced',
-    files: files.length,
-    models: body.steps.length,
-  }
   // Destructive edits still require review when automatic writes are enabled.
   const auto =
     mode === 'auto' &&
@@ -224,18 +231,18 @@ async function ask(clients, session, body, signal, emit, resources, timings, com
   if (auto) {
     if ((await identity(session.root)) !== session.projectKey) expired()
     await commit(edit.changes, 'auto', signal, () => checkInputs(session.root, inputs))
-    session.undo = { ...edit, stats, summary: plan.summary }
+    session.undo = { ...edit, ...scope, stats, summary: plan.summary, activity: activity() }
   } else
     session.pending = {
       ...edit,
       inputs,
       summary: plan.summary,
-      paths: prepared.context.paths,
-      ...(planned && { context: { ...context, memberKeys: steps.map(contextKey) }, limits }),
+      ...scope,
+      activity: activity(),
       ...accounting,
       stats,
     }
-  return { ...plan, token, usage, reports, ...accounting, status: auto ? 'applied' : 'pending' }
+  return { ...plan, token, ...activity(), status: auto ? 'applied' : 'pending' }
 }
 
 const lifetime = 2 * 60 * 60 * 1000
@@ -337,6 +344,8 @@ export function createWorkspace(clients, resources, dataDir, { canPark = !!dataD
       if (session.pending.archiveTicket) return { ticket: session.pending.archiveTicket }
       // A successful check only covers this particular in-memory review.
       const saved = { ...session.pending }
+      // Per-model responses are only for recovery in this live session.
+      delete saved.activity
       if (saved.verification) saved.verification = { status: 'interrupted', plan: saved.verification.plan }
       const ticket = await saveReview(dataDir, session.projectKey, saved)
       session.pending.archiveTicket = ticket
@@ -354,29 +363,65 @@ export function createWorkspace(clients, resources, dataDir, { canPark = !!dataD
     if (action === 'recover' || action === 'restore') {
       if (action === 'recover' && body.receiptId) {
         const receipt = session.receipts?.get(body.receiptId)
+        if (receipt?.status === 'running') return { operation: 'running' }
+        if (receipt?.status === 'failed') fail(receipt.error, receipt.error)
+        if (!receipt || session.lastReceipt !== body.receiptId) stale()
         if (receipt?.status === 'confirmed') {
+          if (receipt.action === 'snapshot-delete' && session.pending)
+            return execute(
+              { action, id: body.id, token: session.pending.token, language: body.language },
+              signal,
+            )
+          if (['undo', 'discard', 'snapshot-restore', 'snapshot-delete'].includes(receipt.action)) {
+            const folder = await openFolder(root)
+            return {
+              operation: receipt.action,
+              folder: { id: body.id, projectKey: session.projectKey, ...folder, ...features },
+              stats: receipt.stats,
+              count: receipt.count,
+            }
+          }
           if (receipt.result.status === 'answered' && !session.pending) {
             const folder = await openFolder(root)
             return {
               folder: { id: body.id, projectKey: session.projectKey, ...folder, ...features },
               selected: [],
               conflict: false,
-              result: { ...receipt.result, durationMs: 0 },
+              result: receipt.result,
             }
           }
-          if (receipt.token === session.pending?.token && session.pending)
-            return execute({ action, id: body.id, token: receipt.token, language: body.language }, signal)
+          if (receipt.token === session.pending?.token && session.pending) {
+            const review = await execute(
+              { action, id: body.id, token: receipt.token, language: body.language },
+              signal,
+            )
+            if (receipt.action === 'park') review.savedTicket = receipt.result.ticket
+            return review
+          }
           if (receipt.token === session.undo?.token && session.undo) {
             const folder = await openFolder(root)
             const edit = session.undo
             return {
               folder: { id: body.id, projectKey: session.projectKey, ...folder, ...features },
-              selected: edit.changes.filter((c) => c.after !== null).map((c) => c.path),
+              selected: edit.context ? edit.paths.filter((path) => folder.files.includes(path)) : [],
+              context: edit.context,
+              limits: edit.limits,
               conflict: false,
-              result: { status: 'applied', ...edit, durationMs: 0, reports: [] },
+              result: {
+                status: 'applied',
+                token: edit.token,
+                changes: edit.changes,
+                stats: edit.stats,
+                summary: edit.summary,
+                budget: edit.budget,
+                durationMs: 0,
+                reports: [],
+                ...edit.activity,
+              },
             }
           }
         }
+        stale()
       }
       // An in-memory ticket is scoped to one tab. A saved review additionally
       // needs a separate local key and an explicit restore into the same project.
@@ -430,6 +475,7 @@ export function createWorkspace(clients, resources, dataDir, { canPark = !!dataD
           verificationPlan: proposal.verification?.plan,
           reports: [],
           durationMs: 0,
+          ...proposal.activity,
         },
       }
     }
@@ -475,8 +521,8 @@ export function createWorkspace(clients, resources, dataDir, { canPark = !!dataD
           if (session.pending.inputs.length) await checkInputs(root, session.pending.inputs)
           await checkVerification(session, body, identity)
         })
-        const { stats, summary } = session.pending
-        session.undo = { token, changes, stats, summary }
+        const { stats, summary, context, limits, paths, activity, budget } = session.pending
+        session.undo = { token, changes, stats, summary, context, limits, paths, activity, budget }
       }
       session.pending = undefined
       return { ok: true }
@@ -527,10 +573,16 @@ export function createWorkspace(clients, resources, dataDir, { canPark = !!dataD
     seen.add(requestId)
     if (receipts.size >= 4) receipts.delete(receipts.keys().next().value)
     receipts.set(requestId, { status: 'running' })
+    const stats =
+      action === 'undo' ? session.undo?.stats : action === 'discard' ? session.pending?.stats : undefined
     try {
       const result = await execute(body, signal, emit)
+      session.lastReceipt = requestId
       receipts.set(requestId, {
         status: 'confirmed',
+        action,
+        stats,
+        count: action === 'snapshot-restore' ? body.paths.length : undefined,
         result,
         token: result.token ?? result.result?.token ?? body.token,
       })

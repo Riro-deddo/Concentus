@@ -42,7 +42,7 @@ async function run(spec, reply, schedule) {
     assert.equal(rows.filter((r) => r.attempted).length, calls.length)
     assert.match(
       rows.at(-1).note,
-      new RegExp('共调用 ' + calls.length + ' / ' + spec.team.callBudget + ' 次'),
+      new RegExp('已占用 ' + calls.length + ' / ' + spec.team.callBudget + ' 个讨论步骤'),
     )
   }
   return { calls, rows, events, review: material(calls.at(-1)) }
