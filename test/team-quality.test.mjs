@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -77,14 +77,18 @@ test('local labels produce an aggregate report without exposing individual recor
 })
 
 test('offline replay compares the same tasks, stays under budget and preserves the late counterexample', async () => {
-  const { rows, summary } = await evaluate()
+  const { rows, summary, tokens } = await evaluate()
+  if (existsSync(new URL('../node_modules/gpt-tokenizer/package.json', import.meta.url)))
+    assert.equal(tokens, 'o200k_base estimates')
   assert.deepEqual(
     summary.map((s) => s.strategy),
     ['single', 'baseline', 'independent', 'auto'],
   )
   assert.equal(rows.length, 20)
   for (const row of rows) {
-    assert.ok(row.inputTokens > 0 && row.outputTokens > 0 && row.elapsedMs >= 0)
+    assert.ok(row.elapsedMs >= 0)
+    if (tokens !== null) assert.ok(row.inputTokens > 0 && row.outputTokens > 0)
+    else assert.deepEqual([row.inputTokens, row.outputTokens], [null, null])
     assert.ok(row.calls <= row.limit)
     assert.equal(row.usd, null)
     assert.equal(row.reviews, row.models === 1 ? 0 : 1)
@@ -113,5 +117,6 @@ test('offline replay compares the same tasks, stays under budget and preserves t
     assert.deepEqual(arm.corrected, [2, 2])
     assert.deepEqual(arm.corroborated, [0, 5])
   }
+  if (tokens === null) assert.ok(summary.every((s) => s.inputTokens === null && s.outputTokens === null))
   assert.ok(auto.calls < independent.calls)
 })

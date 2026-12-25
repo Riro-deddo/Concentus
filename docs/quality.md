@@ -2,9 +2,9 @@
 
 ## 离线回放 / Offline replay
 
-安装项目依赖后，在仓库根目录运行以下命令。回放使用实际调度逻辑和固定答题规则，不连接模型、不读取账户、不消耗额度。结果用于发现调度回归，无法说明真实模型的答题质量或响应速度。
+在源码目录或解压后的浏览器版目录运行以下命令。无需联网安装依赖也能评测。回放使用实际调度逻辑和固定答题规则，不连接模型、不读取账户、不消耗额度。结果用于发现调度回归，无法说明真实模型的答题质量或响应速度。
 
-After installing the project dependencies, run these commands in the repository root. The production scheduler runs against scripted responders. This exercise uses no accounts, model endpoints or credits. It detects orchestration regressions and cannot establish real model accuracy or latency.
+Run these commands in the repository root or the extracted browser ZIP. No dependency download is required for replay. The production scheduler runs against scripted responders. This exercise uses no accounts, model endpoints or credits. It detects orchestration regressions and cannot establish real model accuracy or latency.
 
 ```sh
 npm run quality
@@ -24,9 +24,9 @@ Each task runs with a single responder, standard live discussion, independent dr
 | `supported` | 相同首答引用同一句原文，检查自动协作能否直接进入检验。Matching drafts quote one shared source. Check whether Auto proceeds straight to review. |
 | `direct` | 提取已知编号，检查自动模式能否只调用一次。Check whether Auto retrieves the supplied parcel code with a single call. |
 
-检验者只能使用实际收到的材料。每题只含一个可核查事实，正确答案附同一份来源，多次转述仍算一份。Token 按 `o200k_base` 估算，耗时只计本机回放，随机器负载而变。美元费用留空。
+检验者只能使用实际收到的材料。每题只含一个可核查事实，正确答案附同一份来源，多次转述仍算一份。安装开发依赖后，Token 按 `o200k_base` 估算。未安装分词器时，Token 数显示为未知，JSON 中为 `null`。耗时只计本机回放，随机器负载而变。美元费用留空。
 
-The reviewer can use only the material it receives. Each task tests one fact with one source. Repetition never adds an independent source. Token counts use `o200k_base` estimates. Timing measures local replay and varies with system load. The fixture reports no dollar cost.
+The reviewer can use only the material it receives. Each task tests one fact with one source. Repetition never adds an independent source. With development dependencies installed, token counts use `o200k_base` estimates. Without the tokenizer they show as unavailable (`null` in JSON). Timing measures local replay and varies with system load. The fixture reports no dollar cost.
 
 ## 真实任务的人工评测 / Human evaluation of real runs
 

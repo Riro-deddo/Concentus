@@ -3,7 +3,6 @@
 import { readFileSync, statSync } from 'node:fs'
 import { setImmediate } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
-import { countTokens } from 'gpt-tokenizer/encoding/o200k_base'
 import { execute, validate } from '../server/engine.mjs'
 import { autoPlan } from '../shared/auto-plan.mjs'
 import { workflow } from '../shared/workflow.mjs'
@@ -147,7 +146,20 @@ const cases = [
 const anchor = 'ASSUME_24'
 const answer = (item) => item.right + '\n“' + item.source + '”'
 
-async function replay(item, strategy, baseline) {
+// The prebuilt browser ZIP contains no node_modules. Resolve the optional
+// counter separately so errors loading an installed package remain visible.
+async function tokenCounter() {
+  let url
+  try {
+    url = import.meta.resolve('gpt-tokenizer/encoding/o200k_base')
+  } catch (error) {
+    if (error.code === 'ERR_MODULE_NOT_FOUND') return null
+    throw error
+  }
+  return (await import(url)).countTokens
+}
+
+async function replay(item, strategy, countTokens, baseline) {
   const auto = strategy === 'auto'
   const prompt = item.question + (item.supplied ? '\n' + item.source : '')
   const selected = ['fixture-1', 'fixture-2', 'fixture-3']
@@ -247,7 +259,10 @@ async function replay(item, strategy, baseline) {
     'Incomplete fixture run for ' + item.id + ' / ' + strategy,
   )
   check(calls.length <= limit, 'Exceeded fixture budget for ' + item.id + ' / ' + strategy)
-  const tokens = (key) => calls.reduce((n, c) => n + countTokens(c[key], { disallowedSpecial: new Set() }), 0)
+  const tokens = (key) =>
+    countTokens === null
+      ? null
+      : calls.reduce((n, c) => n + countTokens(c[key], { disallowedSpecial: new Set() }), 0)
   const correct = result.output === answer(item)
   const after = correct ? 'right' : result.output === item.wrong ? 'wrong' : 'unknown'
   return {
@@ -279,16 +294,17 @@ async function replay(item, strategy, baseline) {
 }
 
 export async function evaluate() {
+  const countTokens = await tokenCounter()
   const rows = []
   for (const item of cases) {
-    const single = await replay(item, 'single')
+    const single = await replay(item, 'single', countTokens)
     rows.push(single)
     for (const strategy of strategies.slice(1))
-      rows.push(await replay(item, strategy, single.claims[0].after))
+      rows.push(await replay(item, strategy, countTokens, single.claims[0].after))
   }
   return {
     kind: 'offline-fixtures',
-    tokens: 'o200k_base estimates',
+    tokens: countTokens ? 'o200k_base estimates' : null,
     time: 'local replay only',
     rows,
     summary: score(rows),
@@ -318,7 +334,9 @@ async function main(argv) {
   if (json) return console.log(JSON.stringify(report, null, 2))
   console.log(
     report.rows
-      ? '离线调度样例，非真实模型跑分。Token 为估算，耗时仅为本地回放。\nOffline fixtures. Token estimates and local replay time only. No model rankings.'
+      ? report.tokens === null
+        ? '离线调度样例，未安装分词器，Token 数未知。耗时仅为本地回放。\nOffline fixtures. Token counts unavailable without the tokenizer. Local replay time only.'
+        : '离线调度样例，非真实模型跑分。Token 为估算，耗时仅为本地回放。\nOffline fixtures. Token estimates and local replay time only. No model rankings.'
       : '本地人工标注 / Local human labels',
   )
   const rate = ([n, d]) => (d ? n + '/' + d : '—')
