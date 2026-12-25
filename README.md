@@ -1,81 +1,127 @@
 # Concentus · 和声
 
-**一个在本机调度多个 AI 模型的工作台。** 你可以让它们各答一份、围绕同一份方案讨论，或接着前一个模型没写完的地方继续。
+**在本机连接多个 AI 模型，比较回答、分工讨论，或让下一个模型接着写。**<br>
+Connect multiple AI models on your computer. Compare answers, discuss a plan as a team, or hand unfinished work to the next model.
 
-由 [Riro-deddo](https://github.com/Riro-deddo) 和 [RS0077](https://github.com/RS0077) 共同开发　·　[English](README.en.md)　·　[使用手册](docs/guide.md)　·　[发行说明](https://github.com/Riro-deddo/Concentus/releases/latest)
+共同开发 / Built by [Riro-deddo](https://github.com/Riro-deddo) & [RS0077](https://github.com/RS0077)
 
-![Concentus 中文工作台，输入任务后可以选择参与模型、主模型、检验模型和调用预算](docs/workbench.png)
+[下载 / Download](#download) · [中文手册](docs/guide.md) · [User guide](docs/guide.en.md) · [English only](README.en.md) · [发行说明 / Releases](https://github.com/Riro-deddo/Concentus/releases/latest)
 
-## 下载与试用
+> **v0.32.1 · 连续对话 / Continuous conversations**<br>
+> 模型回答时，可以先写下一条。往上翻时，新的回复不会打断阅读。点侧栏中的轮次数，就能回看每轮问答。<br>
+> Draft your next question while the model replies. Scroll up without losing your place. Select the turn count in the sidebar to revisit an earlier exchange.<br>
+> [更新说明 / Release notes](docs/releases/v0.32.1.md) · [继续对话](docs/guide.md#继续对话与网页引用) · [Follow-ups](docs/guide.en.md#follow-ups-and-browser-excerpts)
 
-| 平台 | 下载 | 如何打开 |
+![和声工作台，可选择模型、分工与调用预算 / Concentus task editor with model selection, roles and a call budget](docs/workbench.png)
+
+[查看英文界面 / View the English interface](docs/workbench-en.png)
+
+<a id="download"></a>
+
+## 下载与试用 · Download and try it
+
+| 平台 / Platform | 下载 / Download | 首次启动 / First launch |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | [安装版](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-Setup-x64.exe) · [免安装版](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-Windows-x64.zip) | 从开始菜单启动，或将 ZIP 完整解压后运行 `Concentus.exe` |
-| macOS 14+ | [通用版 DMG](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-macOS.dmg) | Apple 芯片与 Intel 共用一份安装包，拖入「应用程序」后打开 |
-| 浏览器版 | [版本号对应的 ZIP](https://github.com/Riro-deddo/Concentus/releases/latest) | 准备 Node.js 22.12+，解压后运行 `node server/index.mjs --open` |
+| Windows 10 / 11 x64 | [安装版 / Installer](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-Setup-x64.exe)<br>[免安装版 / Portable ZIP](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-Windows-x64.zip) | 从开始菜单启动，或完整解压 ZIP 后运行 `Concentus.exe`。<br>Launch from Start, or extract the entire ZIP and open `Concentus.exe`. |
+| macOS 14+ | [通用版 / Universal DMG](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-macOS.dmg) | 将应用拖入「应用程序」。Apple 芯片和 Intel 共用一个安装包。<br>Drag the app to Applications. The same download runs on Apple silicon and Intel. |
+| 浏览器 / Browser | [版本压缩包 / Versioned ZIP](https://github.com/Riro-deddo/Concentus/releases/latest) | 安装 Node.js 22.12+，解压后运行下方命令。<br>Install Node.js 22.12+, extract the versioned ZIP and run the command below. |
 
-桌面版自带 Node.js。Windows 版尚未签名，macOS 版使用临时签名，尚未公证。请从发行页下载并核对 [SHA-256 校验值](https://github.com/Riro-deddo/Concentus/releases/latest/download/SHA256SUMS.txt)。从 v0.23.0 起可以在「设置」里检查更新。
+```sh
+node server/index.mjs --open
+```
 
-> **v0.32.1 · 连续对话**　发送后在同一段对话里看回复。等模型回答时就能写下一条，往上翻时新内容不会打断阅读。侧栏可以展开每轮问答。[使用说明](docs/guide.md#继续对话与网页引用) · [更新说明](docs/releases/v0.32.1.md)
+桌面版自带 Node.js。从 v0.23.0 起，可在「设置」中检查更新。Windows 版尚未签名，macOS 版使用临时签名，未经 Apple 公证。下载后请核对 [SHA-256 校验值](https://github.com/Riro-deddo/Concentus/releases/latest/download/SHA256SUMS.txt)。
 
-第一次打开，点 **我的模型 → 离线演练 → 开始演练**。这条路径使用内置示例，无需账号，也不会调用模型。准备好后，在「我的模型」选用已连接的型号，输入任务，发送前核对参与者和预计调用次数。
+Desktop apps include Node.js. From v0.23.0 onward, check for updates in **Settings**. Windows builds are unsigned. The Mac app is ad hoc signed and has not been notarized by Apple. Verify your download against the [SHA-256 checksums](https://github.com/Riro-deddo/Concentus/releases/latest/download/SHA256SUMS.txt).
 
-## 同一个问题，四种做法
+**先试用，无需账号。** 点 **我的模型 → 离线演练 → 开始演练**。演练使用内置示例，不会调用模型。<br>
+**Try it without an account.** Choose **My models → Offline demo → Start demo**. The demo uses built-in examples and makes no model calls.
 
-假设你要为一场周末读书会做报名页。
+**开始真实任务。** 在「我的模型」选用已连接的模型。新建任务，点「＋」添加文件或引用。确认发送前，核对参与模型、共享内容和预计调用次数。<br>
+**Run a real task.** Choose a connected model in **My models**. Open **New task** and use **+** to add files or excerpts. Check the models, shared content and estimated call count before confirming.
 
-| 模式 | 你可以这样用 | 会发生什么 |
-| --- | --- | --- |
-| 单模型 | 写一段 80 字的活动介绍 | 一个模型独立回答 |
-| 并行对比 | 给我几种不同风格的标题 | 各模型独立作答，可以并排比较差异 |
-| 并行协作 | 同时考虑文案、报名流程和无障碍体验 | 主模型分工，成员提出建议并相互回应，由指定模型检验汇总 |
-| 模型接力 | 继续写完活动手册 | 接近本棒的输出预算且工作未完成时，下一棒接收正文和待办。提前完成就停止 |
+## 同一个问题，四种做法 · Four ways to run a task
 
-协作可选仅分工、逐轮讨论、实时讨论或匿名互评。实时讨论会根据本机资源和服务商反馈调节并发，达成共识或用完调用预算后进入检验。接力预算按每棒输出 Token 计算，无法读取账号剩余额度。
+假设你要为周末读书会做一个报名页。<br>
+Imagine building a signup page for a weekend book club.
 
-- **继续追问**　可以更换模型。独立对比可逐份选择回答，协作和接力默认带上最终答复。长对话会节选。
-- **从断点继续**　意外退出后，在首页或历史记录查看已完成的步骤。核对复用内容、剩余模型和调用上限后再继续。生成到一半的回复需要重新请求。
-- **常用组合**　保存模型搭配、角色和执行方式。想沿用同一套分工处理新问题，载入组合即可。
-
-## 一边看网页，一边改项目
-
-在桌面端点右上角的浏览器图标，拖动分隔线调整宽度。可以打开参考网页，也可以手动输入已经运行的开发地址，例如 `localhost:5173`。收起侧栏会保留标签页。
-
-![Windows 客户端示例，右侧选中读书会网页中的一句话，左侧核对来源、选段并添加批注](docs/browser-preview.png)
-
-1. 在右侧选中网页正文，点 **引用**。检查选段和来源域名，写下「把这句改成更适合第一次来的读者的邀请」。
-2. 点 **加入草稿**，把选段和批注放进新任务、追问或工作区。你可以继续编辑，发送时再交给模型。
-3. 在 **工作区** 选择项目和允许分享的文件。先审阅差异，再决定是否应用修改。项目记忆按文件夹分开保存，只有勾选「本次共享项目记忆」才会随该次任务发送。
-
-浏览器获得焦点时，用 Windows 的 `Ctrl` 或 macOS 的 `⌘` 配合 `L`、`T`、`W`、`R`，分别定位地址栏、新建标签、关闭标签和刷新。更多细节见 [Windows](docs/windows.md) 和 [macOS](docs/macos.md) 使用说明。
-
-## 连接已有账号
-
-| 接入方式 | 使用方法 |
+| 模式 / Mode | 示例 / Example |
 | --- | --- |
-| [本机客户端](docs/guide.md#本机客户端) | 自动检测 Codex、Antigravity、Claude Code、Gemini CLI、Qwen Code 和 Ollama。已连接的客户端直接点「选用」 |
-| 网页版 | 在 DeepSeek、豆包、Kimi 官网登录。手动发送任务，再选中回答点「引用」或粘贴回对应步骤，核对后提交 |
-| API | 配置厂商或 OpenRouter 的 API Key，按可用模型自动调用。聊天订阅和 API 额度可能分开计费 |
-| 账号登录 | 支持本机 Open WebUI 和华为云盘古 IAM。其他网站的密码请只在对应官网输入 |
+| **单模型**<br>Single | 让一个模型写一段 80 字的活动介绍。<br>Ask one model to write a short event description. |
+| **并行对比**<br>Compare | 让各模型独立拟标题，并排比较风格和措辞。<br>Have each model suggest a headline independently, then compare them side by side. |
+| **并行协作**<br>Team | 主模型分配文案、报名流程和无障碍检查，成员相互回应，指定的检验模型汇总建议。<br>The lead assigns copy, signup flow and accessibility checks. Members discuss their findings and a designated reviewer brings them together. |
+| **模型接力**<br>Relay | 编写活动手册时，若当前模型接近本棒的输出上限仍未写完，下一棒接收草稿和待办。写完就停止。<br>When a model nears its output limit with the handbook unfinished, the next model receives the draft and remaining tasks. The relay stops when the work is complete. |
 
-在 Windows x64 和 Mac 上，可以直接安装缺少的命令行组件。Concentus 下载并校验指定版本的官方包，仅写入当前用户的 `~/.concentus/clients`，不做全局安装。Ollama 无需登录，Windows 下载约 1.81 GB，安装后启动本机服务，模型另行下载。
+协作可选仅分工、逐轮讨论、实时讨论或匿名互评。实时讨论会按本机资源和服务商反馈调节并发，达成共识或触及调用预算时进入检验。接力按每棒输出的 Token 设置预算，无法读取账号剩余额度。
 
-桌面侧栏有独立的登录资料，连接页和任务页共用这份资料。网页回填只加入选中文字，方便保留 JSON 等格式。贴错任务原文或重复提交实时讨论中已有的观点时，界面会提醒你。
+Teams support delegation, discussion rounds, live discussion and blind review. Live discussion adjusts concurrency to local resources and provider feedback. A final review follows consensus or the call limit. Relay budgets count output tokens per step. Concentus cannot see your remaining account credit.
 
-模型库默认每日同步。智能榜在有评分时展示 Artificial Analysis 综合智能指数前 30 名。可用权限以实际连接为准。详见[模型库与智能榜](docs/guide.md#模型库与智能榜)和[接入账号](docs/guide.md#接入账号)。
+- **继续追问 / Follow up**<br>
+  可更换模型。并行对比可勾选要引用的回答，协作和接力默认引用最终答复。长对话可能节选。<br>
+  Switch models and choose which comparison answers to include. Teams and relays use the final answer by default. Long conversations may be shortened.
+- **任务留言板 / Task boards**<br>
+  四种模式都能记私密笔记。选择要分享的内容和成员，另行确认预算后再让模型讨论。[使用手册](docs/guide.md#任务留言板)<br>
+  Keep private notes in any mode. Select what to share and with whom, then approve a separate budget for discussion. [User guide](docs/guide.en.md#task-boards)
+- **从断点继续 / Resume**<br>
+  意外退出后，在首页或历史记录核对已完成步骤、剩余模型和调用上限。中断的回答需要重新请求。<br>
+  After an interruption, check completed steps, remaining models and call limits on the home screen or in History. An unfinished reply needs a new request.
+- **常用组合 / Presets**<br>
+  保存模型搭配、角色和执行方式，下次载入后就能处理新问题。<br>
+  Save a lineup, roles and mode to reuse on a new task.
 
-## 数据留在哪里
+## 一边看网页，一边改项目 · Work alongside a web page
 
-工作区快照仅包含本次修改涉及的文件。快照与密钥保存在本机应用数据目录，同一系统账号可以读取。每个项目最多保留最近 30 天内的 20 批快照，支持手动删除。请另行备份整个项目。
+桌面端右上角可打开侧栏浏览器。拖动分隔线调整宽度，收起侧栏会保留标签页。可以打开参考网页，也可以输入已经运行的开发地址，例如 `localhost:5173`。
 
-- 任务历史、常用组合和项目笔记以明文保存在本机配置中。最近记录和未完成断点各保留最多 20 条，受本机空间限制。追问记录有独立的上下文副本，删除原记录后仍需单独清理后续记录。
-- 「设置 → 本机保存草稿」默认关闭。开启后，任务、追问和工作区输入会以明文保存 7 天，含插入的文件文字和网页引用。桌面端待审修改需单独确认暂存，恢复后仍须确认写入。
-- API Key 由本机服务保存在内存中。网页登录状态由对应浏览器管理。引用仅在你操作时提取所选正文，不自动附加地址栏路径和查询参数。
-- 选择云端模型会把任务和相关上下文发送给对应服务商。并行协作、接力和追问可能把一个模型的输出交给另一个模型。请在发送前检查文件、选段和参与者。
+Open the browser at the top right of the desktop app. Drag the divider to resize it. Hiding the panel keeps your tabs open. Browse a reference site or enter the address of a running development server such as `localhost:5173`.
 
-## 源码运行与桌面构建
+![从网页选取读书会文案并核对引用 / Review selected text from a book club website in the desktop browser](docs/browser-preview.png)
 
-使用 Node.js 22.12 或更高版本。
+1. 在右侧选中网页正文，点 **引用**。核对选段和域名，加一句「请把邀请改得更适合第一次来的读者」。<br>
+   Select text and choose **Quote selection**. Check the excerpt and domain. Add a comment such as “Rewrite this invitation for first-time visitors.”
+2. 点 **加入草稿**，把选段和批注放进新任务、追问或工作区。发送前可以继续编辑。<br>
+   Choose **Add to draft** to insert the excerpt and comment into a new task, follow-up or workspace prompt. Edit before sending.
+3. 在 **工作区** 打开项目，查看文件推荐理由并选择共享范围。审阅差异后再决定是否应用修改。项目记忆按文件夹分开保存，只有勾选 **本次共享项目记忆** 才会随该次任务发送。<br>
+   Open a project in **Workspace**. Review file suggestions, choose what to share and inspect the changes before applying them. Project notes stay separate by folder. Select **Share project memory for this task** to include them in a single run.
+
+浏览器获得焦点时，用 Windows 的 `Ctrl` 或 macOS 的 `⌘` 配合 `L`、`T`、`W`、`R`，分别定位地址栏、新建标签、关闭标签和刷新。<br>
+With the browser focused, use `Ctrl` on Windows or `⌘` on Mac with `L`, `T`, `W` and `R` to focus the address bar, open a tab, close a tab and reload.
+
+## 连接已有账号 · Connect your accounts
+
+| 接入方式 / Connection | 使用方法 / How it works |
+| --- | --- |
+| [本机客户端](docs/guide.md#本机客户端)<br>[Local clients](docs/guide.en.md#local-clients) | 自动检测 Codex、Antigravity、Claude Code、Gemini CLI、Qwen Code 和 Ollama。已连接的客户端点「选用」。<br>Concentus detects Codex, Antigravity, Claude Code, Gemini CLI, Qwen Code and Ollama. Select **Use** for a connected client. |
+| 网页版 / Web | 在 DeepSeek、豆包或 Kimi 官网登录并手动发送任务。选中回答点「引用」或粘贴回对应步骤，核对后提交。<br>Sign in on DeepSeek, Doubao or Kimi and send the prompt manually. Quote or paste the answer into the matching step, then review and submit it. |
+| API | 配置厂商或 OpenRouter 的 API Key 后可自动调用。聊天订阅和 API 额度可能分开计费。<br>Use a provider or OpenRouter API key for automatic calls. Chat subscriptions and API usage may be billed separately. |
+| 账号登录 / Accounts | 支持本机 Open WebUI 和华为云盘古 IAM。其他网站的密码只在对应官网输入。<br>Sign in to local Open WebUI or Huawei Cloud Pangu IAM. Enter other website passwords only on the provider’s site. |
+
+Windows x64 和 Mac 可直接安装缺少的命令行组件。Concentus 下载并校验指定版本的官方包，仅安装到当前用户的 `~/.concentus/clients`。Ollama 无需登录，Windows 下载约 1.81 GB。安装后启动本机服务，模型另行下载。
+
+On Windows x64 and Mac, Concentus can download and verify pinned official command-line packages. It installs them under `~/.concentus/clients` for your user account only. Ollama needs no sign-in. The Windows download is about 1.81 GB. Start the local service after installation and download models separately.
+
+桌面侧栏使用独立的登录资料，连接页和任务页共用。网页回填只加入选中文字，保留 JSON 等格式。贴错任务原文或重复提交实时讨论中已有的观点时，界面会提醒你。
+
+The desktop browser shares its own sign-in profile across connections and tasks. Quoting inserts only selected text, preserving formats such as JSON. The app warns if you paste the task itself or repeat a contribution in a live discussion.
+
+模型库默认每日同步。有评分时，智能榜按 Artificial Analysis 综合智能指数展示前 30 名。使用权限以实际连接为准。[模型库与智能榜](docs/guide.md#模型库与智能榜) · [接入账号](docs/guide.md#接入账号)
+
+The catalog refreshes daily by default. When scores are available, the leaderboard shows the top 30 by Artificial Analysis Intelligence Index. Access depends on your connection. [Connect models](docs/guide.en.md#connect-models)
+
+## 数据留在哪里 · Where data goes
+
+| 项目 / Data | 保存和共享方式 / Storage and sharing |
+| --- | --- |
+| 任务记录 / History | 历史、常用组合和项目笔记以明文保存在本机。最近记录和未完成断点各保留最多 20 条，受可用空间限制。删除原记录后，后续追问中的上下文副本需单独清理。<br>History, presets and project notes are stored locally in plain text. History holds up to 20 recent entries and 20 open checkpoints, subject to available space. Delete follow-ups separately to remove their copies of earlier context. |
+| 草稿 / Drafts | 「设置 → 本机保存草稿」默认关闭。开启后，任务、追问和工作区输入连同文件选段和网页引用以明文保留 7 天。桌面端待审修改需单独确认暂存，恢复后仍须确认写入。<br>**Settings → Save drafts on this device** is off by default. When enabled, prompts and excerpts stay in plain text for seven days. Saving a pending review on desktop and applying it later each require confirmation. |
+| 项目快照 / Snapshots | 仅保存受影响的文件。快照和密钥存放在本机应用数据目录，同一系统账号可读取。每个项目最多保留近 30 天内的 20 批，可手动删除。请另行备份完整项目。<br>Snapshots cover only affected files. The same OS account can access them and their key in local app data. Each project keeps up to 20 batches for 30 days. Delete them manually as needed and back up the full project separately. |
+| 登录信息 / Credentials | 本机服务在内存中保管 API Key。浏览器管理网页登录状态。引用时只提取选中文字，不附加地址栏路径和查询参数。<br>The local service keeps API keys in memory. The browser manages website sessions. Quotes include the selected text and omit the address bar path and query parameters. |
+| 云端调用 / Cloud requests | 服务商会收到任务和相关上下文。协作、接力和追问可能把一个模型的输出交给另一个模型。发送前请检查文件、选段和参与者。<br>Providers receive the task and relevant context. Teams, relays and follow-ups may pass one model’s output to another. Review files, excerpts and participants before sending. |
+
+## 源码运行与桌面构建 · Build from source
+
+使用 Node.js 22.12 或更高版本。<br>
+Use Node.js 22.12 or later.
 
 ```sh
 git clone https://github.com/Riro-deddo/Concentus.git
@@ -86,15 +132,23 @@ npm test
 npm start
 ```
 
-`npm start` 打开浏览器版。要使用原生侧边浏览器，请在 Windows 运行 `npm run desktop:windows` 或在 Mac 运行 `npm run desktop:macos`。构建要求见 [Windows 指南](docs/windows.md#building-on-windows) 和 [macOS 指南](docs/macos.md)。
+`npm start` 打开浏览器版。要使用原生侧栏浏览器，请按平台构建桌面版。<br>
+`npm start` opens the browser edition. Build the desktop app for your platform to use the native side browser.
 
-[架构与参考项目](docs/design.md) · [模型库维护](docs/maintenance.md) · [构建与发布](docs/releases.md) · [反馈问题](https://github.com/Riro-deddo/Concentus/issues)
+- [Windows 构建指南 / Windows build guide](docs/windows.md#building-on-windows) · `npm run desktop:windows`
+- [macOS 构建指南 / macOS build guide](docs/macos.md#building-on-macos) · `npm run desktop:macos`
 
-## 署名与许可
+[架构与参考项目 / Design](docs/design.md) · [模型库维护 / Catalog maintenance](docs/maintenance.md) · [构建与发布 / Releases](docs/releases.md) · [反馈问题 / Issues](https://github.com/Riro-deddo/Concentus/issues)
 
-- [Riro-deddo](https://github.com/Riro-deddo) 开发了多模型协作、项目记忆和客户端更新功能。
-- [RS0077](https://github.com/RS0077) 改进了[网页回复回填](https://github.com/Riro-deddo/Concentus/pull/1)，并加入了[连续追问](https://github.com/Riro-deddo/Concentus/pull/2)和[桌面侧栏浏览器](https://github.com/Riro-deddo/Concentus/pull/3)。
+## 署名与许可 · Credits and license
+
+- [Riro-deddo](https://github.com/Riro-deddo) 开发了多模型协作、项目记忆和客户端更新功能。<br>
+  Built multi-model collaboration, project memory and in-app updates.
+- [RS0077](https://github.com/RS0077) 改进了[网页回复回填](https://github.com/Riro-deddo/Concentus/pull/1)，并加入了[连续追问](https://github.com/Riro-deddo/Concentus/pull/2)和[桌面侧栏浏览器](https://github.com/Riro-deddo/Concentus/pull/3)。<br>
+  Improved [web reply handling](https://github.com/Riro-deddo/Concentus/pull/1) and added [follow-up conversations](https://github.com/Riro-deddo/Concentus/pull/2) and the [desktop side browser](https://github.com/Riro-deddo/Concentus/pull/3).
 
 Copyright © 2026 [Riro-deddo](https://github.com/Riro-deddo)
 
 本项目采用 [MIT + NO CLAUDE License（MITNC-1.0）](LICENSE)，包含针对特定主体的使用限制。详见[许可原文](LICENSE)及[第三方声明](THIRD_PARTY_NOTICES.md)。
+
+The [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) restricts use by certain parties. See the [license terms](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md).
