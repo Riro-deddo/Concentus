@@ -9,6 +9,7 @@ async function checkRecovery(again, root, inspectClient = false, prior = '', fin
   const note = 'Keep task state local to this project.'
   const draft = 'Unsent project A task across a restart.'
   const prompt = 'Plan a weekend book club.'
+  const decision = 'Keep the Saturday time slot. 周六保留原时段。'
   function assert(value, detail) {
     if (!value) throw Error(detail)
   }
@@ -110,6 +111,25 @@ async function checkRecovery(again, root, inspectClient = false, prior = '', fin
     await wait(() => !query('dialog[open]'), 'settings closing')
     await click('aside nav button:nth-child(2)')
     const field = await open('Project A')
+    // Exercise the installed board and its real local service across all
+    // three hosts. A local post must not require or call a model.
+    await click('.ws-tab-board')
+    if (!again) {
+      await element('.board-empty')
+      type(await element('.board-compose textarea'), decision)
+      await click('.board-post')
+      await click('.board-pin')
+    }
+    await wait(() => query('.board-pinned')?.textContent.trim().endsWith('1'), 'saved board decision')
+    assert((await element('.board-body')).textContent === decision, 'board text changed')
+    assert(!query('.board-usage'), 'unexpected model run on the board')
+    if (finish) {
+      await click('.board-clear')
+      await click('.board-confirm-clear')
+      await element('.board-empty')
+    }
+    await click('.ws-tab-task')
+    await wait(() => !query('.ws-board'), 'board closing')
     if (!again) {
       assert(!field.value && !history().length, 'expected an empty profile')
       type(field, note)
@@ -183,6 +203,10 @@ async function checkRecovery(again, root, inspectClient = false, prior = '', fin
     await click('dialog[open] .dialog-inner > .line > button.icon')
     await wait(() => !query('dialog[open]'), 'snapshots closing')
     assert(!(await open('Project B')).value, 'notes crossed project boundary')
+    await click('.ws-tab-board')
+    await element('.board-empty')
+    assert(!query('.board-body'), 'board crossed project boundary')
+    await click('.ws-tab-task')
     assert(!(await element('.ws-compose textarea')).value, 'draft crossed project boundary')
     await click('button.ws-memory-cancel')
     assert((await open('Project A')).value === note, 'original project notes changed')

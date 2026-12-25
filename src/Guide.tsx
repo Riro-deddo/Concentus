@@ -14,6 +14,13 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
         )}
       </p>
       <p>
+        <b>{t('协作留言板', 'Collaboration board')}</b>{' '}
+        {t(
+          '打开项目后切到留言板，添加成员，再选择公开或 @ 某个模型。可置顶决定、加入任务或在讨论中插话。读写本地留言不调用模型。确认次数和预算后才开始回复。离开留言板会停止自动回复，未读留言下次可继续处理。',
+          'Open a project and switch to the board. Add members, post to everyone or address one model. Pin decisions, add a message to a task or intervene. Local reading and writing make no model calls. Confirm a limit to start replies. Leaving stops automation and retains unread messages.',
+        )}
+      </p>
+      <p>
         <b>{t('项目快照', 'Snapshots')}</b>{' '}
         {t(
           '每次写入前备份受影响的文件。重新打开原项目，预览差异并按文件恢复。快照和密钥都保存在本机应用数据中，每个项目保留最近 30 天内最多 20 批。',

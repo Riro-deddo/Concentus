@@ -1,0 +1,477 @@
+import { randomUUID } from 'node:crypto'
+import { translator } from '../shared/language.mjs'
+import { validWorkspaceStep, workspaceChoices } from '../shared/workspace-models.mjs'
+import { createBoardStore } from './board-store.mjs'
+import { createBoardInvoker } from './board-invoke.mjs'
+import { BudgetError } from './task-budget.mjs'
+
+const key = ({ provider, model }) => provider + ':' + model
+const initial = () => ({ revision: 0, seq: 0, members: [], messages: [], read: {} })
+const integer = (n) => Number.isSafeInteger(n) && n >= 0
+const amount = (n) => Number.isFinite(n) && n >= 0
+const money = (n) =>
+  n === undefined || (amount(n) && n >= 0.000001 && n <= 1000 && Math.round(n * 1e6) / 1e6 === n)
+const uuid = (s) => typeof s === 'string' && /^[a-f0-9]{8}-[a-f0-9-]{27}$/.test(s)
+const owned = new Set()
+
+// Two local service instances can share application data. An interrupted
+// approval never authorizes work, and a live one cannot be replaced.
+function inUse(run) {
+  if (run?.status !== 'active') return false
+  if (run.pid === process.pid) return owned.has(run.token)
+  if (!Number.isSafeInteger(run.pid) || run.pid < 1 || run.pid > 2147483647) invalid()
+  try {
+    process.kill(run.pid, 0)
+    return true
+  } catch (error) {
+    return error.code !== 'ESRCH'
+  }
+}
+const validText = (s) =>
+  typeof s === 'string' &&
+  s.length <= 4000 &&
+  !!s.trim() &&
+  !/[\x00-\x08\x0b\x0c\x0e-\x1f\uD800-\uDFFF]/u.test(s)
+const validMembers = (m) =>
+  Array.isArray(m) && m.length <= 100 && m.every(validWorkspaceStep) && new Set(m.map(key)).size === m.length
+function validAuthor(id) {
+  if (id === 'user') return true
+  if (typeof id !== 'string' || !id.includes(':')) return false
+  const i = id.indexOf(':')
+  return validWorkspaceStep({ provider: id.slice(0, i), model: id.slice(i + 1) })
+}
+function invalid() {
+  throw Error('Invalid board')
+}
+function validate(board) {
+  const { revision, seq, members, messages, read, run } = board
+  if (
+    !integer(revision) ||
+    !integer(seq) ||
+    !validMembers(members) ||
+    !read ||
+    typeof read !== 'object' ||
+    Array.isArray(read) ||
+    Object.entries(read).some(([id, n]) => !validAuthor(id) || !integer(n) || n > seq) ||
+    !Array.isArray(messages) ||
+    messages.length > 500
+  )
+    invalid()
+  let last = 0
+  for (const { id, at, from, to, text, replyTo, pinned } of messages) {
+    if (
+      !integer(id) ||
+      id <= last ||
+      id > seq ||
+      !integer(at) ||
+      !validAuthor(from) ||
+      from === to ||
+      (to !== '*' && !validAuthor(to)) ||
+      !validText(text) ||
+      (replyTo !== undefined && (!integer(replyTo) || replyTo >= id || !replyTo)) ||
+      (pinned !== undefined && typeof pinned !== 'boolean')
+    )
+      invalid()
+    last = id
+  }
+  if (
+    run !== undefined &&
+    (!uuid(run.token) ||
+      !integer(run.calls) ||
+      !integer(run.limit) ||
+      run.limit < 1 ||
+      run.limit > 100 ||
+      run.calls > run.limit ||
+      !money(run.usd) ||
+      !amount(run.spent) ||
+      !amount(run.reserved) ||
+      !integer(run.unknown) ||
+      run.unknown > run.calls ||
+      !['active', 'stopped', 'budget', 'limit', 'error', 'interrupted'].includes(run.status))
+  )
+    invalid()
+}
+
+function append(board, from, to, text, replyTo) {
+  if (!validText(text) || board.messages.length >= 500) invalid()
+  board.messages.push({
+    id: ++board.seq,
+    at: Date.now(),
+    from,
+    to,
+    text: text.trim(),
+    ...(replyTo && { replyTo }),
+  })
+}
+class Notice extends Error {}
+const conflict = () => Object.assign(Error(), { code: 'conflict' })
+const full = (t) => t('留言已达 500 条，请先删除部分留言。', 'Board is full. Delete some messages first.')
+function edit(board, body, t) {
+  const { action, to, text, replyTo } = body
+  const ids = new Set(board.members.map(key))
+  if (action === 'clear') {
+    delete board.run
+    Object.assign(board, initial(), { revision: board.revision })
+  } else if (action === 'members') {
+    if (!validMembers(body.members)) invalid()
+    board.members = body.members.map(({ provider, model }) => ({ provider, model }))
+    // Preserve delivery cursors when a previously selected member comes back.
+    const retained = new Set([...board.members.map(key), ...board.messages.flatMap((m) => [m.from, m.to])])
+    for (const id of Object.keys(board.read))
+      if (!retained.has(id) && !board.messages.some((m) => m.to === '*')) delete board.read[id]
+  } else if (action === 'post') {
+    if (board.messages.length >= 500) throw new Notice(full(t))
+    if (!validText(text) || (to !== '*' && !ids.has(to)))
+      throw new Notice(t('请核对留言和收件人。', 'Check the message and recipient.'))
+    if (replyTo !== undefined) {
+      const ref = board.messages.find((m) => m.id === replyTo)
+      if (!ref || (ref.to !== '*' && ![ref.from, ref.to].includes(to)))
+        throw new Notice(
+          t('定向留言只能回复给原参与者。', 'Only original participants can receive a directed reply.'),
+        )
+    }
+    append(board, 'user', to, text, replyTo)
+  } else if (action === 'pin' || action === 'delete') {
+    const index = board.messages.findIndex((m) => m.id === body.message)
+    if (index < 0) throw conflict()
+    if (action === 'pin') board.messages[index].pinned = !board.messages[index].pinned
+    else {
+      board.messages.splice(index, 1)
+      for (const m of board.messages) if (m.replyTo === body.message) delete m.replyTo
+    }
+  } else invalid()
+}
+
+// Exactly one unread trigger per call. Never advance over a private message
+// when processing a later public post, even when history has been shortened.
+function nextTurn(state, available, cursor) {
+  for (let i = 0; i < state.members.length; i++) {
+    const index = (cursor + i) % state.members.length
+    const member = state.members[index],
+      id = key(member)
+    if (available && !available.has(id)) continue
+    const read = state.read[id] ?? 0
+    const trigger = state.messages.find((m) => m.id > read && m.from !== id && (m.to === '*' || m.to === id))
+    if (trigger) return { member, id, read, trigger, index }
+  }
+}
+function context(state, { id, trigger }) {
+  return state.messages.filter(
+    (m) =>
+      m.id <= trigger.id &&
+      (m.to === '*' ||
+        (trigger.to !== '*' &&
+          ((m.from === trigger.from && m.to === id) || (m.to === trigger.from && m.from === id)))),
+  )
+}
+
+// Only an explicit approval in a live view can start a turn. The durable
+// record contains receipts, never a reusable authorization or provider key.
+export function createBoardService({
+  dataDir,
+  clients,
+  resolve,
+  acquire,
+  now = Date.now,
+  heartbeatMs = 30000,
+  lifetimeMs = 1800000,
+  delayMs = 900,
+  probeMs = 5000,
+}) {
+  const store = createBoardStore(dataDir, { initial, validate })
+  const approvals = new Map()
+  let closed = false
+  function live(session) {
+    return (
+      !closed &&
+      approvals.get(session.project) === session &&
+      !session.controller.signal.aborted &&
+      now() < session.until &&
+      now() - session.seen < heartbeatMs
+    )
+  }
+  function renew(session) {
+    session.seen = now()
+    clearTimeout(session.timer)
+    session.timer = setTimeout(
+      () => void stop(session, 'stopped').catch(() => {}),
+      Math.max(1, Math.min(heartbeatMs, session.until - now())),
+    ).unref()
+  }
+  // Automated receipts can race a user intervention. Merge on the latest
+  // revision only if the approval is still current. User edits never rebase.
+  async function record(session, mutate) {
+    for (let n = 0; n < 8; n++) {
+      const state = await store.read(session.project)
+      if (state.run?.token !== session.token || state.run.status !== 'active') throw conflict()
+      try {
+        return await store.change(session.project, state.revision, (b) => {
+          if (b.run?.token !== session.token || b.run.status !== 'active') throw conflict()
+          mutate(b, b.run)
+        })
+      } catch (error) {
+        if (error.code !== 'conflict') throw error
+      }
+    }
+    throw conflict()
+  }
+  function release(session) {
+    owned.delete(session.token)
+    clearTimeout(session.timer)
+    if (approvals.get(session.project) === session) approvals.delete(session.project)
+    session.controller.abort()
+  }
+  async function stop(session, status, reason) {
+    if (session.stopping) return session.stopping
+    session.controller.abort()
+    clearTimeout(session.timer)
+    session.stopping = record(session, (_, run) => {
+      run.calls = session.sent
+      Object.assign(run, session.receipts)
+      run.status = status
+      if (reason) run.reason = reason
+    }).finally(() => release(session))
+    return session.stopping
+  }
+  function inspect(session) {
+    if (!live(session)) throw Error('Approval expired')
+  }
+  async function dispatch(s) {
+    const { project, controller, language } = s
+    const signal = controller.signal,
+      t = translator(language)
+    let releaseLock
+    try {
+      const state = await store.read(project)
+      inspect(s)
+      if (state.run?.token !== s.token || state.run.status !== 'active') return release(s)
+      if (state.run.calls >= state.run.limit) return await stop(s, 'limit')
+      if (!nextTurn(state, null, s.cursor)) return
+      if (state.messages.length >= 500) return await stop(s, 'error', full(t))
+      releaseLock = acquire()
+      if (!releaseLock) return
+      if ((await resolve(s.id)) !== project) throw Error('Project changed')
+      let choices
+      try {
+        choices = workspaceChoices(await clients.discover())
+      } catch {
+        s.next = now() + probeMs
+        return
+      }
+      inspect(s)
+      const turn = nextTurn(state, new Set(choices.map(key)), s.cursor)
+      if (!turn) {
+        s.next = now() + probeMs
+        return
+      }
+      const { member, id, read, trigger, index } = turn
+      s.current = id
+      s.started = false
+      const reply = await s.invoker.invoke({
+        member,
+        read,
+        messages: context(state, turn),
+        signal,
+        onStart: async () => {
+          inspect(s)
+          if ((await resolve(s.id)) !== project) throw Error('Project changed')
+          await record(s, (b, run) => {
+            inspect(s)
+            if (
+              run.calls >= run.limit ||
+              b.messages.length >= 500 ||
+              (b.read[id] ?? 0) !== read ||
+              !b.messages.some((m) => m.id === trigger.id) ||
+              !b.members.some((m) => key(m) === id)
+            )
+              throw conflict()
+            run.calls++
+            Object.assign(run, s.totals)
+          })
+        },
+        onSent: () => {
+          s.sent++
+          s.started = true
+          s.receipts = s.totals
+        },
+        onWithdraw: async () => {
+          await record(s, (_, run) => {
+            run.calls--
+            Object.assign(run, s.totals)
+          })
+        },
+        onCharge: (totals) => {
+          s.totals = totals
+          if (s.started && live(s)) {
+            s.receipts = totals
+            // Record confirmed usage even if a provider stalls before EOF.
+            void record(s, (_, run) => Object.assign(run, s.totals)).catch(() => {})
+          }
+        },
+      })
+      inspect(s)
+      const saved = await record(s, (b, run) => {
+        inspect(s)
+        Object.assign(run, s.totals)
+        if (reply) append(b, id, reply.to, reply.text, trigger.id)
+        b.read[id] = trigger.id
+        if (run.usd !== undefined && run.spent + run.reserved >= run.usd) run.status = 'budget'
+        else if (run.calls >= run.limit) run.status = 'limit'
+      })
+      s.cursor = index + 1
+      s.next = now() + delayMs
+      if (saved.run.status !== 'active') release(s)
+    } catch (error) {
+      if (!signal.aborted)
+        await stop(
+          s,
+          error instanceof BudgetError ? 'budget' : 'error',
+          error instanceof BudgetError
+            ? error.message
+            : t(
+                '回复未完成，未读留言已保留。请检查连接和用量后再启动。',
+                'No reply was saved. Check the connection and usage before restarting.',
+              ),
+        ).catch(() => {})
+    } finally {
+      releaseLock?.()
+      s.started = false
+      s.current = undefined
+      s.pending = false
+    }
+  }
+  function tick(s) {
+    if (s.pending || !live(s) || now() < s.next) return
+    s.pending = true
+    void dispatch(s)
+  }
+  function present(board, s, owner) {
+    const { run } = board
+    const active = !!s && live(s) && run?.token === s.token && run.status === 'active'
+    if (run) {
+      if (!active && run.status === 'active' && !inUse(run)) run.status = 'interrupted'
+      delete run.token
+      delete run.pid
+    }
+    return { board, active, mine: active && owner === s.owner, current: active ? s.current : undefined }
+  }
+  async function handle(body) {
+    const t = translator(body?.language)
+    let project
+    try {
+      const { id, owner, revision, action, language } = body
+      if (closed || !uuid(owner) || !['en', 'zh'].includes(language)) invalid()
+      project = await resolve(id)
+      let session = approvals.get(project)
+      if (session && !live(session)) {
+        await stop(session, 'stopped')
+        session = undefined
+      }
+      function guard(board) {
+        if (board.run?.token !== approvals.get(project)?.token && inUse(board.run))
+          throw new Notice(
+            t(
+              '另一个本地服务正在运行此讨论，请先在原窗口停止。',
+              'Another local service is running this discussion. Stop it there first.',
+            ),
+          )
+      }
+      const mine = !!session && session.owner === owner && session.id === id
+      if (action === 'leave' || action === 'stop') {
+        if (session && (action === 'stop' || mine)) await stop(session, 'stopped')
+        if (action === 'leave') return {}
+      }
+      if (['read', 'stop'].includes(action)) {
+        if (mine && action === 'read' && live(session)) {
+          renew(session)
+          tick(session)
+        }
+        const board = await store.read(project)
+        guard(board)
+        const result = present(board, approvals.get(project), owner)
+        if (action === 'read' && body.knownRevision === board.revision) {
+          delete result.board
+          result.unchanged = true
+        }
+        return result
+      }
+      if (!integer(revision)) throw conflict()
+      if (action === 'start') {
+        const { calls, usd } = body
+        if (!integer(calls) || calls < 1 || calls > 100 || !money(usd))
+          throw new Notice(t('请检查调用次数和费用上限。', 'Check the call and spending limits.'))
+        const prior = await store.read(project)
+        guard(prior)
+        if (prior.revision !== revision || approvals.has(project)) throw conflict()
+        if (!prior.members.length) throw new Notice(t('请先添加成员。', 'Add at least one member.'))
+        if (prior.messages.length >= 500) throw new Notice(full(t))
+        const invoker = createBoardInvoker({ members: prior.members, language, calls, usd, clients })
+        const token = randomUUID()
+        const board = await store.change(project, revision, (b) => {
+          b.run = {
+            token,
+            pid: process.pid,
+            status: 'active',
+            limit: calls,
+            calls: 0,
+            spent: 0,
+            reserved: 0,
+            unknown: 0,
+            ...(usd !== undefined && { usd }),
+          }
+        })
+        const s = {
+          project,
+          id,
+          owner,
+          token,
+          controller: new AbortController(),
+          language,
+          invoker,
+          next: 0,
+          until: now() + lifetimeMs,
+          cursor: 0,
+          sent: 0,
+          receipts: { spent: 0, reserved: 0, unknown: 0 },
+        }
+        if (closed) throw conflict()
+        owned.add(token)
+        approvals.set(project, s)
+        renew(s)
+        tick(s)
+        return present(board, s, owner)
+      }
+      const board = await store.change(project, revision, (b) => {
+        guard(b)
+        if (approvals.has(project) && !['post', 'pin'].includes(action))
+          throw new Notice(t('请先停止自动回复。', 'Stop automatic replies first.'))
+        if (!approvals.has(project) && b.run?.status === 'active') b.run.status = 'interrupted'
+        // Keep room for the answer being generated.
+        if (action === 'post' && session && b.messages.length >= 499) throw new Notice(full(t))
+        edit(b, body, t)
+      })
+      if (mine && action === 'post') tick(session)
+      return present(board, approvals.get(project), owner)
+    } catch (error) {
+      const message =
+        error instanceof Notice || error instanceof BudgetError
+          ? error.message
+          : error?.code === 'conflict'
+            ? t('留言板有更新，请核对后重试。', 'Board changed. Review the latest messages and try again.')
+            : !project
+              ? t('项目已关闭或已更改，请重新打开。', 'Project closed or changed. Reopen the folder.')
+              : t(
+                  '留言板操作失败，请检查本地存储及输入。',
+                  'Board request failed. Check local storage and input.',
+                )
+      return { error: message }
+    }
+  }
+  return {
+    handle,
+    close() {
+      closed = true
+      for (const s of approvals.values()) release(s)
+    },
+  }
+}

@@ -32,6 +32,7 @@ const views = [
   'Results',
   'AnswerDiff',
   'Workspace',
+  'Board',
   'LocalStoragePanel',
   'HealthPanel',
 ]

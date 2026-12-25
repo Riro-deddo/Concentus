@@ -1,0 +1,313 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtemp, rm, writeFile, realpath } from 'node:fs/promises'
+import { once } from 'node:events'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { setTimeout as wait } from 'node:timers/promises'
+import { createBoardService } from '../server/board.mjs'
+import { createApp } from '../server/http.mjs'
+
+const a = { provider: 'codex', model: '' },
+  b = { provider: 'ollama', model: 'qwen:7b' }
+const codex = 'codex:',
+  qwen = 'ollama:qwen:7b'
+const available = [
+  { id: 'codex', status: 'ready', models: [] },
+  { id: 'ollama', status: 'ready', models: [b.model], verifiedModels: [b.model] },
+]
+const owner = randomUUID(),
+  other = randomUUID()
+async function setup(t, options = {}) {
+  const dataDir = await realpath(await mkdtemp(join(tmpdir(), 'Board ')))
+  t.after(() => rm(dataDir, { recursive: true, force: true, maxRetries: 5 }))
+  const calls = []
+  let service,
+    locked = false,
+    clock = 1
+  const clients = {
+    discover: async () => available,
+    invoke: async ({ prompt }) => {
+      const request = JSON.parse(prompt.split('\n').at(-1))
+      calls.push(request)
+      return options.answer?.(request) ?? '{"silent":true}'
+    },
+  }
+  function restart() {
+    service?.close()
+    service = createBoardService({
+      clients,
+      dataDir,
+      now: () => clock,
+      resolve: async (id) => id.repeat(64),
+      delayMs: 0,
+      probeMs: 0,
+      acquire: () => {
+        if (locked) return
+        locked = true
+        return () => {
+          locked = false
+        }
+      },
+    })
+  }
+  restart()
+  t.after(() => service.close())
+  const opts = { language: 'en', owner, id: 'a' }
+  const request = async (action = 'read', props = {}) => service.handle({ ...opts, action, ...props })
+  const action = async (action, props = {}) => {
+    const revision = (await request('read', { owner: other })).board.revision
+    const res = await request(action, { revision, ...props })
+    assert.equal(res.error, undefined)
+    return res
+  }
+  async function until(check) {
+    let res
+    for (let i = 0; i < 400; i++) {
+      res = await request()
+      assert.equal(res.error, undefined)
+      if (check(res)) return res
+      await wait(10)
+    }
+    assert.fail('Board did not settle ' + JSON.stringify(res))
+  }
+  return { calls, clients, request, action, until, restart, dataDir, advance: (ms) => (clock += ms) }
+}
+test('private turns never enter the public board or cross into another recipient context', async (t) => {
+  const f = await setup(t, { answer: (q) => JSON.stringify({ to: '*', text: 'Response ' + q.trigger.id }) })
+  await f.action('members', { members: [a, b] })
+  await f.action('post', { to: codex, text: 'PRIVATE-A' })
+  await f.action('pin', { message: 1 })
+  await f.action('post', { to: qwen, text: 'PRIVATE-B' })
+  await f.action('post', { to: '*', text: 'open' })
+  await f.action('start', { calls: 4 })
+  const { board } = await f.until((r) => !r.active)
+  assert.equal(board.run.status, 'limit')
+  assert.equal(board.run.calls, 4)
+  assert.deepEqual(
+    f.calls.map((m) => m.you),
+    [codex, qwen, codex, qwen],
+  )
+  assert.deepEqual(
+    f.calls.map((m) => m.trigger.id),
+    [1, 2, 3, 3],
+  )
+  assert.doesNotMatch(JSON.stringify(f.calls.slice(1)), /PRIVATE-A/)
+  assert.doesNotMatch(JSON.stringify(f.calls.slice(2)), /PRIVATE-B/)
+  assert.deepEqual(
+    board.messages.slice(3, 5).map((m) => m.to),
+    ['user', 'user'],
+  )
+  assert.equal(board.read[codex], 3)
+  assert.equal(board.read[qwen], 3)
+})
+test('model-to-model question is delivered to that peer only, with the original public context', async (t) => {
+  const f = await setup(t, {
+    answer: (q) =>
+      q.trigger.id === 1 && q.you === codex
+        ? JSON.stringify({ to: qwen, text: 'check this' })
+        : q.trigger.id === 2
+          ? JSON.stringify({ to: codex, text: 'checked' })
+          : '{"silent":true}',
+  })
+  await f.action('members', { members: [a, b] })
+  await f.action('post', { to: '*', text: 'public decision' })
+  await f.action('pin', { message: 1 })
+  await f.action('start', { calls: 4 })
+  const { board } = await f.until((r) => !r.active)
+  assert.deepEqual(
+    f.calls.map((m) => m.trigger.id),
+    [1, 1, 2, 3],
+  )
+  assert.equal(f.calls[2].pinnedDecisions[0].text, 'public decision')
+  assert.equal(board.messages.at(-1).to, codex)
+  assert.equal(board.messages.at(-1).replyTo, 2)
+  assert.equal(board.messages.length, 3)
+})
+test('offline recipient waits without charge, survives restart and needs new consent', async (t) => {
+  const f = await setup(t)
+  await f.action('members', { members: [a, b] })
+  await f.action('post', { to: qwen, text: 'pending' })
+  f.clients.discover = async () => available.slice(0, 1)
+  await f.action('start', { calls: 2 })
+  await wait(70)
+  assert.equal((await f.request()).board.run.calls, 0)
+  f.restart()
+  f.clients.discover = async () => available
+  const old = await f.request()
+  assert.equal(old.active, false)
+  assert.equal(old.board.run.status, 'interrupted')
+  assert.equal(f.calls.length, 0)
+  assert.equal((await f.request('read', { id: 'b' })).board.messages.length, 0)
+  await f.action('start', { calls: 1 })
+  const { board } = await f.until((r) => !r.active)
+  assert.equal(board.read[qwen], 1)
+  assert.equal(f.calls.length, 1)
+  await f.action('post', { text: 'second', to: qwen })
+  f.clients.discover = async () => []
+  await f.action('start', { calls: 1 })
+  await wait(60)
+  f.clients.discover = async () => available
+  await f.until((r) => !r.active)
+  assert.equal(f.calls.length, 2)
+})
+test('intervention while generating preserves both records and prevents stale edits or duplicate approvals', async (t) => {
+  const f = await setup(t)
+  let release
+  f.clients.invoke = () =>
+    new Promise((r) => {
+      release = r
+    })
+  await f.action('members', { members: [a] })
+  const revision = (await f.action('post', { to: '*', text: 'start' })).board.revision
+  const results = await Promise.all(
+    [owner, other].map((w) => f.request('start', { owner: w, calls: 1, revision })),
+  )
+  assert.equal(results.filter((r) => r.active).length, 1)
+  await f.until(() => !!release)
+  const before = await f.action('post', { to: codex, text: 'change course' })
+  assert.equal(before.board.run.calls, 1)
+  assert.ok((await f.request('clear', { revision: before.board.revision })).error)
+  release(JSON.stringify({ to: '*', text: 'reply' }))
+  const { board } = await f.until((r) => !r.active)
+  assert.equal(board.read[codex], 1)
+  assert.deepEqual(
+    board.messages.map((m) => m.text),
+    ['start', 'change course', 'reply'],
+  )
+  assert.ok((await f.request('post', { text: 'stale', to: '*', revision })).error)
+})
+test('leaving the owner view aborts, preserves usage, ignores late text and keeps the message unread', async (t) => {
+  const f = await setup(t)
+  const remote = { provider: 'openrouter', model: 'vendor/model' }
+  f.clients.discover = async () => [
+    { id: 'openrouter', status: 'configured', models: [remote.model], verifiedModels: [remote.model] },
+  ]
+  let signal, release
+  f.clients.invoke = async (req) => {
+    signal = req.signal
+    req.onCost?.(0.007)
+    return new Promise((r) => {
+      release = r
+    })
+  }
+  await f.action('members', { members: [remote] })
+  await f.action('post', { to: 'openrouter:vendor/model', text: 'hold' })
+  await f.action('start', { calls: 3 })
+  await f.until(() => !!signal)
+  await f.request('leave', { owner: other })
+  assert.equal(signal.aborted, false)
+  await f.request('leave')
+  assert.equal(signal.aborted, true)
+  release('late text')
+  await wait(50)
+  const { board, active } = await f.request()
+  assert.equal(active, false)
+  assert.equal(board.messages.length, 1)
+  assert.equal(board.read['openrouter:vendor/model'], undefined)
+  assert.equal(board.run.status, 'stopped')
+  assert.equal(board.run.spent, 0.007)
+})
+test('expired heartbeats, stale revisions and invalid routes never auto-dispatch', async (t) => {
+  const f = await setup(t)
+  const start = await f.action('members', { members: [a] })
+  const revision = start.board.revision
+  for (const props of [
+    { action: 'members', members: [a, a] },
+    { action: 'post', text: 'a', to: qwen },
+    { action: 'post', text: 'x'.repeat(4001), to: '*' },
+    { action: 'start', calls: 101 },
+    { action: 'start', calls: 2, usd: 1 },
+  ]) {
+    assert.ok((await f.request(props.action, { revision, ...props })).error)
+  }
+  await f.action('start', { calls: 1 })
+  f.advance(31000)
+  await f.action('post', { to: '*', text: 'no approval' })
+  await wait(50)
+  assert.equal((await f.request()).active, false)
+  assert.equal(f.calls.length, 0)
+})
+test('directed reply cannot change audience; manual deletion, clearing and late edits are scoped', async (t) => {
+  const f = await setup(t)
+  await f.action('members', { members: [a, b] })
+  const { board } = await f.action('post', { text: 'private', to: codex })
+  for (const to of ['*', qwen])
+    assert.ok((await f.request('post', { text: 'quote', replyTo: 1, to, revision: board.revision })).error)
+  await f.action('post', { to: codex, text: 'more', replyTo: 1 })
+  await f.action('delete', { message: 1 })
+  assert.equal((await f.request()).board.messages[0].replyTo, undefined)
+  await f.action('clear')
+  f.restart()
+  const cleared = await f.request()
+  assert.equal(cleared.board.messages.length, 0)
+  assert.equal(cleared.board.members.length, 0)
+  assert.ok(cleared.board.revision > board.revision)
+})
+test('second local service cannot replace a live consent, restart only permits a new explicit approval', async (t) => {
+  const f = await setup(t)
+  const separate = createBoardService({
+    dataDir: f.dataDir,
+    clients: f.clients,
+    resolve: async () => 'a'.repeat(64),
+    acquire: () => () => {},
+  })
+  t.after(() => separate.close())
+  await f.action('members', { members: [a] })
+  const res = await f.action('start', { calls: 1 })
+  const body = { id: 'a', language: 'en', owner: other, revision: res.board.revision, calls: 1 }
+  assert.ok((await separate.handle({ ...body, action: 'start' })).error)
+  assert.ok((await separate.handle({ ...body, action: 'clear' })).error)
+  const same = await f.request('read', { knownRevision: res.board.revision })
+  assert.equal(same.unchanged, true)
+  assert.equal(same.board, undefined)
+  assert.equal(same.active, true)
+  f.restart()
+  const next = await separate.handle({ ...body, action: 'read' })
+  assert.equal(next.active, false)
+  assert.equal(next.board.run.status, 'interrupted')
+  assert.equal((await separate.handle({ ...body, action: 'start' })).active, true)
+})
+test('real HTTP service accepts only authorized board sessions, ignores user-provided path or author', async (t) => {
+  const { clients, dataDir } = await setup(t)
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'Board Project ')))
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 4 }))
+  await writeFile(join(root, 'example.txt'), 'PRIVATE')
+  const app = createApp(clients, undefined, { dataDir })
+  t.after(() => {
+    app.emit('shutdown')
+    app.closeAllConnections()
+    app.close()
+  })
+  app.listen(0, '127.0.0.1')
+  await once(app, 'listening')
+  const origin = 'http://127.0.0.1:' + app.address().port
+  const post = (route, body, host = origin) =>
+    fetch(origin + '/api/' + route, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-local-client': '1', origin: host },
+      body: JSON.stringify({ owner, language: 'en', ...body }),
+    })
+  const folder = await (await post('workspace', { action: 'open', path: root })).json()
+  assert.ok(folder.collaborationBoard)
+  const req = {
+    action: 'post',
+    from: codex,
+    to: '*',
+    text: 'hello',
+    revision: 0,
+    projectKey: 'b'.repeat(64),
+    id: folder.id,
+  }
+  assert.equal((await post('board', req, 'https://elsewhere.invalid')).status, 403)
+  assert.ok((await (await post('board', { ...req, id: randomUUID() })).json()).error)
+  const { board } = await (await post('board', req)).json()
+  assert.equal(board.messages[0].from, 'user')
+  const second = await (
+    await post('workspace', { action: 'open', path: root, replace: true, id: folder.id })
+  ).json()
+  assert.ok((await (await post('board', { ...req, action: 'read' })).json()).error)
+  const restored = await (await post('board', { action: 'read', id: second.id })).json()
+  assert.equal(restored.board.messages[0].text, 'hello')
+})

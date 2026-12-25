@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat } from 'node:fs/promises'
+import { join, relative, sep, isAbsolute } from 'node:path'
 import { validNotes } from '../shared/project-memory.mjs'
 import { contextKey } from '../shared/context-plan.mjs'
 import {
@@ -262,6 +263,7 @@ export function createWorkspace(clients, resources, dataDir, { canPark = !!dataD
   pruneArchives()
   const archiveCleanup = dataDir && setInterval(pruneArchives, 3600000).unref()
   const features = {
+    ...(dataDir && { collaborationBoard: true }),
     ...(dataDir && { canSnapshot: true }),
     ...(canPark && { canPark: true }),
     receipts: true,
@@ -604,6 +606,18 @@ export function createWorkspace(clients, resources, dataDir, { canPark = !!dataD
   return {
     handle,
     message,
+    async boardProject(id) {
+      prune()
+      const session = sessions.get(id)
+      if (!dataDir || !session || (await identity(session.root)) !== session.projectKey) expired()
+      const dir = join(dataDir, 'project-boards')
+      const within = (a, b) => {
+        const rel = relative(a, b)
+        return !isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep)
+      }
+      if (within(dir, session.root) || within(session.root, dir)) expired()
+      return session.projectKey
+    },
     hasPending() {
       prune()
       return [...sessions.values()].some((session) => session.pending)

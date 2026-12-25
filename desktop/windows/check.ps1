@@ -52,7 +52,7 @@ if (!$PortableOnly -or $TestPortableUpdate) {
     # Match the macOS suite. Keep fixtures and the test feed signer outside the shipped app.
     [void](New-Item -ItemType Directory -Path "$scratch\test","$scratch\scripts")
     Copy-Item -LiteralPath "$PSScriptRoot\..\..\scripts\update-feed.mjs" -Destination "$scratch\scripts"
-    foreach ($pattern in 'workspace*.test.mjs','*budget*.test.mjs','cli-verified.test.mjs','update-resume.test.mjs','draft-cache.test.mjs','desktop-updates.test.mjs',
+    foreach ($pattern in 'board*.test.mjs','workspace*.test.mjs','*budget*.test.mjs','cli-verified.test.mjs','update-resume.test.mjs','draft-cache.test.mjs','desktop-updates.test.mjs',
             'review-trace.test.mjs','history-retention.test.mjs','history-archive.test.mjs','release-health.test.mjs','client-diagnostics.test.mjs','client-refresh.test.mjs','client-setup.test.mjs','team-checkpoint.test.mjs','relay-checkpoint.test.mjs') {
         Copy-Item -Path "$PSScriptRoot\..\..\test\$pattern" -Destination "$scratch\test"
     }

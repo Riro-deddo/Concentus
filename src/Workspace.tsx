@@ -3,6 +3,7 @@ import {
   ArrowUp,
   FileText,
   FolderOpen,
+  MessagesSquare,
   RefreshCw,
   RotateCcw,
   Search,
@@ -41,8 +42,12 @@ import WorkspaceSnapshots from './WorkspaceSnapshots'
 import type { BudgetLimits, BudgetSummary } from '../shared/budget-controls.mjs'
 import { normalizeContext, type ContextOptions } from '../shared/context-plan.mjs'
 import './workspace.css'
+import { onDemand } from './onDemand'
+
+const Board = onDemand(() => import('./Board').then((m) => m.Board))
 
 type Props = {
+  visible: boolean
   items?: Item[]
   previewSupported: boolean
   clients: Client[]
@@ -52,6 +57,7 @@ type Props = {
   onPending?: (pending: boolean) => void
 }
 type Folder = {
+  collaborationBoard?: boolean
   id: string
   receipts?: boolean
   canSnapshot?: boolean
@@ -179,6 +185,7 @@ function Changes({ changes }: { changes: Change[] }) {
 }
 
 export default function Workspace({
+  visible: pageVisible,
   clients,
   busy,
   connect,
@@ -188,6 +195,19 @@ export default function Workspace({
   previewSupported,
 }: Props) {
   const [folder, setFolder] = useState<Folder>()
+  const [boardOpen, setBoardOpen] = useState(false)
+  const [boardBusy, setBoardBusy] = useState(false)
+  const onBoardBusy = (value: boolean) => {
+    setBoardBusy(value)
+    onBusy?.(value)
+  }
+  useEffect(() => {
+    if (!pageVisible && boardOpen) setBoardOpen(false)
+    if ((!pageVisible || !boardOpen) && boardBusy) {
+      setBoardBusy(false)
+      onBusy?.(false)
+    }
+  }, [pageVisible, boardOpen, boardBusy, onBusy])
   const [path, setPath] = useState('')
   const [editing, setEditing] = useState(false)
   const [selected, setSelected] = useState<string[]>([])
@@ -958,7 +978,7 @@ export default function Workspace({
           <h1>{folder.root.split(/[\\/]/).pop()}</h1>
           <small>{folder.root}</small>
         </div>
-        {folder.canSnapshot && (
+        {folder.canSnapshot && !boardOpen && (
           <WorkspaceSnapshots
             key={folder.id}
             root={folder.root}
@@ -985,7 +1005,7 @@ export default function Workspace({
         )}
         <button
           className="outline"
-          disabled={locked}
+          disabled={locked || boardBusy}
           onClick={() => {
             if (pending && !expired) {
               setError(
@@ -997,6 +1017,7 @@ export default function Workspace({
               document.querySelector('.ws-result')?.scrollIntoView({ block: 'center' })
               return
             }
+            setBoardOpen(false)
             setEditing(true)
             setPath(folder.root)
             setError('')
@@ -1005,595 +1026,647 @@ export default function Workspace({
           {t('切换目录', 'Switch folder')}
         </button>
       </div>
-      {restoredFiles && (
-        <div className="ws-expiry" role="status">
-          {t('已恢复 ', 'Restored ')}
-          {restoredFiles}
-          {t(
-            ' 个文件，恢复前的版本已另存为快照。',
-            restoredFiles === 1
-              ? ' file. The previous version was saved as a new snapshot.'
-              : ' files. The previous version was saved as a new snapshot.',
-          )}
-        </div>
-      )}
-      {pending && expiry && (
-        <div className="ws-row ws-expiry" role="status">
-          {expired ? (
-            <>
-              <span>
-                {t(
-                  '工作区已过期。下方差异仍可复制。重新打开后可恢复暂存或重新生成方案。',
-                  'Workspace expired. You can still copy the diff. Reopen to restore a saved review or generate a new proposal.',
-                )}
-              </span>
-              <button className="outline" disabled={locked} onClick={() => open(false, true)}>
-                {t('重新打开项目', 'Reopen project')}
-              </button>
-            </>
-          ) : (
-            <>
-              <span>
-                {t(
-                  '待审修改将在 5 分钟内过期，请及时延长审阅时间。',
-                  'This review expires within 5 minutes. Extend it to keep reviewing.',
-                )}
-              </span>
-              <button
-                className="outline"
-                disabled={locked}
-                onClick={() =>
-                  void perform('list', async () => {
-                    await refresh()
-                    setExpiry(undefined)
-                  })
-                }
-              >
-                {t('延长审阅时间', 'Extend review')}
-              </button>
-            </>
-          )}
-        </div>
-      )}
-      {previousDiff && (
-        <details className="ws-previous">
-          <summary>{t('上次过期的差异（只读）', 'Previous expired diff (read only)')}</summary>
-          <Changes changes={previousDiff} />
-          <button className="text" onClick={() => setPreviousDiff(undefined)}>
-            {t('移除此差异', 'Dismiss previous diff')}
+      {folder.collaborationBoard && folder.projectKey && (
+        <nav className="ws-sections" aria-label={t('项目视图', 'Project view')}>
+          <button
+            type="button"
+            className="ws-tab-task"
+            aria-pressed={!boardOpen}
+            onClick={() => setBoardOpen(false)}
+          >
+            <SquareTerminal />
+            {t('项目任务', 'Project tasks')}
           </button>
-        </details>
+          <button
+            type="button"
+            className="ws-tab-board"
+            aria-pressed={boardOpen}
+            disabled={locked || editing}
+            onClick={() => setBoardOpen(true)}
+          >
+            <MessagesSquare />
+            {t('协作留言板', 'Collaboration board')}
+          </button>
+        </nav>
       )}
-      <div className="ws-grid">
-        <div className="ws-browser">
-          <div className="line">
-            <h3>{t('项目文件', 'Project files')}</h3>
-            <button
-              className="icon"
-              aria-label={t('刷新文件', 'Refresh files')}
-              disabled={locked}
-              onClick={() => void perform('list', () => refresh())}
-            >
-              <RefreshCw className={operation === 'list' ? 'spin' : ''} />
-            </button>
+      {boardOpen && pageVisible && folder.projectKey && (
+        <Board
+          folder={{ id: folder.id, projectKey: folder.projectKey }}
+          choices={models.choices}
+          draft={prompt}
+          disabled={locked || pending}
+          onBusy={onBoardBusy}
+          onUse={(text) => {
+            const next = prompt ? prompt + '\n\n' + text : text
+            if (next.length > 12000 || pending) {
+              setError(
+                t(
+                  '请先处理待审方案，或缩短工作区任务。',
+                  'Finish the pending review or shorten the workspace task.',
+                ),
+              )
+            } else changePrompt(next)
+            setBoardOpen(false)
+            requestAnimationFrame(() => editor.current?.focus())
+          }}
+        />
+      )}
+      <div hidden={boardOpen}>
+        {restoredFiles && (
+          <div className="ws-expiry" role="status">
+            {t('已恢复 ', 'Restored ')}
+            {restoredFiles}
+            {t(
+              ' 个文件，恢复前的版本已另存为快照。',
+              restoredFiles === 1
+                ? ' file. The previous version was saved as a new snapshot.'
+                : ' files. The previous version was saved as a new snapshot.',
+            )}
           </div>
-          <label className="ws-search">
-            <Search />
-            <input
-              type="search"
-              placeholder={t('筛选文件', 'Filter files')}
-              aria-label={t('筛选文件', 'Filter files')}
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-          </label>
-          <div className="ws-files">
-            {visible.map((p) => (
-              <div className="ws-file" key={p}>
-                <input
-                  type="checkbox"
-                  checked={selected.includes(p)}
-                  aria-label={t('选择 ', 'Select ') + p}
-                  disabled={locked || pending || (!selected.includes(p) && selected.length >= 32)}
-                  onChange={(e) =>
-                    setSelected(e.target.checked ? [...selected, p] : selected.filter((v) => v !== p))
-                  }
-                />
+        )}
+        {pending && expiry && (
+          <div className="ws-row ws-expiry" role="status">
+            {expired ? (
+              <>
+                <span>
+                  {t(
+                    '工作区已过期。下方差异仍可复制。重新打开后可恢复暂存或重新生成方案。',
+                    'Workspace expired. You can still copy the diff. Reopen to restore a saved review or generate a new proposal.',
+                  )}
+                </span>
+                <button className="outline" disabled={locked} onClick={() => open(false, true)}>
+                  {t('重新打开项目', 'Reopen project')}
+                </button>
+              </>
+            ) : (
+              <>
+                <span>
+                  {t(
+                    '待审修改将在 5 分钟内过期，请及时延长审阅时间。',
+                    'This review expires within 5 minutes. Extend it to keep reviewing.',
+                  )}
+                </span>
                 <button
-                  title={p}
-                  aria-label={t('预览 ', 'Preview ') + p}
+                  className="outline"
                   disabled={locked}
                   onClick={() =>
-                    void perform('read', async () =>
-                      setPreview({ path: p, ...(await request<{ content: string }>('read', { path: p })) }),
-                    )
+                    void perform('list', async () => {
+                      await refresh()
+                      setExpiry(undefined)
+                    })
                   }
                 >
-                  <FileText />
-                  <span>{p}</span>
+                  {t('延长审阅时间', 'Extend review')}
                 </button>
-              </div>
-            ))}
-            {!visible.length && (
-              <small>
-                {query ? t('没有匹配的文件', 'No matching files') : t('暂无可选文件', 'No eligible files')}
-              </small>
+              </>
             )}
           </div>
-          <div className="line">
-            <small>
-              {t('已选 ', 'Selected ')}
-              {selected.length} / 32
-            </small>
-            {selected.length > 0 && (
-              <button className="text" disabled={locked || pending} onClick={() => setSelected([])}>
-                {t('清空选择', 'Clear')}
+        )}
+        {previousDiff && (
+          <details className="ws-previous">
+            <summary>{t('上次过期的差异（只读）', 'Previous expired diff (read only)')}</summary>
+            <Changes changes={previousDiff} />
+            <button className="text" onClick={() => setPreviousDiff(undefined)}>
+              {t('移除此差异', 'Dismiss previous diff')}
+            </button>
+          </details>
+        )}
+        <div className="ws-grid">
+          <div className="ws-browser">
+            <div className="line">
+              <h3>{t('项目文件', 'Project files')}</h3>
+              <button
+                className="icon"
+                aria-label={t('刷新文件', 'Refresh files')}
+                disabled={locked}
+                onClick={() => void perform('list', () => refresh())}
+              >
+                <RefreshCw className={operation === 'list' ? 'spin' : ''} />
               </button>
-            )}
-          </div>
-          {folder.truncated && (
-            <small>
-              {t(
-                '仅显示部分文件，请打开更小的子目录。',
-                'Some files are hidden. Open a smaller folder to see more.',
+            </div>
+            <label className="ws-search">
+              <Search />
+              <input
+                type="search"
+                placeholder={t('筛选文件', 'Filter files')}
+                aria-label={t('筛选文件', 'Filter files')}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            </label>
+            <div className="ws-files">
+              {visible.map((p) => (
+                <div className="ws-file" key={p}>
+                  <input
+                    type="checkbox"
+                    checked={selected.includes(p)}
+                    aria-label={t('选择 ', 'Select ') + p}
+                    disabled={locked || pending || (!selected.includes(p) && selected.length >= 32)}
+                    onChange={(e) =>
+                      setSelected(e.target.checked ? [...selected, p] : selected.filter((v) => v !== p))
+                    }
+                  />
+                  <button
+                    title={p}
+                    aria-label={t('预览 ', 'Preview ') + p}
+                    disabled={locked}
+                    onClick={() =>
+                      void perform('read', async () =>
+                        setPreview({ path: p, ...(await request<{ content: string }>('read', { path: p })) }),
+                      )
+                    }
+                  >
+                    <FileText />
+                    <span>{p}</span>
+                  </button>
+                </div>
+              ))}
+              {!visible.length && (
+                <small>
+                  {query ? t('没有匹配的文件', 'No matching files') : t('暂无可选文件', 'No eligible files')}
+                </small>
               )}
-            </small>
-          )}
-        </div>
-        <div className="ws-main">
-          {folder.projectKey && (
-            <ProjectMemory
-              memory={memory}
-              locked={locked}
-              pending={pending}
-              count={steps.length}
-              reuse={({ speed, mode }) => {
-                setSpeed(speed)
-                setMode(mode)
-              }}
-            />
-          )}
-          <div className="ws-compose">
-            <textarea
-              ref={editor}
-              aria-label={t('工作区任务', 'Workspace task')}
-              value={prompt}
-              disabled={!!operation || pending}
-              maxLength={12000}
-              placeholder={t(
-                '描述要完成的工作，例如为所选模块添加测试。',
-                'Describe the task, e.g. add tests for the selected module.',
+            </div>
+            <div className="line">
+              <small>
+                {t('已选 ', 'Selected ')}
+                {selected.length} / 32
+              </small>
+              {selected.length > 0 && (
+                <button className="text" disabled={locked || pending} onClick={() => setSelected([])}>
+                  {t('清空选择', 'Clear')}
+                </button>
               )}
-              onChange={(e) => changePrompt(e.target.value)}
-            />
-            <WorkspaceModels models={models} disabled={locked || pending} connect={connect} />
-            {!previewSupported && (
-              <small className="error" role="alert">
+            </div>
+            {folder.truncated && (
+              <small>
                 {t(
-                  '本地服务尚不支持文件分配预览，请重启新版后执行。',
-                  'Restart the updated service to preview file access and run.',
+                  '仅显示部分文件，请打开更小的子目录。',
+                  'Some files are hidden. Open a smaller folder to see more.',
                 )}
               </small>
             )}
-            {previewSupported && !pending && (
-              <>
-                <WorkspaceContext
-                  paths={selected}
-                  steps={steps}
-                  value={context}
-                  onChange={setContext}
-                  plan={approved?.context}
+          </div>
+          <div className="ws-main">
+            {folder.projectKey && (
+              <ProjectMemory
+                memory={memory}
+                locked={locked}
+                pending={pending}
+                count={steps.length}
+                reuse={({ speed, mode }) => {
+                  setSpeed(speed)
+                  setMode(mode)
+                }}
+              />
+            )}
+            <div className="ws-compose">
+              <textarea
+                ref={editor}
+                aria-label={t('工作区任务', 'Workspace task')}
+                value={prompt}
+                disabled={!!operation || pending}
+                maxLength={12000}
+                placeholder={t(
+                  '描述要完成的工作，例如为所选模块添加测试。',
+                  'Describe the task, e.g. add tests for the selected module.',
+                )}
+                onChange={(e) => changePrompt(e.target.value)}
+              />
+              <WorkspaceModels models={models} disabled={locked || pending} connect={connect} />
+              {!previewSupported && (
+                <small className="error" role="alert">
+                  {t(
+                    '本地服务尚不支持文件分配预览，请重启新版后执行。',
+                    'Restart the updated service to preview file access and run.',
+                  )}
+                </small>
+              )}
+              {previewSupported && !pending && (
+                <>
+                  <WorkspaceContext
+                    paths={selected}
+                    steps={steps}
+                    value={context}
+                    onChange={setContext}
+                    plan={approved?.context}
+                    disabled={locked}
+                  />
+                  <BudgetControls
+                    value={limits}
+                    onChange={setLimits}
+                    steps={steps}
+                    items={items}
+                    disabled={locked}
+                  />
+                  {preflight.error && (
+                    <div className="ws-row" role="alert">
+                      <small className="error">{preflight.error}</small>
+                      <button className="text" onClick={preflight.retry}>
+                        {t('重新检查', 'Check again')}
+                      </button>
+                    </div>
+                  )}
+                  {preflight.checking && (
+                    <small role="status">
+                      {t('正在本机检查文件分配与预算…', 'Checking files and budget locally…')}
+                    </small>
+                  )}
+                  {approved && limits?.usd !== undefined && (
+                    <small>
+                      {t('本次最多预留', 'Maximum reservation')} {'$'}
+                      {approved.budget.reservedUsd}
+                    </small>
+                  )}
+                </>
+              )}
+              {overLimit && (
+                <small className="error" role="alert">
+                  {t(
+                    '项目笔记和任务合计不能超过 12000 个字符。',
+                    'The combined notes and task must fit in 12,000 characters.',
+                  )}
+                </small>
+              )}
+              <div className="ws-row">
+                <select
+                  aria-label={t('执行权限', 'Permissions')}
+                  value={mode}
+                  onChange={(e) => setMode(e.target.value)}
+                  disabled={locked || pending}
+                >
+                  <option value="read">{t('只读', 'Read only')}</option>
+                  <option value="review">{t('修改前确认', 'Review edits')}</option>
+                  <option value="auto">{t('自动写入', 'Auto-write')}</option>
+                </select>
+                <select
+                  aria-label={t('速度策略', 'Speed')}
+                  value={speed}
+                  onChange={(e) => setSpeed(e.target.value as WorkspaceSpeed)}
+                  disabled={locked || pending}
+                >
+                  <option value="fast">{t('极速', 'Fast')}</option>
+                  <option value="balanced">{t('均衡', 'Balanced')}</option>
+                  <option value="deep">{t('深度', 'Deep')}</option>
+                </select>
+                {!!steps.length && (
+                  <small>
+                    {t(
+                      `预计 ${policy.calls} 次调用`,
+                      policy.calls === 1 ? 'Est. 1 call' : `Est. ${policy.calls} calls`,
+                    )}
+                  </small>
+                )}
+                <button
+                  className="primary"
+                  disabled={locked || pending || !ready || !prompt.trim() || overLimit || blocked}
+                  onClick={run}
+                >
+                  <ArrowUp />
+                  {t('开始执行', 'Run task')}
+                </button>
+              </div>
+            </div>
+            {ready && (
+              <small>
+                {team ? (
+                  <>
+                    {speed === 'fast'
+                      ? t(
+                          '本地分工，检验模型一次完成自己的任务和整合。',
+                          'Local assignments. The reviewer contributes and integrates in one call.',
+                        )
+                      : policy.peerReview
+                        ? t(
+                            '主模型分工，成员并行协作、互审，检验模型整合。',
+                            'The lead assigns work. Models work in parallel, then cross-review before the reviewer integrates.',
+                          )
+                        : policy.localPlan
+                          ? t(
+                              '本地分工，成员并行处理，检验模型整合。',
+                              'Local assignments. Models work in parallel, then the reviewer integrates.',
+                            )
+                          : t(
+                              '主模型分工，成员并行处理，检验模型整合。',
+                              'The lead assigns work. Models work in parallel, then the reviewer integrates.',
+                            )}{' '}
+                    {t(
+                      '按预览分发文件，任务与协作内容会在成员间共享。',
+                      'Files follow the preview. Participants share the task and contributions.',
+                    )}
+                  </>
+                ) : (
+                  t(
+                    '运行时会将任务和预览内的文件发给模型。',
+                    'The model receives the task and files in the preview.',
+                  )
+                )}{' '}
+                {mode === 'read'
+                  ? t('只分析，不修改文件。', 'Analysis only.')
+                  : mode === 'review'
+                    ? t('确认后才会写入。', 'Review before saving.')
+                    : t('修改会直接写入工作目录。', 'Changes are written automatically.')}
+              </small>
+            )}
+            {operation === 'run' ? (
+              <ModelProgress steps={steps} progress={progress} calls={policy.calls} stop={stop} />
+            ) : (
+              operation && (
+                <div role="status" className="ws-row">
+                  <i className="spinner" />
+                  {operation === 'terminal'
+                    ? t('正在执行命令…', 'Running command…')
+                    : t('正在处理…', 'Working…')}
+                  {operation === 'terminal' && stop}
+                </div>
+              )
+            )}
+            {!editing && errorMessage}
+            {recoverReview}
+            {reconciling && (
+              <div role="status" className="ws-row">
+                {t(
+                  '正在核对上次操作，不会重复调用模型或写入…',
+                  'Checking the previous operation without repeating a model call or write…',
+                )}
+                <button className="outline" onClick={() => lookup.current?.abort()}>
+                  {t('停止查询', 'Stop checking')}
+                </button>
+              </div>
+            )}
+            {exposure && <BudgetReport summary={exposure} />}
+            {!pending && ticket && drafts && (
+              <div className="ws-row">
+                <small>{t('此项目有暂存的修改。', 'Saved review for this project.')}</small>
+                <button
+                  className="outline"
                   disabled={locked}
-                />
-                <BudgetControls
-                  value={limits}
-                  onChange={setLimits}
-                  steps={steps}
-                  items={items}
+                  onClick={() =>
+                    void perform('restore', async () => {
+                      const saved = await request<Recovery>('restore', { ticket })
+                      showReview(saved)
+                    })
+                  }
+                >
+                  {t('恢复审阅', 'Restore review')}
+                </button>
+                <button
+                  className="text"
                   disabled={locked}
-                />
-                {preflight.error && (
-                  <div className="ws-row" role="alert">
-                    <small className="error">{preflight.error}</small>
-                    <button className="text" onClick={preflight.retry}>
-                      {t('重新检查', 'Check again')}
+                  onClick={() =>
+                    setConfirm({
+                      title: t('删除暂存方案？', 'Delete saved review?'),
+                      message: t('项目文件保持不变。', 'Project files stay unchanged.'),
+                      label: t('删除', 'Delete'),
+                      details: [folder.root],
+                      accept: () => void perform('forget', forget),
+                    })
+                  }
+                >
+                  {t('删除暂存', 'Delete saved review')}
+                </button>
+              </div>
+            )}
+            {result && (
+              <div className="ws-result">
+                <div className="line">
+                  <h3>
+                    {expired
+                      ? t('已过期的修改（只读）', 'Expired changes (read only)')
+                      : pending
+                        ? t('待确认的修改', 'Review changes')
+                        : result.status === 'applied'
+                          ? t('已应用修改', 'Changes applied')
+                          : t('执行结果', 'Result')}
+                  </h3>
+                  <small>
+                    {t('总耗时 ', 'Total ')}
+                    {(result.durationMs / 1000).toFixed(1)} s
+                    {result.usage?.inputTokens != null &&
+                      result.usage.outputTokens != null &&
+                      ' · ' + (result.usage.inputTokens + result.usage.outputTokens) + ' Tokens'}
+                  </small>
+                </div>
+                <ModelReports reports={result.reports} />
+                {result.budget && <BudgetReport summary={result.budget} />}
+                <pre>{result.summary}</pre>
+                {folder.projectKey && (
+                  <button
+                    className="text ws-memory-extract"
+                    disabled={locked}
+                    onClick={() => memory.open(result.summary)}
+                  >
+                    {t('从结果提取摘要', 'Extract from result')}
+                  </button>
+                )}
+                <Changes changes={result.changes} />
+                {pending && !expired && previewSupported && (
+                  <WorkspaceVerify
+                    key={result.token}
+                    initial={result.verification}
+                    priorPlan={result.verificationPlan}
+                    files={folder.files}
+                    selected={sharedPaths}
+                    changes={result.changes}
+                    locked={locked || conflict}
+                    running={operation === 'verify'}
+                    onCancel={() => controller.current?.abort()}
+                    onVerify={(data, done) =>
+                      void perform('verify', async () => {
+                        setTestAfterApply(false)
+                        const verificationPlan = { checks: data.checks, paths: data.paths }
+                        showResult({ ...result, verificationPlan, verification: { status: 'interrupted' } })
+                        const value = await request<Verification>('verify', { token: result.token, ...data })
+                        showResult({ ...result, verificationPlan, verification: { status: value.status } })
+                        done(value)
+                      })
+                    }
+                  />
+                )}
+                {pending && !expired && conflict && (
+                  <p className="error">
+                    {t(
+                      '文件已变更，不能应用这份方案。请放弃后重新生成。',
+                      'Files changed. Discard this review and generate a new one.',
+                    )}
+                  </p>
+                )}
+                {pending && !expired && folder.canPark && !drafts && (
+                  <small>
+                    {t(
+                      '如需跨重启暂存，请先在设置中开启本地草稿。',
+                      'Enable local drafts in Settings to save reviews across restarts.',
+                    )}
+                  </small>
+                )}
+                {test && (
+                  <label className="ws-test">
+                    <input
+                      type="checkbox"
+                      aria-label={t('应用后运行测试', 'Run test after applying')}
+                      disabled={locked}
+                      checked={testAfterApply}
+                      onChange={(e) => setTestAfterApply(e.target.checked)}
+                    />
+                    {t('应用后运行测试', 'Run test after applying')}
+                    <small>{test.path}</small>
+                  </label>
+                )}
+                {pending && !expired && (
+                  <div className="actions">
+                    {folder.canPark && drafts && !ticket && (
+                      <button className="outline" disabled={locked} onClick={park}>
+                        {t('暂存到本机', 'Save review locally')}
+                      </button>
+                    )}
+                    {ticket && restored.current && (
+                      <button className="outline" disabled={locked} onClick={returnToSaved}>
+                        {t('保留暂存并收起', 'Keep saved and close')}
+                      </button>
+                    )}
+                    <button className="outline" disabled={locked} onClick={() => resolve('discard')}>
+                      {t('放弃修改', 'Discard changes')}
+                    </button>
+                    <button
+                      className="primary"
+                      disabled={
+                        locked ||
+                        conflict ||
+                        (!!result.verification && result.verification.status !== 'passed')
+                      }
+                      onClick={() => resolve('apply')}
+                    >
+                      {t('应用修改', 'Apply changes')}
                     </button>
                   </div>
                 )}
-                {preflight.checking && (
-                  <small role="status">
-                    {t('正在本机检查文件分配与预算…', 'Checking files and budget locally…')}
-                  </small>
-                )}
-                {approved && limits?.usd !== undefined && (
-                  <small>
-                    {t('本次最多预留', 'Maximum reservation')} {'$'}
-                    {approved.budget.reservedUsd}
-                  </small>
-                )}
-              </>
-            )}
-            {overLimit && (
-              <small className="error" role="alert">
-                {t(
-                  '项目笔记和任务合计不能超过 12000 个字符。',
-                  'The combined notes and task must fit in 12,000 characters.',
-                )}
-              </small>
-            )}
-            <div className="ws-row">
-              <select
-                aria-label={t('执行权限', 'Permissions')}
-                value={mode}
-                onChange={(e) => setMode(e.target.value)}
-                disabled={locked || pending}
-              >
-                <option value="read">{t('只读', 'Read only')}</option>
-                <option value="review">{t('修改前确认', 'Review edits')}</option>
-                <option value="auto">{t('自动写入', 'Auto-write')}</option>
-              </select>
-              <select
-                aria-label={t('速度策略', 'Speed')}
-                value={speed}
-                onChange={(e) => setSpeed(e.target.value as WorkspaceSpeed)}
-                disabled={locked || pending}
-              >
-                <option value="fast">{t('极速', 'Fast')}</option>
-                <option value="balanced">{t('均衡', 'Balanced')}</option>
-                <option value="deep">{t('深度', 'Deep')}</option>
-              </select>
-              {!!steps.length && (
-                <small>
-                  {t(
-                    `预计 ${policy.calls} 次调用`,
-                    policy.calls === 1 ? 'Est. 1 call' : `Est. ${policy.calls} calls`,
-                  )}
-                </small>
-              )}
-              <button
-                className="primary"
-                disabled={locked || pending || !ready || !prompt.trim() || overLimit || blocked}
-                onClick={run}
-              >
-                <ArrowUp />
-                {t('开始执行', 'Run task')}
-              </button>
-            </div>
-          </div>
-          {ready && (
-            <small>
-              {team ? (
-                <>
-                  {speed === 'fast'
-                    ? t(
-                        '本地分工，检验模型一次完成自己的任务和整合。',
-                        'Local assignments. The reviewer contributes and integrates in one call.',
-                      )
-                    : policy.peerReview
-                      ? t(
-                          '主模型分工，成员并行协作、互审，检验模型整合。',
-                          'The lead assigns work. Models work in parallel, then cross-review before the reviewer integrates.',
-                        )
-                      : policy.localPlan
-                        ? t(
-                            '本地分工，成员并行处理，检验模型整合。',
-                            'Local assignments. Models work in parallel, then the reviewer integrates.',
-                          )
-                        : t(
-                            '主模型分工，成员并行处理，检验模型整合。',
-                            'The lead assigns work. Models work in parallel, then the reviewer integrates.',
-                          )}{' '}
-                  {t(
-                    '按预览分发文件，任务与协作内容会在成员间共享。',
-                    'Files follow the preview. Participants share the task and contributions.',
-                  )}
-                </>
-              ) : (
-                t(
-                  '运行时会将任务和预览内的文件发给模型。',
-                  'The model receives the task and files in the preview.',
-                )
-              )}{' '}
-              {mode === 'read'
-                ? t('只分析，不修改文件。', 'Analysis only.')
-                : mode === 'review'
-                  ? t('确认后才会写入。', 'Review before saving.')
-                  : t('修改会直接写入工作目录。', 'Changes are written automatically.')}
-            </small>
-          )}
-          {operation === 'run' ? (
-            <ModelProgress steps={steps} progress={progress} calls={policy.calls} stop={stop} />
-          ) : (
-            operation && (
-              <div role="status" className="ws-row">
-                <i className="spinner" />
-                {operation === 'terminal'
-                  ? t('正在执行命令…', 'Running command…')
-                  : t('正在处理…', 'Working…')}
-                {operation === 'terminal' && stop}
               </div>
-            )
-          )}
-          {!editing && errorMessage}
-          {recoverReview}
-          {reconciling && (
-            <div role="status" className="ws-row">
-              {t(
-                '正在核对上次操作，不会重复调用模型或写入…',
-                'Checking the previous operation without repeating a model call or write…',
-              )}
-              <button className="outline" onClick={() => lookup.current?.abort()}>
-                {t('停止查询', 'Stop checking')}
-              </button>
-            </div>
-          )}
-          {exposure && <BudgetReport summary={exposure} />}
-          {!pending && ticket && drafts && (
-            <div className="ws-row">
-              <small>{t('此项目有暂存的修改。', 'Saved review for this project.')}</small>
-              <button
-                className="outline"
-                disabled={locked}
-                onClick={() =>
-                  void perform('restore', async () => {
-                    const saved = await request<Recovery>('restore', { ticket })
-                    showReview(saved)
-                  })
-                }
-              >
-                {t('恢复审阅', 'Restore review')}
-              </button>
-              <button
-                className="text"
-                disabled={locked}
-                onClick={() =>
-                  setConfirm({
-                    title: t('删除暂存方案？', 'Delete saved review?'),
-                    message: t('项目文件保持不变。', 'Project files stay unchanged.'),
-                    label: t('删除', 'Delete'),
-                    details: [folder.root],
-                    accept: () => void perform('forget', forget),
-                  })
-                }
-              >
-                {t('删除暂存', 'Delete saved review')}
-              </button>
-            </div>
-          )}
-          {result && (
-            <div className="ws-result">
-              <div className="line">
-                <h3>
-                  {expired
-                    ? t('已过期的修改（只读）', 'Expired changes (read only)')
-                    : pending
-                      ? t('待确认的修改', 'Review changes')
-                      : result.status === 'applied'
-                        ? t('已应用修改', 'Changes applied')
-                        : t('执行结果', 'Result')}
-                </h3>
-                <small>
-                  {t('总耗时 ', 'Total ')}
-                  {(result.durationMs / 1000).toFixed(1)} s
-                  {result.usage?.inputTokens != null &&
-                    result.usage.outputTokens != null &&
-                    ' · ' + (result.usage.inputTokens + result.usage.outputTokens) + ' Tokens'}
-                </small>
-              </div>
-              <ModelReports reports={result.reports} />
-              {result.budget && <BudgetReport summary={result.budget} />}
-              <pre>{result.summary}</pre>
-              {folder.projectKey && (
-                <button
-                  className="text ws-memory-extract"
-                  disabled={locked}
-                  onClick={() => memory.open(result.summary)}
-                >
-                  {t('从结果提取摘要', 'Extract from result')}
+            )}
+            {undo && !pending && (
+              <div className="ws-row">
+                <button className="text" disabled={locked} onClick={() => resolve('undo')}>
+                  <RotateCcw />
+                  {t('撤销修改', 'Undo changes')}
                 </button>
-              )}
-              <Changes changes={result.changes} />
-              {pending && !expired && previewSupported && (
-                <WorkspaceVerify
-                  key={result.token}
-                  initial={result.verification}
-                  priorPlan={result.verificationPlan}
-                  files={folder.files}
-                  selected={sharedPaths}
-                  changes={result.changes}
-                  locked={locked || conflict}
-                  running={operation === 'verify'}
-                  onCancel={() => controller.current?.abort()}
-                  onVerify={(data, done) =>
-                    void perform('verify', async () => {
-                      setTestAfterApply(false)
-                      const verificationPlan = { checks: data.checks, paths: data.paths }
-                      showResult({ ...result, verificationPlan, verification: { status: 'interrupted' } })
-                      const value = await request<Verification>('verify', { token: result.token, ...data })
-                      showResult({ ...result, verificationPlan, verification: { status: value.status } })
-                      done(value)
-                    })
-                  }
-                />
-              )}
-              {pending && !expired && conflict && (
-                <p className="error">
-                  {t(
-                    '文件已变更，不能应用这份方案。请放弃后重新生成。',
-                    'Files changed. Discard this review and generate a new one.',
-                  )}
-                </p>
-              )}
-              {pending && !expired && folder.canPark && !drafts && (
                 <small>
                   {t(
-                    '如需跨重启暂存，请先在设置中开启本地草稿。',
-                    'Enable local drafts in Settings to save reviews across restarts.',
+                    '限本次会话，闲置两小时后失效。',
+                    'Available this session until two hours of inactivity.',
                   )}
                 </small>
-              )}
-              {test && (
-                <label className="ws-test">
-                  <input
-                    type="checkbox"
-                    aria-label={t('应用后运行测试', 'Run test after applying')}
+              </div>
+            )}
+            <div className="ws-terminal">
+              <h3>
+                <SquareTerminal />
+                {t('终端', 'Terminal')}
+              </h3>
+              {scripts.length ? (
+                <div className="ws-row">
+                  <select
+                    aria-label={t('终端文件', 'Terminal file')}
+                    value={file}
                     disabled={locked}
-                    checked={testAfterApply}
-                    onChange={(e) => setTestAfterApply(e.target.checked)}
-                  />
-                  {t('应用后运行测试', 'Run test after applying')}
-                  <small>{test.path}</small>
-                </label>
-              )}
-              {pending && !expired && (
-                <div className="actions">
-                  {folder.canPark && drafts && !ticket && (
-                    <button className="outline" disabled={locked} onClick={park}>
-                      {t('暂存到本机', 'Save review locally')}
-                    </button>
-                  )}
-                  {ticket && restored.current && (
-                    <button className="outline" disabled={locked} onClick={returnToSaved}>
-                      {t('保留暂存并收起', 'Keep saved and close')}
-                    </button>
-                  )}
-                  <button className="outline" disabled={locked} onClick={() => resolve('discard')}>
-                    {t('放弃修改', 'Discard changes')}
-                  </button>
-                  <button
-                    className="primary"
-                    disabled={
-                      locked || conflict || (!!result.verification && result.verification.status !== 'passed')
-                    }
-                    onClick={() => resolve('apply')}
+                    onChange={(e) => setScript(e.target.value)}
                   >
-                    {t('应用修改', 'Apply changes')}
+                    {scripts.map((p) => (
+                      <option key={p}>{p}</option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label={t('终端操作', 'Terminal action')}
+                    value={kind}
+                    disabled={locked}
+                    onChange={(e) => setKind(e.target.value)}
+                  >
+                    <option value="check">{t('语法检查', 'Check syntax')}</option>
+                    <option value="test">{t('运行测试', 'Run test')}</option>
+                    <option value="run">{t('运行脚本', 'Run script')}</option>
+                  </select>
+                  <button className="outline" disabled={locked || pending} onClick={terminal}>
+                    {t('执行命令', 'Run command')}
                   </button>
                 </div>
+              ) : (
+                <small>
+                  {t(
+                    '工作目录中有 JavaScript 文件时，可在这里检查语法或运行测试。',
+                    'Add a JavaScript file to check syntax or run tests here.',
+                  )}
+                </small>
+              )}
+              {!!scripts.length && kind !== 'check' && (
+                <small>
+                  {t(
+                    '在文件列表中勾选需要读取的 JavaScript 和 JSON 依赖。',
+                    'Select any JavaScript and JSON dependencies in the file list.',
+                  )}
+                </small>
+              )}
+              {output && (
+                <pre className="ws-output" role="status">
+                  $ {output.command}
+                  {'\n'}
+                  {output.output}
+                  {'\n'}
+                  {t('退出码', 'Exit code')} {output.exitCode ?? '—'}
+                </pre>
               )}
             </div>
-          )}
-          {undo && !pending && (
-            <div className="ws-row">
-              <button className="text" disabled={locked} onClick={() => resolve('undo')}>
-                <RotateCcw />
-                {t('撤销修改', 'Undo changes')}
-              </button>
-              <small>
-                {t('限本次会话，闲置两小时后失效。', 'Available this session until two hours of inactivity.')}
-              </small>
-            </div>
-          )}
-          <div className="ws-terminal">
-            <h3>
-              <SquareTerminal />
-              {t('终端', 'Terminal')}
-            </h3>
-            {scripts.length ? (
-              <div className="ws-row">
-                <select
-                  aria-label={t('终端文件', 'Terminal file')}
-                  value={file}
-                  disabled={locked}
-                  onChange={(e) => setScript(e.target.value)}
-                >
-                  {scripts.map((p) => (
-                    <option key={p}>{p}</option>
-                  ))}
-                </select>
-                <select
-                  aria-label={t('终端操作', 'Terminal action')}
-                  value={kind}
-                  disabled={locked}
-                  onChange={(e) => setKind(e.target.value)}
-                >
-                  <option value="check">{t('语法检查', 'Check syntax')}</option>
-                  <option value="test">{t('运行测试', 'Run test')}</option>
-                  <option value="run">{t('运行脚本', 'Run script')}</option>
-                </select>
-                <button className="outline" disabled={locked || pending} onClick={terminal}>
-                  {t('执行命令', 'Run command')}
-                </button>
-              </div>
-            ) : (
-              <small>
-                {t(
-                  '工作目录中有 JavaScript 文件时，可在这里检查语法或运行测试。',
-                  'Add a JavaScript file to check syntax or run tests here.',
-                )}
-              </small>
-            )}
-            {!!scripts.length && kind !== 'check' && (
-              <small>
-                {t(
-                  '在文件列表中勾选需要读取的 JavaScript 和 JSON 依赖。',
-                  'Select any JavaScript and JSON dependencies in the file list.',
-                )}
-              </small>
-            )}
-            {output && (
-              <pre className="ws-output" role="status">
-                $ {output.command}
-                {'\n'}
-                {output.output}
-                {'\n'}
-                {t('退出码', 'Exit code')} {output.exitCode ?? '—'}
-              </pre>
-            )}
           </div>
         </div>
-      </div>
-      {editing && (
-        <Modal
-          title={t('切换目录', 'Switch folder')}
-          close={() => {
-            if (!operation) setEditing(false)
-          }}
-        >
-          <p>
-            {t(
-              '打开目录将清空当前任务和撤销记录。',
-              'Opening a folder clears the current task and undo history.',
-            )}
-          </p>
-          {openForm}
-        </Modal>
-      )}
-      {preview && (
-        <Modal title={t('文件预览', 'File preview')} close={() => setPreview(undefined)}>
-          <p>{preview.path}</p>
-          <pre className="ws-code">{preview.content || t('空文件', 'Empty file')}</pre>
-        </Modal>
-      )}
-      {confirm && (
-        <Modal title={confirm.title} close={() => setConfirm(undefined)}>
-          <p>{confirm.message}</p>
-          <pre className="ws-code">{confirm.details.join('\n')}</pre>
-          {confirm.requiresModels && !ready && (
-            <p className="error" role="alert">
+        {editing && (
+          <Modal
+            title={t('切换目录', 'Switch folder')}
+            close={() => {
+              if (!operation) setEditing(false)
+            }}
+          >
+            <p>
               {t(
-                '有模型已不可用，请返回重新选择。',
-                'A model is unavailable. Go back and update your selection.',
+                '打开目录将清空当前任务和撤销记录。',
+                'Opening a folder clears the current task and undo history.',
               )}
             </p>
-          )}
-          <div className="actions">
-            <button className="outline" onClick={() => setConfirm(undefined)}>
-              {t('取消', 'Cancel')}
-            </button>
-            <button
-              className="primary"
-              onClick={() => {
-                confirm.accept()
-                setConfirm(undefined)
-              }}
-              disabled={locked || (confirm.requiresModels && !ready)}
-            >
-              {confirm.label}
-            </button>
-          </div>
-        </Modal>
-      )}
+            {openForm}
+          </Modal>
+        )}
+        {preview && (
+          <Modal title={t('文件预览', 'File preview')} close={() => setPreview(undefined)}>
+            <p>{preview.path}</p>
+            <pre className="ws-code">{preview.content || t('空文件', 'Empty file')}</pre>
+          </Modal>
+        )}
+        {confirm && (
+          <Modal title={confirm.title} close={() => setConfirm(undefined)}>
+            <p>{confirm.message}</p>
+            <pre className="ws-code">{confirm.details.join('\n')}</pre>
+            {confirm.requiresModels && !ready && (
+              <p className="error" role="alert">
+                {t(
+                  '有模型已不可用，请返回重新选择。',
+                  'A model is unavailable. Go back and update your selection.',
+                )}
+              </p>
+            )}
+            <div className="actions">
+              <button className="outline" onClick={() => setConfirm(undefined)}>
+                {t('取消', 'Cancel')}
+              </button>
+              <button
+                className="primary"
+                onClick={() => {
+                  confirm.accept()
+                  setConfirm(undefined)
+                }}
+                disabled={locked || (confirm.requiresModels && !ready)}
+              >
+                {confirm.label}
+              </button>
+            </div>
+          </Modal>
+        )}
+      </div>
     </div>
   )
 }

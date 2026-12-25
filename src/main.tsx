@@ -1538,6 +1538,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         <div hidden={view !== 'workspace'}>
           {hasWorkspace ? (
             <Workspace
+              visible={view === 'workspace'}
               clients={clients}
               items={catalog?.items}
               previewSupported={previewSupported && budgetSupported}

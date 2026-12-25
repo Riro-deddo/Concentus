@@ -8,6 +8,7 @@ import { createConnections } from './connections.mjs'
 import { ConnectionError } from './errors.mjs'
 import { loginTarget } from './login-terminal.mjs'
 import { createWorkspace } from './workspace.mjs'
+import { createBoardService } from './board.mjs'
 
 const types = {
   html: 'text/html; charset=utf-8',
@@ -106,6 +107,20 @@ export function createApp(
     probing,
     forcing,
     lastLogin = 0
+  const boards =
+    dataDir &&
+    createBoardService({
+      clients,
+      dataDir,
+      resolve: workspace.boardProject,
+      acquire() {
+        if (busy || updates?.installing() || setup?.busy() || clients.loginPending?.()) return
+        busy = true
+        return () => {
+          busy = false
+        }
+      },
+    })
   async function snapshot(force = false, manual = false, progress) {
     if (!busy && !manual && !updates?.installing()) clients.retryLogin?.()
     const read = async () => {
@@ -246,6 +261,7 @@ export function createApp(
         ...taskPaths,
         '/api/reply',
         '/api/workspace',
+        ...(boards ? ['/api/board'] : []),
         '/api/login',
         ...(clients.browserLogin ? ['/api/browser-login'] : []),
         ...(clients.qwenLogin ? ['/api/qwen-login'] : []),
@@ -324,6 +340,9 @@ export function createApp(
       }
     }
     if (updates?.installing()) return json(409, { error: 'Concentus is restarting.' })
+    // Board reads, comments, and cancellation stay available during a turn.
+    // Only model calls acquire the same exclusive lock as other paid jobs.
+    if (boards && url === '/api/board') return json(200, await boards.handle(body))
     if (url === '/api/reply') {
       const { ticket, output } = body ?? {}
       if (
@@ -506,6 +525,7 @@ export function createApp(
   server.once('shutdown', () => {
     void setup?.close()
     updates?.close()
+    boards?.close()
     workspace.close()
     library?.close()
     void clients.clear?.()

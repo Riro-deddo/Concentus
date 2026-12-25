@@ -2,6 +2,44 @@
   container: project / inline-size;
   overflow-wrap: anywhere;
 }
+.ws-sections {
+  display: flex;
+  gap: 1.2em;
+  border-bottom: 1px solid var(--border);
+  margin: 0 0 1.1em;
+}
+.ws-sections button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5em;
+  padding: 0.62em 0.25em 0.75em;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  font-size: 0.94em;
+  font-weight: 600;
+}
+.ws-sections button[aria-pressed='true'] {
+  color: var(--blue);
+  border-color: currentColor;
+}
+.ws-sections button svg {
+  width: 1.15em;
+  height: 1.15em;
+}
+@container project (max-width: 440px) {
+  .ws-sections {
+    gap: 0.4em;
+  }
+  .ws-sections button {
+    flex: 1 1 auto;
+    min-width: 0;
+    justify-content: center;
+    white-space: normal;
+  }
+  .ws-sections button svg {
+    display: none;
+  }
+}
 .workspace .ws-row,
 .ws-title,
 .ws-roles label,
