@@ -391,7 +391,21 @@ async function checkRecovery(
     const saved = evidence(previous)
     assert(!query('[data-task-active]'), 'unexpected automatic restart')
     await click('.history-entry > button:first-child')
-    await click('.resume-task button')
+    try {
+      await click('.resume-task button')
+    } catch (error) {
+      // Include only state labels and counts in cross-platform CI logs.
+      const counts = {}
+      for (const { status, privacyRemoved } of previous.results) {
+        const key = privacyRemoved
+          ? 'withheld'
+          : ['stopped', 'error', 'done', 'skipped'].includes(status)
+            ? status
+            : 'other'
+        counts[key] = (counts[key] ?? 0) + 1
+      }
+      throw Error(error.message + ' ' + JSON.stringify(counts))
+    }
     await element('dialog[open] .resume-confirm')
     // The dialog now mounts saved text only after the user opens the review.
     // Wait for the details toggle and the subsequent render in both WebViews.

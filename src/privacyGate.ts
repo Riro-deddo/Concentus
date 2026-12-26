@@ -47,11 +47,30 @@ export async function safeToStore(text: string) {
 // in assignments, a review trace, handoff notes or new metadata added later.
 // Reject the entire text-bearing row, retaining only validated accounting fields.
 function withheld(row: Result): Result {
-  const saved: Result = {
-    status: 'error',
-    privacyRemoved: true,
-    error: t('[隐私检查未通过，未保存原文]', '[Privacy check incomplete or sensitive. Original not saved.]'),
-  }
+  // A service can shut down before the renderer has saved the final
+  // interruption. Drop an unchecked error message entirely. An empty
+  // interrupted slot is retryable, never a source of reusable work.
+  const diagnosticOnly =
+    !row.privacyRemoved &&
+    (row.status === 'error' || row.status === 'stopped') &&
+    Object.entries(row).every(
+      ([key, value]) =>
+        key === 'status' ||
+        key === 'error' ||
+        value == null ||
+        typeof value === 'number' ||
+        typeof value === 'boolean',
+    )
+  const saved: Result = diagnosticOnly
+    ? { status: 'stopped' }
+    : {
+        status: 'error',
+        privacyRemoved: true,
+        error: t(
+          '[隐私检查未通过，未保存原文]',
+          '[Privacy check incomplete or sensitive. Original not saved.]',
+        ),
+      }
   for (const key of [
     'elapsedMs',
     'inputTokens',
@@ -79,7 +98,7 @@ export function guardReplies() {
       // A withheld step stays withheld for this run, even after a session
       // change. Never keep its original bytes in the decision cache.
       if (row.privacyRemoved || last?.saved.privacyRemoved) {
-        results[index] = withheld(row)
+        results[index] = withheld({ ...row, privacyRemoved: true })
         continue
       }
       // Rows without text consist entirely of trusted state and accounting.
@@ -101,7 +120,7 @@ export function guardReplies() {
       }
       // Only this active task knows the exact result version checked above.
       checked.set(index, {
-        json: results[index].privacyRemoved ? undefined : json,
+        json: results[index] === row ? json : undefined,
         saved: results[index],
         revision,
       })

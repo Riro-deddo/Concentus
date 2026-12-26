@@ -46,7 +46,7 @@ async function preview(page) {
   await dialog.locator('pre').filter({ hasText: 'saved contribution' }).first().waitFor()
 }
 
-async function scenario(browser, { locale, compare, relay, capped }) {
+async function scenario(browser, { locale, compare, relay, capped, loseService }) {
   const { createApp } = await import('../server/http.mjs')
   const clients = ['codex', 'agy'].map((id) => ({
     id,
@@ -189,6 +189,25 @@ async function scenario(browser, { locale, compare, relay, capped }) {
     const pending = calls.length
     assert.equal(pending, team ? 3 : 2)
     // Exercise the desktop's graceful shutdown path as well as abrupt loss.
+    if (loseService) {
+      // The native shell can close the service while the renderer is still
+      // saving interruption diagnostics. Never discard verified work or
+      // persist an unreviewed diagnostic when the service disappears.
+      let probes = 0
+      await page.route('**/api/privacy-check', (route) => {
+        probes++
+        return route.fulfill({ json: {} })
+      })
+      assert.equal(await page.evaluate(() => window.concentusFlushHistory(true)), true)
+      const [stopped] = await page.evaluate(history)
+      assert.ok(probes > 0)
+      const unfinished = stopped.results.filter((r) => r.status !== 'done')
+      assert.ok(unfinished.length > 0)
+      assert.ok(
+        unfinished.every((r) => r.status === 'stopped' && !r.error && !r.privacyRemoved && !r.output),
+        'interrupted diagnostics must not block recovery',
+      )
+    }
     if (relay) assert.equal(await page.evaluate(() => window.concentusFlushHistory(true)), true)
     await page.close()
     await waitFor(interrupted)
@@ -299,7 +318,7 @@ async function scenario(browser, { locale, compare, relay, capped }) {
     }
     assert.deepEqual(issues, [])
     const mode = team ? 'team' : compare ? 'capped comparison' : 'relay'
-    console.log(`PASS ${locale} interrupted ${mode}, no duplicate calls`)
+    console.log(`PASS ${locale} interrupted ${mode}${loseService ? ' with unavailable privacy service' : ''}, no duplicate calls`)
   } finally {
     await context.close()
     app.emit('shutdown')
@@ -311,6 +330,7 @@ async function scenario(browser, { locale, compare, relay, capped }) {
 async function check() {
   const browser = await chromium.launch({ channel: 'chrome' })
   try {
+    await scenario(browser, { locale: 'zh-CN', loseService: true })
     await scenario(browser, { locale: 'zh-CN' })
     await scenario(browser, { locale: 'en-US', compare: true, capped: true })
     await scenario(browser, { locale: 'zh-CN', relay: true })
