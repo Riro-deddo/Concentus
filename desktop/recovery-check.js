@@ -391,6 +391,11 @@ async function checkRecovery(
     await click('.history-entry > button:first-child')
     await click('.resume-task button')
     await element('dialog[open] .resume-confirm')
+    // The dialog now mounts saved text only after the user opens the review.
+    // Wait for the details toggle and the subsequent render in both WebViews.
+    const review = await element('dialog[open] details.resume-used')
+    if (!review.open) await click('dialog[open] .resume-used summary')
+    await element('dialog[open] .resume-used[open] pre')
     const preview = document.querySelectorAll('dialog[open] .resume-used pre')
     assert(preview.length === saved.rows.length, 'resume preview lost completed steps')
     saved.rows.forEach((row, i) => assert(preview[i].textContent === row.output, 'wrong preview content'))
