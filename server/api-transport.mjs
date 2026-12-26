@@ -250,6 +250,17 @@ async function send(target, init, proxy) {
   }
 }
 
+// A separate, credential-free request. Never accept a caller's target, headers,
+// body or direct transport, and keep GeoJS out of the model API allowlist.
+export async function fetchProxyLocation(proxy, signal) {
+  if (!proxy || typeof proxy.auth !== 'boolean') throw new ApiTransportError('PROXY_CONFIG')
+  return send(
+    new URL('https://get.geojs.io/v1/ip/geo.json'),
+    { method: 'GET', headers: { Accept: 'application/json' }, signal },
+    proxy,
+  )
+}
+
 export async function apiFetch(url, options = {}, proxy = null, directFetch = fetch, provider) {
   const { target, init } = prepare(url, options, provider)
   if (proxy !== null) return send(target, init, proxy)

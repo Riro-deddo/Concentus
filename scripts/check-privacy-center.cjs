@@ -1,0 +1,182 @@
+// Real local service, synthetic saved routes, no provider or GeoJS traffic.
+const { chromium } = require('playwright-core')
+const assert = require('node:assert/strict')
+const { once } = require('node:events')
+
+async function verify(browser, locale) {
+  const { createApp } = await import('../server/http.mjs')
+  const { createConnections } = await import('../server/connections.mjs')
+  const zh = locale === 'zh-CN'
+  const calls = [],
+    unexpected = [],
+    posts = []
+  const stop = () => {
+    unexpected.push('network')
+    throw Error('Unexpected external traffic')
+  }
+  const clients = createConnections({
+    native: { discover: async () => [] },
+    fetchImpl: stop,
+    transport: stop,
+    testTransport: stop,
+    locationTransport: async (proxy, signal) => {
+      calls.push(proxy.host)
+      assert.ok(!signal.aborted)
+      if (proxy.host === 'moonshot.invalid')
+        return Response.json({ error: 'fixture-upstream' }, { status: 429 })
+      return Response.json({
+        ip: '203.0.113.17',
+        country_code: 'GB',
+        country: 'United Kingdom',
+        region: 'England',
+        city: 'London',
+        bogus: 'fixture-upstream',
+      })
+    },
+  })
+  const app = createApp(clients)
+  const page = await browser.newPage({
+    locale,
+    viewport: { width: zh ? 1280 : 390, height: 800 },
+    reducedMotion: 'reduce',
+    serviceWorkers: 'block',
+  })
+  page.setDefaultTimeout(10000)
+  page.on('pageerror', (e) => unexpected.push(e.message))
+  page.on('console', (m) => {
+    if (/fixture-|203\.0\.113/.test(m.text())) unexpected.push('console')
+  })
+  try {
+    for (const id of ['deepseek', 'moonshot']) {
+      await clients.configureApi(id, {
+        action: 'save',
+        revision: clients.apiSettings(id).settings.revision,
+        settings: {
+          enabled: true,
+          type: 'https',
+          host: id + '.invalid',
+          port: 8443,
+          auth: true,
+          autoRefresh: false,
+          username: 'fixture-login',
+          password: 'fixture-credential',
+        },
+      })
+    }
+    app.listen(0, '127.0.0.1')
+    await once(app, 'listening')
+    const origin = 'http://127.0.0.1:' + app.address().port + '/'
+    await page.route('**/*', (route) => {
+      const req = route.request()
+      if (!req.url().startsWith(origin)) {
+        unexpected.push('browser')
+        return route.abort()
+      }
+      if (req.method() === 'POST') posts.push(req.postData())
+      return route.continue()
+    })
+    if (!zh) await page.addInitScript(() => localStorage.setItem('concentus:theme', 'dark'))
+    await page.goto(origin)
+    const l = (s) => page.locator(s)
+    const open = async () => {
+      await l('aside .bottom > button').click()
+      await l('button.privacy-setting').click()
+      await l('.privacy-center').waitFor()
+    }
+    const fits = async () =>
+      assert.ok(
+        await page.evaluate(() =>
+          [document.documentElement, document.querySelector('dialog[open]')].every(
+            (el) => el.scrollWidth <= el.clientWidth + 1,
+          ),
+        ),
+      )
+    await l('.service .on').waitFor({ state: 'attached' })
+    if (!zh) await page.setViewportSize({ width: 1200, height: 800 })
+    await open()
+    const select = l('.privacy-center select')
+    await select.selectOption('deepseek')
+    await l('.privacy-center textarea').fill(
+      'fixture-local 2026-12-26T10:00:00+08:00 192.168.0.1 /Users/dev/test',
+    )
+    const labels = await l('.privacy-findings small').innerText()
+    for (const re of zh ? [/时区/, /局域网/, /路径/] : [/Time zone/, /network address/, /path/i])
+      assert.match(labels, re)
+    assert.doesNotMatch(labels, /fixture|192\.168|Users/)
+    assert.deepEqual(calls, [])
+    await l('.exit-location > button').click()
+    await l('.exit-result strong')
+      .filter({ hasText: /London/ })
+      .waitFor()
+    assert.deepEqual(calls, ['deepseek.invalid'])
+    assert.doesNotMatch(await l('.privacy-center').innerText(), /203\.0\.113|fixture-upstream|\.invalid/)
+    await l('.exit-result button').click()
+    assert.equal(await l('.exit-result code').innerText(), '203.0.113.17')
+    for (const width of [360, 1280]) {
+      await page.setViewportSize({ width, height: 780 })
+      await fits()
+      if (process.env.CONCENTUS_PRIVACY_SHOTS)
+        await l('dialog[open]').screenshot({
+          path: require('node:path').join(process.env.CONCENTUS_PRIVACY_SHOTS, locale + '-' + width + '.png'),
+        })
+    }
+    await select.selectOption('moonshot')
+    assert.equal(await l('.exit-result').count(), 0)
+    await l('.exit-location > button').click()
+    await l('.exit-location [role=alert]')
+      .filter({ hasText: zh ? /频繁/ : /Too many/ })
+      .waitFor()
+    assert.doesNotMatch(await l('.privacy-center').innerText(), /London|fixture-upstream/)
+    await page.keyboard.press('Escape')
+    await l('.privacy-center').waitFor({ state: 'detached' })
+    await open()
+    assert.equal(await l('.privacy-center textarea').inputValue(), '')
+    assert.equal(await l('.exit-result').count(), 0)
+    await page.keyboard.press('Escape')
+    await l('.privacy-center').waitFor({ state: 'detached' })
+    await l('aside nav button:nth-child(4)').click()
+    await l('.connect-tabs button').filter({ hasText: /^API$/ }).click()
+    await l('.provider-grid article')
+      .filter({ has: l('.logo.deepseek') })
+      .locator('.api-advanced')
+      .click()
+    await l('.api-settings .exit-location > button').click()
+    await l('.api-settings .exit-result strong')
+      .filter({ hasText: /London/ })
+      .waitFor()
+    await l('.api-host input').first().fill('edited.invalid')
+    assert.equal(await l('.exit-location').count(), 0)
+    assert.deepEqual(calls, ['deepseek.invalid', 'moonshot.invalid', 'deepseek.invalid'])
+    const locations = posts.map((body) => JSON.parse(body)).filter((body) => body?.action === 'location')
+    assert.equal(locations.length, 3)
+    for (const body of locations) assert.deepEqual(Object.keys(body).sort(), ['action', 'revision'])
+    assert.doesNotMatch(JSON.stringify(posts), /fixture-|203\.0\.113|London/)
+    assert.doesNotMatch(
+      await page.evaluate(() => JSON.stringify([localStorage, sessionStorage])),
+      /fixture-|203\.0\.113|London/,
+    )
+    assert.deepEqual(unexpected, [])
+    console.log(
+      'PASS',
+      locale,
+      'privacy center, local scan, saved exit, masking, stale results, throttling, no automatic lookup',
+    )
+  } finally {
+    await page.close()
+    app.emit('shutdown')
+    app.close()
+    app.closeAllConnections()
+    clients.clear()
+  }
+}
+;(async () => {
+  const browser = await chromium.launch({ channel: 'chrome' })
+  try {
+    for (const locale of ['zh-CN', 'en-US']) await verify(browser, locale)
+  } finally {
+    await browser.close()
+  }
+})().catch((e) => {
+  console.error(e)
+  process.exitCode = 1
+})

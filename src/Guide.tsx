@@ -294,6 +294,13 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
         )}
       </p>
       <p>
+        <b>{t('隐私检查中心', 'Privacy center')}</b>{' '}
+        {t(
+          '在设置中检查日志片段，或选择已保存并启用代理的 API，点击「检测出口 IP」。GeoJS 会看到本次查询的出口 IP，位置为估算。分流或轮换代理访问模型时，出口可能不同。确认任务时可展开「发送预览」，检查时区、路径和资料范围。',
+          'In Settings, check a log excerpt locally or select an API with an enabled, saved proxy and click Check exit IP. GeoJS sees the exit IP for this lookup. Location is approximate. Split or rotating routes can differ for model traffic. At confirmation, open Send preview to review time zones, paths and shared material.',
+        )}
+      </p>
+      <p>
         <b>{t('账号', 'Accounts')}</b>{' '}
         {t(
           '华为云盘古 IAM 子用户或本机 Open WebUI 可以用账号密码登录。密码仅用于换取会话，本机最多保留会话 15 分钟。请勿输入其他网站的密码。',

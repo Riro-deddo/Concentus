@@ -1,0 +1,86 @@
+dialog:has(.privacy-center) {
+  width: min(560px, 94%);
+}
+.privacy-center {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.privacy-center h3,
+.privacy-center h4,
+.privacy-center p,
+.privacy-center dl,
+.privacy-center dd {
+  margin: 0;
+}
+.privacy-title,
+.privacy-center h4,
+.privacy-findings {
+  display: flex;
+  gap: 0.6em;
+  align-items: center;
+}
+.privacy-title {
+  margin: 1em 0 0;
+}
+.privacy-title h3 {
+  font-size: 1.07em;
+}
+.privacy-center h4 {
+  font-size: 1em;
+  color: var(--ink);
+}
+.privacy-center h4 svg {
+  color: var(--blue);
+}
+.privacy-center > section {
+  padding: 1em 0;
+  display: grid;
+  gap: 0.6em;
+  min-width: 0;
+}
+.privacy-center > section + section {
+  border-top: 1px solid var(--line);
+}
+.privacy-center > section:last-child {
+  padding-bottom: 0;
+}
+.privacy-center p,
+.privacy-center dd,
+.privacy-center small {
+  font-size: 0.88em;
+  color: var(--sub);
+  line-height: 1.55;
+}
+.privacy-center :is(textarea, select) {
+  font-size: 0.94em;
+  width: 100%;
+  min-width: 0;
+  padding: 0.65em 0.8em;
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.privacy-center textarea {
+  resize: vertical;
+  min-height: 5em;
+  line-height: 1.5;
+}
+.privacy-center .exit-location {
+  margin-top: 0;
+}
+.privacy-center dt {
+  font-weight: 600;
+  font-size: 0.91em;
+  margin-bottom: 0.25em;
+}
+.privacy-center dd + dt {
+  margin-top: 0.9em;
+}
+.privacy-findings {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.privacy-findings button {
+  font-size: 0.87em;
+}

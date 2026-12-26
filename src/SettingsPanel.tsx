@@ -9,12 +9,17 @@ import {
   ChevronRight,
   Languages,
   Moon,
+  ShieldCheck,
   SquarePen,
   Sun,
 } from 'lucide-react'
 import github from '@lobehub/icons-static-svg/icons/github.svg'
 import { language, setLanguage, t } from './i18n'
 import { setDraftPreference, useDraftPreference } from './draftStorage'
+import { onDemand } from './onDemand'
+import type { Client } from './data'
+
+const PrivacyCenter = onDemand(() => import('./PrivacyCenter').then((m) => m.default))
 
 function DraftSetting() {
   const enabled = useDraftPreference()
@@ -97,6 +102,7 @@ function DesktopDownloads({ desktop }: { desktop: boolean }) {
 }
 
 type Props = {
+  clients: Client[]
   dark: boolean
   desktop: boolean
   toggle: () => void
@@ -108,6 +114,8 @@ type Props = {
 }
 
 export default function SettingsPanel(p: Props) {
+  const [privacy, setPrivacy] = useState(false)
+  if (privacy) return <PrivacyCenter clients={p.clients} back={() => setPrivacy(false)} />
   return (
     <div className="settings-list">
       <label className="language-setting">
@@ -125,6 +133,11 @@ export default function SettingsPanel(p: Props) {
         {p.dark ? <Moon /> : <Sun />} {t('深色模式', 'Dark mode')} <i />
       </button>
       <DraftSetting />
+      <button className="privacy-setting" onClick={() => setPrivacy(true)}>
+        <ShieldCheck />
+        {t('隐私检查中心', 'Privacy center')}
+        <ChevronRight />
+      </button>
       <button className="storage-setting" onClick={p.manageStorage} aria-haspopup="dialog">
         <HardDrive />
         {t('本地存储', 'Local storage')}

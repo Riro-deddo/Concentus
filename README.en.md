@@ -4,9 +4,9 @@
 
 Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://github.com/RS0077) · [简体中文](README.md) · [User guide](docs/guide.en.md) · [Release notes](https://github.com/Riro-deddo/Concentus/releases/latest)
 
-> **v0.33.7 · Privacy checks before sending**<br>
-> Chat confirmations flag possible local paths and network addresses. Before each model API call, Concentus blocks the request locally if it detects possible credentials in the outgoing content. This works with or without a proxy.<br>
-> [Release notes](docs/releases/v0.33.7.md) · [v0.33.6](docs/releases/v0.33.6.md) · [Evaluation](docs/quality.md)
+> **v0.33.8 · Privacy center**<br>
+> Open **Settings → Privacy center** to check a log excerpt locally or look up a saved proxy’s approximate exit location on demand. At confirmation, open **Send preview** to check time zones, paths and the material each connection may receive.<br>
+> [Release notes](docs/releases/v0.33.8.md) · [v0.33.7](docs/releases/v0.33.7.md) · [Evaluation](docs/quality.md)
 
 ![Concentus task editor with model selection, lead and reviewer roles, discussion options and a call budget](docs/workbench-en.png)
 
@@ -95,7 +95,7 @@ The model library refreshes daily by default. When scores are available, the lea
 
 ## Where data goes
 
-**API privacy checks**　Path and address warnings leave your text intact. A credential match blocks only the current API call. Remove sensitive content before retrying and clear any local drafts and history separately. Checks can miss secrets or flag examples. They do not cover account connections, websites, local clients or Ollama. [Scope and next steps](docs/guide.en.md#api-privacy-checks)
+**Privacy center**　All 20 model APIs support manual proxy exit checks. GeoJS sees the lookup’s exit IP only when you click **Check exit IP**. Model traffic can take a different route. Previews hide suspected credentials without changing the source text. Only model API calls block detected credentials before sending. [Usage and connection scope](docs/guide.en.md#privacy-center)
 
 Workspace snapshots contain only the affected files. Snapshots and the key are in local app data, accessible to the same OS account. Each project retains up to 20 batches for 30 days. You can delete them manually. Keep a separate full project backup.
 

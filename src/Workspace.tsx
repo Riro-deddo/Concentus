@@ -37,6 +37,8 @@ import { runWorkspace, workspaceProgress, type WorkspaceResult } from './workspa
 import type { Item } from './catalog'
 import { BudgetControls, BudgetReport } from './BudgetControls'
 import { WorkspaceContext } from './WorkspaceContext'
+import { PrivacyPreview } from './PrivacyPreview'
+import { maskCredentials } from '../shared/privacy-review.mjs'
 import { useWorkspacePlan } from './useWorkspacePlan'
 import WorkspaceVerify, { type Verification } from './WorkspaceVerify'
 import WorkspaceSnapshots from './WorkspaceSnapshots'
@@ -438,9 +440,9 @@ export default function Workspace({
     }
     // The workspace service has already excluded private and ineligible files.
     // Share only the current list of relative names. No scan, read or selection.
-    const paths = folder.files.slice(0, 500).filter(
-      (p) => p.length <= 240 && !/[:\\\x00-\x1f]|(?:^|\/)(?:\.|\/|$)/.test(p),
-    )
+    const paths = folder.files
+      .slice(0, 500)
+      .filter((p) => p.length <= 240 && !/[:\\\x00-\x1f]|(?:^|\/)(?:\.|\/|$)/.test(p))
     // Opaque, per-open stamps. Never hand the project key, folder handle or root to the browser.
     const previous = listing.current
     const project = previous?.id === folder.id ? previous.revision.split(':')[0] : crypto.randomUUID()
@@ -460,7 +462,8 @@ export default function Workspace({
     })
     let frame = 0
     locateFile.current = (path, stamp, all) => {
-      if (stamp !== revision || (all ? !path.trim() || path.length > 4096 : !paths.includes(path))) return false
+      if (stamp !== revision || (all ? !path.trim() || path.length > 4096 : !paths.includes(path)))
+        return false
       setBoardOpen(false)
       setQuery(path)
       cancelAnimationFrame(frame)
@@ -1540,6 +1543,49 @@ export default function Workspace({
                     plan={approved?.context}
                     disabled={locked}
                   />
+                  {approved && (
+                    <PrivacyPreview
+                      providers={steps.map((s) => s.provider)}
+                      fields={[
+                        { label: t('任务正文', 'Task text'), text: prompt },
+                        ...(memory.shared
+                          ? [
+                              {
+                                label: t('共享的项目笔记', 'Shared project notes'),
+                                text: memory.record.notes,
+                              },
+                            ]
+                          : []),
+                        ...(approved.fileRisks ?? []).map(({ path, risks }) => ({
+                          label:
+                            t('参与文件 #', 'Included file #') + (approved.context.paths.indexOf(path) + 1),
+                          text: '',
+                          risks,
+                        })),
+                      ]}
+                      note={t(
+                        '文件仅按上方分配发送。点击文件名查看当前内容。文件有变动时须重新检查。',
+                        'Files follow the allocation above. Select a file to inspect its current contents. Changes require a fresh check.',
+                      )}
+                    >
+                      {approved.context.paths.map((path, index) => (
+                        <button
+                          type="button"
+                          className="text ws-share-view"
+                          key={path}
+                          disabled={locked}
+                          onClick={() =>
+                            void perform('read', async () => {
+                              const { content } = await request<{ content: string }>('read', { path })
+                              setPreview({ path: maskCredentials(path), content: maskCredentials(content) })
+                            })
+                          }
+                        >
+                          #{index + 1} · {maskCredentials(path)}
+                        </button>
+                      ))}
+                    </PrivacyPreview>
+                  )}
                   <BudgetControls
                     value={limits}
                     onChange={setLimits}
@@ -1764,15 +1810,16 @@ export default function Workspace({
                         setTestAfterApply(false)
                         const verificationPlan = { checks: data.checks, paths: data.paths }
                         showResult({ ...result, verificationPlan, verification: { status: 'interrupted' } })
-                        const value = await request<Verification | { status: 'not-started'; message: string }>(
-                          'verify',
-                          { token: result.token, ...data, reportPreflight: true },
-                        )
+                        const value = await request<
+                          Verification | { status: 'not-started'; message: string }
+                        >('verify', { token: result.token, ...data, reportPreflight: true })
                         if (value.status === 'not-started') {
                           showResult(result)
                           throw Error(
-                            t('验证未启动，原方案保留。', 'Verification did not start. The review was kept. ') +
-                              value.message,
+                            t(
+                              '验证未启动，原方案保留。',
+                              'Verification did not start. The review was kept. ',
+                            ) + value.message,
                           )
                         }
                         showResult({ ...result, verificationPlan, verification: { status: value.status } })

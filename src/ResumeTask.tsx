@@ -4,9 +4,10 @@ import { correctionRequest } from '../shared/answer-review.mjs'
 import { useState } from 'react'
 import { Play } from 'lucide-react'
 import { teamCheckpoint, teamRemaining } from '../shared/team-checkpoint.mjs'
+import { maskCredentials, teamSources } from '../shared/privacy-review.mjs'
 import { comparisonPlan } from '../shared/task-checkpoint.mjs'
 import { relayParts } from '../shared/relay-checkpoint.mjs'
-import { display, isCloud, isWeb, routeAvailable, runRows, type Client, type Run, type Spec } from './data'
+import { display, isWeb, routeAvailable, runRows, sources, type Client, type Run, type Spec } from './data'
 import { ResumeRelay } from './ResumeRelay'
 import { Modal } from './ui'
 import { t } from './i18n'
@@ -19,35 +20,22 @@ type Props = {
   execute: (spec: Spec) => void
 }
 
-// Independent comparison answers are never resent. A team retry may need only
-// one assignment or independent draft, without the rest of the transcript.
-function apiContext(spec: Spec, indices: number[]) {
-  const { team, resumeTeam, steps } = spec
-  if (!team || !resumeTeam) return
-  const all = runRows(spec)
-  const pending = indices.filter((i) => isCloud(all[i].provider))
-  if (!pending.length) return
-  const count = steps.length
-  if (pending.includes(all.length - 1)) return resumeTeam.rows.map((row) => row.output)
-  const exchanges = pending.filter((i) => i > count)
-  if (team.blind) {
-    return resumeTeam.rows
-      .filter(({ index }) =>
-        index === 0
-          ? !team.independent || exchanges.length > 0
-          : index <= count && exchanges.some((i) => i - count !== index),
-      )
-      .map((row) => row.output)
-  }
-  if (exchanges.length) return resumeTeam.rows.map((row) => row.output)
-  if (team.independent && team.rounds) return
-  return pending.flatMap((i) => resumeTeam.tasks?.[i - 1] ?? [])
+function resumeContext(spec: Spec, indices: number[]) {
+  return teamSources(spec, indices).map(({ kind, index, text, slots }) => {
+    const title =
+      kind === 'criteria'
+        ? t('评判标准', 'Criteria')
+        : (kind === 'assignment' ? t('分工', 'Assignment') : t('沿用回复', 'Saved reply')) + ' #' + index
+    const to = slots.map((i) => '#' + (i + 1) + ' ' + sources[spec.steps[i].provider].name)
+    return { label: title + ' → ' + to.join(t('、', ', ')), text }
+  })
 }
 
 // Use only the original fixed routes. Recovering a task never applies a newer
 // model policy, switches providers, or upgrades an offline demo to a real run.
 export function ResumeTask(props: Props) {
   const [open, setOpen] = useState(false)
+  const [showSaved, setShowSaved] = useState(false)
   const { source, clients, execute, teamSupported, native } = props
   if (source.resumedBy || source.results.some((r) => r.final && r.status === 'done')) return null
   if (
@@ -76,13 +64,10 @@ export function ResumeTask(props: Props) {
             <p>
               {display(reviewer)} ·{' '}
               {t(
-                '只发送下方文字，不转发首答。之前的请求可能已计费。',
-                'Only the text below will be sent. Your first answer stays local. Prior calls may have incurred charges.',
+                '展开「发送预览」核对复核文字。首答不会转发。之前的请求可能已计费。',
+                'Open Send preview to check the review text. Your first answer stays local. Earlier calls may have incurred charges.',
               )}
             </p>
-            <div className="resume-preview">
-              <pre>{correction.prompt}</pre>
-            </div>
             <ApiSummary
               clients={clients}
               steps={correction.steps}
@@ -201,7 +186,11 @@ export function ResumeTask(props: Props) {
           clients.find((c) => c.id === s.provider),
         ),
     )
-  const close = () => setOpen(false)
+  const close = () => {
+    setOpen(false)
+    setShowSaved(false)
+  }
+  const pending = steps.filter((_, i) => routes.includes(source.steps[i]))
   const automatic = Math.min(limit, routes.filter((s) => !isWeb(s.provider)).length)
   return (
     <section className="resume-relay resume-task">
@@ -216,10 +205,12 @@ export function ResumeTask(props: Props) {
       </button>
       {open && (
         <Modal title={t('从断点继续', 'Resume task')} close={close}>
-          <div className="resume-preview">
-            <small>{t('原始任务', 'Original task')}</small>
-            <pre>{prompt}</pre>
-          </div>
+          {demo && (
+            <div className="resume-preview">
+              <small>{t('原始任务', 'Original task')}</small>
+              <pre>{maskCredentials(prompt)}</pre>
+            </div>
+          )}
           <p>
             {t(
               '沿用 ' + retained + ' 项结果，最多再执行 ' + limit + ' 步。续跑将另存一条记录。',
@@ -239,19 +230,21 @@ export function ResumeTask(props: Props) {
             </p>
           )}
           {!!retained && (
-            <details className="resume-used">
+            <details className="resume-used" onToggle={(e) => setShowSaved(e.currentTarget.open)}>
               <summary>{t('查看沿用结果', 'Review saved results')}</summary>
-              <div className="resume-preview">
-                {saved.map(({ index, output }) => (
-                  <div key={index}>
-                    <b>
-                      {index + 1} ·{' '}
-                      {team?.auto && index === 0 ? t('本地规划', 'Local plan') : display(all[index])}
-                    </b>
-                    <pre>{output}</pre>
-                  </div>
-                ))}
-              </div>
+              {showSaved && (
+                <div className="resume-preview">
+                  {saved.map(({ index, output }) => (
+                    <div key={index}>
+                      <b>
+                        {index + 1} ·{' '}
+                        {team?.auto && index === 0 ? t('本地规划', 'Local plan') : display(all[index])}
+                      </b>
+                      <pre>{maskCredentials(output)}</pre>
+                    </div>
+                  ))}
+                </div>
+              )}
             </details>
           )}
           {teamData && source.results.filter((row) => row.status === 'done').length > retained && (
@@ -319,20 +312,14 @@ export function ResumeTask(props: Props) {
               </p>
             )
           )}
-          <MaterialSummary
-            spec={{
-              ...spec,
-              steps: steps.map((s, i) =>
-                routes.includes(source.steps[i]) ? s : { ...s, material: undefined },
-              ),
-            }}
-          />
-          {!demo && (
+          {demo ? (
+            <MaterialSummary spec={{ ...spec, steps: pending }} />
+          ) : (
             <ApiSummary
               clients={clients}
-              steps={[...new Set(routes)]}
-              spec={spec}
-              context={apiContext(spec, indices)}
+              steps={pending}
+              spec={{ ...spec, thread: source.thread }}
+              context={resumeContext(spec, indices)}
               prior={source.apiCalls}
             />
           )}

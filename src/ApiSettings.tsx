@@ -11,6 +11,7 @@ import {
   type ApiSettings as Saved,
 } from './apiNetwork'
 import './api-settings.css'
+import { ExitLocation } from './ExitLocation'
 
 type Props = { client: Client; onUpdate: (client: Client) => void }
 
@@ -451,6 +452,15 @@ export default function ApiSettings({
               {client.id === 'openrouter' &&
                 t('公开目录也使用此代理。', ' The public catalog also uses this proxy.')}
             </small>
+            {networkEdited || pending || confirmClear ? (
+              networkEdited && (
+                <small>
+                  {t('请先保存代理，再检测出口 IP。', 'Save the proxy before checking its exit IP.')}
+                </small>
+              )
+            ) : (
+              <ExitLocation key={saved.revision} provider={client.id} status={saved} />
+            )}
           </>
         ) : (
           <small>

@@ -201,7 +201,7 @@ export default function RunReview({
               </span>
             </label>
           )}
-          <MaterialSummary spec={review} />
+          {review.demo && <MaterialSummary spec={review} />}
           <ApiSummary clients={clients} steps={recipients} spec={review} edit={() => setReview(null)} />
           {confirmRecipients && (
             <label className="material-consent">

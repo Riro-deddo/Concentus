@@ -33,7 +33,17 @@ async function denyCheckpoint(page) {
 async function preview(page) {
   await page.locator('.history-entry > button:first-child').first().click()
   await page.locator('.resume-relay button').click()
-  assert.match(await page.locator('dialog[open]').textContent(), /saved contribution/)
+  const dialog = page.locator('dialog[open]')
+  const saved = dialog.locator('.resume-used summary')
+  const outgoing = dialog.locator('.privacy-preview summary')
+  assert.doesNotMatch(await dialog.textContent(), /saved contribution/)
+  await outgoing.click()
+  await dialog.locator('.privacy-content').waitFor()
+  if (await saved.count()) {
+    await saved.click()
+    await dialog.locator('.resume-used pre').first().waitFor()
+  }
+  await dialog.locator('pre').filter({ hasText: 'saved contribution' }).first().waitFor()
 }
 
 async function scenario(browser, { locale, compare, relay, capped }) {

@@ -470,6 +470,7 @@ export function Shell(p: ShellProps) {
       {settings && (
         <Modal title={t('设置', 'Settings')} close={() => setSettings(false)}>
           <SettingsPanel
+            clients={p.clients}
             dark={p.dark}
             desktop={p.desktop}
             toggle={p.toggle}

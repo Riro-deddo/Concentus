@@ -11,6 +11,7 @@ import { createConnections } from '../server/connections.mjs'
 import cloud from '../shared/cloud.json' with { type: 'json' }
 import { endpoints } from '../server/discovery.mjs'
 import { requestParts } from '../server/protocols.mjs'
+import { checkTimeZones, respond } from './api-timezone.test.mjs'
 
 // Public, throwaway loopback fixtures. Neither certificate is trusted by the
 // application. Only this test process injects them, preserving hostname checks.
@@ -71,7 +72,7 @@ async function fixture(t, options = {}) {
     let body = ''
     for await (const chunk of req) body += chunk
     requests.push({ method: req.method, path: req.url, headers: req.headers, body })
-    if (options.respond) return options.respond(res)
+    if (options.respond) return options.respond(res, body)
     res.writeHead(200, { 'content-type': 'application/json' })
     res.end('{"ok":true}')
   })
@@ -105,6 +106,11 @@ async function fixture(t, options = {}) {
     : { type: 'https', host, port, auth: true, username: 'proxy-user', password: 'proxy-password' }
   return { proxy, origin, originPort, route, tunnels, requests }
 }
+
+test('HTTPS CONNECT and provider requests are identical in Shanghai and London', async (t) => {
+  const { requests, tunnels, route } = await fixture(t, { respond })
+  await checkTimeZones({ requests, tunnels, route, port: route.port, cert })
+})
 
 for (const plain of [true, false]) {
   test(

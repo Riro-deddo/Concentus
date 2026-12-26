@@ -23,14 +23,17 @@ const vite = await createServer({
   ],
 })
 try {
-  const { ApiSummary } = await vite.ssrLoadModule('/src/ApiSummary.tsx')
+  const { ApiSummary, outboundFields } = await vite.ssrLoadModule('/src/ApiSummary.tsx')
   const api = { provider: 'deepseek', model: 'secret-marker', instruction: '' }
   const local = { ...api, provider: 'codex', material: '/home/secret-marker 192.168.0.1' }
   const secret = 'C:\\Users\\secret-marker\\draft.md'
   const spec = { mode: 'single', steps: [api, local], demo: false, prompt: 'A task' }
-  function render(update = {}, steps = [api, local], context = []) {
+  function render(update = {}, steps = [api], context = []) {
     const props = {
-      clients: [{ id: 'deepseek', apiStatus: { enabled: false } }],
+      clients: [
+        { id: 'deepseek', apiStatus: { enabled: false, host: 'secret-marker' } },
+        { id: 'moonshot', apiStatus: { enabled: true, host: 'secret-marker' } },
+      ],
       spec: { ...spec, ...update },
       steps,
       context,
@@ -39,16 +42,51 @@ try {
     const before = JSON.stringify(props)
     const html = renderToStaticMarkup(createElement(ApiSummary, props))
     assert.equal(JSON.stringify(props), before)
-    assert.doesNotMatch(html, /secret-marker|<mark>|<pre>|192\.168\.0\.1|\/home\/|C:\\Users|[a-f0-9]{4}::1/)
+    assert.doesNotMatch(
+      html,
+      /secret-marker|<mark>|<pre|192\.168\.0\.1|\/home\/|C:\\Users|[a-f0-9]{4}::1|Asia\/Tokyo/,
+    )
     return html
   }
-  assert.equal(render(), '')
+  assert.match(render(), /发送预览/)
+  assert.doesNotMatch(render(), /role="status"|A task|api-summary/)
+  assert.equal(render({}, []), '')
   assert.equal(render({ demo: true, prompt: secret }), '')
-  assert.equal(render({ prompt: secret, sharedMaterial: secret }, [local]), '')
-  assert.equal(render({ prompt: 'https://example.org/ 203.0.113.1 172.32.0.1 192.168.400.1' }), '')
-  assert.equal(render({ steps: [{ ...api, material: secret }, api] }, [api]), '')
-  assert.equal(render({ mode: 'relay', tokenLimit: 512 }, [{ ...api, instruction: secret }]), '')
+  assert.match(render({ prompt: secret }, [local]), /定向资料.*Codex.*本机路径/)
+  assert.doesNotMatch(
+    render({ prompt: 'https://example.org/ 203.0.113.1 172.32.0.1 192.168.400.1' }),
+    /role="status"/,
+  )
+  assert.doesNotMatch(render({ steps: [{ ...api, material: secret }, api] }, [api]), /role="status"/)
+  assert.doesNotMatch(
+    render({ mode: 'relay', tokenLimit: 512 }, [{ ...api, instruction: secret }]),
+    /role="status"/,
+  )
   assert.match(render({ mode: 'relay' }, [{ ...api, instruction: secret }]), /步骤指令.*本机路径/)
+  assert.match(render({ prompt: '2026-07-01T13:00:00+08:00' }), /任务正文.*时区/)
+  assert.match(render({ sharedMaterial: 'Asia/Tokyo' }), /共享资料.*时区/)
+  assert.match(render({ prompt: 'token=secret-marker' }), /任务正文.*疑似凭据/)
+  assert.doesNotMatch(
+    render({}, [api], [{ provider: 'codex', label: 'Hidden', text: secret }]),
+    /Hidden|role="status"/,
+  )
+  assert.deepEqual(outboundFields({ spec, steps: [api] }), [{ label: '任务正文', text: spec.prompt }])
+  const instruction = 'Only check grammar'
+  const relay = { ...api, instruction }
+  const context = [{ label: 'Draft', text: 'Draft text' }]
+  const sharedMaterial = 'Shared'
+  assert.deepEqual(
+    outboundFields({ spec: { ...spec, mode: 'relay', sharedMaterial }, steps: [relay, local], context }).map(
+      (f) => [f.text, f.provider],
+    ),
+    [
+      [spec.prompt, undefined],
+      [sharedMaterial, undefined],
+      [instruction, api.provider],
+      [local.material, local.provider],
+      ['Draft text', undefined],
+    ],
+  )
   const html = render({ prompt: secret, sharedMaterial: '[secret-marker]\n192.168.0.1' }, [
     local,
     { ...api, material: '/home/secret-marker' },
@@ -83,7 +121,18 @@ try {
   const lang = await vite.ssrLoadModule('\0test-language')
   lang.english()
   assert.match(render({ thread: {}, prompt: secret }), /Task and conversation.*Local path/)
-  assert.match(render({}, [api], ['secret-marker 192.168.0.1']), /Resume context.*Local network address/)
+  assert.match(
+    render({}, [api], [{ label: 'Resume context', text: 'secret-marker 192.168.0.1' }]),
+    /Resume context.*Local network address/,
+  )
+  assert.match(render({ prompt: 'GMT-7' }), /Send preview/)
+  assert.match(render({ prompt: 'Asia/Tokyo' }), /Time zone or UTC offset/)
+  assert.match(render({ prompt: 'password: secret-marker' }), /Possible credential/)
+  for (const provider of ['openwebui', 'pangu', 'codex', 'ollama', 'deepseekWeb']) {
+    const html = render({ prompt: 'Asia/Tokyo' }, [{ ...api, provider }])
+    assert.match(html, /Time zone or UTC offset/)
+    assert.doesNotMatch(html, /api-summary/)
+  }
   console.log('PASS bilingual local-information notices, recipient scope and no raw text in the API summary')
 } finally {
   await vite.close()

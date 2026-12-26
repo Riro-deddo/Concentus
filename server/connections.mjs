@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { createApiSettings, apiError, transportError } from './api-settings.mjs'
-import { apiFetch, testApiTransport } from './api-transport.mjs'
+import { apiFetch, fetchProxyLocation, testApiTransport } from './api-transport.mjs'
 import { sensitiveText } from './api-privacy.mjs'
 import catalog from '../shared/cloud.json' with { type: 'json' }
 import routes from '../shared/routes.json' with { type: 'json' }
@@ -88,6 +88,7 @@ export function createConnections({
   offline = false,
   transport = apiFetch,
   testTransport = testApiTransport,
+  locationTransport = fetchProxyLocation,
 } = {}) {
   const sessions = new Map()
   function containsApiKey(text, host = false) {
@@ -118,6 +119,7 @@ export function createConnections({
         file: networkDir && join(networkDir, id + '.json'),
         offline,
         testTransport: (proxy, signal) => testTransport(proxy, signal, id),
+        locationTransport,
         key: () => sessions.get(id)?.key,
         containsApiKey,
         invalidate(kind) {
@@ -625,18 +627,19 @@ export function createConnections({
     apiSettings(id) {
       if (networks.has(id)) return { settings: networks.get(id).snapshot(), client: info(id) }
     },
-    async configureApi(id, body, busy = false) {
+    async configureApi(id, body, busy = false, signal) {
       const network = networks.get(id)
       if (!network || (!canDiscover(id) && (body?.action === 'query' || body?.settings?.autoRefresh)))
         throw apiError('invalid')
-      await network.action(body, busy, async () => {
+      const query = async () => {
         const session = sessions.get(id)
         if (!session) throw apiError('missing')
         await refreshModels(id, true)
         if (session.discoveryCode) throw apiError(session.discoveryCode)
         if (session.discoveryError) throw apiError('query')
-      })
-      return { settings: network.snapshot(), client: info(id) }
+      }
+      const result = await network.action(body, busy, query, signal)
+      return result ?? { settings: network.snapshot(), client: info(id) }
     },
     supportsScanProgress: true,
     loginPending: () => !!(browserLogin?.busy?.() || qwenLogin?.busy?.()),

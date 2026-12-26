@@ -7,10 +7,10 @@ Connect multiple AI models on your computer. Compare answers, discuss a plan as 
 
 [下载 / Download](#download) · [中文手册](docs/guide.md) · [User guide](docs/guide.en.md) · [English only](README.en.md) · [发行说明 / Releases](https://github.com/Riro-deddo/Concentus/releases/latest)
 
-> **v0.33.7 · 发送前的隐私检查 / Privacy checks before sending**<br>
-> 对话确认时提醒你检查本机路径和局域网地址。每次调用模型 API 前，如果在待发内容中检测到疑似凭据，Concentus 会在本机拦下该次请求。无需开启代理。<br>
-> Chat confirmations flag possible local paths and network addresses. Before each model API call, Concentus blocks the request locally if it detects possible credentials in the outgoing content. This works with or without a proxy.<br>
-> [更新说明 / Release notes](docs/releases/v0.33.7.md) · [v0.33.6](docs/releases/v0.33.6.md) · [质量评测 / Evaluation](docs/quality.md)
+> **v0.33.8 · 隐私检查中心 / Privacy center**<br>
+> 在「设置 → 隐私检查中心」检查日志，或通过已保存的代理手动查询出口 IP 的大致位置。确认任务时展开「发送预览」，核对时区、路径和各连接可能收到的资料。<br>
+> Open **Settings → Privacy center** to check a log excerpt locally or look up a saved proxy’s approximate exit location on demand. At confirmation, open **Send preview** to check time zones, paths and the material each connection may receive.<br>
+> [更新说明 / Release notes](docs/releases/v0.33.8.md) · [v0.33.7](docs/releases/v0.33.7.md) · [质量评测 / Evaluation](docs/quality.md)
 
 ![和声工作台，可选择模型、分工与调用预算 / Concentus task editor with model selection, roles and a call budget](docs/workbench.png)
 
@@ -162,9 +162,9 @@ The catalog refreshes daily by default. When scores are available, the leaderboa
 
 ## 数据留在哪里 · Where data goes
 
-**API 发送前检查**　路径和地址提醒不会改写正文。检测到疑似凭据时，只拦截当前 API 请求。请移除敏感内容再试，另行清理本机草稿和历史。检查可能漏报或误报，范围不含账号登录、网页、客户端和 Ollama。[检查范围与处理方法](docs/guide.md#api-发送前检查)
+**隐私检查中心**　所有 20 个模型 API 都支持手动检测代理出口。点击「检测出口 IP」后，GeoJS 才会看到该次查询的出口 IP。结果只供参考，模型请求可能走另一条线路。预览会隐藏疑似凭据，但不会改写原文。只有模型 API 在调用前拦截检测到的凭据。[使用说明与接入范围](docs/guide.md#隐私检查中心)
 
-**API privacy checks**　Path and address warnings leave your text intact. A credential match blocks only the current API call. Remove sensitive content before retrying and clear any local drafts and history separately. Checks can miss secrets or flag examples. They do not cover account connections, websites, local clients or Ollama. [Scope and next steps](docs/guide.en.md#api-privacy-checks)
+**Privacy center**　All 20 model APIs support manual proxy exit checks. GeoJS sees the lookup’s exit IP only when you click **Check exit IP**. Model traffic can take a different route. Previews hide suspected credentials without changing the source text. Only model API calls block detected credentials before sending. [Usage and connection scope](docs/guide.en.md#privacy-center)
 
 | 项目 / Data | 保存和共享方式 / Storage and sharing |
 | --- | --- |

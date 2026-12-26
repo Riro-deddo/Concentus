@@ -43,6 +43,7 @@ const views = [
   'RunReview',
   'ModelPicker',
   'SettingsPanel',
+  'PrivacyCenter',
   'QuoteDialog',
 ]
 for (const view of views) {

@@ -336,6 +336,24 @@ The provider usually sees the proxy’s exit IP. If you share a public IP with t
 
 **How do I turn it off?** Disabling a proxy and saving keeps the address and port. **Clear proxy** removes them. Both actions remove proxy credentials and turn off scheduled model list refresh for this connection. They preserve the API key and history. Saved addresses, ports and limits stay on this device. API keys and proxy credentials stay in service memory and expire on disconnect or restart.
 
+### Privacy center
+
+Open **Settings → Privacy center**. Paste a log excerpt to check for time zones, UTC offsets, local paths, private network addresses and common credential patterns. This check runs in the current window. The text stays out of history and model requests. Never test with a real secret.
+
+**Check the proxy exit**
+
+1. Save and enable the provider’s proxy under **My models → API → Advanced settings**. Editing a field alone does not change the route.
+2. In Privacy center, choose the API and click **Check exit IP**. You can also check from that API’s advanced settings. Connection tests and automatic refresh never request a location.
+3. Review the approximate country or territory, region and city where available. The IP stays hidden until you reveal it. Close the panel or switch connections to clear the result.
+
+Each click queries [GeoJS](https://www.geojs.io/docs/v1/endpoints/geo/) through the saved proxy. GeoJS sees the exit IP of this lookup. The request omits model keys, tasks and attachments. See the [GeoJS privacy policy](https://www.geojs.io/privacy/). If the proxy fails, the lookup stops without switching to a direct connection. Concentus does not store the result. Split routing or rotating proxies may use different exits for different websites. The result cannot confirm which IP a model provider sees or locate the device itself.
+
+**Review before sending**
+
+- Open **Send preview** when confirming or resuming a chat. Review available task text, materials and context by source. Workspace lets you inspect assigned files and shared project notes. The board previews each member’s next unread prompt. Later replies, step instructions and execution order may affect the final request.
+- A time zone or UTC offset warning can flag `Asia/Shanghai` or `09:30:00+08:00` in a log. Edit the source or exclude the file as needed. Warnings leave the system time zone and original text intact. Privacy previews hide fields with suspected credentials. Other views may show the original text.
+- Websites can read browser time zones and languages. Account connections, clients and local models have separate network settings and may contact cloud services. They do not inherit the model API proxy or blocking rules.
+
 ### API privacy checks
 
 All 20 connections under **My models → API** run these checks automatically, with or without a proxy. Concentus inspects only the outgoing model ID and task text, including any context added for that call. This check does not read environment variables or scan your disk. Account connections (Open WebUI and Pangu IAM), websites, independent clients and Ollama use separate routes outside this check. Review each participant when mixing connection types.

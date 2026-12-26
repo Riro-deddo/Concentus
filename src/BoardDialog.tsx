@@ -1,4 +1,6 @@
-import { useState } from 'react'
+import { memo, useState } from 'react'
+import { context, turn } from '../shared/board-turn.mjs'
+import { PrivacyPreview } from './PrivacyPreview'
 import { Search } from 'lucide-react'
 import { type BoardState, type Member, type useBoard, memberKey, nameOf, unreadMessages } from './boardState'
 import { t } from './i18n'
@@ -24,6 +26,35 @@ type Props = {
 }
 
 const memberLimit = 100
+
+const BoardPreview = memo(function BoardPreview({ board, once }: { board: BoardState; once: boolean }) {
+  const ids = new Set(board.members.map(memberKey))
+  const providers: string[] = []
+  const fields = board.members.flatMap((member, i) => {
+    const id = memberKey(member)
+    const trigger = unreadMessages(board, id)[0]
+    if (trigger || !once) providers.push(member.provider)
+    if (!trigger) return []
+    const { prompt } = turn(id, ids, context(board, { id, trigger }), board.read[id] ?? 0, t)
+    return [
+      {
+        label: t('成员 ', 'Member ') + (i + 1) + t(' · 留言 #', ' · Message #') + trigger.id,
+        text: prompt,
+        provider: member.provider,
+      },
+    ]
+  })
+  return (
+    <PrivacyPreview
+      providers={providers}
+      fields={fields}
+      note={t(
+        '按每位成员当前的下一条未读留言预览。实际发言顺序取决于在线状态。新留言和后续回复不在预览中。',
+        'Shows the next unread prompt per member. Order depends on availability. New posts and future replies are not included.',
+      )}
+    />
+  )
+})
 
 export function BoardDialog({
   dialog,
@@ -179,6 +210,7 @@ export function BoardDialog({
                 'Calls can cost money, even without a reply. Models see public history, visible pins and relevant directed exchanges. Future members can read public posts. No project files are attached. Check connections and default models.',
               )}
             </p>
+            {!stale && !changed && <BoardPreview board={board} once={kind === 'once'} />}
             {kind === 'auto' && (
               <label>
                 {t('最多调用次数（1–100）', 'Maximum calls (1–100)')}

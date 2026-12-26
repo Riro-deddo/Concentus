@@ -71,7 +71,7 @@ if (!$PortableOnly -or $TestPortableUpdate) {
     [void](New-Item -ItemType Directory -Path "$scratch\test","$scratch\scripts")
     Copy-Item -LiteralPath "$PSScriptRoot\..\..\scripts\update-feed.mjs" -Destination "$scratch\scripts"
     foreach ($pattern in 'api-*.test.mjs','board*.test.mjs','workspace*.test.mjs','*budget*.test.mjs','cli-verified.test.mjs','update-resume.test.mjs','draft-cache.test.mjs','desktop-updates.test.mjs',
-            'browser-quote.test.mjs','task-materials.test.mjs','review-trace.test.mjs','history-retention.test.mjs','history-archive.test.mjs','release-health.test.mjs','client-diagnostics.test.mjs','client-refresh.test.mjs','client-setup.test.mjs','team-checkpoint.test.mjs','relay-checkpoint.test.mjs') {
+            'ip-*.test.mjs','privacy-review.test.mjs','browser-quote.test.mjs','task-materials.test.mjs','review-trace.test.mjs','history-retention.test.mjs','history-archive.test.mjs','release-health.test.mjs','client-diagnostics.test.mjs','client-refresh.test.mjs','client-setup.test.mjs','team-checkpoint.test.mjs','relay-checkpoint.test.mjs') {
         Copy-Item -Path "$PSScriptRoot\..\..\test\$pattern" -Destination "$scratch\test"
     }
     Copy-Item -LiteralPath "$portable\app\server","$portable\app\shared" -Destination $scratch -Recurse

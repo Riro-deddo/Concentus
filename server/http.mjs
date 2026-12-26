@@ -10,6 +10,7 @@ import { loginTarget } from './login-terminal.mjs'
 import { createWorkspace } from './workspace.mjs'
 import { createBoardService } from './board.mjs'
 import { apiAttempts } from './api-attempts.mjs'
+import { apiError } from './api-settings.mjs'
 
 const types = {
   html: 'text/html; charset=utf-8',
@@ -388,9 +389,27 @@ export function createApp(
       }
     }
     if (network) {
+      if (res.destroyed) return
+      const controller = new AbortController()
+      const cancel = () => controller.abort()
+      res.once('close', cancel)
+      server.once('shutdown', cancel)
       try {
-        return json(200, await clients.configureApi(networkId, body, busy || updates?.installing()))
+        const reply = await clients.configureApi(
+          networkId,
+          body,
+          busy || updates?.installing(),
+          controller.signal,
+        )
+        if (res.destroyed) return
+        if (
+          reply.location &&
+          (controller.signal.aborted || body.revision !== clients.apiSettings(networkId).settings.revision)
+        )
+          throw apiError('stale')
+        return json(200, reply)
       } catch (error) {
+        if (res.destroyed) return
         const safe = error instanceof ConnectionError
         const code = safe ? error.code : 'invalid'
         return json(['busy', 'stale'].includes(code) ? 409 : 400, {
@@ -398,6 +417,9 @@ export function createApp(
           error: safe ? error.message : '模型 API 设置无效。',
           ...clients.apiSettings(networkId),
         })
+      } finally {
+        res.off('close', cancel)
+        server.off('shutdown', cancel)
       }
     }
     if (updates?.installing()) return json(409, { error: 'Concentus is restarting.' })

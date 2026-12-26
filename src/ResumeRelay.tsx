@@ -80,7 +80,20 @@ function ResumeDialog({
   const manual = demo ? 0 : next.length - automatic
   const outdated = !!automatic && !native
   const { content } = joinedRelay(parts)
-  const last = parts.at(-1)?.handoff
+  const context = [
+    {
+      label: t('续写正文', 'Draft for continuation'),
+      text: excerpt(content, maxContext, translator(source.language)),
+    },
+    ...parts.flatMap(({ handoff }, i) =>
+      handoff
+        ? [
+            { label: t('交接进度', 'Handoff progress') + ' #' + (i + 1), text: handoff.progress },
+            { label: t('下一步', 'Next step') + ' #' + (i + 1), text: handoff.next },
+          ]
+        : [],
+    ),
+  ]
   const start = () => {
     if (!next.length || outdated) return
     const steps = [...source.steps.slice(0, parts.length), ...next].map(({ model, provider, material }) => ({
@@ -108,21 +121,6 @@ function ResumeDialog({
   }
   return (
     <Modal title={t('继续接力', 'Resume relay')} close={close}>
-      {!demo && (
-        <ApiSummary
-          clients={clients}
-          steps={next}
-          prior={source.apiCalls}
-          spec={source}
-          context={[
-            excerpt(content, maxContext, translator(source.language)),
-            ...parts.flatMap(({ handoff }) => (handoff ? [handoff.progress, handoff.next] : [])),
-          ]}
-        />
-      )}
-      <MaterialSummary
-        spec={{ mode: 'relay', prompt, steps: next, demo, sharedMaterial: source.sharedMaterial }}
-      />
       <p>
         {t(
           '已完成的部分不会重跑。续写会另存一条记录。',
@@ -132,32 +130,13 @@ function ResumeDialog({
       <div className="resume-preview">
         <small>
           {content
-            ? t('正文末尾', 'End of draft') +
+            ? t('已有正文', 'Saved draft') +
               ' · ' +
               content.length.toLocaleString(locale()) +
               t(' 字符', ' characters')
             : t('尚无正文，接手模型将从头撰写。', 'No draft yet. Start from the beginning.')}
         </small>
-        <pre>
-          {content
-            ? (content.length > 240 ? '…' : '') + content.slice(-240).replace(/^[\udc00-\udfff]/, '')
-            : prompt}
-        </pre>
-        {!content &&
-          parts.map(({ handoff }, i) =>
-            handoff ? (
-              <p key={i}>
-                <b>{t('第 ' + (i + 1) + ' 棒', 'Step ' + (i + 1))}</b> {handoff.progress}
-                <br />
-                <b>{t('下一步', 'Next step')}</b> {handoff.next}
-              </p>
-            ) : null,
-          )}
-        {content && last && (
-          <p>
-            <b>{t('下一步', 'Next step')}</b> {last.next}
-          </p>
-        )}
+        {demo && <pre>{content ? content.slice(-240).replace(/^[\udc00-\udfff]/, '') : prompt}</pre>}
       </div>
       <label className="resume-model">
         {t('接手模型', 'Continue with')}
@@ -181,6 +160,11 @@ function ResumeDialog({
         </select>
       </label>
       {!!next.length && <p className="summary">{next.map(display).join(' → ')}</p>}
+      {demo ? (
+        <MaterialSummary spec={{ ...source, steps: next }} />
+      ) : (
+        <ApiSummary clients={clients} steps={next} prior={source.apiCalls} spec={source} context={context} />
+      )}
       <p>
         {t('每棒申请预算 ', 'Requested per step · ')}
         {tokenLimit?.toLocaleString(locale())}

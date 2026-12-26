@@ -2,6 +2,12 @@
   container: project / inline-size;
   overflow-wrap: anywhere;
 }
+.ws-share-view {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
 .ws-sections {
   display: flex;
   gap: 1.2em;

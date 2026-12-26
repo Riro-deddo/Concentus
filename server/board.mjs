@@ -1,3 +1,4 @@
+import { context } from '../shared/board-turn.mjs'
 import { createHmac, randomUUID } from 'node:crypto'
 import { translator } from '../shared/language.mjs'
 import { validWorkspaceStep, workspaceChoices } from '../shared/workspace-models.mjs'
@@ -166,20 +167,6 @@ function nextTurn(state, available, cursor, through = Infinity) {
     if (trigger) return { member, id, read, trigger, index }
   }
 }
-function context(state, { id, trigger }) {
-  return state.messages.filter(
-    (m) =>
-      m.id <= trigger.id &&
-      (m.to === '*' ||
-        (trigger.from === 'user' &&
-          trigger.to === id &&
-          trigger.replyTo === m.id &&
-          (m.from === id || m.to === id)) ||
-        (trigger.to !== '*' &&
-          ((m.from === trigger.from && m.to === id) || (m.to === trigger.from && m.from === id)))),
-  )
-}
-
 // Only an explicit approval in a live view can start a turn. The durable
 // record contains receipts, never a reusable authorization or provider key.
 export function createBoardService({

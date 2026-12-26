@@ -5,11 +5,21 @@ import { dirname } from 'node:path'
 import { translateSystem } from '../shared/language.mjs'
 import { ConnectionError } from './errors.mjs'
 import { containsPassword } from './api-privacy.mjs'
+import { lookupLocation } from './ip-location.mjs'
 
 const errors = {
   invalid: '模型 API 设置无效。',
   sensitive: '已在本机拦截，未发送此请求。请移除正文、附件或上下文中的密钥、密码或其他凭据。',
   directTest: '请先保存关闭代理的设置，再测试当前网络。',
+  locationProxy: '请先启用并保存自定义代理，再查询出口 IP。',
+  locationBusy: '出口 IP 查询正在进行，请稍候。',
+  locationTimeout: '出口 IP 查询超时，请稍后手动重试。',
+  locationInvalid: '出口 IP 查询服务返回了无效的数据。',
+  locationUnavailable: '出口 IP 查询服务暂时不可用。',
+  locationLimit: '出口 IP 查询过于频繁，请稍后手动重试。',
+  locationCert: '无法验证出口 IP 查询服务的证书。',
+  locationRedirect: '出口 IP 查询服务返回了重定向，已停止请求。',
+  locationConnect: '无法连接到已保存的代理，已停止出口 IP 查询。',
   host: '请只填写代理主机名或 IP 地址。',
   port: '端口必须是 1 至 65535 的整数。',
   auth: '只有 HTTPS 代理可以使用身份验证。',
@@ -182,13 +192,23 @@ function validSecret(input) {
 }
 const includesKey = (key, ...fields) => !!key && fields.some((field) => field?.includes(key))
 
-export function createApiSettings({ file, offline, invalidate, key, containsApiKey, testTransport }) {
+export function createApiSettings({
+  file,
+  offline,
+  invalidate,
+  key,
+  containsApiKey,
+  testTransport,
+  locationTransport,
+}) {
   let { settings, paused, corrupt, refusal, retryAt = 0 } = load(file)
   let revision = randomUUID(),
-    credentials
+    credentials,
+    pendingLocation
   let epoch = new AbortController()
   function revoke(kind) {
     revision = randomUUID()
+    pendingLocation?.abort()
     const old = epoch
     if (kind === 'route') epoch = new AbortController()
     invalidate(kind)
@@ -272,11 +292,31 @@ export function createApiSettings({ file, offline, invalidate, key, containsApiK
     }
     throw apiError(code)
   }
-  async function action(body, busy, query) {
+  async function action(body, busy, query, signal) {
     check(record(body, ['action', 'settings', 'revision']))
     const { action, settings: input } = body
-    check(['save', 'test', 'clear', 'query', 'pause', 'resume'].includes(action))
+    check(['save', 'test', 'clear', 'query', 'pause', 'resume', 'location'].includes(action))
     check(body.revision === revision, 'stale')
+    if (action === 'location') {
+      // Use only the saved route. No API key or live model session is needed.
+      check(!Object.hasOwn(body, 'settings'))
+      const route = begin(signal)
+      check(route.proxy, 'locationProxy')
+      check(!route.signal.aborted, 'stale')
+      check(!pendingLocation, 'locationBusy')
+      pendingLocation = new AbortController()
+      const timeout = AbortSignal.timeout(12_000)
+      const stop = AbortSignal.any([route.signal, pendingLocation.signal, timeout])
+      try {
+        const result = await lookupLocation(locationTransport, route.proxy, stop)
+        check(body.revision === revision && !route.signal.aborted, 'stale')
+        check(!timeout.aborted, 'locationTimeout')
+        check(!result.error, result.error)
+        return result
+      } finally {
+        pendingLocation = undefined
+      }
+    }
     if (action === 'query') {
       limits()
       check(key(), 'missing')

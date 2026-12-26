@@ -45,6 +45,19 @@ async function fixture(t, after = 'export const total = 2') {
   return { root, original, file, spec, invoke, discover, preview, run, open, request, dir }
 }
 
+test('privacy preview flags only included files and returns no file or memory excerpts', async (t) => {
+  const { root, file, spec, request, invoke } = await fixture(t)
+  await writeFile(file, 'internal-marker 2026-07-04T11:45:00+08:00')
+  await writeFile(join(root, 'notes.md'), 'secret-marker http://192.168.1.1/')
+  const response = await request('preview', spec)
+  assert.deepEqual(response.fileRisks, [{ path: 'sum.mjs', risks: ['timezone'] }])
+  assert.doesNotMatch(JSON.stringify(response), /marker|08:00|192\.168/)
+  await writeFile(file, 'export const total = 1')
+  assert.equal((await request('preview', spec)).fileRisks, undefined)
+  await assert.rejects(request('develop-v2', { ...spec, stamp: response.stamp }), { en: /changed/i })
+  assert.equal(invoke.mock.callCount(), 0)
+})
+
 test('a recheck cannot extend the seven-day retention of a parked proposal', async (t) => {
   const { dir } = await fixture(t)
   const start = Date.now() - 6 * 86400000

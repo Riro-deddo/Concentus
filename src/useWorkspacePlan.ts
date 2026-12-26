@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api, type Spec } from './data'
 import { language, t } from './i18n'
 import type { ContextPlan } from '../shared/context-plan.mjs'
+import type { PrivacyRisk } from '../shared/privacy-review.mjs'
 import {
   budgetSteps,
   validateLimits,
@@ -9,7 +10,12 @@ import {
   type BudgetSummary,
 } from '../shared/budget-controls.mjs'
 
-type Preview = { stamp: string; context: ContextPlan; budget: BudgetSummary }
+type Preview = {
+  stamp: string
+  context: ContextPlan
+  budget: BudgetSummary
+  fileRisks?: { path: string; risks: PrivacyRisk[] }[]
+}
 
 // Compare the complete request so a stale response can never enable Run for
 // another project, another lineup, or a changed file-sharing decision.

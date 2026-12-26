@@ -1,0 +1,43 @@
+.exit-location,
+.exit-result {
+  display: grid;
+  gap: 0.6em;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.exit-location {
+  margin-top: 0.7em;
+}
+.exit-location > button {
+  justify-self: start;
+  font-size: 0.9em;
+}
+.exit-result {
+  border-radius: 12px;
+  padding: 0.8em 1em;
+  background: var(--tint);
+  border: 1px solid var(--line);
+}
+.exit-result > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35em 0.9em;
+  font-size: 0.9em;
+}
+.exit-result code {
+  min-width: 0;
+  user-select: text;
+}
+.exit-result strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.exit-location small {
+  display: block;
+  color: var(--sub);
+  line-height: 1.55;
+}
+.exit-location small.error {
+  color: var(--red);
+}

@@ -3,6 +3,7 @@ import { lstat } from 'node:fs/promises'
 import { join, relative, sep, isAbsolute } from 'node:path'
 import { validNotes } from '../shared/project-memory.mjs'
 import { contextKey } from '../shared/context-plan.mjs'
+import { scanPrivacy } from '../shared/privacy-review.mjs'
 import {
   WorkspaceFileError,
   openFolder,
@@ -190,7 +191,14 @@ async function ask(clients, session, body, signal, emit, resources, timings, com
         ]),
       )
       .digest('hex')
-    if (preview) return { context: prepared.context, budget: estimate, stamp }
+    if (preview) {
+      // Never include snippets, matches or excluded files in the preview.
+      const fileRisks = files.flatMap(({ path, content }) => {
+        const risks = [...new Set([...scanPrivacy(path), ...scanPrivacy(content)])]
+        return risks.length ? [{ path, risks }] : []
+      })
+      return { context: prepared.context, budget: estimate, stamp, ...(fileRisks.length && { fileRisks }) }
+    }
     if (body.stamp !== stamp)
       fail(
         '文件或执行设置已变化，请重新检查分配后再执行。',
