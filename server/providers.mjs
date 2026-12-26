@@ -498,10 +498,15 @@ function codexTurn(output, code, tokenLimit, onUsage) {
   throw new ProviderError('Codex 未完成任务，请检查客户端版本、登录状态、模型和额度。')
 }
 
-async function askCli(id, model, prompt, signal, tokenLimit, language, onUsage, qwenSubscription) {
+async function askCli(id, model, prompt, signal, options) {
+  const { tokenLimit, language, onUsage, qwenSubscription, cliIdentity } = options
   const t = translator(language)
   const { args, name, preface } = clients[id]
-  const command = await locateClient(id)
+  const command = await locateClient(id, cliIdentity)
+  if (!command && cliIdentity)
+    throw new ProviderError(
+      t('客户端已变化，请刷新后重新确认。', 'The client changed. Refresh and confirm again.'),
+    )
   if (!command) throw new ProviderError('未找到 ' + name + '，请安装后刷新连接。')
   const argv = model ? [...args, '--model', model] : [...args]
   if (preface) argv.unshift('--prompt', preface(t))
@@ -591,6 +596,7 @@ async function askCli(id, model, prompt, signal, tokenLimit, language, onUsage, 
 
 export async function invoke({
   provider,
+  cliIdentity,
   qwenSubscription = false,
   model = '',
   prompt,
@@ -635,7 +641,13 @@ export async function invoke({
       return tokenLimit ? relayResult(text, limited, data.eval_count) : text.trim()
     }
     if (typeof provider === 'string' && Object.hasOwn(clients, provider))
-      return await askCli(provider, model, prompt, signal, tokenLimit, language, onUsage, qwenSubscription)
+      return await askCli(provider, model, prompt, signal, {
+        tokenLimit,
+        language,
+        onUsage,
+        qwenSubscription,
+        cliIdentity,
+      })
     throw new ProviderError('不支持该模型来源。')
   } catch (error) {
     signal.throwIfAborted()

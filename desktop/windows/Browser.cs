@@ -162,7 +162,13 @@ namespace Concentus
         readonly CoreWebView2Environment environment;
         readonly int workspacePort;
         readonly Func<string, string, Task<bool>> sendQuote;
-        readonly Func<string, string, Task<string[]>> homeAction;
+        internal sealed class HomeList
+        {
+            public string revision { get; set; }
+            public string[] paths { get; set; }
+            public bool truncated { get; set; }
+        }
+        readonly Func<string, string, string, Task<HomeList>> homeAction;
         WebView2 home;
         bool homeReady, homeFailed, english;
         Page shownHome;
@@ -174,7 +180,7 @@ namespace Concentus
         internal event EventHandler StyleRequested;
 
         internal BrowserPane(CoreWebView2Environment shared, int port, Func<string, string, Task<bool>> onQuote,
-            Func<string, string, Task<string[]>> onHome)
+            Func<string, string, string, Task<HomeList>> onHome)
         {
             environment = shared;
             workspacePort = port;
@@ -541,14 +547,19 @@ namespace Concentus
                     if (!String.IsNullOrWhiteSpace(value)) Navigate(value);
                     return;
                 }
-                if (action == "file")
+                string revision;
+                if (!data.TryGetValue("revision", out revision) || revision == null) revision = "";
+                if (revision.Length > 80) return;
+                if (action == "file" || action == "matches")
                 {
-                    if (String.IsNullOrEmpty(value) || value.Length > 240) return;
+                    if (revision.Length == 0 || String.IsNullOrEmpty(value) ||
+                        value.Length > (action == "file" ? 240 : 4096)) return;
                 }
                 else if (action != "files" && action != "chat" && action != "workspace" && action != "search") return;
-                var request = ++fileRequest;
-                var files = await homeAction(action, value ?? "");
-                if (action == "files" && request == fileRequest && page == shownHome && !IsDisposed && home.Visible)
+                var request = action == "files" ? ++fileRequest : fileRequest;
+                var files = await homeAction(action, value ?? "", revision);
+                if (action == "files" && request == fileRequest && page == shownHome && !IsDisposed &&
+                    home.Visible && files.revision != revision)
                     HomeScript("window.homeFiles(" + Json(files) + "," + Json(page.Key) + ")");
             }
             catch (Exception) { /* Ignore malformed messages and stale in-flight replies. */ }

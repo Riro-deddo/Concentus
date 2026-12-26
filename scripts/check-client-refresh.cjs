@@ -111,6 +111,7 @@ const { setTimeout: delay } = require('node:timers/promises')
     assert.equal((await settled()).status, 'login')
     assert.equal(probes, 0)
     assert.deepEqual(errors, [])
+    await checkCatalog(browser, createApp)
     console.log(
       'PASS fast status before model discovery, bounded retry, focus merge, logout and sanitized diagnostics',
     )
@@ -125,3 +126,86 @@ const { setTimeout: delay } = require('node:timers/promises')
   console.error(e)
   process.exitCode = 1
 })
+
+// Deliver a snapshot captured before a save after the fresh scan. Then keep
+// a dialog open while a second writer edits a different setting.
+async function checkCatalog(browser, createApp) {
+  const { createCatalog } = await import('../server/catalog.mjs')
+  const catalog = createCatalog({
+    file: null,
+    fetchImpl: async () => {
+      throw Error('Offline')
+    },
+  })
+  const app = createApp(
+    { discover: async () => [{ id: 'codex', status: 'ready', models: [], verifiedModels: [], detail: '' }] },
+    catalog,
+  )
+  const page = await browser.newPage({ locale: 'zh-CN', reducedMotion: 'reduce' })
+  const read = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  page.setDefaultTimeout(10000)
+  try {
+    app.listen(0, '127.0.0.1')
+    await once(app, 'listening')
+    const origin = 'http://127.0.0.1:' + app.address().port + '/'
+    await page.route('**/*', (route) =>
+      route.request().url().startsWith(origin) ? route.continue() : route.abort(),
+    )
+    await page.route('**/api/catalog', async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback()
+      const response = await route.fetch()
+      read.resolve()
+      await release.promise
+      await route.fulfill({ response })
+    })
+    const button = (name) => page.getByRole('button', { name, exact: true })
+    const open = () => button('同步设置').click()
+    const save = async () => {
+      await button('保存设置').click()
+      await page.locator('#sync-options').waitFor({ state: 'detached' })
+    }
+    await page.clock.install()
+    await page.goto(origin)
+    await page.locator('.service .on').waitFor({ state: 'attached' })
+    await button('我的模型').click()
+    await button('同步设置').waitFor()
+    const poll = page.waitForRequest((r) => r.url() === origin + 'api/catalog')
+    await page.clock.fastForward(120010)
+    await poll
+    await read.promise
+    await open()
+    await page.locator('input[name=accounts]').uncheck()
+    await save()
+    assert.equal(catalog.snapshot().accounts, false)
+    const received = page.waitForResponse(
+      (r) => r.url() === origin + 'api/catalog' && r.request().method() === 'GET',
+    )
+    release.resolve()
+    await (await received).finished()
+    await page.evaluate(
+      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+    )
+    await open()
+    assert.equal(await page.locator('input[name=accounts]').isChecked(), false)
+    await page.locator('input[name=auto]').uncheck()
+    await save()
+    assert.equal(catalog.snapshot().accounts, false)
+    assert.equal(catalog.snapshot().auto, false)
+    // A stale form must never overwrite a preference the user didn't touch.
+    await open()
+    await catalog.action({ action: 'settings', accounts: true })
+    assert.equal(catalog.snapshot().accounts, true)
+    await page.locator('input[name=auto]').check()
+    await save()
+    assert.equal(catalog.snapshot().accounts, true)
+    assert.equal(catalog.snapshot().auto, true)
+    console.log('PASS stale catalog poll ignored, unrelated preferences survive concurrent edits')
+  } finally {
+    release.resolve()
+    await page.close()
+    app.emit('shutdown')
+    app.closeAllConnections()
+    app.close()
+  }
+}

@@ -6,7 +6,12 @@ import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { spawnLogin } from '../server/login-terminal.mjs'
-import { createClientInspector, locateClient, managedRoot } from '../server/client-locations.mjs'
+import {
+  createClientInspector,
+  inspectClient,
+  locateClient,
+  managedRoot,
+} from '../server/client-locations.mjs'
 import { invoke, probeOllama } from '../server/providers.mjs'
 
 async function fixture(platform) {
@@ -282,7 +287,15 @@ test('managed npm invocation uses this Node and offline Ollama retains its insta
   await mkdir(dirname(script), { recursive: true })
   await writeFile(script, 'console.log(JSON.stringify({response:"fixture only"}))')
   assert.deepEqual(await locateClient('gemini'), [process.execPath, script])
-  assert.equal(await invoke({ provider: 'gemini', prompt: 'offline fixture' }), 'fixture only')
+  const { cliIdentity } = await inspectClient('gemini')
+  assert.ok(cliIdentity)
+  const task = { provider: 'gemini', prompt: 'offline fixture', cliIdentity, language: 'en' }
+  assert.equal(await invoke(task), 'fixture only')
+  await writeFile(script, 'console.log(JSON.stringify({response:"in-place replacement"}))')
+  await assert.rejects(invoke(task), /client changed/i)
+  const fresh = await inspectClient('gemini')
+  assert.notEqual(fresh.cliIdentity, cliIdentity)
+  assert.equal(await invoke({ ...task, cliIdentity: fresh.cliIdentity }), 'in-place replacement')
   const ollama = join(managedRoot(), 'ollama', process.platform === 'win32' ? 'ollama.exe' : 'ollama')
   await mkdir(dirname(ollama), { recursive: true })
   await writeFile(ollama, '', { mode: 0o700 })

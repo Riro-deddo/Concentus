@@ -42,8 +42,8 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
     var onHide: (() -> Void)?
     var onEnter: (() -> Void)?
     var onQuote: ((String, String) -> Void)?
-    var onHome: ((String, String) -> Void)?
-    var onFiles: ((@escaping ([String]) -> Void) -> Void)?
+    var onHome: ((String, String, String) -> Void)?
+    var onFiles: ((String, @escaping (String, [String], Bool) -> Void) -> Void)?
     private let servicePort: Int
     private let translate: (String, String) -> String
     private let tabs = NSStackView()
@@ -232,26 +232,31 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
         }
         guard !isHidden, !web.isHidden, let key = homeKey, body["key"] == key else { return }
         let value = body["value"] ?? ""
-        guard value.utf16.count <= 4096, value.rangeOfCharacter(from: .controlCharacters) == nil else { return }
+        let revision = body["revision"] ?? ""
+        guard revision.utf16.count <= 80, value.utf16.count <= 4096,
+              value.rangeOfCharacter(from: .controlCharacters) == nil else { return }
         switch action {
         case "navigate":
             submitAddress(value)
         case "files":
             let request = UUID()
             fileRequest = request
-            onFiles? { [weak self, weak web] names in
+            onFiles?(revision) { [weak self, weak web] stamp, names, truncated in
                 guard let self, let web, self.launcher === web, !self.isHidden,
-                      self.fileRequest == request, self.homeKey == key else { return }
+                      self.fileRequest == request, self.homeKey == key,
+                      stamp != revision, stamp.utf16.count <= 80 else { return }
                 let paths = names.prefix(500).filter { path in
                     !path.isEmpty && path.utf16.count <= 240 && !path.hasPrefix("/") &&
                     !path.contains("\\") && !path.contains(":") && !path.split(separator: "/").contains("..")
                 }
                 self.listedFiles = Set(paths)
-                web.callAsyncJavaScript("window.homeFiles(files, key)", arguments: ["files": paths, "key": key],
+                web.callAsyncJavaScript("window.homeFiles({revision, paths, truncated}, key)",
+                                        arguments: ["revision": stamp, "paths": paths, "truncated": truncated, "key": key],
                                         in: nil, in: .page, completionHandler: nil)
             }
-        case "chat", "workspace", "search": onHome?(action, value)
-        case "file" where listedFiles.contains(value): onHome?(action, value)
+        case "chat", "workspace", "search": onHome?(action, value, "")
+        case "file" where !revision.isEmpty && listedFiles.contains(value): onHome?(action, value, revision)
+        case "matches" where !revision.isEmpty && !value.isEmpty: onHome?(action, value, revision)
         default: break
         }
     }
@@ -730,7 +735,7 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
     }
 
     // Only run in the disposable offline smoke profile, using the loopback
-    // fixture from check.sh. Do not seed any workspace state or browser events.
+    // fixture from check.sh. The file lookup fixture never opens a user file.
     func verifySelection(_ port: Int, workspace: WKWebView) async throws {
         enum Failure: Error { case policy, startPage, preview, selection, draft }
         func run(_ script: String, in web: WKWebView) async throws -> Bool {
@@ -753,6 +758,10 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
               web !== view, web.configuration.userContentController !== view.configuration.userContentController
         else { throw Failure.startPage }
         syncHome(english: english, focus: true)
+        guard try await run(recoveryCheck + "\nreturn installLauncherFixture()", in: workspace),
+              try await run(recoveryCheck + "\nreturn await checkLauncher()", in: web),
+              try await run(recoveryCheck + "\nreturn finishLauncherFixture()", in: workspace)
+        else { throw Failure.startPage }
         let launch = """
         const query = document.querySelector('#query'), form = document.querySelector('#lookup')
         if (!query || !form || !document.querySelector('[data-action="chat"]') ||

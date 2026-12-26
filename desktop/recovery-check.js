@@ -1,6 +1,66 @@
 // Disposable offline WebView2 and WebKit profiles only. The native host keeps
 // independent evidence of completed work across all three launches. On the
 // first interruption only, replay an older, observed localStorage mirror.
+
+// Test only the transport here. Workspace authorization and file lookup use
+// real temporary project directories in check-planning.cjs.
+function installLauncherFixture() {
+  if (window.concentusHomeFiles) return false
+  const paths = ['docs/计划-a.md', 'docs/计划-b.md']
+  let revision = 'first:list'
+  window.concentusHomeFiles = (since) => ({
+    paths: since === revision ? [] : paths,
+    truncated: true,
+    revision,
+  })
+  const receive = (event) => {
+    event.stopImmediatePropagation()
+    const { action, value, revision: stamp } = event.detail
+    window.launcherVerified = action === 'file' && value === paths[1] && stamp === revision
+    revision = 'second:list'
+  }
+  window.addEventListener('concentus:home', receive, { capture: true, once: true })
+  return true
+}
+
+async function checkLauncher() {
+  const input = document.querySelector('#query')
+  const form = document.querySelector('#lookup')
+  const current = () => document.querySelector('#results [aria-selected=true]')
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 50))
+  if (!input || !form || !document.querySelector('#project')) return false
+  window.homeFocus()
+  input.value = '计划'
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+  for (let i = 0; i < 80 && !current(); i++) await pause()
+  if (!current()?.textContent.includes('计划-a.md')) return false
+  input.dispatchEvent(new Event('compositionstart'))
+  form.requestSubmit()
+  input.dispatchEvent(new Event('compositionend'))
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+  if (!current()?.textContent.includes('计划-b.md')) return false
+  form.requestSubmit()
+  // The workspace fixture switches projects on the first message. Both
+  // projects have the same relative paths, but selection must be reset.
+  for (let i = 0; i < 80 && current(); i++) {
+    await pause()
+    window.homeFocus()
+  }
+  if (current() || !document.querySelector('#error')?.textContent) return false
+  document.querySelector('#clear').click()
+  // Return through the actual side-chat control before the native quote check.
+  // WebView2 can dispatch a target listener before the capture listener.
+  document.querySelector('[data-action=chat]').click()
+  return true
+}
+
+function finishLauncherFixture() {
+  const verified = window.launcherVerified === true
+  delete window.launcherVerified
+  delete window.concentusHomeFiles
+  return verified
+}
+
 async function checkRecovery(
   again,
   root,

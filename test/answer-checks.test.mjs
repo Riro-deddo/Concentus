@@ -54,6 +54,28 @@ test('negations are scoped to a clause and unmatched opening quotes do not hide 
   assert.deepEqual(checkInstructions('Use at most 1,000 characters.'), [])
 })
 
+test('questions and optional alternatives are not format directives', () => {
+  for (const question of [
+    'JSON only?',
+    '返回 JSON 吗？',
+    '返回 JSON 的 API 有哪些？',
+    '以 JSON 为例说明序列化',
+    '请用 JSON 来举例',
+    'Use one line or two.',
+    'JSON only if possible',
+    'Show me a method that can return JSON.',
+    '请比较输出 JSON 的方案。',
+  ]) assert.deepEqual(checkInstructions(question), [], question)
+  for (const instruction of [
+    '请只输出 JSON 数据，不要解释。',
+    'Please return valid JSON without Markdown fences.',
+    '只返回 JSON。字段名称是什么？',
+  ]) assert.deepEqual(checkInstructions(instruction), ['json'], instruction)
+  for (const instruction of ['用一行解释 JSON', 'Reply in one line without a greeting.'])
+    assert.deepEqual(checkInstructions(instruction), ['line'], instruction)
+  assert.deepEqual(checkAnswer('Translate this: 2+2=5', '2+2=5'), none)
+})
+
 test('terse JSON-only directives differ from a description of the input', () => {
   for (const prompt of [
     'only JSON',

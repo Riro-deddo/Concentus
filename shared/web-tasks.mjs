@@ -4,9 +4,8 @@ import { relayPrompt } from './relay.mjs'
 
 const isWeb = (step) => Object.hasOwn(web, step.provider)
 
-// v0.10 and earlier rejected larger batches. Keep the original page usable while
-// that process is running without ever resubmitting an unsuccessful paid request.
-export const exceedsLegacyCapacity = (spec) => spec.steps.length > 6
+import { exceedsLegacyCapacity } from './legacy-capacity.mjs'
+export { exceedsLegacyCapacity }
 
 export async function runMixed(
   spec,

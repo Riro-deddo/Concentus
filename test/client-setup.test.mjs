@@ -68,6 +68,25 @@ async function api(t, list, options = {}) {
   }
 }
 const install = { provider: 'agy', action: 'install' }
+test('manual version lookup accepts a leading v and never overrides fresh metadata or a new program', async (t) => {
+  const root = await sandbox(t)
+  const path = join(root, 'version.cjs')
+  await writeFile(path, "console.log('v1.8.0')")
+  const row = { id: 'agy', status: 'ready', cliInstalled: true, cliSource: 'system', cliIdentity: 'first' }
+  const setup = createClientSetup({ root, locate: async () => [process.execPath, path] })
+  t.after(() => setup.close())
+  const query = () => setup.request({ provider: row.id, action: 'version' }, async () => [row])
+  for (const cliVersion of ['1.9.0', '1.7.0']) {
+    assert.equal(await query(), 200)
+    assert.equal(setup.decorate(row).cliVersion, '1.8.0')
+    assert.equal(setup.decorate({ ...row, cliVersion }).cliVersion, cliVersion)
+    assert.equal(setup.decorate(row).cliVersion, undefined)
+  }
+  for (const change of [{ cliIdentity: 'second' }, { cliSource: 'managed' }, { cliInstalled: false }]) {
+    assert.equal(await query(), 200)
+    assert.equal(setup.decorate({ ...row, ...change }).cliVersion, undefined)
+  }
+})
 test('a repair verifies a replacement CLI before activating it and preserves older installations', async (t) => {
   const root = await sandbox(t)
   const fixture = join(root, 'package')

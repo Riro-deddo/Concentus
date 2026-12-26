@@ -12,6 +12,7 @@ type Status = {
   received?: number
   clearing?: boolean
   retryAt?: number
+  reconnectMs?: number
   retryAttempt?: number
   maxRetries?: number
   checkedAt?: number
@@ -38,6 +39,7 @@ export function downloadPercent({ received, release }: Status) {
 }
 
 function notification(status: Status, queued: boolean, reminder?: Reminder) {
+  if (status.reconnectMs) return t('正在重新连接更新服务', 'Reconnecting to updater')
   if (status.clearing) return t('正在清理更新文件', 'Removing update files')
   switch (status.phase) {
     case 'downloading':
@@ -114,7 +116,12 @@ export function useDesktopUpdates(
       const id = ++sequence.current
       if (action) setRequesting(action)
       try {
-        const data: Status = await (await api('updates', action && { action, version })).json()
+        const response = await api(
+          'updates',
+          action && { action, version },
+          action ? undefined : AbortSignal.timeout(10000),
+        )
+        const data: Status = await response.json()
         if (id !== sequence.current) return
         setStatus(data)
         // Only hide the version after the service confirms cleanup. Keep the
@@ -144,15 +151,19 @@ export function useDesktopUpdates(
         setStatus((previous) => {
           // A failed first read must leave Settings usable and schedule another check.
           if (!previous) return { current: '', canInstall: false, phase: 'error', error: 'check' }
-          // The app normally exits during installation. A dropped connection isn't a failed update.
-          if (previous.phase === 'installing' || previous.phase === 'verifying') return { ...previous }
+          // A lost status read says nothing about the operation. Keep the
+          // last confirmed progress, and retry only GET with bounded backoff.
+          if (
+            !action &&
+            (previous.clearing ||
+              ['checking', 'downloading', 'installing', 'verifying'].includes(previous.phase))
+          )
+            return { ...previous, reconnectMs: Math.min((previous.reconnectMs ?? 500) * 2, 30000) }
           return {
             ...previous,
             phase: 'error',
             clearing: false,
-            error:
-              action ??
-              (previous.clearing ? 'discard' : previous.phase === 'downloading' ? 'download' : 'check'),
+            error: action ?? 'check',
           }
         })
       } finally {
@@ -192,7 +203,8 @@ export function useDesktopUpdates(
       phase === 'verifying'
     const timeout = window.setTimeout(
       () => void request(poll ? undefined : 'check'),
-      phase === 'verifying' ? 3000 : phase === 'installing' ? 1000 : poll ? 500 : 6 * hour,
+      status.reconnectMs ??
+        (phase === 'verifying' ? 3000 : phase === 'installing' ? 1000 : poll ? 500 : 6 * hour),
     )
     return () => clearTimeout(timeout)
   }, [enabled, phase, status, requesting, queued, request, clearing, retryDiscard])

@@ -1,6 +1,6 @@
 import { translator } from './language.mjs'
 import { localTag } from './model-id.mjs'
-import { teamRemaining } from './team-checkpoint.mjs'
+import { teamRemaining } from './remaining-steps.mjs'
 import web from './web.json' with { type: 'json' }
 
 export class BudgetError extends Error {

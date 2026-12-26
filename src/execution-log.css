@@ -64,6 +64,10 @@
 .execution-log .execution-title {
   justify-content: space-between;
 }
+.execution-log .execution-context {
+  color: var(--sub);
+  max-width: 78ch;
+}
 .execution-log .execution-metrics {
   color: var(--muted);
 }

@@ -135,21 +135,39 @@ async function check() {
     await page.clock.fastForward(1000)
     assert.deepEqual(requests.splice(0), [{ action: 'download', version }])
 
-    // A lost cleanup poll is not an invitation to download over files still
-    // being removed. A deliberate new download requires another click.
+    // Losing a progress read never repeats a write. Even when the service
+    // reaches ready during the outage, a restart needs fresh approval.
+    const reconnecting = panel.getByRole('status').filter({ hasText: '正在重新连接' })
+    let loseReads = true
     await page.route('**/api/updates', (route) =>
-      route.request().method() === 'GET' ? route.abort() : route.fallback(),
+      loseReads && route.request().method() === 'GET' ? route.abort() : route.fallback(),
     )
     await button('取消更新').click()
-    await button('重试清理').waitFor()
+    await reconnecting.waitFor()
     assert.equal(await progress(), '100')
+    assert.equal(await button('重试清理').count(), 0)
+    assert.equal(await button('立即更新').count(), 0)
+    state = { ...offer, received: 0 }
+    loseReads = false
+    await button('立即更新').waitFor()
+    assert.equal(await panel.locator('.update-progress').count(), 0)
+    assert.deepEqual(requests.splice(0), [{ action: 'discard', version }])
+    loseReads = true
+    await Promise.all([posted(), button('立即更新').click()])
+    await reconnecting.waitFor()
+    assert.equal(await progress(), '42')
+    assert.equal(await button('重试下载').count(), 0)
+    state = ready
+    loseReads = false
+    await button('安装并重启').waitFor()
+    await page.clock.fastForward(1000)
+    assert.deepEqual(requests.splice(0), [{ action: 'download', version }])
     await page.unroute('**/api/updates')
-    await button('重试清理').click()
+    await button('取消更新').click()
     await panel.getByRole('status').filter({ hasText: '正在清理' }).waitFor()
     state = { ...offer, received: 0 }
     await button('立即更新').waitFor()
-    assert.equal(await panel.locator('.update-progress').count(), 0)
-    assert.deepEqual(requests.splice(0), Array(2).fill({ action: 'discard', version }))
+    assert.deepEqual(requests.splice(0), [{ action: 'discard', version }])
     await Promise.all([posted(), button('立即更新').click()])
     await button('取消更新').waitFor()
     state = ready

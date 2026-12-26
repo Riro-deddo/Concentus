@@ -77,14 +77,14 @@ test('local labels produce an aggregate report without exposing individual recor
 })
 
 test('offline replay compares the same tasks, stays under budget and preserves the late counterexample', async () => {
-  const { rows, summary, tokens } = await evaluate()
+  const { rows, summary, tokens, checks } = await evaluate()
   if (existsSync(new URL('../node_modules/gpt-tokenizer/package.json', import.meta.url)))
     assert.equal(tokens, 'o200k_base estimates')
   assert.deepEqual(
     summary.map((s) => s.strategy),
     ['single', 'baseline', 'independent', 'auto'],
   )
-  assert.equal(rows.length, 20)
+  assert.equal(rows.length, 32)
   for (const row of rows) {
     assert.ok(row.elapsedMs >= 0)
     if (tokens !== null) assert.ok(row.inputTokens > 0 && row.outputTokens > 0)
@@ -111,12 +111,35 @@ test('offline replay compares the same tasks, stays under budget and preserves t
   assert.ok(find('unsupported', 'independent').challenges > 0)
   assert.ok(find('unsupported', 'auto').challenges > 0)
   const [, baseline, independent, auto] = summary
-  assert.deepEqual(baseline.introduced, [1, 3])
+  assert.deepEqual(baseline.introduced, [1, 5])
   for (const arm of [independent, auto]) {
-    assert.deepEqual(arm.introduced, [0, 3])
+    assert.deepEqual(arm.introduced, [0, 5])
     assert.deepEqual(arm.corrected, [2, 2])
-    assert.deepEqual(arm.corroborated, [0, 5])
+    assert.deepEqual(arm.corroborated, [1, 8])
+    assert.equal(arm.unknown, 1)
+    const { strategy } = arm
+    assert.equal(find('two-records', strategy).claims[0].sources, 2)
+    assert.equal(find('two-records', strategy).matchedDocuments, 2)
+    assert.equal(find('reprint', strategy).claims[0].sources, 1)
+    assert.equal(find('reprint', strategy).matchedDocuments, 1)
+    assert.equal(find('unresolved', strategy).claims[0].after, 'unknown')
+    assert.equal(find('unresolved', strategy).claims[0].sources, 0)
+    assert.equal(find('unresolved', strategy).matchedDocuments, 2)
+    assert.equal(find('unsupported', strategy).claims[0].before, 'wrong')
+    assert.equal(find('unsupported', strategy).claims[0].after, 'right')
   }
+  assert.equal(find('two-records', 'single').claims[0].sources, 1)
+  assert.equal(find('unresolved', 'single').claims[0].after, 'unknown')
+  assert.deepEqual(Object.fromEntries(checks.map((c) => [c.id, c.calls])), {
+    translation: 1,
+    question: 1,
+    negation: 1,
+    'explicit-json': 2,
+    'quoted-shared': 1,
+    'quoted-assigned': 1,
+    'provider-cutoff': 2,
+  })
+  assert.ok(checks.every((c) => c.passed))
   if (tokens === null) assert.ok(summary.every((s) => s.inputTokens === null && s.outputTokens === null))
   assert.ok(auto.calls < independent.calls)
 })

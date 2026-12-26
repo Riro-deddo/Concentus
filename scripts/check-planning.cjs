@@ -10,6 +10,8 @@ const { chromium } = require('playwright-core')
 async function check() {
   const { createApp } = await import('../server/http.mjs')
   const root = await realpath(await mkdtemp(join(tmpdir(), 'Concentus 项目 ')))
+  const priorRoot = await realpath(await mkdtemp(join(tmpdir(), 'Concentus prior ')))
+  await writeFile(join(priorRoot, 'sum.mjs'), 'export const total = 99')
   const dataDir = await mkdtemp(join(tmpdir(), 'Concentus reviews '))
   const desktopSecret = 'ab'.repeat(32)
   const file = join(root, 'sum.mjs')
@@ -110,35 +112,59 @@ async function check() {
       await page.addInitScript(() => localStorage.setItem('concentus:keep-drafts:v1', 'yes'))
       await page.goto(url)
       await l('.service .on').waitFor({ state: 'attached' })
-      const home = (action, value) =>
+      const home = (action, value, revision) =>
         page.evaluate(
           (detail) => window.dispatchEvent(new CustomEvent('concentus:home', { detail })),
-          { action, value },
+          { action, value, revision },
         )
       assert.equal(await page.evaluate(() => window.concentusHomeFiles), undefined)
       await label('任务描述').fill('保留此草稿')
       await home('workspace')
+      await label('工作目录').fill(priorRoot)
+      await click('打开')
+      await label('工作区任务').waitFor()
+      const previous = await page.evaluate(() => window.concentusHomeFiles())
+      assert.deepEqual(previous.paths, ['sum.mjs'])
+      await click('切换目录')
       await label('工作目录').fill(root)
       await click('打开')
+      await page.waitForFunction(() => window.concentusHomeFiles?.().paths.includes('values.json'))
+      await home('file', 'sum.mjs', previous.revision)
+      await l('.toast').filter({ hasText: '重新搜索' }).waitFor()
+      assert.equal(await label('筛选文件').inputValue(), '')
+      assert.equal(await label('选择 sum.mjs').isChecked(), false)
       await label('工作区任务').fill('保留项目草稿')
       await home('chat')
       await l('.composer textarea:focus').waitFor()
       assert.equal(await label('任务描述').inputValue(), '保留此草稿')
       await home('search')
       await l('.task-history').waitFor()
-      assert.deepEqual(await page.evaluate(() => window.concentusHomeFiles()), [
+      const list = await page.evaluate(() => window.concentusHomeFiles())
+      assert.notEqual(list.revision, previous.revision)
+      assert.deepEqual(Object.keys(list).sort(), ['paths', 'revision', 'truncated'])
+      assert.equal(list.truncated, false)
+      assert.deepEqual(await page.evaluate(rev => window.concentusHomeFiles(rev).paths, list.revision), [])
+      assert.deepEqual(list.paths, [
         'private.md',
         'sum.mjs',
         'sum.test.mjs',
         'values.json',
       ])
-      await home('file', 'sum.mjs')
+      await home('matches', 'sum mjs', list.revision)
+      await l('.ws-search input:focus').waitFor()
+      assert.equal(await l('.ws-file').count(), 2)
+      await home('chat')
+      await l('.composer textarea:focus').waitFor()
+      await home('file', 'sum.mjs', previous.revision)
+      await l('.toast').filter({ hasText: '重新搜索' }).waitFor()
+      assert.equal(await label('任务描述').inputValue(), '保留此草稿')
+      await home('file', 'sum.mjs', list.revision)
       await l('.ws-file button:focus').waitFor()
       assert.equal(await label('筛选文件').inputValue(), 'sum.mjs')
       assert.equal(await label('选择 sum.mjs').isChecked(), false)
       assert.equal(await label('工作区任务').inputValue(), '保留项目草稿')
-      await home('file', '../removed.mjs')
-      await l('.toast').filter({ hasText: '文件不在当前项目中' }).waitFor()
+      await home('file', '../removed.mjs', list.revision)
+      await l('.toast').filter({ hasText: '重新搜索' }).waitFor()
       assert.equal(await label('筛选文件').inputValue(), 'sum.mjs')
       assert.equal(await l('dialog[open]').count(), 0)
       assert.equal(calls.length, 0)
@@ -506,6 +532,7 @@ async function check() {
     app.closeAllConnections()
     app.close()
     await rm(root, { recursive: true, force: true, maxRetries: 3 })
+    await rm(priorRoot, { recursive: true, force: true, maxRetries: 3 })
     await rm(dataDir, { recursive: true, force: true, maxRetries: 3 })
   }
 }

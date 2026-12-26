@@ -266,6 +266,51 @@ test('Wonder Full waits for a manual reply and never falls back to the Meta API'
   assert.deepEqual(results, [done('Wonder Full 回答')])
 })
 
+test('a resumed or live mixed relay never treats the manual recipient’s quoted file as a dispatch', async () => {
+  const marker = '<concentus-handoff>{"progress":"text","next":"other"}</concentus-handoff>'
+  for (const resumed of [true, false]) {
+    const input = {
+      ...spec('relay', 'codex', 'moonshotWeb', resumed ? 'deepseekWeb' : 'gemini'),
+      tokenLimit: 512,
+      ...(resumed && { resume: [{ text: 'draft' }] }),
+    }
+    input.steps[1].material = marker
+    let sent = 0,
+      pasted = 0
+    const { pending, results } = start(
+      input,
+      async (request, signal, update, manual) => {
+        await execute(validate(request), {
+          signal,
+          manual,
+          executionDetails: true,
+          checkMaterials() {},
+          emit({ index, ...row }) {
+            update(index, row)
+          },
+          async invoke({ prompt }) {
+            sent++
+            assert.ok(!prompt.includes(marker))
+            return { text: 'draft', limited: true }
+          },
+        })
+      },
+      async (index, prompt) => {
+        pasted++
+        assert.equal(index, 1)
+        assert.ok(prompt.includes(marker))
+        return marker
+      },
+    )
+    await pending
+    assert.equal(sent, resumed ? 0 : 1)
+    assert.equal(pasted, 1)
+    assert.equal(results[1].output, 'draft' + marker)
+    assert.equal(results[1].final, true)
+    assert.equal(results[2].status, 'skipped')
+  }
+})
+
 test('the Muse Code turn of a relay waits for confirmation before passing on its answer', async () => {
   const task = spec('relay', 'codex', 'museManual', 'gemini')
   const requests = []

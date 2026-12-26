@@ -258,22 +258,24 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
             browser = pane
             pane.onHide = { [weak self] in self?.hideBrowser() }
             pane.onEnter = { [weak self] in self?.syncTheme() }
-            pane.onHome = { [weak self] action, value in
+            pane.onHome = { [weak self] action, value, revision in
                 guard let self, self.canUseHome, let base = self.home else { return }
                 self.window.makeFirstResponder(self.view)
                 self.view.callAsyncJavaScript(
-                    "if (location.href === base) window.dispatchEvent(new CustomEvent('concentus:home', {detail: {action, value}}))",
-                    arguments: ["base": base.absoluteString, "action": action, "value": value],
+                    "if (location.href === base) window.dispatchEvent(new CustomEvent('concentus:home', {detail: {action, value, revision}}))",
+                    arguments: ["base": base.absoluteString, "action": action, "value": value, "revision": revision],
                     in: nil, in: .page, completionHandler: nil)
             }
-            pane.onFiles = { [weak self] reply in
-                guard let self, self.canUseHome, let base = self.home else { reply([]); return }
+            pane.onFiles = { [weak self] revision, reply in
+                guard let self, self.canUseHome, let base = self.home else { reply("", [], false); return }
                 self.view.callAsyncJavaScript(
-                    "return location.href === base ? (window.concentusHomeFiles?.() ?? []) : []",
-                    arguments: ["base": base.absoluteString], in: nil, in: .page) { [weak self] result in
+                    "return location.href === base ? window.concentusHomeFiles?.(revision) : null",
+                    arguments: ["base": base.absoluteString, "revision": revision], in: nil, in: .page) { [weak self] result in
                         guard self?.canUseHome == true, case let .success(value) = result,
-                              let names = value as? [String] else { reply([]); return }
-                        reply(names)
+                              let data = value as? [String: Any], let stamp = data["revision"] as? String,
+                              let names = data["paths"] as? [String], let truncated = data["truncated"] as? Bool
+                        else { reply("", [], false); return }
+                        reply(stamp, names, truncated)
                     }
             }
             pane.onQuote = { [weak self] host, text in

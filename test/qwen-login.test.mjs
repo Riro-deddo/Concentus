@@ -57,6 +57,7 @@ async function fixture(t, opts = {}) {
                 name: 'Qwen Code',
                 status: opts.missing ? 'missing' : 'installed',
                 cliInstalled: !opts.missing,
+                cliSource: opts.source,
                 models: [],
               },
             ],
@@ -380,6 +381,32 @@ test('manual refresh rechecks an existing subscription and never starts a login 
   assert.equal(row.qwenBlocked, true)
   assert.deepEqual(f.opened, [])
   await assert.rejects(f.clients.invoke(ask))
+})
+
+test('a substituted Qwen CLI must verify the selected subscription before use, with no fallback', async (t) => {
+  const opts = { signedIn: true, source: 'managed' }
+  const f = await fixture(t, opts)
+  assert.equal((await f.post('start')).status, 200)
+  await f.until('connected')
+  const before = f.clients.connectionRevision('qwencli')
+  opts.source = 'system'
+  const switched = await f.row()
+  assert.notEqual(before, f.clients.connectionRevision('qwencli'))
+  assert.equal(switched.qwenBlocked, true)
+  assert.deepEqual(switched.verifiedModels, [])
+  assert.equal(switched.workspaceDefault, undefined)
+  await assert.rejects(f.clients.invoke(ask))
+  assert.deepEqual(f.tasks, [])
+  opts.model = 'replacement'
+  await f.clients.discover(true, true)
+  assert.deepEqual((await f.until('connected')).verifiedModels, ['replacement'])
+  const verified = f.clients.connectionRevision('qwencli')
+  await f.clients.discover(true, true)
+  assert.equal(f.clients.connectionRevision('qwencli'), verified)
+  opts.model = 'new-default'
+  await f.clients.discover(true, true)
+  assert.notEqual(f.clients.connectionRevision('qwencli'), verified)
+  assert.deepEqual(f.opened, [])
 })
 
 test('restart remembers only the Qwen billing choice, never cached authorization or a personal identifier', async (t) => {

@@ -366,7 +366,7 @@ export function createCatalog({
       throw new ConnectionError(msg)
     }
     if (offline) fail('已禁用联网更新。')
-    const { action, auto, accounts, apiKey, icons = state.icons } = input ?? {}
+    const { action, auto = state.auto, accounts = state.accounts, apiKey, icons = state.icons } = input ?? {}
     if (
       !input ||
       !Object.hasOwn({ refresh: 1, settings: 1, key: 1, clearKey: 1 }, action) ||
@@ -381,6 +381,7 @@ export function createCatalog({
     }
     if (busy) fail('正在同步，请稍后再修改设置。')
     if (action === 'settings') {
+      if (!fields.some((name) => Object.hasOwn(input, name))) fail('请检查自动更新选项。')
       if ([auto, accounts, icons].some((option) => typeof option !== 'boolean')) fail('请检查自动更新选项。')
       const startAccounts = accounts && !state.accounts
       const startIcons = auto && icons && (!state.icons || !state.auto)

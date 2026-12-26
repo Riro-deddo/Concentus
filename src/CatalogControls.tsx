@@ -16,6 +16,9 @@ export function CatalogControls({
   refresh: () => void
   notify: (s: string) => void
 }) {
+  // Freeze the original checkboxes while editing. Only explicitly changed fields
+  // are submitted, so another window's unrelated settings survive.
+  const [initial, setInitial] = useState(catalog)
   const [open, setOpen] = useState(false)
   const [pending, setPending] = useState(false)
   const [errors, setErrors] = useState<string[]>([])
@@ -60,6 +63,7 @@ export function CatalogControls({
           className="outline"
           onClick={() => {
             setErrors([])
+            setInitial(catalog)
             setOpen(true)
           }}
         >
@@ -119,16 +123,17 @@ export function CatalogControls({
               onSubmit={(e) => {
                 e.preventDefault()
                 const f = new FormData(e.currentTarget)
-                void send({
-                  action: 'settings',
-                  auto: f.has('auto'),
-                  accounts: f.has('accounts'),
-                  ...(catalog.iconSync && { icons: f.has('icons') }),
-                })
+                const changes: Record<string, boolean> = {}
+                for (const field of ['auto', 'accounts'] as const)
+                  if (initial[field] !== f.has(field)) changes[field] = f.has(field)
+                if (initial.iconSync && catalog.iconSync && initial.iconSync.enabled !== f.has('icons'))
+                  changes.icons = f.has('icons')
+                if (!Object.keys(changes).length) return setOpen(false)
+                void send({ action: 'settings', ...changes })
               }}
             >
               <label>
-                <input type="checkbox" name="auto" defaultChecked={catalog.auto} disabled={catalog.offline} />
+                <input type="checkbox" name="auto" defaultChecked={initial.auto} disabled={catalog.offline} />
                 {t('每日自动更新目录和评分', 'Update catalog and scores daily')}
               </label>
               <small>
@@ -143,7 +148,7 @@ export function CatalogControls({
                     <input
                       type="checkbox"
                       name="icons"
-                      defaultChecked={catalog.iconSync.enabled}
+                      defaultChecked={initial.iconSync?.enabled}
                       disabled={catalog.offline}
                     />
                     {t('自动补全厂商图标', 'Fetch provider logos')}
@@ -174,7 +179,7 @@ export function CatalogControls({
                 <input
                   type="checkbox"
                   name="accounts"
-                  defaultChecked={catalog.accounts}
+                  defaultChecked={initial.accounts}
                   disabled={catalog.offline}
                 />
                 {t('自动查询账号模型', 'Discover account models')}

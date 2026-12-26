@@ -53,7 +53,7 @@ export default function UpdatePanel(props: UpdateControls) {
   const retained = clearing || (failed && (error === 'discard' || error === 'check'))
   const saved =
     !!status.received && status.canInstall && (phase === 'available' || props.canRetryDownload || retained)
-  const waiting = downloading && retryAt !== undefined
+  const waiting = downloading && !status.reconnectMs && retryAt !== undefined
   const seconds = waiting ? Math.max(0, Math.ceil((retryAt - Date.now()) / 1000)) : 0
   const notes = language() === 'en' ? release?.notesEn || release?.notes : release?.notes || release?.notesEn
   const title = clearing
@@ -108,7 +108,7 @@ export default function UpdatePanel(props: UpdateControls) {
       <div className="update-header">
         <Chorus />
         <div>
-          <h3 role="status">{title}</h3>
+          <h3 role="status">{status.reconnectMs ? props.notice : title}</h3>
           {current && (
             <small>
               {t('当前版本 ', 'Current version ')}v{current}
@@ -152,7 +152,14 @@ export default function UpdatePanel(props: UpdateControls) {
           )}
         </div>
       )}
-      {clearing ? (
+      {status.reconnectMs ? (
+        <p>
+          {t(
+            '暂时无法读取进度，正在自动重试。请勿重复操作。',
+            'Progress is temporarily unavailable. Retrying automatically. Please do not repeat the operation.',
+          )}
+        </p>
+      ) : clearing ? (
         <p>{t('清理完成后可重新下载。', 'You can download again once cleanup finishes.')}</p>
       ) : checking || installing ? (
         <progress aria-label={title} />
@@ -228,7 +235,11 @@ export default function UpdatePanel(props: UpdateControls) {
       )}
       {!installing && (
         <div className="actions">
-          {failed ? (
+          {status.reconnectMs ? (
+            <button className="outline" onClick={close}>
+              {t('转到后台', 'Continue in background')}
+            </button>
+          ) : failed ? (
             <>
               {(props.canRetryDownload || error === 'check') && saved && (
                 <button className="left" disabled={!!requesting} onClick={cancel}>

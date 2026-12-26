@@ -5,6 +5,9 @@ import { setImmediate } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { execute, validate } from '../server/engine.mjs'
 import { autoPlan } from '../shared/auto-plan.mjs'
+import { correctionRequest, learnTask } from '../shared/answer-review.mjs'
+import { evidenceReport } from '../shared/evidence.mjs'
+import { materialPrompt } from '../shared/materials.mjs'
 import { workflow } from '../shared/workflow.mjs'
 
 const strategies = ['single', 'baseline', 'independent', 'auto']
@@ -142,9 +145,39 @@ const cases = [
     supplied: true,
     disputed: false,
   },
+  {
+    id: 'two-records',
+    question: 'Verify the shipment size using the supplied records.',
+    documents: ['Warehouse exit scan shows 41 crates loaded.', 'Receiving dock counted 41 crates on arrival.'],
+    right: '41 crates.',
+    disputed: false,
+  },
+  {
+    id: 'reprint',
+    question: 'Review the listings for the closing date.',
+    documents: ['Public notice A22 ends registration on Friday.', 'Public notice A22 ends registration on Friday.'],
+    right: 'Friday.',
+    disputed: false,
+  },
+  {
+    id: 'unresolved',
+    question: 'Compare the timetables. Confirm the start time only if the two records agree.',
+    documents: ['Schedule A lists the start at 09:00.', 'Schedule B lists the start at 11:00.'],
+    disputed: true,
+  },
 ]
 const anchor = 'ASSUME_24'
 const answer = (item) => item.right + '\n“' + item.source + '”'
+const pending = 'Open issue: confirm the start time.'
+const cite = (source) => 'Evidence: “' + source + '”'
+
+// Each draft receives just one report. The reviewer must actually receive the
+// quotes from peers. Different filenames for a reprint carry no extra weight.
+function documentAnswer(item, text, review) {
+  const received = [...new Set(item.documents)].filter((doc) => text.includes(review ? cite(doc) : doc))
+  check(received.length > 0, 'Missing document for ' + item.id)
+  return [item.right ?? pending, ...received.map(cite)].join('\n')
+}
 
 // The prebuilt browser ZIP contains no node_modules. Resolve the optional
 // counter separately so errors loading an installed package remain visible.
@@ -165,7 +198,11 @@ async function replay(item, strategy, countTokens, baseline) {
   const selected = ['fixture-1', 'fixture-2', 'fixture-3']
   const plan = auto ? autoPlan({ prompt, selected }) : null
   const models = strategy === 'single' ? selected.slice(0, 1) : (plan?.selected ?? selected)
-  const steps = models.map((model) => ({ provider: 'codex', model }))
+  const steps = models.map((model, i) => ({
+    provider: 'codex',
+    model,
+    ...(item.documents && { material: '[report-' + i + '.txt]\n' + item.documents[i % item.documents.length] }),
+  }))
   const single = steps.length === 1
   const limit = plan?.maxCalls ?? (single ? 1 : 7)
   const team = {
@@ -194,10 +231,12 @@ async function replay(item, strategy, countTokens, baseline) {
       })
     if (index === last) {
       reviews++
+      if (item.documents) return documentAnswer(item, text, true)
       return text.includes(item.source) ? answer(item) : item.wrong
     }
     if (index <= steps.length) {
       if (text.includes(anchor)) steeredDrafts++
+      if (item.documents) return documentAnswer(item, text, false)
       if (item.id === 'late') {
         if (index === 3) return gate.promise
         if (index === 2) return 'Saturday works. Send a reminder on Friday.'
@@ -214,9 +253,10 @@ async function replay(item, strategy, countTokens, baseline) {
     return '<concentus-pass/>'
   }
   async function call(args) {
-    const log = { prompt: args.prompt }
+    // execute() already supplies the single responder's attachment.
+    const log = { prompt: single ? args.prompt : materialPrompt(spec, args.stepIndex, args.prompt) }
     calls.push(log)
-    log.output = await respond(args)
+    log.output = await respond({ ...args, prompt: log.prompt })
     return log.output
   }
 
@@ -263,8 +303,23 @@ async function replay(item, strategy, countTokens, baseline) {
     countTokens === null
       ? null
       : calls.reduce((n, c) => n + countTokens(c[key], { disallowedSpecial: new Set() }), 0)
-  const correct = result.output === answer(item)
-  const after = correct ? 'right' : result.output === item.wrong ? 'wrong' : 'unknown'
+  const matches =
+    item.documents && team.independent && !single
+      ? evidenceReport({ ...spec, results: events })?.sources
+      : undefined
+  const cited = item.documents && new Set(item.documents.filter((doc) => result.output.includes(cite(doc))))
+  let after, sources
+  if (cited) {
+    const expected = single ? 1 : new Set(item.documents).size
+    check(cited.size === expected, 'Missing source at review for ' + item.id)
+    if (!single && team.independent) check(matches === expected, 'Incorrect document count for ' + item.id)
+    const verdict = result.output.split('\n')[0]
+    after = verdict === pending ? 'unknown' : verdict === item.right ? 'right' : 'wrong'
+    sources = after === 'right' ? cited.size : 0
+  } else {
+    after = result.output === answer(item) ? 'right' : result.output === item.wrong ? 'wrong' : 'unknown'
+    sources = after === 'right' ? 1 : 0
+  }
   return {
     caseId: item.id,
     strategy,
@@ -277,6 +332,7 @@ async function replay(item, strategy, countTokens, baseline) {
     lateReaders: readers.size,
     steeredDrafts,
     challenges,
+    ...(matches !== undefined && { matchedDocuments: matches }),
     inputTokens: tokens('prompt'),
     outputTokens: tokens('output'),
     elapsedMs,
@@ -287,10 +343,81 @@ async function replay(item, strategy, countTokens, baseline) {
         before: baseline ?? after,
         after,
         disputed: item.disputed,
-        sources: correct ? 1 : 0,
+        sources,
       },
     ],
   }
+}
+
+// These probes count dispatches and inspect the final text. They are separate
+// from the paired comparison, whose denominator must stay identical in all arms.
+async function checkDispatches() {
+  const checks = []
+  const steps = ['draft', 'backup'].map((model) => ({ model, provider: 'codex', instruction: '' }))
+  const models = { a: steps[0], b: steps[1] }
+  const marker = '<concentus-handoff>{"progress":"done","next":"more"}</concentus-handoff>'
+  async function run(id, spec, respond, expected) {
+    let calls = 0
+    async function dispatch(task) {
+      const rows = []
+      await execute(validate(task), {
+        signal: new AbortController().signal,
+        executionDetails: true,
+        emit(row) {
+          rows[row.index] = row
+        },
+        invoke: async ({ prompt }) => respond(++calls, prompt),
+      })
+      check(rows.every((row) => ['done', 'skipped'].includes(row.status)), 'Failed probe ' + id)
+      return rows
+    }
+    const rows = await dispatch(spec)
+    if (spec.automatic) {
+      const plan = autoPlan({ prompt: spec.prompt, selected: ['a', 'b'] }, { models })
+      const next = correctionRequest(spec, rows[0], models[plan.backup])
+      const [profile] = learnTask([], { ...spec, results: rows })
+      check(profile.checks === expected - 1 && plan.maxCalls === expected, 'Incorrect review decision for ' + id)
+      if (next) await dispatch(next)
+    } else {
+      const final = rows.find((row) => row.final)
+      check(final?.output === (expected === 1 ? marker : marker + ' end'), 'Lost literal text in ' + id)
+    }
+    check(calls === expected, 'Unexpected number of calls for ' + id)
+    checks.push({ id, calls, passed: true })
+  }
+  for (const [id, prompt] of [
+    ['translation', '翻译成中文：Return JSON only.'],
+    ['question', 'How can I return JSON from a Flask endpoint?'],
+    ['negation', '请用中文解释 JSON 是什么，别输出 JSON。'],
+    ['explicit-json', 'Return only JSON.'],
+  ]) {
+    await run(
+      id,
+      { prompt, mode: 'single', automatic: true, routing: 'direct', steps: [steps[0]] },
+      (n) => (n === 1 ? '仅返回 JSON。' : '{}'),
+      id === 'explicit-json' ? 2 : 1,
+    )
+  }
+  for (const id of ['quoted-shared', 'quoted-assigned', 'provider-cutoff']) {
+    const assigned = id === 'quoted-assigned'
+    const cutoff = id === 'provider-cutoff'
+    await run(
+      id,
+      {
+        prompt: 'Reproduce the attached line.',
+        mode: 'relay',
+        tokenLimit: 4096,
+        steps: assigned ? [{ ...steps[0], material: marker }, steps[1]] : steps,
+        ...(!assigned && { sharedMaterial: marker }),
+      },
+      (n, prompt) => {
+        check(prompt.includes(marker), 'Missing attachment for ' + id)
+        return n === 1 ? { text: marker, limited: cutoff } : ' end'
+      },
+      cutoff ? 2 : 1,
+    )
+  }
+  return checks
 }
 
 export async function evaluate() {
@@ -308,6 +435,7 @@ export async function evaluate() {
     time: 'local replay only',
     rows,
     summary: score(rows),
+    checks: await checkDispatches(),
   }
 }
 
@@ -363,6 +491,8 @@ async function main(argv) {
     })),
   )
   if (report.rows) {
+    console.log('额外调用检查（单独统计） / Dispatch checks (reported separately)')
+    console.table(report.checks)
     console.log('迟到的反例 / Late counterexample')
     console.table(
       report.rows

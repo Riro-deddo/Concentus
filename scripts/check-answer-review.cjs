@@ -116,6 +116,21 @@ async function check(browser, scenario, english) {
         String(100 * expected),
         String(20 * expected),
       ])
+      const log = exchange.locator('.execution-log')
+      if (!(await log.evaluate((e) => e.open))) await log.locator('summary').click()
+      const details = log.locator('.execution-context')
+      await details.first().waitFor()
+      assert.equal(await details.count(), expected)
+      assert.match(
+        await details.first().innerText(),
+        t(/已发起调用.*候选排序第 1/, /Dispatched.*Candidate rank 1/),
+      )
+      if (shouldReview)
+        assert.match(
+          await details.last().innerText(),
+          t(/首答未通过.*JSON 格式.*独立复核/, /First answer failed.*JSON syntax.*Independent review/),
+        )
+      await log.locator('summary').click()
       assert.equal(calls.length, expected)
     }
     await verifyAnswers()
@@ -126,7 +141,15 @@ async function check(browser, scenario, english) {
       assert.match(calls[1].prompt.slice(prompt.length), t(/仅返回合法 JSON/, /Return only valid JSON/))
     }
     // Neither the first answer nor unapproved alternate routes travel in a service request.
-    assert.ok(!requests.some((data) => data.includes(invalid) || data.includes('autoPool')))
+    assert.ok(
+      !requests.some(
+        (data) =>
+          data.includes(invalid) ||
+          data.includes('autoPool') ||
+          data.includes('"selection"') ||
+          data.includes('"correctionChecks"'),
+      ),
+    )
     assert.equal(requests.filter((data) => data.includes(models[1])).length, shouldReview ? 1 : 0)
     const profiles = await page.evaluate(readProfiles)
     assert.equal(profiles.length, expected)

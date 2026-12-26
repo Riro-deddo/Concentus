@@ -1,14 +1,6 @@
 import { validPool } from '../shared/saved-flows.mjs'
 import { validMaterials } from '../shared/materials.mjs'
-import { question } from '../shared/conversation.mjs'
-import {
-  called,
-  cumulativeTotals,
-  discussionTotals,
-  runTotals,
-  validTotals,
-  type ExecutionTotals,
-} from '../shared/execution-log.mjs'
+import { cumulativeTotals, runTotals, validTotals } from '../shared/execution-log.mjs'
 import { systemText, t } from './i18n'
 import openai from '@lobehub/icons-static-svg/icons/openai.svg'
 import agy from '@lobehub/icons-static-svg/icons/antigravity-color.svg'
@@ -400,6 +392,14 @@ export type Result = {
   final?: boolean
 }
 export type Run = Spec & {
+  correctionChecks?: import('../shared/answer-checks.mjs').AnswerCheck[]
+  selection?: {
+    rank?: number
+    tied?: boolean
+    recipient?: boolean
+    autoLead?: boolean
+    policy?: Slot['policy']
+  }[]
   autoPool?: import('../shared/saved-flows.mjs').SavedFlow['steps']
   prior?: import('../shared/execution-log.mjs').ExecutionTotals
   budget?: import('../shared/budget-controls.mjs').BudgetSummary
@@ -797,6 +797,23 @@ export function decodeHistory(value: unknown) {
           typeof s.model === 'string' &&
           (s.instruction === undefined || typeof s.instruction === 'string'),
       ) &&
+      (r.correctionChecks === undefined ||
+        (Array.isArray(r.correctionChecks) &&
+          r.correctionChecks.length <= 4 &&
+          r.correctionChecks.every((v: string) => ['json', 'line', 'length', 'arithmetic'].includes(v)))) &&
+      (r.selection === undefined ||
+        (Array.isArray(r.selection) &&
+          r.selection.length <= r.steps.length &&
+          r.selection.every(
+            (s: NonNullable<Run['selection']>[number]) =>
+              s &&
+              typeof s === 'object' &&
+              !Array.isArray(s) &&
+              (s.rank === undefined || (Number.isSafeInteger(s.rank) && s.rank > 0)) &&
+              [s.tied, s.recipient, s.autoLead].every((v) => v === undefined || typeof v === 'boolean') &&
+              (s.policy === undefined ||
+                ['fixed', 'latest', 'smart', 'value', 'domestic'].includes(s.policy)),
+          ))) &&
       (r.autoPool === undefined || (r.automatic && validPool(r.autoPool, sources))) &&
       (r.routing === undefined || ['direct', 'review', 'complex'].includes(r.routing)) &&
       (r.automatic === undefined ||
@@ -828,158 +845,4 @@ export function decodeHistory(value: unknown) {
 }
 export function continuationTotals(run: Run) {
   return cumulativeTotals(runTotals(run, runRows(run)), run.prior)
-}
-const usd = (amount: number) => '$' + Number(amount.toPrecision(10))
-function describeTotals(total: ExecutionTotals) {
-  return [
-    total.partial && !total.attempts
-      ? t('调用次数待核对', 'Call count unconfirmed')
-      : (total.partial ? t('至少 ', 'At least ') : '') +
-        total.attempts +
-        t(' 次尝试', total.attempts === 1 ? ' attempt' : ' attempts'),
-    total.reportedUsd > 0 && t('服务商回报 ', 'Reported ') + usd(total.reportedUsd),
-    total.estimatedUsd > 0 && t('另估算 ', 'Estimated separately ') + usd(total.estimatedUsd),
-    total.unknown > 0 && total.unknown + t(' 次费用未知', ' with unknown cost'),
-  ]
-    .filter(Boolean)
-    .join(' · ')
-}
-export function executionSummary(run: Run) {
-  const current = runTotals(run, runRows(run))
-  const all = cumulativeTotals(current, run.prior)
-  const reused = run.results.filter((row, i) => row.carried && (!run.team?.auto || i > 0)).length
-  const discussion = run.team?.callBudget && discussionTotals(run)
-  return [
-    t('本次自动调用 · ', 'This run · ') + describeTotals(current),
-    discussion &&
-      t(
-        `本次讨论 · 有效发言 ${discussion.published} · 未补充 ${discussion.passed} · 未发送 ${discussion.blocked}`,
-        `Discussion · Published ${discussion.published} · Passed ${discussion.passed} · Not sent ${discussion.blocked}`,
-      ),
-    reused > 0 && t('沿用 ', 'Reused ') + reused + t(' 步，本次未调用', ' steps without a new call'),
-    (run.prior || all.partial) && t('历次累计 · ', 'Across runs · ') + describeTotals(all),
-    all.partial &&
-      t('部分调用未能确认，请核对服务商记录。', 'Some calls are unconfirmed. Check the provider records.'),
-  ].filter((v): v is string => typeof v === 'string')
-}
-export function executionStep(run: Run, step: Step, row: Result) {
-  const attempted = called(run, row, step)
-  const duration = row.elapsedMs
-  const time =
-    !attempted || duration === undefined
-      ? '—'
-      : duration < 1000
-        ? duration + ' ms'
-        : Number((duration / 1000).toFixed(2)) + ' s'
-  const cost = !attempted
-    ? '—'
-    : row.reportedUsd !== undefined
-      ? t('回报 ', 'Reported ') + usd(row.reportedUsd)
-      : row.estimatedUsd !== undefined
-        ? t('估算 ', 'Estimated ') + usd(row.estimatedUsd)
-        : step.provider === 'ollama'
-          ? t('本地 $0', 'Local $0')
-          : t('未知', 'Unknown')
-  const state = row.carried
-    ? t('沿用', 'Reused')
-    : isWeb(step.provider)
-      ? t('手动 · ', 'Manual · ') + stateNames[row.status]
-      : row.status === 'error' && !attempted
-        ? t('未发送', 'Not sent')
-        : stateNames[row.status]
-  return { state, time, cost }
-}
-export function discussionLimit(run: Run) {
-  const policy = run.team?.callBudget
-  if (!policy) return undefined
-  const local = run.team?.auto ? 1 : 0
-  const prior = run.results.filter((r, i) => i >= local && r.carried).length
-  return Math.min(policy - local, prior + (run.limits?.calls ?? Infinity))
-}
-
-export function exportRun(run: Run, usage = '', trace = '') {
-  const rows = runRows(run)
-  // Unused reply slots share the same stop reason as the review. Keep actual
-  // votes, failed calls and the final row, without exporting placeholder turns.
-  const indices = rows.flatMap((_, i) => {
-    const item = run.results[i]
-    return run.team?.callBudget &&
-      i > run.steps.length &&
-      i < rows.length - 1 &&
-      !item.attempted &&
-      (item.status === 'skipped' || item.status === 'stopped')
-      ? []
-      : [i]
-  })
-  if (run.team?.live) {
-    const order = (i: number) =>
-      !i ? 0 : i === rows.length - 1 ? Infinity : (run.results[i].sequence ?? rows.length)
-    indices.sort((a, b) => order(a) - order(b))
-  }
-  const items = indices.map((i) => {
-    const s = rows[i]
-    const r = run.results[i]
-    const stage = exportStage(run, i)
-    const record = executionStep(run, s, r)
-    const role = run.mode === 'relay' && !run.tokenLimit ? s.instruction || fallback(i, run.steps.length) : ''
-    return [
-      trace && i > 0 && !r.final && '<a id="source-' + i + '"></a>',
-      '## ' + stage + (run.team?.auto && !i ? '' : ' · ' + display(s)),
-      !run.demo &&
-        [record.state, t('耗时 ', 'Elapsed ') + record.time, t('费用 ', 'Cost ') + record.cost].join(' · '),
-      role,
-      r.assignment,
-      r.note && systemText(r.note),
-      r.carried && t('沿用已保存的正文，本次未调用。', 'Restored from a saved step. No new call.'),
-      r.inputTokens !== undefined && t('输入 Token 数 ', 'Input tokens · ') + r.inputTokens,
-      r.outputTokens !== undefined && t('输出 Token 数 ', 'Output tokens · ') + r.outputTokens,
-      r.effectiveTokenLimit !== undefined &&
-        !run.demo &&
-        !r.carried &&
-        (r.limitApplied ? t('输出上限 ', 'Output limit · ') : t('提示预算 ', 'Requested limit · ')) +
-          r.effectiveTokenLimit +
-          t(' Token', ' tokens'),
-      r.final && t('### 最终答复', '### Final answer'),
-      r.output,
-      r.final && trace,
-      r.error && systemText(r.error),
-      !r.output && !r.error && stateNames[r.status],
-    ]
-      .filter(Boolean)
-      .join('\n\n')
-  })
-  const md =
-    '# ' +
-    brand +
-    ' · ' +
-    runTitle(run) +
-    (run.demo ? t(' · 离线演练', ' · Offline demo') : '') +
-    '\n\n' +
-    [
-      ...(run.thread?.turns ?? []).flatMap((turn) => [
-        t('## 先前提问', '## Earlier question') + '\n\n' + turn.question,
-        t('## 先前回答', '## Earlier answer') + '\n\n' + turn.answer,
-      ]),
-      question(run),
-      run.team?.callBudget && t('总调用预算 ', 'Call budget · ') + discussionLimit(run) + t(' 次', ' calls'),
-      run.tokenLimit && t('每棒申请预算 ', 'Requested per step · ') + run.tokenLimit + t(' Token', ' tokens'),
-      !run.demo && '## ' + t('执行记录', 'Execution log'),
-      !run.demo && executionSummary(run).join('\n\n'),
-      run.limits?.calls !== undefined && t('本次调用上限 ', 'Call limit this run · ') + run.limits.calls,
-      run.limits?.outputTokens !== undefined &&
-        t('每次输出上限 ', 'Output tokens per call · ') + run.limits.outputTokens,
-      run.limits?.usd !== undefined && t('本次金额上限 ', 'USD limit this run · ') + usd(run.limits.usd),
-      run.budget?.reservedUsd !== undefined &&
-        run.limits?.usd !== undefined &&
-        t('已预留 ', 'Reserved ') + usd(run.budget.reservedUsd),
-      usage,
-      ...items,
-    ]
-      .filter(Boolean)
-      .join('\n\n')
-  const a = document.createElement('a')
-  a.href = URL.createObjectURL(new Blob([md], { type: 'text/markdown;charset=utf-8' }))
-  a.download = brand + '-' + run.time + '.md'
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
 }

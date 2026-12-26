@@ -88,6 +88,26 @@ static class RecoveryCheck
             await Task.Delay(50);
         }
         await workspace.ExecuteScriptAsync("delete window.__homeAction");
+        // Older clients can still be the starting point of an upgrade check.
+        if (pane.GetType().GetNestedType("HomeList", flags) != null)
+        {
+            string fixture = File.ReadAllText(Path.Combine(dir, "recovery-check.js"));
+            if (await workspace.ExecuteScriptAsync("(()=>{" + fixture + "\nreturn installLauncherFixture()})()") != "true")
+                throw new InvalidDataException("Workspace lookup fixture could not start.");
+            await home.ExecuteScriptAsync("(()=>{" + fixture +
+                "\ncheckLauncher().then(ok=>window.launcherOK=ok,()=>window.launcherOK=false)})()");
+            var timer = Stopwatch.StartNew();
+            string ok;
+            while ((ok = await home.ExecuteScriptAsync("window.launcherOK")) == "null")
+            {
+                if (timer.Elapsed.TotalSeconds > 12) throw new TimeoutException("File lookup stalled.");
+                await Task.Delay(50);
+            }
+            if (ok != "true" || await workspace.ExecuteScriptAsync("(()=>{" + fixture +
+                "\nreturn finishLauncherFixture()})()") != "true")
+                throw new InvalidDataException("File lookup did not preserve selection and revision.");
+            watch.Restart();
+        }
         // Pass a tiny, generated PNG through the same FileList and blob URL
         // path as an actual pick. Never open an OS picker on the runner.
         await home.ExecuteScriptAsync(@"(() => {

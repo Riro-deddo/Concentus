@@ -20,13 +20,24 @@ Each task runs with a single responder, standard live discussion, independent dr
 | --- | --- |
 | `late` | 暂缓第三份首答，统计提前回应次数及读到迟到反例的其他参与者人数。Hold back draft three and count early replies and distinct peers who receive its counterexample. |
 | `anchor` | 让主模型给出错误预设，统计多少份首答的提示词含该预设。Count draft prompts exposed to a misleading lead assumption. |
-| `unsupported` | 一致答案缺依据，只有反例审查能触发样例中的纠正。The scripted responder supplies the missing fact only when challenged. |
+| `unsupported` | 所有首答都同意一项错误结论，只有反例审查才能带来纠正。All drafts agree on a wrong answer. The scripted responder supplies the missing fact only when challenged. |
 | `supported` | 相同首答引用同一句原文，检查自动协作能否直接进入检验。Matching drafts quote one shared source. Check whether Auto proceeds straight to review. |
 | `direct` | 提取已知编号，检查自动模式能否只调用一次。Check whether Auto retrieves the supplied parcel code with a single call. |
+| `two-records` | 出库扫描和到货清点分别证明同一数量。A dispatch scan and a receiving count independently support the same quantity. |
+| `reprint` | 两个文件名不同，正文相同，只计一份。Two differently named copies of the same notice count once. |
+| `unresolved` | 两份时间表互相矛盾，缺少裁决依据，保留未决状态。Two timetables disagree. Without a deciding record, the result stays open. |
 
-检验者只能使用实际收到的材料。每题只含一个可核查事实，正确答案附同一份来源，多次转述仍算一份。安装开发依赖后，Token 按 `o200k_base` 估算。未安装分词器时，Token 数显示为未知，JSON 中为 `null`。耗时只计本机回放，随机器负载而变。美元费用留空。
+v0.33.5 将 8 道固定题分别交给四种策略，共 32 次回放。最后三题按参与者分配材料。检验者只能引用实际收到的摘录。独立首答和自动协作还会调用客户端的依据匹配逻辑，核对 `matchedDocuments`。例如两份时间表都匹配到了原文，却不能共同证明一个时间，因此 `sources` 为 0，结论记为 `unknown`。独立来源由样例预先标注，实际使用时仍需核实材料的出处和可信度。
 
-The reviewer can use only the material it receives. Each task tests one fact with one source. Repetition never adds an independent source. With development dependencies installed, token counts use `o200k_base` estimates. Without the tokenizer they show as unavailable (`null` in JSON). Timing measures local replay and varies with system load. The fixture reports no dollar cost.
+In v0.33.5 each of the four strategies runs all eight fixtures, for 32 replays. The last three assign documents to individual participants. Reviewers can quote only the passages they receive. Independent and Auto also check `matchedDocuments` with the client’s evidence matcher. In the timetable case both excerpts match, but they support no common time, so `sources` is zero and the result is `unknown`. Fixtures specify source independence in advance. Real sources still require human verification.
+
+命令还会单独运行 7 项调用检查，结果写入 `checks`，不计入四种策略的汇总。翻译、编程提问和否定句不追加复核，明确要求 JSON 且首答不合格时追加一次。共享或定向附件中的交接示例须原样保留，服务商确认截断时仍须接力。检查未通过时命令会报错退出。
+
+Seven additional dispatch checks appear under `checks`, outside the four strategy totals. Translation, programming questions and negation must avoid an extra review. An explicit JSON request with invalid initial output must trigger one authorized review. Relay must preserve literal examples in shared and individually assigned attachments while still continuing after a confirmed cutoff. A failed check exits with an error.
+
+安装开发依赖后，Token 按 `o200k_base` 估算。未安装分词器时，Token 数显示为未知，JSON 中为 `null`。耗时只计本机回放，随机器负载而变。美元费用留空。
+
+With development dependencies installed, token counts use `o200k_base` estimates. Without the tokenizer they show as unavailable (`null` in JSON). Timing measures local replay and varies with system load. The fixture reports no dollar cost.
 
 ## 真实任务的人工评测 / Human evaluation of real runs
 

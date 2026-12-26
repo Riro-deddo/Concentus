@@ -790,43 +790,85 @@ async function collaborate(
 
 const open = '<concentus-handoff>'
 const close = '</concentus-handoff>'
+const handoffExamples = [
+  open + '{"progress":"已完成的工作","next":"下一步待办"}' + close,
+  open + '{"progress":"completed work","next":"next action"}' + close,
+]
 
-// Only a dedicated, complete last line is a soft handoff. A provider-confirmed
-// cutoff takes precedence, even if it interrupted the handoff line itself.
-function splitHandoff(text, limited, prompt) {
+function handoffFields(line) {
+  if (line.length > 2400 || !line.startsWith(open) || !line.endsWith(close)) return
+  try {
+    const value = JSON.parse(line.slice(open.length, -close.length))
+    const { progress, next } = value
+    if (
+      Object.keys(value).length === 2 &&
+      [progress, next].every((s) => typeof s === 'string' && s.trim() && s.length <= 1000)
+    )
+      return { progress: progress.trim(), next: next.trim() }
+  } catch {
+    // Preserve ordinary text, including invalid examples.
+  }
+}
+
+// Compare decoded fields too. A model copying an example may change whitespace,
+// reorder the fields or translate a JSON escape back to the original character.
+function quotedHandoff(source, line, handoff) {
+  if (source?.includes(line)) return true
+  if (!handoff || !source?.includes(open)) return false
+  for (const fragment of source.split(open).slice(1)) {
+    const end = fragment.indexOf(close)
+    if (end < 0) continue
+    const fields = handoffFields(open + fragment.slice(0, end) + close)
+    if (fields?.progress === handoff.progress && fields.next === handoff.next) return true
+  }
+  return false
+}
+
+function inCodeBlock(text) {
+  let fence = ''
+  for (const [line, marker] of text.matchAll(/^ {0,3}(\x60{3,}|~{3,}).*$/gm)) {
+    if (!fence) fence = marker
+    else if (marker.startsWith(fence) && line.trim() === marker) fence = ''
+  }
+  return !!fence
+}
+
+// A provider cutoff always continues, but never discard an actual quotation.
+// Use the same threshold for measured replies and the prompt. Older CLIs and
+// pasted responses without usage still support a complete, unquoted handoff.
+function splitHandoff({ text, limited, outputTokens }, threshold, sources) {
   const body = text.trimEnd()
   const start = body.lastIndexOf('\n') + 1
-  const line = body.slice(start).trimStart()
-  if (limited && line.startsWith('<concentus') && open.startsWith(line))
+  const line = body.slice(start).replace(/^ {1,3}(?=<)/, '')
+  if (!line.startsWith('<concentus')) return { part: text }
+  const handoff = handoffFields(line)
+  if (
+    (!limited && outputTokens !== undefined && outputTokens < threshold) ||
+    (handoff && handoffExamples.some((example) => quotedHandoff(example, line, handoff))) ||
+    sources.some((source) => quotedHandoff(source, line, handoff)) ||
+    inCodeBlock(body)
+  )
+    return { part: text }
+  if (limited && open.startsWith(line)) return { part: body.slice(0, start).trimEnd() }
+  if (handoff) return { part: body.slice(0, start).trimEnd(), handoff }
+  if (limited && line.startsWith(open) && !line.endsWith(close))
     return { part: body.slice(0, start).trimEnd() }
-  // Quoting a marker from the user's task must not trigger another paid call.
-  if (!line.startsWith(open) || prompt.includes(line)) return { part: text }
-  if (line.length <= 2400 && line.endsWith(close)) {
-    try {
-      const { progress, next } = JSON.parse(line.slice(open.length, -close.length))
-      if ([progress, next].every((s) => typeof s === 'string' && s.trim() && s.length <= 1000))
-        return {
-          part: body.slice(0, start).trimEnd(),
-          handoff: { progress: progress.trim(), next: next.trim() },
-        }
-    } catch {
-      // Ordinary text containing a malformed example must not spend another call.
-    }
-  }
-  return { part: limited ? body.slice(0, start).trimEnd() : text }
+  return { part: text }
 }
 
 async function continueTask(
-  { prompt, steps, tokenLimit: requested, language, resume },
+  { prompt, sharedMaterial, steps, tokenLimit: requested, language, resume },
   request,
   skip,
   relayLimit,
 ) {
   const t = translator(language)
   const last = steps.length - 1
+  const example = t(...handoffExamples)
   let { content, separator, progress } = joinedRelay(resume)
   for (let i = progress.length; i <= last; i++) {
     const tokenLimit = relayLimit?.(i) ?? requested
+    const threshold = Math.floor(tokenLimit * 0.85)
     const messages = [
       originalTask(prompt, t),
       t(
@@ -834,8 +876,8 @@ async function continueTask(
         `This is step ${i + 1} of a relay with ${steps.length} models available. Try to finish the task in this step. When finished, return only the requested work without a handoff marker.`,
       ),
       t(
-        `本棒输出预算为 ${tokenLimit} Token。接近 ${Math.floor(tokenLimit * 0.85)} Token 且预计无法完成时，请先在自然段末尾停下。仅在这种情况下，另起最后一行写 ${open}{"progress":"已完成的工作","next":"下一步待办"}${close}。两项只写简短的任务进度，不写推理过程。`,
-        `The output budget for this step is ${tokenLimit} tokens. If you are nearing ${Math.floor(tokenLimit * 0.85)} tokens and expect to run out of room, stop at the end of a paragraph. Only then put ${open}{"progress":"completed work","next":"next action"}${close} on a final line of its own. Keep both fields brief and factual. Do not include reasoning.`,
+        `本棒输出预算为 ${tokenLimit} Token。接近 ${threshold} Token 且预计无法完成时，请先在自然段末尾停下。仅在这种情况下，另起最后一行写 ${example}。两项只写简短的任务进度，不写推理过程。`,
+        `The output budget for this step is ${tokenLimit} tokens. If you are nearing ${threshold} tokens and expect to run out of room, stop at the end of a paragraph. Only then put ${example} on a final line of its own. Keep both fields brief and factual. Do not include reasoning.`,
       ),
     ]
     if (i) {
@@ -854,7 +896,12 @@ async function continueTask(
     }
     const result = await request({ index: i, stepIndex: i, prompt: messages.join('\n\n'), tokenLimit })
     if (!result) return skip(i + 1, last, t(...notices.handoffFailed))
-    const { part, handoff } = splitHandoff(result.text, result.limited, prompt)
+    const { part, handoff } = splitHandoff(result, threshold, [
+      prompt,
+      sharedMaterial,
+      steps[i].material,
+      content,
+    ])
     if (part) {
       content += separator + part
       separator = handoff ? '\n\n' : ''
@@ -1015,8 +1062,10 @@ export async function workflow(
       })
       return
     }
+    const measured = Number.isSafeInteger(outputTokens) && outputTokens >= 0
     const result = {
       text,
+      ...(measured && { outputTokens }),
       shortened: saved.get(args.index)?.shortened === true,
       limited: limited === true,
       finish(result) {
@@ -1024,7 +1073,7 @@ export async function workflow(
         emit({
           ...base,
           status: 'done',
-          ...(Number.isSafeInteger(outputTokens) && outputTokens >= 0 && { outputTokens }),
+          ...(measured && { outputTokens }),
           ...(typeof limitApplied === 'boolean' && { limitApplied }),
           ...result,
         })

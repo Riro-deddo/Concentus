@@ -15,11 +15,7 @@ import {
 } from 'lucide-react'
 import {
   display,
-  discussionLimit,
-  executionSummary,
-  executionStep,
   exportStage,
-  exportRun,
   fallback,
   isWeb,
   modelName,
@@ -32,6 +28,7 @@ import {
   type Run,
   type Step,
 } from './data'
+import { explainStep, discussionLimit, executionSummary, executionStep, exportRun } from './executionReport'
 import { question } from '../shared/conversation.mjs'
 import { ResumeTask } from './ResumeTask'
 import { UsageSummary, usageMarkdown } from './UsageSummary'
@@ -90,6 +87,7 @@ function ExecutionLog({ run, rows }: { run: Run; rows: Step[] }) {
                     </b>
                     <span>{state}</span>
                   </div>
+                  <div className="execution-context">{explainStep(run, index, step)}</div>
                   <div className="execution-metrics">
                     <span>
                       {t('耗时 ', 'Elapsed ')}
@@ -896,7 +894,9 @@ export function Results({
             </div>
             {!run.demo && <ExecutionLog key={'log-' + run.id} run={run} rows={rows} />}
           </footer>
-          {open && <AnswerDiff key={'diff-' + run.id} answers={answers} close={() => setDiffRun(undefined)} />}
+          {open && (
+            <AnswerDiff key={'diff-' + run.id} answers={answers} close={() => setDiffRun(undefined)} />
+          )}
         </section>
       </ChatStream>
     </div>

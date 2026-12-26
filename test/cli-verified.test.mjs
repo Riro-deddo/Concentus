@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createConnections } from '../server/connections.mjs'
+import { createClientInspector } from '../server/client-locations.mjs'
 import { chooseModel } from '../shared/policy.mjs'
 import { workspaceChoices } from '../shared/workspace-models.mjs'
 
@@ -130,4 +131,142 @@ test('session evidence is hidden when disabled and revoked on sign-in, disappear
   reply.resolve('late answer')
   await late
   await empty()
+})
+
+test('automatic CLI fallback and replacement revoke previous confirmations, including late replies', async (t) => {
+  for (const id of ['gemini', 'qwencli']) {
+    const { clients, state, call, info } = setup(t)
+    const row = state.rows.find((r) => r.id === id)
+    row.cliSource = 'managed'
+    await info(id)
+    for (const patch of [{ cliSource: 'system' }, { cliIdentity: 'replacement' }, { cliSource: 'managed' }]) {
+      const before = clients.connectionRevision(id)
+      await call(id, 'pro')
+      await call(id, '')
+      assert.deepEqual((await info(id)).verifiedModels, ['pro'])
+      assert.equal(clients.connectionRevision(id), before)
+      const pending = Promise.withResolvers()
+      state.reply = () => pending.promise
+      const late = call(id, 'old')
+      Object.assign(row, patch)
+      const after = await info(id)
+      assert.notEqual(clients.connectionRevision(id), before)
+      assert.deepEqual(after.verifiedModels, [])
+      assert.equal(after.workspaceDefault, undefined)
+      pending.resolve('late')
+      await late
+      assert.deepEqual((await info(id)).verifiedModels, [])
+      state.reply = () => 'ok'
+    }
+    const confirmed = clients.connectionRevision(id)
+    row.status = 'missing'
+    await info(id)
+    assert.notEqual(clients.connectionRevision(id), confirmed)
+    await clients.clear()
+  }
+})
+
+test('the model watcher invalidates a changed launch target without returning its path', async () => {
+  for (const platform of ['win32', 'darwin']) {
+    const win = platform === 'win32'
+    const exe = win ? 'C:\\tools\\gemini.exe' : '/tools/gemini'
+    let target = 'private-cli-one'
+    const inspect = createClientInspector({
+      platform,
+      home: win ? 'C:\\Users\\Demo' : '/Users/Demo',
+      env: { PATH: win ? 'C:\\tools' : '/tools' },
+      file: async (path) => path === exe,
+      resolveFile: async () => target,
+      windowsInfo: async () => ({}),
+    })
+    const clients = createConnections({
+      native: {
+        probeClients: async (_models, report) => {
+          const { command, ...details } = await inspect('gemini', { details: true })
+          assert.deepEqual(command, [exe])
+          const result = { id: 'gemini', models: [], status: 'installed', ...details }
+          report?.(result)
+          return [result]
+        },
+        probeOllama: async () => ({ id: 'ollama', status: 'missing', models: [] }),
+        invoke: async () => 'ok',
+      },
+    })
+    await clients.discover()
+    const rev = clients.connectionRevision('gemini')
+    await clients.invoke({ provider: 'gemini', model: 'pro', prompt: 'test' })
+    assert.deepEqual((await clients.discover(true))[0].verifiedModels, ['pro'])
+    assert.equal(clients.connectionRevision('gemini'), rev)
+    target = 'private-cli-two'
+    const progress = []
+    const [current] = await clients.discover(true, true, (row) => progress.push(row))
+    assert.doesNotMatch(JSON.stringify([current, progress]), /private-cli|tools/)
+    assert.equal(progress.find((row) => row.id === 'gemini').verifiedModels?.length ?? 0, 0)
+    assert.deepEqual(current.verifiedModels, [])
+    assert.notEqual(clients.connectionRevision('gemini'), rev)
+    await clients.clear()
+  }
+})
+
+test('a delayed old discovery cannot replace the active program or its fresh evidence', async () => {
+  const old = { id: 'gemini', models: [], status: 'installed', cliSource: 'system', cliIdentity: 'old' }
+  const current = { ...old, cliIdentity: 'new' }
+  const gate = Promise.withResolvers()
+  let batch = 0
+  const clients = createConnections({
+    native: {
+      discover: async () => [[old], gate.promise, [current]][batch++] ?? [current],
+      invoke: async (step) => {
+        assert.equal(step.cliIdentity, 'new')
+        return 'ok'
+      },
+    },
+  })
+  await clients.discover()
+  const late = clients.discover()
+  await clients.discover(true)
+  const revision = clients.connectionRevision('gemini')
+  await clients.invoke({ provider: 'gemini', model: 'fresh', prompt: 'test' })
+  gate.resolve([old])
+  const [result] = await late
+  assert.equal(result.cliIdentity, 'new')
+  assert.deepEqual(result.verifiedModels, ['fresh'])
+  assert.equal(clients.connectionRevision('gemini'), revision)
+  await clients.clear()
+})
+
+test('a program change invalidates attachment and call budget approvals before dispatch', async (t) => {
+  const { createApp } = await import('../server/http.mjs')
+  const { state, clients, native } = setup(t)
+  const row = state.rows[0]
+  row.cliSource = 'system'
+  row.cliIdentity = 'previous'
+  const app = createApp(clients)
+  await new Promise((resolve) => app.listen(0, '127.0.0.1', resolve))
+  t.after(() => {
+    app.emit('shutdown')
+    app.closeAllConnections()
+    app.close()
+  })
+  const origin = 'http://127.0.0.1:' + app.address().port
+  const request = (action, body) =>
+    fetch(origin + '/api/' + action, {
+      headers: { origin, 'x-local-client': '1', 'content-type': 'application/json' },
+      method: body ? 'POST' : 'GET',
+      body: JSON.stringify(body),
+    })
+  const task = { mode: 'single', prompt: 'test', steps: [{ provider: 'gemini', model: 'pro' }] }
+  const limited = { ...task, limits: { calls: 1 } }
+  const old = await (await request('clients')).json()
+  const { stamp } = await (await request('budget-preview', limited)).json()
+  assert.ok(stamp)
+  row.cliIdentity = 'current'
+  const fresh = await (await request('clients')).json()
+  assert.notEqual(fresh.materialKey, old.materialKey)
+  assert.equal((await request('budget-run', { ...limited, budgetStamp: stamp })).status, 409)
+  const material = { ...task, sharedMaterial: 'example', materialKey: old.materialKey }
+  const rejected = await request('run', material)
+  assert.equal(rejected.status, 400)
+  assert.match((await rejected.json()).error, /连接已变化/)
+  assert.equal(native.invoke.mock.callCount(), 0)
 })

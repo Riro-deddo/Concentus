@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { createHmac, randomBytes } from 'node:crypto'
 import { access, constants, realpath, stat, lstat } from 'node:fs/promises'
 import { clientDirectory, installedVersion, readChoice } from './client-selection.mjs'
 import { homedir } from 'node:os'
@@ -6,6 +7,9 @@ import { join, posix, win32 } from 'node:path'
 import { promisify } from 'node:util'
 
 const execute = promisify(execFile)
+// Only an opaque, process-local identity may leave the CLI adapter. Include
+// both the launched alias and the resolved program so retargeting is visible.
+const identityKey = randomBytes(32)
 const windowsRoot = join(process.env.SystemRoot || 'C:\\Windows', 'System32')
 const windowsOptions = { timeout: 3000, maxBuffer: 256 * 1024, windowsHide: true, shell: false }
 const powershell = join(windowsRoot, 'WindowsPowerShell', 'v1.0', 'powershell.exe')
@@ -52,9 +56,10 @@ export function npmLoginProgram(entry) {
 
 async function usableFile(path, mode = constants.X_OK) {
   try {
-    if (!(await stat(path)).isFile()) return false
+    const info = await stat(path, { bigint: true })
+    if (!info.isFile()) return false
     await access(path, mode)
-    return true
+    return [info.dev, info.ino, info.mtimeNs, info.size].join(':')
   } catch {
     return false
   }
@@ -177,9 +182,11 @@ export function createClientInspector({
     const claudeDesktop = (p) =>
       /\\(?:WindowsApps\\Claude_[^\\]+\\app|AnthropicClaude(?:\\app-[^\\]+)?)\\claude\.exe$/i.test(p)
     let linkedDesktop = false
+    const targets = new Map()
     async function cliFile(candidate, mode) {
-      if (isDesktop(candidate) || !(await file(candidate, mode))) return false
-      if (!windows && !mac) return true
+      if (isDesktop(candidate)) return false
+      const identity = await file(candidate, mode)
+      if (!identity) return false
       // Resolve only existing candidates, including links in parent directories.
       // Keep the original argv so npm and multicall CLI aliases retain their name.
       let target = candidate
@@ -198,7 +205,9 @@ export function createClientInspector({
         // Only trust it as a CLI if it resolves to a distinct, non-desktop path.
         if (/\\Microsoft\\WindowsApps\\(?:Claude_[^\\]+\\)?claude\.exe$/i.test(target)) return false
       }
-      return !isDesktop(target)
+      if (isDesktop(target)) return false
+      targets.set(candidate, [target, identity])
+      return true
     }
     async function npm(modules) {
       if (!modules) return
@@ -267,6 +276,10 @@ export function createClientInspector({
       !commandOnly &&
       (linkedDesktop || (await Promise.all(unique(desktops).map((p) => file(p)))).some(Boolean))
     const result = { desktopInstalled, cliInstalled: !!command, command }
+    if (command && (details || commandOnly))
+      result.cliIdentity = createHmac('sha256', identityKey)
+        .update(JSON.stringify([id, source, command, targets.get(command.at(-1))]))
+        .digest('hex')
     if (details) {
       if (command) {
         result.cliSource = source
@@ -292,8 +305,11 @@ export function createClientInspector({
 export async function inspectClient(id) {
   return createClientInspector()(id, { details: true, choice: await readChoice(managedRoot(), id) })
 }
-export async function locateClient(id) {
-  return (
-    await createClientInspector()(id, { commandOnly: true, choice: await readChoice(managedRoot(), id) })
-  ).command
+export async function locateClient(id, expectedIdentity) {
+  const found = await createClientInspector()(id, {
+    commandOnly: true,
+    choice: await readChoice(managedRoot(), id),
+  })
+  if (expectedIdentity && expectedIdentity !== found.cliIdentity) return
+  return found.command
 }

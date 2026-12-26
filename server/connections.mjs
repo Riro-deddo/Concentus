@@ -85,7 +85,17 @@ export function createConnections({
   // A discovery refresh or temporary transport outage is not a new account.
   const revisions = new Map()
   const changed = (id) => revisions.set(id, randomUUID())
+  let subscriptionModel
   function connectionRevision(id) {
+    // A read-only subscription check can replace the default recipient even
+    // if the executable itself stayed put. Ignore temporary probe failures.
+    if (id === 'qwencli' && qwenLogin) {
+      const model = qwenLogin.model()
+      if (model && model !== subscriptionModel) {
+        subscriptionModel = model
+        changed(id)
+      }
+    }
     if (!revisions.has(id)) changed(id)
     return revisions.get(id)
   }
@@ -134,21 +144,57 @@ export function createConnections({
     ['gemini', new Set()],
     ['qwencli', new Set()],
   ])
-  function localInfo(local) {
+  // Discovery can switch commands even without an explicit setup request.
+  // Compare opaque identities, not display versions or probe duration.
+  const programs = new Map()
+  let scanNumber = 0
+  let latestScan = { number: 0, rows: [] }
+  function differentProgram(row) {
+    const prior = programs.get(row.id)
+    return prior && (prior.source !== row.cliSource || prior.identity !== row.cliIdentity)
+  }
+  function observePrograms(local) {
     if (qwenLogin && !local.some((row) => row.id === 'qwencli')) void qwenLogin.unavailable()
+    const installed = new Map()
+    for (const row of local) {
+      const { id, status } = row
+      if (id === 'ollama' || status === 'missing' || row.cliInstalled === false) continue
+      installed.set(id, status)
+      const prior = programs.get(id)
+      const replaced = differentProgram(row)
+      // A probe timeout is not an explicit sign-out.
+      const login = status === 'login' || status === 'ready' ? status : replaced ? undefined : prior?.login
+      if (replaced || (prior?.login && prior.login !== login)) {
+        changed(id)
+        if (cliConfirmed.has(id)) cliConfirmed.set(id, new Set())
+        if (replaced) {
+          if (id === 'qwencli') void qwenLogin?.unavailable()
+          void browserLogin?.cancel(id)
+        }
+      }
+      programs.set(id, { source: row.cliSource, identity: row.cliIdentity, login })
+    }
+    for (const id of programs.keys()) {
+      if (installed.has(id)) continue
+      programs.delete(id)
+      changed(id)
+      void browserLogin?.cancel(id)
+    }
     // Replace the set so a late answer cannot restore a previous session.
     for (const [id, confirmed] of cliConfirmed) {
-      if (!local.some((c) => c.id === id && c.status === 'installed')) cliConfirmed.set(id, undefined)
+      if (installed.get(id) !== 'installed') cliConfirmed.set(id, undefined)
       else if (!confirmed) cliConfirmed.set(id, new Set())
     }
-    return local.map(decorateLocal)
   }
   function decorateLocal(row) {
     const client =
       row.id === 'qwencli' && qwenLogin ? qwenLogin.decorate(row) : (browserLogin?.decorate(row) ?? row)
-    if (client.id !== 'ollama' && !discoverAccounts()) return { ...client, verifiedModels: [] }
+    if (client.id !== 'ollama' && (!discoverAccounts() || differentProgram(row))) {
+      const { workspaceDefault, ...hidden } = client
+      return { ...hidden, verifiedModels: [] }
+    }
     if (client.qwenLogin === 'connected' || client.qwenBlocked) return client
-    const confirmed = cliConfirmed.get(client.id)
+    const confirmed = client.status === 'installed' && cliConfirmed.get(client.id)
     if (!confirmed) return client
     return {
       ...client,
@@ -158,6 +204,9 @@ export function createConnections({
   }
   async function invokeNative(step) {
     const { provider, model = '', signal } = step
+    // The adapter checks the resolved command again immediately before use.
+    const identity = programs.get(provider)?.identity
+    if (identity) step = { ...step, cliIdentity: identity }
     const subscription = provider === 'qwencli' && qwenLogin?.model()
     if (provider === 'qwencli' && qwenLogin?.blocked())
       throw new ConnectionError('请重新验证 Qwen 订阅，或在客户端里明确选用已有配置。')
@@ -392,6 +441,8 @@ export function createConnections({
     loginPending: () => !!(browserLogin?.busy?.() || qwenLogin?.busy?.()),
     async clientChanged(id) {
       changed(id)
+      programs.delete(id)
+      latestScan = { number: ++scanNumber, rows: latestScan.rows.filter((row) => row.id !== id) }
       if (cliConfirmed.has(id)) cliConfirmed.set(id, new Set())
       if (id === 'qwencli') await qwenLogin?.unavailable()
       await browserLogin?.cancel(id)
@@ -403,16 +454,17 @@ export function createConnections({
         const code = await browserLogin.request(body, () =>
           watch ? watch.verifyClients() : native.discover(),
         )
-        if (code === 200 && body.action === 'start') changed(body.provider)
+        if (code === 200 && ['start', 'open'].includes(body.action)) changed(body.provider)
         return code
       },
     }),
     ...(qwenLogin && {
       qwenLogin: async (body) => {
         const result = await qwenLogin.request(body)
-        if (result === 200 && ['start', 'default'].includes(body.action)) changed('qwencli')
-        if (result === 200 && ['start', 'default'].includes(body.action))
+        if (result === 200 && ['start', 'default', 'cancel'].includes(body.action)) {
+          changed('qwencli')
           cliConfirmed.set('qwencli', new Set())
+        }
         return result
       },
     }),
@@ -424,6 +476,8 @@ export function createConnections({
       warming = lastWarm = undefined
       watch?.close()
       cliConfirmed.clear()
+      programs.clear()
+      latestScan = { number: ++scanNumber, rows: [] }
       for (const id of sessions.keys()) forget(id)
       await Promise.allSettled([
         closingLogin,
@@ -432,19 +486,28 @@ export function createConnections({
       ])
     },
     async discover(force = false, manual = false, report, refreshAccounts) {
+      const number = ++scanNumber
       const progress =
         report &&
         ((row) => {
-          if (row.id !== 'qwencli' || !qwenLogin) report(decorateLocal(row))
+          if (number > latestScan.number && (row.id !== 'qwencli' || !qwenLogin)) report(decorateLocal(row))
         })
-      const [local] = await Promise.all([
-        watch ? watch.read(force, progress) : native.discover(),
+      // Register changes as soon as the local scan finishes. A slower account
+      // query in another window cannot restore an earlier program or session.
+      const observe = async () => {
+        const rows = await (watch ? watch.read(force, progress) : native.discover())
+        if (number <= latestScan.number) return
+        latestScan = { number, rows }
+        observePrograms(rows)
+      }
+      await Promise.all([
+        observe(),
         refreshAccounts?.(),
         webui.refreshModels?.(force),
         manual && discoverAccounts() && qwenLogin?.revalidate(),
       ])
       return [
-        ...localInfo(local),
+        ...latestScan.rows.map(decorateLocal),
         ...Array.from(accounts.values(), (a) => a.info()),
         ...Object.keys(catalog).map(info),
       ]

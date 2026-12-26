@@ -53,7 +53,7 @@ async function readVersion(command, signal) {
     shell: false,
     maxBuffer: 65536,
   })
-  const version = (stdout + ' ' + stderr).match(/\b\d+\.\d+\.\d+\b/)?.[0]
+  const version = (stdout + ' ' + stderr).match(/\bv?(\d+\.\d+\.\d+)\b/i)?.[1]
   if (!version) throw failure('unavailable')
   return version
 }
@@ -431,7 +431,14 @@ export function createClientSetup({
   function decorate(row) {
     const pinned = !offline && packagePlan(row.id, platform)
     const known = versions.get(row.id)
-    if (known && (known.source !== row.cliSource || !row.cliInstalled)) versions.delete(row.id)
+    if (
+      known &&
+      (row.cliVersion ||
+        known.source !== row.cliSource ||
+        known.identity !== row.cliIdentity ||
+        !row.cliInstalled)
+    )
+      versions.delete(row.id)
     if (row.cliInstalled || row.cliRepairable) {
       row = {
         ...row,
@@ -613,8 +620,8 @@ export function createClientSetup({
         if (['managed', 'system', 'repair', 'version'].includes(body.action) && signingIn()) return 409
         if (body.action === 'version') {
           if (!row.cliInstalled || !row.cliSource) return 409
-          const version = await readVersion(await locate(id), shutdown.signal)
-          versions.set(id, { source: row.cliSource, version })
+          const version = await readVersion(await locate(id, row.cliIdentity), shutdown.signal)
+          versions.set(id, { source: row.cliSource, identity: row.cliIdentity, version })
           return 200
         }
         if (['managed', 'system'].includes(body.action)) {

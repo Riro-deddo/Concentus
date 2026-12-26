@@ -7,10 +7,10 @@ Connect multiple AI models on your computer. Compare answers, discuss a plan as 
 
 [下载 / Download](#download) · [中文手册](docs/guide.md) · [User guide](docs/guide.en.md) · [English only](README.en.md) · [发行说明 / Releases](https://github.com/Riro-deddo/Concentus/releases/latest)
 
-> **v0.33.4 · 内置浏览器新标签页 / A new tab for the built-in browser**<br>
-> 在 Windows 和 macOS 桌面端，打开新标签页就能查找项目文件、输入网址或预览本地文件。点「侧边聊天」回到刚才的草稿。<br>
-> On Windows and macOS, open a new tab to find a project file, enter a URL or preview a local file. Choose **Side chat** to return to your draft.<br>
-> [更新说明 / Release notes](docs/releases/v0.33.4.md) · [v0.33.3](docs/releases/v0.33.3.md) · [质量评测 / Evaluation](docs/quality.md)
+> **v0.33.5 · 看懂每一次调用 / Understand each model call**<br>
+> 展开回答中的「执行记录」，查看自动选模依据、每次复核或接力的原因，以及哪些调用在发送前被拦截。<br>
+> Expand **Execution log** below an answer to see how Auto chose models, why a review or relay ran, and which requests were blocked before dispatch.<br>
+> [更新说明 / Release notes](docs/releases/v0.33.5.md) · [v0.33.4](docs/releases/v0.33.4.md) · [质量评测 / Evaluation](docs/quality.md)
 
 ![和声工作台，可选择模型、分工与调用预算 / Concentus task editor with model selection, roles and a call budget](docs/workbench.png)
 
@@ -69,11 +69,15 @@ After a Compare or Team task, choose **Show changes** and pick two answers or in
 
 只对能明确判断的要求检查 JSON 语法、单行、长度和简单四则等式。若直接任务有合适的备选，发送前会列出模型名和最多调用次数。可取消复核。开启后，校验失败最多再调用一次，只发原题和纠错提示。含附件、历史问答、手动网页步骤或已设置任务预算的任务不会追加调用。
 
+执行记录保留当时的候选排序和附件指定关系。接力会区分主动交接与输出截断。被本地校验拦截的步骤不增加调用次数。导出 Markdown 也会包含说明。旧记录缺少的发送信息会标为未确认。
+
 在「设置 → 本地存储 → 模型能力档案」查看或清空统计。档案只保留本机汇总，最多 256 条模型与类别记录，不保存题目和回答。通过格式或算式校验不能证明事实正确。
 
 Auto uses task complexity to size the team. It chooses from your candidates using the task category, local check results, completed calls and response time. With little history, an explicit small parameter count is one signal. Ties retain shortlist order. Named attachment recipients keep their place. Direct tasks normally take one call, teams of two take 3–5 and teams of three take 4–7. Team mode can choose the lead from past assignment success. You can still set the lead and reviewer yourself.
 
 Local checks cover JSON syntax, single-line output, length and simple arithmetic equalities where the requirement is clear. If a direct task has an eligible alternate, the confirmation shows its name and call limit. You can switch off review. A failed check can trigger at most one extra call with just the question and correction instructions. Attachments, prior turns, manual web tasks and explicit task limits disable the extra call.
+
+The log preserves the candidate order used at the time and identifies required file recipients. Relay entries distinguish voluntary handoffs from output cutoffs. Local blocks add no attempts. Markdown exports include the explanations. Older entries without dispatch evidence are marked unconfirmed.
 
 View or clear up to 256 model and category records in **Settings → Local storage → Model performance**. These local aggregates contain no questions or answers. Passing a format or arithmetic check does not establish factual accuracy.
 
@@ -112,7 +116,9 @@ Open the browser at the top right of the desktop app or click **+** in the tab s
   Return to your task or follow-up draft. Choose **… → Search tasks** to find a past conversation.
 - **工作区 / Workspace**<br>
   打开项目后，在新标签页输入文件名或相对路径。选中结果会定位到文件的预览按钮，文件不会自动勾选或发给模型。<br>
-  Open a project, then search by file name or relative path in a new tab. Choosing a result focuses its preview button without selecting the file or sending it to a model.
+  Open a project, then search by file name or relative path in a new tab. Choosing a result focuses its preview button without selecting the file or sending it to a model.<br>
+  打开「仅搜项目」可排除网页结果。搜索会显示匹配数和已收录范围，结果较多时可在工作区查看全部匹配。<br>
+  Turn on **Project only** to exclude web results. Search shows match counts and index coverage. Open the full list in Workspace when more matches are available.
 - **打开文件 / Open file**<br>
   在本机预览 UTF-8 文本或 PNG、JPEG、WebP 图片，按 `Esc` 返回。[新标签页使用说明](docs/guide.md#浏览器新标签页)<br>
   Preview UTF-8 text or a PNG, JPEG or WebP image locally. Press `Esc` to return. [New tab guide](docs/guide.en.md#new-browser-tab)

@@ -555,6 +555,42 @@ test('a completed response, even near the budget, does not spend another call', 
   assert.equal(echo.rows[0].output, transfer)
 })
 
+test('a quoted or reproduced marker remains literal data even without a provider usage count', async () => {
+  const template = '<concentus-handoff>{"progress":"completed work","next":"next action"}</concentus-handoff>'
+  for (const [spec, text] of [
+    [{ ...relay(), sharedMaterial: '[note.txt]\n' + transfer }, transfer],
+    [{ ...relay(), steps: [{ ...steps[0], material: transfer }, steps[1]] }, transfer],
+    [{ ...relay(), sharedMaterial: transfer }, transfer.replace(',"next"', ', "next"')],
+    [{ ...relay(), language: 'en' }, template],
+    [relay(), '<concentus-handoff>{"progress":"已完成的工作","next":"下一步待办"}</concentus-handoff>'],
+    [relay(), '~~~text\n' + transfer],
+    [relay(), '~~~~markdown\n~~~\n' + transfer],
+    [relay(), '    ' + transfer],
+    [relay(), transfer.replace('"next"', '"example":true,"next"')],
+  ]) {
+    const { calls, rows } = await run(spec, () => text)
+    assert.equal(calls.length, 1, text)
+    assert.equal(rows[0].output, text)
+    assert.equal(rows[0].final, true)
+  }
+})
+
+test('measured early markers do not spend a turn, while an actual cutoff still continues literal text', async () => {
+  const early = await run(relay(), () => ({ text: transfer, outputTokens: 12, limited: false }))
+  assert.equal(early.calls.length, 1)
+  assert.equal(early.rows[0].output, transfer)
+  const late = await run(relay(), ({ index }) =>
+    index ? 'end' : { text: 'start\n' + transfer, outputTokens: 850, limited: false },
+  )
+  assert.equal(late.rows[1].output, 'start\n\nend')
+  const cut = await run({ ...relay(), sharedMaterial: transfer }, ({ index }) =>
+    index ? 'end' : { text: transfer, limited: true },
+  )
+  assert.equal(cut.calls.length, 2)
+  assert.equal(cut.rows[0].handover, undefined)
+  assert.equal(cut.rows[1].output, transfer + 'end')
+})
+
 test('checkpoints, a provider cutoff and an empty context-limit response all preserve accumulated work', async () => {
   const replies = [
     { text: '春日市集\r\n' + transfer + '\n', limitApplied: false },

@@ -23,7 +23,7 @@ function staticGraph(start) {
 
 const initial = staticGraph(entry)
 const initialBytes = initial.reduce((n, chunk) => n + Buffer.byteLength(chunk.code), 0)
-assert.ok(initialBytes < 500_000, `Initial JS is ${initialBytes} bytes including dependencies`)
+assert.ok(initialBytes < 450_000, `Initial JS is ${initialBytes} bytes including dependencies`)
 const views = [
   'Connections',
   'Guide',
@@ -39,6 +39,10 @@ const views = [
   'HealthPanel',
   'ModelEditor',
   'FollowUp',
+  'RunReview',
+  'ModelPicker',
+  'SettingsPanel',
+  'QuoteDialog',
 ]
 for (const view of views) {
   const chunk = chunks.find((item) => item.isDynamicEntry && basename(item.facadeModuleId) === view + '.tsx')

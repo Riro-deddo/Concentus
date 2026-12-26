@@ -1,7 +1,7 @@
 // These are local, reproducible checks, not an assessment of factual correctness.
 // Prefer no signal over an ambiguous one. Only keys, never user text, leave this module.
 const jsonRequest =
-  /(?:输出|返回|生成|给出|回复|提供|写成|转为|转换为|转成|转换成|用|以)\s*(?:一个|一份|一行|单行|纯|合法的?|有效的?|严格的?|标准的?|紧凑的?|仅|只|为|\s){0,6}json(?![a-z0-9_])|\b(?:return|respond|output|reply|provide|give|write|generate|convert to|answer)\s+(?:(?:with|only|as|in|a|an|valid|strict|raw|plain|compact|one-line|single-line|single|line|of|one|containing)\s+){0,6}json\b|\bjson\s+only\b|json\s*格式(?:返回|输出|作答|回复)/i
+  /(?:^|并且?|然后)(?:请|务必|必须|仅|只|需要|最后){0,4}(?:输出|返回|生成|给出|回复|提供|写成|转为|转换为|转成|转换成|用|以)\s*(?:一个|一份|一行|单行|纯|合法的?|有效的?|严格的?|标准的?|紧凑的?|仅|只|为|\s){0,6}json(?![a-z0-9_])|(?:^|\band\s+)(?:(?:please|only|then|just)\s+){0,3}(?:return|respond|output|reply|provide|give|write|generate|convert to|answer)\s+(?:(?:with|only|as|in|a|an|valid|strict|raw|plain|compact|one-line|single-line|single|line|of|one|containing)\s+){0,6}json\b|^json\s+only\b|^json\s*格式(?:返回|输出|作答|回复)/i
 const jsonOnly = /^\s*(?:(?:please\s+)?only\s+|请?只(?:要|需)\s*)json(?:\s+(?:please|output))?\s*$/i
 const lineRequest =
   /(?:用|写成|只需|仅需|输出|返回|回复|只写|只要|必须|限|压缩成|在|仅|只)\s*(?:单行|一行|1行)|(?:一行|单行)(?:中文|英文|内)?(?:作答|回答|回复|输出|返回|写完)|\b(?:in|on|return|write|output|reply with|respond with|give|provide|to|use|answer with)\s+(?:(?:only|just|a|exactly)\s+){0,2}(?:one|single|1)[ -]line\b|\b(?:one|single)[ -]line only\b/i
@@ -158,6 +158,15 @@ function arithmetic(prompt, answer, direct) {
   return passed
 }
 
+// Treat the source text of a translation, transcript or example as data, even
+// if the user pasted it without quotes or on a new line. When unsure, abstain.
+const literalTask =
+  /翻译|译成|译为|原样|逐字|复述|抄写|原文[：:]|(?:示例|例子)[：:]|\b(?:translate|translation|transcribe|verbatim|repeat exactly|example\s*:|source text\s*:)/i
+const ambiguous =
+  /[?？]|如何|怎么|为何|为什么|能否|是否|可不可以|什么意思|为例|举例|哪些|或(?:者)?\s*(?:文本|文字|表格|纯|markdown|csv|json)|\b(?:how|why|what|whether|example|can i|can you|should|may|instructions? say|instead of|rather than|or(?!\s+(?:less|fewer)\b)|if possible)\b/i
+const negated =
+  /别(?:再|给|用|输出|返回|写|回复|生成)|不要|不必|无需|禁止|避免|不用|不得|不想|不需要|不应该|不允许|不能|\b(?:do not|don['’]t|never|avoid|without (?:using |returning |outputting )?json|no need to|not required|not to)\b/i
+
 function instructions(prompt) {
   const keys = new Set()
   const limits = []
@@ -165,23 +174,26 @@ function instructions(prompt) {
   const text = prompt
     .replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
     .replace(/不(?:可以|能|可|得|要)(超过|少于|多于|低于)/g, '不$1')
-    .replace(/“[^“”\n]*”|"[^"\n]*"|\x60[^\x60\n]+\x60/g, ' ')
+    .replace(/“[^“”]*”|‘[^‘’]*’|「[^「」]*」|"[^"]*"|'[^'\n]*'|\x60[^\x60\n]+\x60/g, ' ')
   let fenced = false
-  for (const line of text.split(/\r\n?|\n/)) {
+  let literal = false
+  lines: for (const line of text.split(/\r\n?|\n/)) {
     if (/^\s*(?:~~~|\x60\x60\x60)/.test(line)) {
       fenced = !fenced
       continue
     }
     if (fenced || /^\s*>/.test(line)) continue
-    for (const clause of line.split(/[。；，;！？?!]|[,.](?!\d)/)) {
-      if (
-        /不要|不必|无需|禁止|避免|不用|不得|\b(?:do not|don't|never|avoid)\b/i.test(clause) &&
-        !/do not exceed/i.test(clause)
-      )
-        continue
+    for (const part of line.split(/(?<=[?？])|[。；，;！!]|[,.](?!\d)/)) {
+      const clause = part.trim()
+      if (literalTask.test(clause)) {
+        literal = true
+        break lines
+      }
+      if (ambiguous.test(clause) || negated.test(clause.replace(/\bdo not exceed\b/gi, ''))) continue
       if (
         jsonOnly.test(clause) ||
-        (jsonRequest.test(clause) && !/json\s*(?:schema|lines|l\b|示例|文件)|代码块|code block/i.test(clause))
+        (jsonRequest.test(clause) &&
+          !/json\s*(?:schema|lines|l\b|示例|文件|解析|或|files?|parsers?|examples?)|代码块|code block/i.test(clause))
       )
         keys.add('json')
       if (lineRequest.test(clause) && !/每|\b(?:each|per)\b/i.test(clause)) keys.add('line')
@@ -193,7 +205,7 @@ function instructions(prompt) {
   }
   if (limits.length === 1) keys.add('length')
   if (direct?.operations) keys.add('arithmetic')
-  return { keys, limit: limits[0], direct }
+  return { keys, limit: limits[0], direct, literal }
 }
 
 export function checkInstructions(prompt) {
@@ -211,7 +223,7 @@ export function checkAnswer(prompt, answer) {
     answer.length > 1_048_576
   )
     return { checked, failed }
-  const { keys, limit, direct } = instructions(prompt.trim())
+  const { keys, limit, direct, literal } = instructions(prompt.trim())
   const text = answer.trim()
   function record(key, ok) {
     if (ok === undefined) return
@@ -236,7 +248,7 @@ export function checkAnswer(prompt, answer) {
     }
     record('length', size >= (limit.min ?? 0) && size <= (limit.max ?? Infinity))
   }
-  if (!keys.has('json')) record('arithmetic', arithmetic(prompt, text, direct))
+  if (!keys.has('json') && !literal) record('arithmetic', arithmetic(prompt, text, direct))
   return { checked, failed }
 }
 

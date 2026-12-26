@@ -50,12 +50,12 @@ const Board = onDemand(() => import('./Board').then((m) => m.Board))
 
 declare global {
   interface Window {
-    concentusHomeFiles?: () => string[]
+    concentusHomeFiles?: (since?: string) => { revision: string; paths: string[]; truncated: boolean }
   }
 }
 
 type Props = {
-  locateFile?: React.RefObject<((path: string) => boolean) | null>
+  locateFile?: React.RefObject<((path: string, revision: string, all: boolean) => boolean) | null>
   entry?: { id: string; prompt: string; pick: boolean; decision?: boolean }
   onEntry?: (id: string) => void
   tools?: (prompt: string, append: (text: string) => void) => React.ReactNode
@@ -410,21 +410,66 @@ export default function Workspace({
   const file = scripts.includes(script)
     ? script
     : (scripts.find((p) => selected.includes(p)) ?? scripts[0] ?? '')
-  const visible = folder?.files.filter((p) => p.toLowerCase().includes(query.trim().toLowerCase())) ?? []
+  // Match the same ordered path fragments as the new tab, including Windows separators.
+  const visible = useMemo(() => {
+    const paths = folder?.files ?? []
+    if (!query.trim()) return paths
+    const terms = query.trim().toLowerCase().replaceAll('\\', '/').split(/\s+/)
+    return paths.filter((p) => {
+      const path = p.toLowerCase()
+      let start = 0
+      for (const term of terms) {
+        const at = path.indexOf(term, start)
+        if (at < 0) return false
+        start = at + term.length
+      }
+      return true
+    })
+  }, [folder?.files, query])
   const fileList = useRef<HTMLDivElement>(null)
+  const fileFilter = useRef<HTMLInputElement>(null)
+  const listing = useRef<{ id: string; revision: string; paths: string[]; truncated: boolean } | undefined>(
+    undefined,
+  )
   useLayoutEffect(() => {
-    if (!folder || !locateFile) return
+    if (!folder || !locateFile) {
+      listing.current = undefined
+      return
+    }
     // The workspace service has already excluded private and ineligible files.
     // Share only the current list of relative names. No scan, read or selection.
     const paths = folder.files.slice(0, 500).filter(
       (p) => p.length <= 240 && !/[:\\\x00-\x1f]|(?:^|\/)(?:\.|\/|$)/.test(p),
     )
-    window.concentusHomeFiles = () => paths.slice()
-    locateFile.current = (path) => {
-      if (!paths.includes(path)) return false
+    // Opaque, per-open stamps. Never hand the project key, folder handle or root to the browser.
+    const previous = listing.current
+    const project = previous?.id === folder.id ? previous.revision.split(':')[0] : crypto.randomUUID()
+    const truncated = !!folder.truncated
+    const revision =
+      previous?.id === folder.id &&
+      previous.truncated === truncated &&
+      previous.paths.length === paths.length &&
+      paths.every((path, i) => path === previous.paths[i])
+        ? previous.revision
+        : project + ':' + crypto.randomUUID()
+    listing.current = { id: folder.id, revision, paths, truncated }
+    window.concentusHomeFiles = (since) => ({
+      revision,
+      paths: since === revision ? [] : paths.slice(),
+      truncated,
+    })
+    let frame = 0
+    locateFile.current = (path, stamp, all) => {
+      if (stamp !== revision || (all ? !path.trim() || path.length > 4096 : !paths.includes(path))) return false
       setBoardOpen(false)
       setQuery(path)
-      requestAnimationFrame(() => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => {
+        if (all) {
+          if (fileList.current) fileList.current.scrollTop = 0
+          fileFilter.current?.focus()
+          return
+        }
         const buttons = fileList.current?.querySelectorAll('button') ?? []
         const target = Array.from(buttons).find((button) => button.title === path)
         target?.scrollIntoView({ block: 'center' })
@@ -433,6 +478,7 @@ export default function Workspace({
       return true
     }
     return () => {
+      cancelAnimationFrame(frame)
       delete window.concentusHomeFiles
       locateFile.current = null
     }
@@ -1346,6 +1392,7 @@ export default function Workspace({
             <label className="ws-search">
               <Search />
               <input
+                ref={fileFilter}
                 type="search"
                 placeholder={t('筛选文件', 'Filter files')}
                 aria-label={t('筛选文件', 'Filter files')}

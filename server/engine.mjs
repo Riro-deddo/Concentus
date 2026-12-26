@@ -226,9 +226,17 @@ export async function execute(
       if (changed) publishAccounting(index)
     }
   }
-  // Attach the reservation to the first running event, before a provider
-  // sees the prompt. A disconnected UI can retain its last known exposure.
+  // Hold the first running event until attachment and budget checks pass.
+  // A rejected step must not look like an invocation, even briefly or to
+  // clients which did not request detailed timing and billing records.
   const starts = new Map()
+  function admit(index, summary) {
+    const start = starts.get(index)
+    if (start) {
+      starts.delete(index)
+      send(budget ? { ...start, budget: summary } : start)
+    }
+  }
   // Measure admitted calls only. A queue wait or restored checkpoint must
   // never look like another invocation. Uncapped tasks can still report cost.
   const details = new Map()
@@ -250,13 +258,15 @@ export async function execute(
   }
   function dispatch(index, step) {
     checkMaterials?.()
-    if (!meter) return invoke(step)
+    if (!meter) {
+      admit(index)
+      return invoke(step)
+    }
     return meter.invoke(
       step,
       (summary) => {
         if (executionDetails) details.set(index, { start: performance.now() })
-        if (budget) send({ ...starts.get(index), budget: summary })
-        starts.delete(index)
+        admit(index, summary)
       },
       (charge) => {
         if (!details.has(index)) return
@@ -277,15 +287,15 @@ export async function execute(
           elapsedMs: Math.max(0, Math.round(performance.now() - start)),
         }
         details.delete(event.index)
-      } else if (budget && event.status === 'error') event = { ...event, attempted: false }
+      }
     }
-    if (budget && event.delta === undefined) {
+    if (!spec.demo && (budget || checkMaterials) && event.delta === undefined) {
       if (event.status === 'running') {
         starts.set(event.index, event)
         return
       }
-      starts.delete(event.index)
-      event = { ...event, budget: budget.summary() }
+      if (starts.delete(event.index) && event.status === 'error') event = { ...event, attempted: false }
+      if (budget) event = { ...event, budget: budget.summary() }
     }
     if (!counters.has(event.index) || !['done', 'error', 'skipped'].includes(event.status)) return send(event)
     const usage = counters.get(event.index)
@@ -334,6 +344,7 @@ export async function execute(
         prompt = materialPrompt(spec, stepIndex, prompt)
         if (Object.hasOwn(web, provider)) {
           checkMaterials?.()
+          admit(index)
           return manual(index, prompt)
         }
         return timed((combined) =>

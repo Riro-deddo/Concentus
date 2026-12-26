@@ -22,8 +22,9 @@ import { ModelLogo } from './ModelLogo'
 import { TokenEstimate } from './TokenEstimate'
 import { useQuoteTarget } from './BrowserQuote'
 import { HarmonyWave } from './HarmonyWave'
-import { callBudgetError, ModelPicker, Roles } from './TaskControls'
+import { callBudgetError, Roles } from './TaskControls'
 
+const ModelPicker = onDemand(() => import('./ModelPicker').then((m) => m.ModelPicker))
 const Materials = onDemand(() => import('./Materials').then((m) => m.default))
 const MaterialCards = onDemand(() => import('./Materials').then((m) => m.MaterialCards))
 export type Draft = {

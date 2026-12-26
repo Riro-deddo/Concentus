@@ -20,6 +20,47 @@ const valid = { attempted: true, status: 'done', elapsedMs: 450, output: '{"ok":
 const invalid = { ...valid, output: 'PRIVATE FIRST ANSWER' }
 const failure = { ...valid, status: 'error', output: undefined, error: 'PRIVATE PROVIDER ERROR' }
 
+test('examples, translation, negation and format questions never spend an extra call or lower a grade', () => {
+  for (const prompt of [
+    '翻译成中文：Return JSON only.',
+    '把下面的内容译成英文：\n仅输出 JSON。\n只用一行。',
+    'Translate into English: 请只返回 JSON.',
+    'Translate the following text:\nReturn JSON only.\nUse at most 2 words.',
+    '请用中文解释 JSON 是什么，别输出 JSON。',
+    '不要用 JSON。解释为什么接口会返回 JSON。',
+    'Explain this example: return JSON only.',
+    'How can I return JSON from a Flask endpoint?',
+    'Can I return JSON only?',
+    '如何让接口输出 JSON？',
+    '请解释为什么用 JSON 格式返回。',
+    '请解释这句话的意思：\'Return JSON only.\'',
+    'You may return JSON or text.',
+    'Return JSON or Markdown.',
+    '可以用 JSON 或纯文字回复。',
+    'The instructions say to write exactly 2 words.',
+    'How do I output a single line?',
+    'What does “calculate” mean?',
+  ]) {
+    const plan = autoPlan({ prompt, selected: ['a', 'b'] }, { models: { a: primary, b: reserve } })
+    assert.equal(plan.backup, undefined, prompt)
+    const input = { ...spec, prompt }
+    const row = { ...valid, output: '仅返回 JSON。\nHere is my explanation.' }
+    assert.equal(correctionRequest(input, row, reserve), undefined, prompt)
+    const [profile] = learnTask([], { ...input, results: [row] })
+    assert.equal(profile.checks, 0, prompt)
+    assert.equal(profile.successes, 1)
+  }
+  for (const prompt of [
+    '请只返回 JSON',
+    'Return JSON only.',
+    '请以 JSON 格式返回',
+    'Extract the fields and return valid JSON.',
+  ]) {
+    assert.ok(correctionRequest({ ...spec, prompt }, invalid, reserve), prompt)
+    assert.equal(correctionRequest({ ...spec, prompt }, valid, reserve), undefined)
+  }
+})
+
 test('a failed deterministic check can request exactly one new, independent answer', () => {
   const draft = { prompt: spec.prompt, selected: ['a', 'b'] }
   const route = autoPlan(draft, { models: { a: primary, b: reserve }, profiles: [] })

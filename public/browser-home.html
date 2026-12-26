@@ -58,6 +58,13 @@
     align-items: center; gap: .65rem; border-radius: .65rem; }
   #menu button:hover, #results button:hover, #results [aria-selected=true] { background: var(--hover); }
   #matches { margin-top: 1rem; }
+  #scope { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; margin: .3rem .5rem .6rem; }
+  #scope #status { margin: 0; flex: 1 1 9rem; font-size: .85rem; }
+  #project { display: inline-flex; align-items: center; gap: .35rem; padding: .32rem .6rem;
+    border-radius: 1rem; font-size: .82rem; color: var(--soft); background: var(--card); }
+  #project svg { width: .95rem; height: .95rem; }
+  #project:hover { background: var(--hover); }
+  #project[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--ring); color: var(--ink); }
   #results button { min-height: 2.8rem; }
   #results svg { color: var(--soft); }
   #results span { text-overflow: ellipsis; flex: 1; overflow: hidden; min-width: 0; }
@@ -129,7 +136,12 @@
   </form>
   <p id="error" role="alert"></p>
   <section id="matches" hidden>
-    <p id="status" role="status"></p>
+    <div id="scope">
+      <p id="status" role="status"></p>
+      <button id="project" type="button" aria-pressed="false">
+        <svg aria-hidden="true"><use href="#folder"/></svg><span data-zh="仅搜项目" data-en="Project only"></span>
+      </button>
+    </div>
     <div id="results" role="listbox"></div>
   </section>
   <section id="open">
@@ -181,16 +193,16 @@ const results = $('#results')
 const picker = $('#picker')
 const tabs = new Map()
 let key = '', en = !navigator.language.startsWith('zh'), files = [], choices = [], active = -1
-let request, opening, composing = false
+let revision = '', truncated = false, request, opening, composing = false
 const t = (zh, english) => en ? english : zh
 const state = () => tabs.get(key)
 const native = window.chrome?.webview ?? window.webkit?.messageHandlers?.home
-function send(action, value) {
+function send(action, value, revision) {
   if (!native) return homeError(t('请在桌面版中使用此功能。', 'Open the desktop app to use this feature.'))
   // Account for percent-encoded text before handing URLs to either host.
   if (action === 'navigate' && value.length > 4096)
     return homeError(t('网址过长，请缩短网址或搜索词。', 'The URL is too long. Shorten the address or search terms.'))
-  native.postMessage(JSON.stringify({action, value, key}))
+  native.postMessage(JSON.stringify({action, value, key, revision}))
 }
 
 function labels() {
@@ -210,16 +222,35 @@ function menu(open) {
   if (open) $('#menu button').focus()
 }
 function askFiles() {
-  clearTimeout(request)
-  if (key && native) send('files')
+  // Focus and setup can happen together. Ask once, sending only the current
+  // stamp. Both hosts skip the file transfer if it hasn't changed.
+  if (!key || !native || request === key) return
+  const tab = request = key
+  queueMicrotask(() => {
+    if (request !== tab) return
+    request = undefined
+    if (key === tab) send('files', undefined, revision)
+  })
 }
-function homeFiles(paths, tab = key) {
-  if (!key || tab !== key || !Array.isArray(paths)) return
-  const next = paths.slice(0, 500).filter(p => typeof p === 'string' && p.length <= 240 && p.length &&
-    !/^(?:[\\/]|\w:)|[\0-\x1f]|(?:^|[\\/])\.\.(?:$|[\\/])/.test(p))
-  if (next.length === files.length && next.every((p, i) => p === files[i])) return
-  files = next
-  if (query.value && !composing) update()
+function homeFiles(list, tab) {
+  if (!key || tab !== key || !Array.isArray(list?.paths) || typeof list.revision !== 'string' ||
+      list.revision === revision) return
+  const prior = choices[active]
+  const switched = revision && revision.split(':')[0] !== list.revision.split(':')[0]
+  revision = list.revision
+  truncated = !!list.truncated
+  files = revision ? list.paths.slice(0, 500).filter(p => typeof p === 'string' && p.length <= 240 && p.length &&
+    !/[\\:\0-\x1f]|(?:^|\/)(?:\.|\/|$)/.test(p)) : []
+  if (!query.value || composing) return
+  update()
+  if (switched) {
+    select(-1)
+    homeError(t('项目已切换，请重新选择。', 'Project changed. Select a result again.'))
+  } else if (prior) {
+    const index = choices.findIndex(item => item.action === prior.action && item.value === prior.value)
+    select(index)
+    if (index < 0) homeError(t('所选结果已失效，请重新选择。', 'Selection unavailable. Choose another result.'))
+  }
 }
 function homeError(message, tab = key) {
   if (tab === key) $('#error').textContent = String(message).slice(0, 512)
@@ -229,7 +260,9 @@ function homeDrop(tab) {
   tabs.delete(tab)
   if (tab !== key) return
   key = ''
-  clearTimeout(request)
+  request = undefined
+  revision = ''
+  truncated = false
   files = []
   query.value = ''
   menu(false)
@@ -247,6 +280,8 @@ function homeSetup(options) {
     if (!tabs.has(key)) tabs.set(key, {text: ''})
     composing = false
     query.value = state().text
+    revision = ''
+    truncated = false
     files = []
     menu(false)
     $('#help').hidden = true
@@ -292,7 +327,8 @@ function address(text) {
   const url = /^https?:\/\//i.test(text)
   if (!url && !local) {
     if (!/^[^/:@.][^/:@]*\.[a-z]{2,}(?::\d+)?(?:[/?#]|$)/i.test(text)) return
-    if (/\.(mdx?|txt|[cm]?[jt]sx?|html?|pdf|json[c5]?|log|py|rs|swift|cs|go|sh|env|ini|conf|lock|ya?ml|xml|toml|css|csv|svg|png|jpe?g|webp|zip|docx?|xlsx?|pptx?)$/i.test(text)) return
+    const host = text.split(/[:/?#]/, 1)[0]
+    if (/\.(mdx?|txt|[cm]?[jt]sx?|html?|pdf|json[c5]?|log|py|rs|swift|cs|go|sh|env|ini|conf|lock|ya?ml|xml|toml|css|csv|svg|png|jpe?g|webp|zip|docx?|xlsx?|pptx?)$/i.test(host)) return
   }
   try {
     const parsed = new URL(url ? text : (local ? 'http://' : 'https://') + text)
@@ -310,6 +346,8 @@ function select(index) {
 }
 function update() {
   const text = query.value.trim()
+  const localOnly = !!state()?.localOnly
+  $('#project').setAttribute('aria-pressed', String(localOnly))
   if (state()) state().text = query.value
   $('#clear').hidden = !query.value
   $('#open').hidden = !!text
@@ -322,22 +360,29 @@ function update() {
   results.replaceChildren()
   select(-1)
   if (!text) return
-  const target = address(text)
+  const target = localOnly ? undefined : address(text)
   const hits = matchingFiles(text)
   for (const {path} of hits.slice(0, 6)) {
     const parts = path.split(/[\\/]/)
     const name = parts.pop()
-    choices.push({icon: 'file', title: name, sub: parts.join('/') || t('工作区', 'Workspace'), action: 'file', value: path})
+    choices.push({icon: 'file', title: name, sub: parts.join('/') || t('工作区', 'Workspace'), action: 'file', value: path, revision})
   }
+  if (hits.length > 6)
+    choices.push({icon:'folder', title:t('在工作区查看全部匹配', 'View all in workspace'), action:'matches', value:text, revision})
+  if (revision) {
+    const count = hits.length
+    $('#status').textContent = t(
+      '匹配 ' + count + ' 项 · 已收录 ' + files.length + ' 个文件' + (truncated ? '（仅部分）' : ''),
+      count + (count === 1 ? ' match' : ' matches') + ' · ' + files.length +
+      (files.length === 1 ? ' file indexed' : ' files indexed') + (truncated ? ' (partial list)' : ''))
+  } else if (!target)
+    $('#status').textContent = t('打开工作区后可搜索项目文件', 'Open a workspace to search project files')
   if (target) choices.push({icon: 'web', title: text, sub: t('打开网址', 'Open address'), action: 'navigate', value: target})
-  if (!target && !hits.length)
-    $('#status').textContent = files.length ? t('没有匹配的项目文件', 'No matching project files')
-      : t('打开工作区后可搜索项目文件', 'Open a workspace to search project files')
-  if (!target && !/[\\/:@?#]|^\.|^localhost\b|^127\.|^0\.0\.|\.\w{1,12}$/i.test(text))
+  if (!localOnly && !target && !/[\\/:@?#]|^\.|^localhost\b|^127\.|^0\.0\.|\.\w{1,12}$/i.test(text))
     choices.push({icon: 'lens', title: t('用 Google 搜索', 'Search Google'), sub: text, action: 'web', value: text})
   if (!target && !hits.length) {
     choices.push({icon:'folder', title:t('打开工作区', 'Open workspace'), action:'workspace'})
-    choices.push({icon:'file', title:t('打开本地文件', 'Open local file'), action:'open'})
+    if (!localOnly) choices.push({icon:'file', title:t('打开本地文件', 'Open local file'), action:'open'})
   }
   choices.forEach((item, i) => {
     const row = document.createElement('button')
@@ -360,7 +405,7 @@ function update() {
   })
   // A bare filename can look like a domain. Require a deliberate click for
   // unfamiliar extensions, and always prefer a matching project file.
-  const direct = /^(?:https?:\/\/|localhost:|127\.0\.0\.1:|www\.)|\.(?:com|org|net|ai|io|cn|dev|app|edu|gov|co|me|tech|xyz)(?:[:/?#]|$)/i.test(text)
+  const direct = /^(?:https?:\/\/|localhost:|127\.0\.0\.1:|www\.)|\.(?:com|org|net|io|cn|edu|gov|co|tech|xyz)(?:[:/?#]|$)|\.(?:ai|dev|app|me)[:/?#]/i.test(text)
   select(hits.length || (target && direct) ? 0 : -1)
 }
 function choose(item) {
@@ -370,16 +415,21 @@ function choose(item) {
     const url = new URL('https://www.google.com/search')
     url.searchParams.set('q', item.value)
     send('navigate', url.href)
-  } else send(item.action, item.value)
+  } else send(item.action, item.value, item.revision)
 }
+window.addEventListener('focus', askFiles)
 query.addEventListener('focus', askFiles)
 query.addEventListener('compositionstart', () => { composing = true })
 query.addEventListener('compositionend', () => { composing = false; update() })
 query.addEventListener('input', event => {
   if (event.isComposing || composing) return
   update()
-  clearTimeout(request)
-  request = setTimeout(askFiles, 180)
+})
+$('#project').addEventListener('click', () => {
+  if (!state()) return
+  state().localOnly = !state().localOnly
+  update()
+  query.focus()
 })
 $('#lookup').addEventListener('click', () => query.focus())
 $('#lookup').addEventListener('submit', event => {

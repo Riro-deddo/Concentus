@@ -4,9 +4,9 @@
 
 Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://github.com/RS0077) · [简体中文](README.md) · [User guide](docs/guide.en.md) · [Release notes](https://github.com/Riro-deddo/Concentus/releases/latest)
 
-> **v0.33.4 · A new tab for the built-in browser**<br>
-> On Windows and macOS, open a new tab to find a project file, enter a URL or preview a local file. Choose **Side chat** to return to your draft.<br>
-> [Release notes](docs/releases/v0.33.4.md) · [v0.33.3](docs/releases/v0.33.3.md) · [Evaluation](docs/quality.md)
+> **v0.33.5 · Understand each model call**<br>
+> Expand **Execution log** below an answer to see how Auto chose models, why a review or relay ran, and which requests were blocked before dispatch.<br>
+> [Release notes](docs/releases/v0.33.5.md) · [v0.33.4](docs/releases/v0.33.4.md) · [Evaluation](docs/quality.md)
 
 ![Concentus task editor with model selection, lead and reviewer roles, discussion options and a call budget](docs/workbench-en.png)
 
@@ -38,6 +38,8 @@ Auto uses task complexity to size the team. It chooses from your candidates usin
 
 Local checks cover JSON syntax, single-line output, length and simple arithmetic equalities where the requirement is clear. If a direct task has an eligible alternate, the confirmation shows its name and call limit. You can switch off review. A failed check can trigger at most one extra call with just the question and correction instructions. Attachments, prior turns, manual web tasks and explicit task limits disable the extra call.
 
+The log preserves the candidate order used at the time and identifies required file recipients. Relay entries distinguish voluntary handoffs from output cutoffs. Local blocks add no attempts. Markdown exports include the explanations. Older entries without dispatch evidence are marked unconfirmed.
+
 View or clear up to 256 model and category records in **Settings → Local storage → Model performance**. These local aggregates contain no questions or answers. Passing a format or arithmetic check does not establish factual accuracy.
 
 **Team** supports delegation, rounds, live discussion and blind review. Except in delegation, new discussions wait for all initial drafts before sharing current proposals. Live checks can explore a counterexample or an unresolved minority view. Review can begin early when participants add nothing new. Relay budgets count output tokens per step and cannot measure remaining account credit.
@@ -63,7 +65,7 @@ Open the browser at the top right of the desktop app or click **+** in the tab s
 ![Chinese interface. The new tab with search, Side chat, Workspace and Open file](docs/browser-home.png)
 
 - **Side chat** returns to your task or follow-up draft. Choose **… → Search tasks** to find a past conversation.
-- **Workspace** opens your project. Search by file name or relative path in a new tab. Choosing a result focuses its preview button without selecting the file or sending it to a model.
+- **Workspace** opens your project. Search by file name or relative path in a new tab. Choosing a result focuses its preview button without selecting the file or sending it to a model. Turn on **Project only** to exclude web results. Search shows match counts and index coverage. Open the full list in Workspace when more matches are available.
 - **Open file** previews UTF-8 text or a PNG, JPEG or WebP image locally. Press `Esc` to return. [New tab guide](docs/guide.en.md#new-browser-tab)
 
 ![Windows example in Chinese. Selected text from a book club website appears in the quotation editor beside the page](docs/browser-preview.png)

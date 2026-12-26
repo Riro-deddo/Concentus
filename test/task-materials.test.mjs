@@ -5,6 +5,46 @@ import { runMixed } from '../shared/web-tasks.mjs'
 import { comparisonRequest } from '../shared/task-checkpoint.mjs'
 import { prepareTaskBudget } from '../server/task-budget.mjs'
 import { allocateMaterials } from '../shared/materials.mjs'
+import { runTotals } from '../shared/execution-log.mjs'
+
+test('a rejected attachment recheck never counts as a second call, with or without a budget', async () => {
+  for (const limits of [undefined, { calls: 2 }]) {
+    const spec = validate({
+      mode: 'relay',
+      prompt: 'Continue',
+      steps: ['a', 'b'].map((model) => ({ provider: 'codex', model })),
+      tokenLimit: 4096,
+      sharedMaterial: 'fixture',
+      limits,
+    })
+    let calls = 0
+    const results = []
+    const started = []
+    await execute(spec, {
+      executionDetails: true,
+      signal: new AbortController().signal,
+      emit(event) {
+        results[event.index] = event
+        if (event.status === 'running') started.push(event.index)
+      },
+      checkMaterials() {
+        if (calls) throw Error('connection changed')
+      },
+      async invoke() {
+        calls++
+        return { text: 'draft', limited: true }
+      },
+    })
+    assert.equal(calls, 1)
+    assert.deepEqual(started, [0])
+    assert.equal(results[0].attempted, true)
+    assert.equal(results[1].status, 'error')
+    assert.equal(results[1].attempted, false)
+    const totals = runTotals({ ...spec, results, budget: results[1].budget }, spec.steps)
+    assert.equal(totals.attempts, 1)
+    assert.equal(totals.unknown, 1)
+  }
+})
 
 const steps = [
   { provider: 'codex', model: 'one', material: 'private A' },
@@ -191,7 +231,10 @@ test('switching a connection invalidates an attachment approval before and betwe
   assert.equal(sent.length, 0)
   const response = await request(await key())
   assert.equal(response.status, 200)
-  assert.match(await response.text(), /连接已变化/)
+  const events = (await response.text()).trim().split('\n').map((line) => JSON.parse(line))
+  const blocked = events.filter((event) => event.error?.includes('连接已变化'))
+  assert.ok(blocked.length > 0)
+  for (const event of blocked) assert.equal(event.attempted, false)
   assert.equal(sent.length, 1)
   assert.match(sent[0], /private A/)
 })

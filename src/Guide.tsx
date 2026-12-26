@@ -37,8 +37,8 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
       <p>
         <b>{t('执行记录', 'Execution log')}</b>{' '}
         {t(
-          '在回答中展开记录，查看每个模型的调用、重试、耗时和用量。估算可能与账单不同，失败或中断仍可能计费。导出 Markdown 时包含这些记录。',
-          'Expand the log in an answer for calls, retries, time and usage by model. Estimates can differ from your bill. Failed or stopped calls may still cost money. Markdown exports include the log.',
+          '查看模型选择、复核和接力原因，区分已发起与发送前拦截。记录包含耗时、用量和费用来源，可随回答导出。失败或停止的请求仍可能计费。',
+          'See why a model was chosen, reviewed or handed off. Check dispatch status, time, tokens and cost sources in the log or Markdown export. Failed or stopped calls can still incur charges.',
         )}
       </p>
       <p>
