@@ -118,8 +118,8 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
       </p>
       <p>
         {t(
-          '在并行对比或团队任务结束后，点「查看差异」可任选两份成功的回答对照原文。点「原文」查看 Markdown 源码，复制和导出保留原文。',
-          'After a Compare or Team task, choose “Show changes” to compare any two completed answers locally. Choose “Original” to read the Markdown source. Copy and export preserve the original.',
+          '在并行对比或团队任务结束后，点「查看差异」可任选两份回答。相同内容默认折叠，点上下箭头逐处核对，也可筛选数字变化或查看原文。对比在本机完成，不调用模型。',
+          'After a Compare or Team task, choose “Show changes” to compare two answers. Identical passages start collapsed. Use the arrows to step through changes, filter by numbers or read the originals. Comparison runs locally without model calls.',
         )}
       </p>
       <p>

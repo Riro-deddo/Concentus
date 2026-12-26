@@ -63,6 +63,32 @@ async function checkRecovery(
     }, selector)
     button.click()
   }
+  async function checkComparison(run) {
+    const start = run.team ? 1 : 0
+    const left = run.results[start].output
+    const right = run.results[start + 1].output
+    assert(left && right && left !== right, 'expected distinct completed proposals')
+    const before = JSON.stringify(history().map(evidence))
+    const panel = 'dialog[open] .answer-diff'
+    const originals = (a, b) => {
+      const texts = document.querySelectorAll(panel + ' .diff-source pre')
+      return texts.length === 2 && texts[0].textContent === a && texts[1].textContent === b
+    }
+    await click('.chat-latest > .chat-activity .result-summary > button[aria-haspopup="dialog"]')
+    await element(panel + ' .diff-pair')
+    // The two demo proposals may be unrelated. In that case the comparison
+    // opens directly on the originals, without inventing an alignment.
+    if (query(panel + ' .diff-modes')) {
+      await element(panel + ' .diff-row[aria-current="true"]')
+      await click(panel + ' .diff-modes button:last-child')
+    }
+    await wait(() => originals(left, right), 'comparison originals')
+    await click(panel + ' .diff-pair > button')
+    await wait(() => originals(right, left), 'swapped originals')
+    await click('dialog[open] .dialog-inner > .line > button.icon')
+    await wait(() => !query('dialog[open]'), 'comparison closing')
+    assert(JSON.stringify(history().map(evidence)) === before, 'comparison altered saved answers')
+  }
   async function checkOfflineImage() {
     // A cross-version recovery test also runs this script with v0.31.1,
     // whose text-only paperclip predates the attachment picker.
@@ -338,6 +364,8 @@ async function checkRecovery(
       result.results.some((r) => r.final && r.status === 'done' && !r.carried),
       'no fresh final result',
     )
+    // Only the last launch is guaranteed to run the new comparison UI.
+    await checkComparison(result)
     assert(query('.chat-dock .follow-up textarea') === editor, 'replaced editor on completion')
     assert(editor.value === followUp, 'lost the pending follow-up draft')
     // React may reuse the same button node when switching from Stop to Send.

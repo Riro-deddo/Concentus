@@ -261,7 +261,13 @@ Each team member drafts once. The last member also performs the final review. Th
 - One review round uses at most `2 + 2 × model count` calls, or six for two models. A single valid answer goes straight to the final reviewer. If there are no valid answers, the task stops.
 - Choose different provider and model combinations. Different providers can still route to the same underlying model. Labels hide the author metadata. The text itself may reveal identity. Use a fresh web chat for each step. Local history and exports retain the author mapping.
 
-**Show changes** compares two completed answers or initial proposals after a Compare or Team task. Select any pair and swap the order to reverse the comparison. Removed text is struck through and insertions are underlined. The comparison runs locally and uses no model calls. Long or very different answers may require reading the originals.
+After a Compare or Team task, use **Show changes** to pick any two completed answers or initial proposals. Read them side by side on wide screens or in stacked pairs on narrow screens. Use the center arrows to swap A and B.
+
+- **Changes** collapses identical passages. Expand a passage or switch to **Full text**. Step through the differences with the up and down arrows.
+- **Numbers only** filters for passages with different figures, such as amounts, times or percentages. Blue identifies A and purple identifies B. Neither color indicates correctness.
+- **Originals** preserves Markdown and whitespace. Very long answers and passages that cannot be aligned reliably open in their original form. Press Esc to return to your reading position.
+
+Matching uses local text and number comparisons without calling a model. Different wording can express the same idea. Check the context and units before interpreting differences in figures.
 
 **Formatted replies** support headings, tables, lists and code blocks. Choose **Original** for Markdown or **Copy code** to copy one snippet. Embedded images never load automatically. Streaming, very long and complex answers are shown as plain text.
 

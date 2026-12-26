@@ -94,8 +94,9 @@ if ($PortableOnly) {
 $dir = Join-Path $env:LOCALAPPDATA 'Programs\Concentus'
 $data = Join-Path $env:LOCALAPPDATA 'Concentus\Data'
 $link = Join-Path ([Environment]::GetFolderPath('Programs')) 'Concentus.lnk'
+$desktopLink = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Concentus.lnk'
 $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Concentus'
-foreach ($path in $dir,$data,$link,$key) {
+foreach ($path in $dir,$data,$link,$desktopLink,$key) {
     if (Test-Path -LiteralPath $path) { throw 'Expected a fresh user profile on a disposable CI runner.' }
 }
 function Invoke-ConcentusSetup([string]$File) {
@@ -112,7 +113,13 @@ function Assert-ConcentusInstallation {
     Assert-ConcentusSignature "$dir\Uninstall.exe" $signer
     $entry = Get-ItemProperty -LiteralPath $key
     if ($entry.InstallLocation -ne $dir -or $entry.DisplayVersion -ne $Version) { throw 'Wrong installation metadata.' }
-    if (!(Test-Path -LiteralPath $link)) { throw 'No Start menu shortcut.' }
+    $shell = New-Object -ComObject WScript.Shell
+    foreach ($path in $link,$desktopLink) {
+        $shortcut = $shell.CreateShortcut($path)
+        if ($shortcut.TargetPath -ne "$dir\Concentus.exe" -or $shortcut.IconLocation -ne "$dir\Concentus.ico,0") {
+            throw "Missing or incorrect installer shortcut: $path"
+        }
+    }
 }
 Invoke-ConcentusSetup $setup
 Assert-ConcentusInstallation
@@ -128,10 +135,39 @@ Test-ConcentusUpdateRounds -Scratch $scratch -Package $zip -Version $Version -In
 Assert-ConcentusInstallation
 Invoke-ConcentusSetup "$dir\Uninstall.exe"
 for ($i = 0; $i -lt 30 -and (Test-Path -LiteralPath $key); $i++) { Start-Sleep -Milliseconds 500 }
-foreach ($path in $key,$link,"$dir\Concentus.exe","$dir\Concentus.ico","$dir\runtime\node.exe","$dir\app\dist\index.html","$dir\Uninstall.exe") {
+foreach ($path in $key,$link,$desktopLink,"$dir\Concentus.exe","$dir\Concentus.ico","$dir\runtime\node.exe","$dir\app\dist\index.html","$dir\Uninstall.exe") {
     if (Test-Path -LiteralPath $path) { throw "Uninstall left $path behind." }
 }
 if ((Get-Content -LiteralPath "$data\keep.txt") -ne 'profile' -or (Get-Content -LiteralPath "$dir\keep.txt") -ne 'user file') {
     throw 'Uninstall did not preserve user files.'
 }
 Write-Output 'Install, same-version upgrade and uninstall checks passed.'
+
+# Only the fresh CI profile above can reach this point. Ownership flags
+# must not override changes made after the installer created these links.
+Invoke-ConcentusSetup $setup
+Assert-ConcentusInstallation
+$shell = New-Object -ComObject WScript.Shell
+$protected = @{}
+foreach ($path in $link,$desktopLink) {
+    $shortcut = $shell.CreateShortcut($path)
+    if ($path -eq $desktopLink) {
+        $shortcut.TargetPath = "$portable\Concentus.exe"
+        $shortcut.IconLocation = "$portable\Concentus.ico,0"
+    } else {
+        $shortcut.IconLocation = "$scratch\expected.ico,0"
+    }
+    $shortcut.Save()
+    $protected[$path] = (Get-FileHash -LiteralPath $path).Hash
+}
+Invoke-ConcentusSetup $setup
+Invoke-ConcentusSetup "$dir\Uninstall.exe"
+for ($i = 0; $i -lt 30 -and (Test-Path -LiteralPath $key); $i++) { Start-Sleep -Milliseconds 500 }
+if (Test-Path -LiteralPath $key) { throw 'Uninstall did not finish.' }
+foreach ($path in $protected.Keys) {
+    if ((Get-FileHash -LiteralPath $path).Hash -ne $protected[$path]) {
+        throw "Installer modified a customized link: $path"
+    }
+    Remove-Item -LiteralPath $path
+}
+Write-Output 'Custom and portable shortcuts survived reinstall and uninstall.'

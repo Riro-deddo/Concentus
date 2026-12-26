@@ -7,10 +7,10 @@ Connect multiple AI models on your computer. Compare answers, discuss a plan as 
 
 [下载 / Download](#download) · [中文手册](docs/guide.md) · [User guide](docs/guide.en.md) · [English only](README.en.md) · [发行说明 / Releases](https://github.com/Riro-deddo/Concentus/releases/latest)
 
-> **v0.33.2 · 新标志「合奏」 / Introducing Chorus**<br>
-> 侧栏的三条蓝紫色音带依次轻轻起伏。开启系统的「减少动态效果」后，标志保持静止。<br>
-> In the sidebar, three blue and violet ribbons rise and fall in sequence. Enable reduced motion on your device to keep the mark still.<br>
-> [更新说明 / Release notes](docs/releases/v0.33.2.md) · [v0.33.1](docs/releases/v0.33.1.md) · [质量评测 / Evaluation](docs/quality.md)
+> **v0.33.3 · 逐段对比回答 / Compare answers passage by passage**<br>
+> 「查看差异」可折叠相同内容、筛选数字变化。Windows 更新后首次启动会刷新本副本的标准快捷方式图标。<br>
+> **Show changes** now folds identical text and lets you filter by numbers. On Windows, the first launch after an update refreshes the standard shortcut icons for that copy.<br>
+> [更新说明 / Release notes](docs/releases/v0.33.3.md) · [v0.33.2](docs/releases/v0.33.2.md) · [质量评测 / Evaluation](docs/quality.md)
 
 ![和声工作台，可选择模型、分工与调用预算 / Concentus task editor with model selection, roles and a call budget](docs/workbench.png)
 
@@ -52,6 +52,16 @@ Imagine building a signup page for a weekend book club.
 | **并行对比**<br>Compare | 让各模型独立拟标题，并排比较风格和措辞。<br>Have each model suggest a headline independently, then compare them side by side. |
 | **并行协作**<br>Team | 各自检查报名流程，再讨论无障碍问题，最后由指定模型检验。<br>Review the signup flow independently, discuss accessibility gaps and have a designated model check the result. |
 | **模型接力**<br>Relay | 编写活动手册时，若当前模型接近本棒的输出上限仍未写完，下一棒接收草稿和待办。写完就停止。<br>When a model nears its output limit with the handbook unfinished, the next model receives the draft and remaining tasks. The relay stops when the work is complete. |
+
+### 两份回答差在哪 · Where answers differ
+
+同一道库存题，千问算出还剩 **81 个**杯子，Codex 算出 **87 个**。对照算式就能看出，退回的杯子里有 3 个还能卖，千问把它们从库存里减掉了，Codex 则加回了库存。<br>
+On the same inventory question, Qwen counted **81 cups** and Codex counted **87**. Their calculations show where they differed. Qwen subtracted three returned cups that could be resold. Codex added them back to stock.
+
+![千问和 Codex 对同一笔退货的计算过程 / Qwen and Codex calculate the effect of the same return](docs/answer-compare.png)
+
+「并行对比」或「并行协作」结束后，点 **查看差异**，任选两份回答或首轮提案。用上下箭头逐处核对，或点 **只看数字变化** 筛选段落。切换到 **全部内容** 查看上下文，**原文** 保留 Markdown 和空白。对比在本机完成，不调用模型。<br>
+After a Compare or Team task, choose **Show changes** and pick two answers or initial proposals. Use the up and down arrows to step through changes, or select **Numbers only** to filter passages. **Full text** restores the surrounding context and **Originals** preserves Markdown and whitespace. Comparison runs locally without model calls.
 
 ### 自动模式怎么选 · How Auto chooses
 

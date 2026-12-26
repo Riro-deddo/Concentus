@@ -680,7 +680,7 @@ function comparableAnswers(run: Run) {
   return run.steps.flatMap((step, i) => {
     const item = run.results[i + (run.team ? 1 : 0)]
     if (item?.status !== 'done' || !item.output?.trim()) return []
-    return [{ label: (item.alias || '#' + (i + 1)) + ' · ' + display(step), text: item.output }]
+    return [{ step, label: (item.alias || '#' + (i + 1)) + ' · ' + display(step), text: item.output }]
   })
 }
 
@@ -883,6 +883,7 @@ export function Results({
               {answers.length >= 2 && (
                 <button
                   type="button"
+                  aria-haspopup="dialog"
                   aria-expanded={open}
                   onClick={() => setDiffRun(open ? undefined : run.id)}
                 >
@@ -895,7 +896,7 @@ export function Results({
             </div>
             {!run.demo && <ExecutionLog key={'log-' + run.id} run={run} rows={rows} />}
           </footer>
-          {open && <AnswerDiff key={'diff-' + run.id} answers={answers} />}
+          {open && <AnswerDiff key={'diff-' + run.id} answers={answers} close={() => setDiffRun(undefined)} />}
         </section>
       </ChatStream>
     </div>

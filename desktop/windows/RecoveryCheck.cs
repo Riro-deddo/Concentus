@@ -152,6 +152,9 @@ static class RecoveryCheck
         var passed = false;
         using (var form = (Form)Activator.CreateInstance(type, flags, null, new object[] { data.FullName }, null))
         {
+            var folders = type.GetField("shortcutFolders", flags);
+            if (folders != null) // Cross-version recovery can begin on an older release.
+                folders.SetValue(form, new Func<string[]>(() => Directory.GetDirectories(Path.Combine(dir, "links"))));
             form.ShowInTaskbar = false;
             form.Opacity = 0;
             form.StartPosition = FormStartPosition.Manual;

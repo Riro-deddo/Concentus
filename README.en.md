@@ -4,9 +4,9 @@
 
 Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://github.com/RS0077) · [简体中文](README.md) · [User guide](docs/guide.en.md) · [Release notes](https://github.com/Riro-deddo/Concentus/releases/latest)
 
-> **v0.33.2 · Introducing Chorus**<br>
-> In the sidebar, three blue and violet ribbons rise and fall in sequence. Enable reduced motion on your device to keep the mark still.<br>
-> [Release notes](docs/releases/v0.33.2.md) · [v0.33.1](docs/releases/v0.33.1.md) · [Evaluation](docs/quality.md)
+> **v0.33.3 · Compare answers passage by passage**<br>
+> **Show changes** now folds identical text and lets you filter by numbers. On Windows, the first launch after an update refreshes the standard shortcut icons for that copy.<br>
+> [Release notes](docs/releases/v0.33.3.md) · [v0.33.2](docs/releases/v0.33.2.md) · [Evaluation](docs/quality.md)
 
 ![Concentus task editor with model selection, lead and reviewer roles, discussion options and a call budget](docs/workbench-en.png)
 
@@ -47,6 +47,14 @@ View or clear up to 256 model and category records in **Settings → Local stora
 - **Follow up** below a result. Keep the same models or switch providers. Choose which comparison answers to include. Teams and relays use the final response by default. Long conversations may be shortened.
 - **Resume** from the home screen or History. Check saved results, remaining models and the call limit. An interrupted response needs a new request.
 - **Save a preset** to reuse the same lineup, roles and mode for another problem.
+
+## Where answers differ
+
+On the same inventory question, Qwen counted **81 cups** and Codex counted **87**. Their calculations show where they differed. Qwen subtracted three returned cups that could be resold. Codex added them back to stock.
+
+![Chinese example. Qwen and Codex calculate the effect of the same return](docs/answer-compare.png)
+
+After a Compare or Team task, choose **Show changes** and pick two answers or initial proposals. Use the up and down arrows to step through changes, or select **Numbers only** to filter passages. **Full text** restores the surrounding context and **Originals** preserves Markdown and whitespace. Comparison runs locally without model calls.
 
 ## Keep a website beside your work
 

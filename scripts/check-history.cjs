@@ -190,27 +190,82 @@ const assert = require('node:assert/strict')
       console.log('PASS follow-up grouping and reading position during streamed replies')
     }
     {
+      const before = calls
+      const shared = 'A shared line of text.\n'.repeat(100)
+      const texts = ['20', '30', '40'].map(
+        (fee, i) =>
+          shared +
+          `每人活动费用为 ${fee} 元。\n请提前报名。\n本次活动的集合地点是${i ? '图书馆' : '体育馆'}。\n`,
+      )
       const comparison = {
         ...seeded,
         mode: 'parallel',
-        steps: ['codex', 'agy'].map((provider) => ({ provider, model: '' })),
-        results: ['one', 'two'].map((ending) => ({
-          status: 'done',
-          output: 'A shared line of text.\n'.repeat(100) + ending,
-        })),
+        steps: ['codex', 'agy', 'gemini'].map((provider) => ({ provider, model: '' })),
+        results: texts.map((output) => ({ status: 'done', output })),
       }
       const { context, page } = await open('show-long-difference', [comparison])
       await load(page)
       await page.locator('.history-entry > button:first-child').click()
-      await button(page, '查看差异').click()
-      await page.locator('.diff-pair').waitFor()
-      await page.waitForFunction(() => {
-        const view = document.querySelector('.chat-scroll').getBoundingClientRect()
-        const picker = document.querySelector('.diff-pair').getBoundingClientRect()
-        return picker.top >= view.top && picker.bottom <= view.bottom
-      })
+      const trigger = button(page, '查看差异')
+      await trigger.scrollIntoViewIfNeeded()
+      const scrollBefore = await page.locator('.chat-scroll').evaluate((el) => el.scrollTop)
+      await trigger.click()
+      const diff = page.locator('dialog[open] .answer-diff')
+      const picker = diff.locator('.diff-pair')
+      await picker.waitFor()
+      assert.ok(
+        await picker.evaluate((el) => {
+          const box = el.getBoundingClientRect()
+          return box.top >= 0 && box.bottom <= innerHeight
+        }),
+      )
+      assert.equal(await button(diff, '只看差异').getAttribute('aria-pressed'), 'true')
+      assert.equal(await diff.locator('.diff-row[data-kind=same]:visible').count(), 0)
+      const current = diff.locator('.diff-row[aria-current=true]')
+      const fee = current.locator('.diff-cell mark')
+      await current.waitFor()
+      assert.deepEqual(await fee.allTextContents(), ['20', '30'])
+      await button(diff, '下一处差异').click()
+      assert.match(await current.textContent(), /图书馆/)
+      await button(diff, '全部内容').click()
+      assert.match(await current.textContent(), /图书馆/)
+      assert.ok(
+        await current.evaluate((el) => {
+          const item = el.getBoundingClientRect(),
+            area = el.closest('.diff-feed').getBoundingClientRect()
+          return item.top >= area.top - 1 && item.bottom <= area.bottom + 1
+        }),
+      )
+      assert.equal(await page.locator('.chat-scroll').evaluate((el) => el.scrollTop), scrollBefore)
+      await button(diff, '只看差异').click()
+      await button(diff, '上一处差异').click()
+      assert.deepEqual(await fee.allTextContents(), ['20', '30'])
+      const numbers = button(diff, '只看数字变化')
+      await numbers.click()
+      assert.equal(await numbers.getAttribute('aria-pressed'), 'true')
+      assert.equal(await diff.locator('.diff-row[data-kind=changed]:visible').count(), 1)
+      assert.deepEqual(await fee.allTextContents(), ['20 元', '30 元'])
+      await numbers.click()
+      await button(diff, '全部内容').click()
+      assert.match(await diff.locator('.diff-row[data-kind=same]').first().textContent(), /A shared line/)
+      await picker.getByLabel('对比回答').selectOption('2')
+      await button(picker, '交换回答').click()
+      assert.equal(await picker.getByLabel('基准回答').inputValue(), '2')
+      await button(diff, '原文').click()
+      const originals = diff.locator('.diff-source pre')
+      await originals.first().waitFor()
+      assert.deepEqual(await originals.allTextContents(), [texts[2], texts[0]])
+      await page.setViewportSize({ width: 390, height: 844 })
+      await button(diff, '只看差异').click()
+      await current.waitFor()
+      assert.deepEqual(await fee.allTextContents(), ['40', '20'])
+      assert.ok(await diff.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+      await page.keyboard.press('Escape')
+      await diff.waitFor({ state: 'detached' })
+      assert.ok(await trigger.evaluate((el) => el === document.activeElement))
+      assert.equal(calls, before)
       await context.close()
-      console.log('PASS comparison controls open in view after long answers')
+      console.log('PASS local answer comparison, filters, navigation, originals, narrow layout and focus')
     }
     {
       const { context, page } = await open('stale-clear', [seeded])

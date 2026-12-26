@@ -35,6 +35,8 @@ static class UpdateProbe
         var profile = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(status), "offline"));
         using (var form = (Form)Activator.CreateInstance(type, flags, null, new object[] { profile.FullName }, null))
         {
+            type.GetField("shortcutFolders", flags).SetValue(form,
+                new Func<string[]>(() => Directory.GetDirectories(status + ".links")));
             form.ShowInTaskbar = false;
             form.Opacity = 0;
             var view = (WebView2)type.GetField("view", flags).GetValue(form);
@@ -70,6 +72,8 @@ static class UpdateProbe
                             // A failed startup must be closed by production code itself.
                             if (Environment.GetEnvironmentVariable("CONCENTUS_UPDATE_PROBE") == null)
                             {
+                                var icons = (System.Threading.Thread)type.GetField("shortcutRefresh", flags).GetValue(form);
+                                if (icons == null || !icons.Join(8000)) throw new InvalidDataException("Icon check did not complete.");
                                 type.GetField("closing", flags).SetValue(form, true);
                                 form.Close();
                                 return;

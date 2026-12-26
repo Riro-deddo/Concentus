@@ -16,6 +16,7 @@ SetCompressorDictSize 32
 !include "LogicLib.nsh"
 !include "Sections.nsh"
 !include "WinVer.nsh"
+!include "Win\COM.nsh"
 !include "x64.nsh"
 
 !define ROOT "$LOCALAPPDATA\Programs\Concentus"
@@ -74,6 +75,7 @@ VIProductVersion "${VERSION}.0"
 ; Reserve the same name as the client only while replacing its files.
 ; Silent operations fail immediately if another instance holds it.
 Var clientLock
+Var skipStart
 !macro LockClient
   retryLock:
     System::Call 'kernel32::CreateMutexW(p 0, i 0, w "Local\Concentus.Desktop") p.r0 ?e'
@@ -94,13 +96,88 @@ Var clientLock
   System::Call 'kernel32::CloseHandle(p r0)'
 !macroend
 
+; An ownership flag can outlive the original link. Read the stored path
+; without resolving, searching for or starting the target. Any failure,
+; custom icon, launch arguments or alternate target leave the link intact.
+; Input $5 = shortcut path. Output $6 = 1 for a standard link.
+!macro CheckShortcut prefix
+Function ${prefix}CheckShortcut
+  StrCpy $6 0
+  System::Call 'kernel32::GetFileAttributesW(w r5) i.r2'
+  IntOp $2 $2 & 0x411 ; reparse point, directory, read-only or failed lookup
+  ${If} $2 <> 0
+    Return
+  ${EndIf}
+  System::Call 'ole32::CoInitializeEx(p 0, i 2) i.r7'
+  !insertmacro ComHlpr_CreateInProcInstance ${CLSID_ShellLink} ${IID_IShellLink} r0 ""
+  ${If} $0 P= 0
+    Goto done
+  ${EndIf}
+  ${IUnknown::QueryInterface} $0 '("${IID_IPersistFile}",.r1)'
+  ${If} $1 P= 0
+    Goto releaseLink
+  ${EndIf}
+  ${IPersistFile::Load} $1 '(r5,${STGM_READ}).r2'
+  ${IUnknown::Release} $1 ""
+  StrCmp $2 0 0 releaseLink
+  ${IShellLink::GetPath} $0 '(.r3,${NSIS_MAX_STRLEN},0,4).r2'
+  StrCmp $2 0 0 releaseLink
+  StrCmp $3 "$INSTDIR\Concentus.exe" 0 releaseLink
+  ${IShellLink::GetArguments} $0 '(.r3,${NSIS_MAX_STRLEN}).r2'
+  StrCmp $2 0 0 releaseLink
+  StrCmp $3 "" 0 releaseLink
+  ${IShellLink::GetIconLocation} $0 '(.r3,${NSIS_MAX_STRLEN},.r4).r2'
+  StrCmp $2 0 0 releaseLink
+  StrCmp $4 0 0 releaseLink
+  ${If} $3 == ""
+  ${OrIf} $3 == "$INSTDIR\Concentus.ico"
+  ${OrIf} $3 == "$INSTDIR\Concentus.exe"
+    StrCpy $6 1
+  ${EndIf}
+  releaseLink:
+  ${IUnknown::Release} $0 ""
+  done:
+  ${If} $7 = 0
+  ${OrIf} $7 = 1
+    System::Call 'ole32::CoUninitialize()'
+  ${EndIf}
+FunctionEnd
+!macroend
+!insertmacro CheckShortcut ""
+!insertmacro CheckShortcut "un."
+
+!macro RetireShortcut folder key prefix
+  ReadRegDWORD $0 HKCU "${ARP}" "${key}"
+  ${If} $0 = 1
+    StrCpy $5 "${folder}\Concentus.lnk"
+    Call ${prefix}CheckShortcut
+    !if "${prefix}" == "un."
+      ${If} $6 = 1
+        Delete "$5"
+      ${EndIf}
+    !else
+      ; Older uninstallers check only this flag. Do not let them delete
+      ; a shortcut that no longer belongs to this installation.
+      ${If} $6 <> 1
+        ClearErrors
+        WriteRegDWORD HKCU "${ARP}" "${key}" 0
+        ${If} ${Errors}
+          SetErrorLevel 2
+          Abort
+        ${EndIf}
+      ${EndIf}
+    !endif
+  ${EndIf}
+!macroend
+
 ; Do not overwrite a pre-existing, unrelated shortcut.
 !macro Shortcut folder key
   ${IfNot} ${FileExists} "${folder}\Concentus.lnk"
     ClearErrors
-    CreateShortCut "${folder}\Concentus.lnk" "$INSTDIR\Concentus.exe"
+    CreateShortCut "${folder}\Concentus.lnk" "$INSTDIR\Concentus.exe" "" "$INSTDIR\Concentus.ico" 0
     ${IfNot} ${Errors}
       WriteRegDWORD HKCU "${ARP}" "${key}" 1
+      System::Call 'shell32::SHChangeNotify(i 0x2000, i 0x2005, w "${folder}\Concentus.lnk", p 0)'
     ${EndIf}
   ${EndIf}
 !macroend
@@ -113,6 +190,8 @@ Section "Concentus ${VERSION}" MainSection
   ${If} $0 == "$INSTDIR"
   ${AndIf} ${FileExists} "$INSTDIR\Uninstall.exe"
     retryUpgrade:
+    !insertmacro RetireShortcut "$DESKTOP" "DesktopShortcut" ""
+    !insertmacro RetireShortcut "$SMPROGRAMS" "StartMenuShortcut" ""
     ClearErrors
     ExecWait '"$INSTDIR\Uninstall.exe" /S _?=$INSTDIR' $1
     ${If} ${Errors}
@@ -154,7 +233,9 @@ Section "Concentus ${VERSION}" MainSection
   WriteRegDWORD HKCU "${ARP}" "NoRepair" 1
   SectionGetSize ${MainSection} $0
   WriteRegDWORD HKCU "${ARP}" "EstimatedSize" $0
-  !insertmacro Shortcut "$SMPROGRAMS" "StartMenuShortcut"
+  ${If} $skipStart != 1
+    !insertmacro Shortcut "$SMPROGRAMS" "StartMenuShortcut"
+  ${EndIf}
 SectionEnd
 
 Section "$(DesktopLink)" DesktopSection
@@ -177,8 +258,14 @@ Function .onInit
   StrCpy $INSTDIR "${ROOT}"
   ReadRegStr $0 HKCU "${ARP}" "InstallLocation"
   ${If} $0 == "$INSTDIR"
-  ${AndIfNot} ${FileExists} "$DESKTOP\Concentus.lnk"
-    !insertmacro UnselectSection ${DesktopSection}
+    ; Remember user deletions before a possible uninstall. An in-app
+    ; update has already moved Uninstall.exe but retains this registration.
+    ${IfNot} ${FileExists} "$DESKTOP\Concentus.lnk"
+      !insertmacro UnselectSection ${DesktopSection}
+    ${EndIf}
+    ${IfNot} ${FileExists} "$SMPROGRAMS\Concentus.lnk"
+      StrCpy $skipStart 1
+    ${EndIf}
   ${EndIf}
 FunctionEnd
 
@@ -196,14 +283,8 @@ FunctionEnd
 Section "Uninstall"
   !insertmacro LockClient
   SetOutPath "$TEMP"
-  ReadRegDWORD $0 HKCU "${ARP}" "DesktopShortcut"
-  ${If} $0 = 1
-    Delete "$DESKTOP\Concentus.lnk"
-  ${EndIf}
-  ReadRegDWORD $0 HKCU "${ARP}" "StartMenuShortcut"
-  ${If} $0 = 1
-    Delete "$SMPROGRAMS\Concentus.lnk"
-  ${EndIf}
+  !insertmacro RetireShortcut "$DESKTOP" "DesktopShortcut" "un."
+  !insertmacro RetireShortcut "$SMPROGRAMS" "StartMenuShortcut" "un."
 
   ; The packager generates exact Delete and non-recursive RMDir commands
   ; for the three subdirectories. The user's own files remain untouched.

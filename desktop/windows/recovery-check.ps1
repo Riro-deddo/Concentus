@@ -18,6 +18,9 @@ function Test-ConcentusRecovery {
     if (Test-Path -LiteralPath $hostExe) { throw 'Unexpected test host in archive.' }
     & $compiler /nologo /target:winexe /platform:x64 /codepage:65001 /warnaserror+ "/out:$hostExe" /r:System.Web.Extensions.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll "/r:$Portable\Microsoft.Web.WebView2.Core.dll" "/r:$Portable\Microsoft.Web.WebView2.WinForms.dll" "$PSScriptRoot\RecoveryCheck.cs"
     if ($LASTEXITCODE) { throw 'Failed to compile the WebView2 recovery check.' }
+    . "$PSScriptRoot\shortcut-check.ps1"
+    $exe = & "$Portable\runtime\node.exe" -p "require('node:fs').realpathSync.native(process.argv[1])" "$Portable\Concentus.exe"
+    $shortcuts = New-ConcentusShortcutFixture "$profileRoot\links" $exe
     foreach ($pass in 'first', 'second', 'third') {
         $start = [Diagnostics.ProcessStartInfo]::new($hostExe)
         $start.Arguments = '"' + $profileRoot + '" ' + $pass
@@ -43,6 +46,7 @@ function Test-ConcentusRecovery {
         } finally {
             $process.Dispose()
         }
+        Assert-ConcentusShortcutFixture "$profileRoot\links" $exe $shortcuts $true
         $port = Get-Content -LiteralPath "$profileRoot\data\service-port" -Raw
         if ($pass -eq 'first') { $saved = $port }
         elseif ($saved -ne $port) { throw 'The local service address changed on relaunch.' }

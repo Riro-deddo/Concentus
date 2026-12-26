@@ -27,6 +27,7 @@ function Test-ConcentusUpdates {
     & $csc /nologo /target:winexe /platform:x64 /codepage:65001 /warnaserror+ "/out:$hostExe" /r:System.IO.Compression.dll /r:System.Web.Extensions.dll "$source" "$PSScriptRoot\UpdateCheck.cs"
     if ($LASTEXITCODE) { throw 'Failed to compile update fixture.' }
     if (!$LongPaths) {
+        . "$PSScriptRoot\shortcut-check.ps1"
         $waitTest = Start-Process -FilePath $hostExe -ArgumentList '--test-wait' -WindowStyle Hidden -PassThru
         if (!$waitTest.WaitForExit(20000) -or $waitTest.ExitCode -ne 0) {
             throw 'Failed to protect a live installer or recognize exit during grace.'
@@ -81,6 +82,10 @@ function Test-ConcentusUpdates {
         Copy-Item -LiteralPath $hostExe -Destination $client -Force
         foreach ($testCase in 'rejected', 'rollback', 'upgrade') {
             $status = Join-Path $fixture "$($kind.kind)-$testCase.txt"
+            if (!$LongPaths) {
+                $exe = & "$folder\runtime\node.exe" -p "require('node:fs').realpathSync.native(process.argv[1])" $client
+                $shortcuts = New-ConcentusShortcutFixture "$status.links" $exe
+            }
             $file = Join-Path $updates (([guid]::NewGuid().ToString('D')) + [IO.Path]::GetExtension($kind.package))
             Copy-Item -LiteralPath $kind.package -Destination $file
             $sha = (Get-FileHash -LiteralPath $file).Hash.ToLowerInvariant()
@@ -130,6 +135,9 @@ function Test-ConcentusUpdates {
             $expected = if ($testCase -eq 'upgrade') { $newHash } else { $oldHash }
             if ($actual -cne $testCase -or (Get-FileHash -LiteralPath $client).Hash -ne $expected) {
                 throw "Unexpected $($kind.kind) result for $testCase ($actual)."
+            }
+            if (!$LongPaths) {
+                Assert-ConcentusShortcutFixture "$status.links" $exe $shortcuts ($testCase -eq 'upgrade')
             }
             if ($receipt) {
                 $record = [IO.File]::ReadAllText($receipt) | ConvertFrom-Json

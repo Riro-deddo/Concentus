@@ -313,10 +313,19 @@ namespace Concentus
         }
 
         bool healthReady;
+        Func<string[]> shortcutFolders = ShortcutIcons.Folders;
+        Thread shortcutRefresh;
+
+        void RefreshShortcuts()
+        {
+            if (shortcutRefresh != null) return;
+            try { shortcutRefresh = ShortcutIcons.Start(root, shortcutFolders); }
+            catch (Exception) { /* Icon refresh cannot invalidate a successful launch. */ }
+        }
 
         async void CheckStartup(CoreWebView2 core)
         {
-            if (!ClientUpdate.IsProbe) return;
+            if (!ClientUpdate.IsProbe) { RefreshShortcuts(); return; }
             try
             {
                 // Verify the authenticated service and React shell independently
@@ -332,6 +341,7 @@ namespace Concentus
                     {
                         ClientUpdate.Confirm();
                         try { service.StandardInput.WriteLine("UPDATE_CONFIRMED"); } catch (Exception) { }
+                        RefreshShortcuts();
                         return;
                     }
                     await Task.Delay(250);
