@@ -21,6 +21,7 @@
 }
 .local-store dd {
   margin: 0;
+  overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
 }
@@ -97,4 +98,21 @@
 }
 .profile-list dd {
   color: var(--ink);
+}
+.legacy-pending button {
+  margin-top: 0.75em;
+}
+.data-expiry label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.65em;
+}
+.data-expiry select {
+  flex: 1;
+  min-width: 7em;
+}
+.local-store button {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }

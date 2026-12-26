@@ -33,7 +33,7 @@ function looksSensitive(text) {
   return false
 }
 
-export function sensitiveText(text, known) {
+function inspectLayers(text, known) {
   if (typeof text !== 'string') return false
   for (let layer = 0; layer <= 3; layer++) {
     if (known(text) || looksSensitive(text)) return true
@@ -71,24 +71,39 @@ const utcOffset = /\b(?:UTC|GMT)\s*[+\-−]\s*(?:(?:0?\d|1[0-3])(?::?[0-5]\d)?|1
 const clockOffset =
   /(?:^|[^\w.]|\d\d:\d\d(?::\d\d(?:[.,]\d+)?)?)[+\-−](?:(?:0\d|1[0-3]):?[0-5]\d|14:?00)(?![\w:])/
 
-// Preview-only, conservative masking. These extra shapes need not trigger
-// an API block. Never try to partially redact JSON, multiline keys or URLs.
+// One decision for the preview, local persistence and final delivery. Never
+// partially expose a credential-bearing field, including multiline values.
 const keyFormat =
   /\b(?:sk-[a-z\d_-]{8,}|gh[pousr]_[a-z\d]{16,}|github_pat_[a-z\d_]{12,}|glpat-[a-z\d_-]{12,}|xox[baprs]-[a-z\d-]{12,}|(?:AKIA|ASIA)[A-Z\d]{16}|AIza[\w-]{30,}|eyJ[\w-]+\.[\w-]+\.[\w-]+|Bearer\s+[\w./~+=-]{8,})/i
 const loginUrl = /\b[a-z][a-z\d+.-]{1,20}:\/\/[^\s/@:"'<>]{1,128}:[^\s/@<>"']+@/i
 const inlineSecret =
   /(?:\b(?:[a-z\d]{1,32}[_-]){0,4}(?:api[_ -]?key|password|passwd|pwd|token|secret|secret[_-]access[_-]key|cookie|authorization)|密码|密钥|令牌|口令)["'\x60]?\s*[=:：]\s*(["'\x60]?)([^\s"'\x60,;{}<>()[\]]+)/gi
 
-function possibleCredential(text) {
-  return sensitiveText(text, (view) => {
-    if (keyFormat.test(view) || loginUrl.test(view)) return true
+export function sensitiveText(text, known = () => false) {
+  return inspectLayers(text, (view) => {
+    if (known(view) || loginUrl.test(view)) return true
+    if (
+      keyFormat.test(
+        view.replace(/\bBearer\s+([\w./~+=-]+)/gi, (match, field) => (authExample.test(field) ? '' : match)),
+      )
+    )
+      return true
     for (const match of view.matchAll(inlineSecret)) {
       const [, quoted, value] = match
+      const field = match[0].slice(0, -value.length)
+      if (/authorization/i.test(field) && /^(basic|bearer)$/i.test(value)) continue
+      if (
+        !quoted &&
+        (reference.test(value) ||
+          placeholder.test(value) ||
+          ['(', '{'].includes(view[match.index + match[0].length]))
+      )
+        continue
       if (
         quoted ||
-        (!reference.test(value) &&
-          !placeholder.test(value) &&
-          !['(', '{'].includes(view[match.index + match[0].length]))
+        /^(?:密码|口令|密钥|令牌)/.test(field) ||
+        /cookie/i.test(field) ||
+        (value.length >= 8 && /[\d_.+\/=!@#%&*-]/.test(value))
       )
         return true
     }
@@ -104,12 +119,12 @@ export function scanPrivacy(text) {
   if (localNetwork(text)) found.push('network')
   if (zoneName.test(text) || offsetField.test(text) || utcOffset.test(text) || clockOffset.test(text))
     found.push('timezone')
-  if (possibleCredential(text)) found.push('credential')
+  if (sensitiveText(text)) found.push('credential')
   return found
 }
 
 export function maskCredentials(text) {
-  return possibleCredential(text) ? '••••••' : text
+  return sensitiveText(text) ? '••••••' : text
 }
 
 // A checkpoint can hold far more than the next model can read. Follow the

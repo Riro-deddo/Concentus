@@ -7,10 +7,10 @@ Connect multiple AI models on your computer. Compare answers, discuss a plan as 
 
 [下载 / Download](#download) · [中文手册](docs/guide.md) · [User guide](docs/guide.en.md) · [English only](README.en.md) · [发行说明 / Releases](https://github.com/Riro-deddo/Concentus/releases/latest)
 
-> **v0.33.8 · 隐私检查中心 / Privacy center**<br>
-> 在「设置 → 隐私检查中心」检查日志，或通过已保存的代理手动查询出口 IP 的大致位置。确认任务时展开「发送预览」，核对时区、路径和各连接可能收到的资料。<br>
-> Open **Settings → Privacy center** to check a log excerpt locally or look up a saved proxy’s approximate exit location on demand. At confirmation, open **Send preview** to check time zones, paths and the material each connection may receive.<br>
-> [更新说明 / Release notes](docs/releases/v0.33.8.md) · [v0.33.7](docs/releases/v0.33.7.md) · [质量评测 / Evaluation](docs/quality.md)
+> **v0.33.9 · 发送前核对与临时任务 / Review before sending and temporary tasks**<br>
+> 发送前可核对脱敏副本，隐私检查中心可暂停可选后台联网。输入前开启「临时任务」，本轮和追问不写入本机对话历史。<br>
+> Review a redacted copy before sending, pause optional background traffic or start a temporary conversation without local chat history.<br>
+> [更新说明 / Release notes](docs/releases/v0.33.9.md) · [v0.33.8](docs/releases/v0.33.8.md) · [质量评测 / Evaluation](docs/quality.md)
 
 ![和声工作台，可选择模型、分工与调用预算 / Concentus task editor with model selection, roles and a call budget](docs/workbench.png)
 
@@ -162,9 +162,17 @@ The catalog refreshes daily by default. When scores are available, the leaderboa
 
 ## 数据留在哪里 · Where data goes
 
-**隐私检查中心**　所有 20 个模型 API 都支持手动检测代理出口。点击「检测出口 IP」后，GeoJS 才会看到该次查询的出口 IP。结果只供参考，模型请求可能走另一条线路。预览会隐藏疑似凭据，但不会改写原文。只有模型 API 在调用前拦截检测到的凭据。[使用说明与接入范围](docs/guide.md#隐私检查中心)
+**发送前核对**　展开「发送预览」，按接收方核对正文、附件和引用。检测到凭据时会暂停发送。可生成脱敏副本，补写问题、复查资料后再确认。时区、路径和内网地址只提醒，直接确认会发送原文。
 
-**Privacy center**　All 20 model APIs support manual proxy exit checks. GeoJS sees the lookup’s exit IP only when you click **Check exit IP**. Model traffic can take a different route. Previews hide suspected credentials without changing the source text. Only model API calls block detected credentials before sending. [Usage and connection scope](docs/guide.en.md#privacy-center)
+**隐私检查中心**　查看模型 API、目录、图标、更新与独立客户端的联网范围，按需暂停可选后台请求。所有 20 个模型 API 都支持手动检测代理出口。点击「检测出口 IP」后，GeoJS 会看到该次查询的出口 IP。分流或轮换代理访问模型时，出口可能不同。
+
+**本地存储**　输入前开启「临时任务」，本轮和追问不保存对话草稿、历史和断点。普通历史的自动清理默认关闭，可选 7、30、90 或 365 天。检测规则可能误报或漏检，模型服务、独立客户端和手动导出的文件各自留存数据。
+
+**Review before sending**　Open **Send preview** to check the text, files and quotes for each recipient. Detected credentials pause delivery. Create a redacted copy, edit the question and review it again before confirming. Paths, local addresses and time zones are warnings. Confirming unchanged sends the original text.
+
+**Privacy center**　Review network access for APIs, catalog data, logos, updates and separate clients. Pause optional background requests when needed. All 20 model APIs support manual proxy checks. GeoJS sees the lookup’s exit IP when you click **Check exit IP**. Split or rotating routes may use a different exit for model calls.
+
+**Local storage**　Turn on **Temporary task** before typing to skip local chat drafts, history and recovery for the conversation and follow-ups. Automatic history cleanup is off by default. Choose 7, 30, 90 or 365 days. Checks can miss secrets or flag examples. Providers, separate clients and exported files have independent retention.
 
 | 项目 / Data | 保存和共享方式 / Storage and sharing |
 | --- | --- |

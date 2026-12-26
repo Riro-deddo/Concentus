@@ -1,6 +1,6 @@
 import { routingContext } from './modelProfiles'
 import { autoPlan, pickLead } from '../shared/auto-plan.mjs'
-import { language, systemText, t, useLanguage } from './i18n'
+import { language, systemText, t, useLanguage, languageReady } from './i18n'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
@@ -31,10 +31,11 @@ import { portableDraft } from '../shared/draft-cache.mjs'
 import {
   draftChanged,
   dropLocalDraft,
+  flushDrafts,
   releaseDraft,
   readLocalDraft,
   reviewOpen,
-  saveLocalDraft,
+  saveCheckedDraft,
   submittedDraft,
   useDraftPreference,
 } from './draftStorage'
@@ -80,6 +81,7 @@ import {
   withRunLock,
   watchHistory,
   unreadableHistory,
+  historyCleanupVerified,
 } from './historyStore'
 import { Plus } from 'lucide-react'
 import { attachToSpec, hasInputs, inputError, localMaterial, mergeDraft, unshare } from './materialDraft'
@@ -163,16 +165,17 @@ function saveComposer(draft: Draft, source?: string) {
   if (!draft.prompt.trim()) return releaseDraft('compose')
   const stored = portableDraft(draft, sources)
   if (!stored) return
-  if (source && draft.turns?.length) saveLocalDraft('compose', { draft: stored, context: 'thread', source })
+  if (source && draft.turns?.length)
+    void saveCheckedDraft('compose', { draft: stored, context: 'thread', source })
   else {
     delete stored.answerSelection
-    saveLocalDraft('compose', { draft: stored, context: 'independent' })
+    void saveCheckedDraft('compose', { draft: stored, context: 'independent' })
   }
 }
 
 function saveFollowUp(id: string, draft: Draft) {
   const stored = portableDraft(draft, sources)
-  if (stored) saveLocalDraft('follow:' + id, stored)
+  if (stored) void saveCheckedDraft('follow:' + id, stored)
 }
 
 declare global {
@@ -236,6 +239,8 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   const [desktop, setDesktop] = useState(false)
   const [desktopUpdates, setDesktopUpdates] = useState(false)
   const [online, setOnline] = useState<boolean>()
+  const [temporary, setTemporary] = useState(false)
+  const transient = useRef(new Set<string>())
   const rememberDrafts = useDraftPreference()
   const [restored] = useState(restoreComposer)
   const [draft, setDraft] = useState<Draft>(restored?.draft ?? initial)
@@ -248,7 +253,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   function askRemoval(value?: Removal) {
     selectRemoval(value && { ...value, preview: history })
   }
-  useEffect(() => watchHistory(setHistory), [])
+  useEffect(() => watchHistory(setHistory, () => unwritten.current?.id), [])
   const [current, setCurrent] = useState<Run | null>(null)
   const followDrafts = useRef(new Map<string, Draft>())
   useEffect(() => {
@@ -305,6 +310,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         controller.current?.abort()
         await running.current
       }
+      await flushDrafts()
       return (await flushHistory()) && !unwritten.current
     }
     return () => {
@@ -354,7 +360,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   const library = useFlowLibrary(notify, clients, draft.slots)
   // Close obsolete details and follow-ups when another window removes a run.
   useEffect(() => {
-    if (!current || active || unsaved?.id === current.id) return
+    if (!current || active || unsaved?.id === current.id || transient.current.has(current.id)) return
     const next = history.find((item) => item.id === current.id)
     if (next) {
       if (sameRun(next, current) || view !== 'results') return
@@ -429,23 +435,34 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           'Draft is in this window only. Local storage is full or unavailable.',
         ),
       )
+    const privateDraft = () =>
+      notify(
+        t(
+          '敏感内容或检查未完成，草稿仅留在当前窗口。',
+          'Sensitive text or incomplete check. Draft kept in this window only.',
+        ),
+      )
+    window.addEventListener('concentus:draft-private', privateDraft)
     window.addEventListener('concentus:review-open', openReview)
     window.addEventListener('concentus:draft-error', failed)
     return () => {
+      window.removeEventListener('concentus:draft-private', privateDraft)
       window.removeEventListener('concentus:review-open', openReview)
       window.removeEventListener('concentus:draft-error', failed)
     }
   }, [notify])
   useEffect(() => {
     // Background model scans reconcile slots without extending a draft's lifetime.
-    if (!rememberDrafts) return
+    if (!rememberDrafts || temporary) return
     if (unsent.current && savedRevision.current !== revisionDraft.current) {
       savedRevision.current = revisionDraft.current
       saveComposer(draft, composeSource.current)
     }
-  }, [draft, rememberDrafts])
+  }, [draft, rememberDrafts, temporary])
   useEffect(() => {
-    if (rememberDrafts) for (const [id, pending] of followDrafts.current) saveFollowUp(id, pending)
+    if (rememberDrafts)
+      for (const [id, pending] of followDrafts.current)
+        if (!transient.current.has(id)) saveFollowUp(id, pending)
   }, [rememberDrafts])
   function changingDraft() {
     revisionDraft.current++
@@ -804,6 +821,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     }
   }
   function edit(run: Run) {
+    setTemporary(transient.current.has(run.id))
     changingDraft()
     composeSource.current = run.thread ? run.id : undefined
     room.current = runRooms.current.get(run.id) ?? ''
@@ -866,8 +884,16 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         },
         removal.kind === 'history' && !removal.run,
         'all',
+        removal.kind === 'history' ? 'cleanup' : undefined,
       )
       setHistory(next)
+      if (removal.kind === 'history' && !historyCleanupVerified(next))
+        return notify(
+          t(
+            '仍有本地副本无法核实，请在设置中检查本地存储。',
+            'Some local copies could not be verified. Review Local storage in Settings.',
+          ),
+        )
     } catch (error) {
       if (error instanceof CheckpointLimit)
         return notify(
@@ -877,6 +903,13 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           ),
         )
       if (error instanceof HistoryConflict) {
+        if (error.message === 'legacy')
+          return notify(
+            t(
+              '旧版记录尚未合并，未删除。请在设置 → 本地存储中核对。',
+              'Older history is pending. Nothing was deleted. Check Settings → Local storage.',
+            ),
+          )
         void changeHistory().then(setHistory, () => {})
         return notify(
           t('历史已更新，请核对后重新删除。', 'History changed. Review it again before deleting.'),
@@ -963,6 +996,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   async function dispatchTask(spec: Spec, source?: Run, approvedStamp?: string, backup?: Step) {
     if (controller.current) return
     const followId = !source && view === 'results' ? current?.id : undefined
+    const ephemeral = !source && (followId ? transient.current.has(followId) : temporary)
     const submitted = revisionDraft.current
     setUndo(undefined)
     setMessage('')
@@ -1025,8 +1059,16 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       task.apiTaskId = approval.taskId
       task.apiCalls = approval.prior
     }
+    let privacy: typeof import('./privacyGate')
     try {
-      await prepareHistory()
+      privacy = await import('./privacyGate')
+      if (!(await privacy.safeToStore(JSON.stringify(task)))) {
+        controller.current = null
+        if (!ephemeral) void import('./privacyEvents').then((m) => m.recordPrivacyEvent('blocked'))
+        notify(privacy.blockMessage())
+        return
+      }
+      if (!ephemeral) await prepareHistory()
     } catch {
       controller.current = null
       notify(
@@ -1041,7 +1083,8 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       controller.current = null
       return
     }
-    if (priorRoom) runRooms.current.set(task.id, priorRoom)
+    if (ephemeral) transient.current.add(task.id)
+    else if (priorRoom) runRooms.current.set(task.id, priorRoom)
     const box = source ? undefined : document.querySelector('.task-home .composer')?.getBoundingClientRect()
     const questionTop = followId
       ? document.querySelector('.chat-latest > .user-message')?.getBoundingClientRect().top
@@ -1069,7 +1112,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       )
     }
     try {
-      await persist(taskSnapshot(task), true)
+      if (!ephemeral) await persist(taskSnapshot(task), true)
     } catch (error) {
       controller.current = null
       setActive(null)
@@ -1098,21 +1141,29 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       return
     }
     const retire =
-      source || submitted === revisionDraft.current
+      !ephemeral && (source || submitted === revisionDraft.current)
         ? submittedDraft(followId ? 'follow:' + followId : 'compose', task.id, source?.id)
         : undefined
     // Paint partial text at most once per frame. Never put stream fragments
     // into the history, even while waiting for an earlier disk commit.
     let frame = 0
     let warned = false
-    async function checkpoint(snapshot: Run) {
-      try {
-        return await persist(snapshot)
-      } catch {
+    const protect = privacy.guardReplies()
+    let writing = Promise.resolve()
+    function checkpoint(snapshot: Run) {
+      if (ephemeral) return Promise.resolve(history)
+      // Preserve commit order even when two privacy checks take different times.
+      const saved = writing.then(async () => persist(await protect(snapshot)))
+      writing = saved.then(
+        () => {},
+        () => {},
+      )
+      return saved.catch(() => {
         if (!warned)
           notify(t('断点保存失败，请导出重要结果。', 'Checkpoint unavailable. Export any important results.'))
         warned = true
-      }
+        return undefined
+      })
     }
     function update(index: number, result: Result) {
       if (controller.current !== cancel || cancel.signal.aborted || !task.results[index]) return
@@ -1239,8 +1290,8 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       task = taskSnapshot(task)
       const recorded = await checkpoint(task)
       controller.current = null
-      if (recorded) setHistory(recorded)
-      unwritten.current = recorded ? undefined : task
+      if (recorded && !ephemeral) setHistory(recorded)
+      unwritten.current = recorded ? undefined : await protect(task)
       setUnsaved(unwritten.current)
       const finishDraft = () => {
         execution.rememberTask(task)
@@ -1257,7 +1308,19 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           releaseDraft('compose')
         }
       }
-      if (recorded) finishDraft()
+      if (ephemeral) {
+        if (followId) followDrafts.current.delete(followId)
+        else if (submitted === revisionDraft.current) {
+          unsent.current = false
+          setDraft((old) => ({
+            ...old,
+            prompt: '',
+            materials: undefined,
+            turns: undefined,
+            answerSelection: undefined,
+          }))
+        }
+      } else if (recorded) finishDraft()
       finalizeSaved.current = recorded ? undefined : finishDraft
       setCurrent(task)
       setActive(null)
@@ -1525,6 +1588,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       return !routeAvailable(s, c, true)
     }) || []
   const result = active || current
+  const transientView = view === 'compose' ? temporary : !!(result && transient.current.has(result.id))
   function acceptClient(c: Client) {
     ++scan.current
     scanning.current = false
@@ -1826,7 +1890,16 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   }
   const quoting = view === 'results' ? result : undefined
   const boardDraft = quoting && boardOpen ? followUpDraft(quoting) : draft
+  function privateBoundary() {
+    notify(
+      t(
+        '临时任务不写入留言板、工作区或常用组合。',
+        'Temporary tasks cannot be saved to boards, workspaces or presets.',
+      ),
+    )
+  }
   function showBoard() {
+    if (transientView) return privateBoundary()
     if (quoting) {
       const key = runRooms.current.get(quoting.id) ?? crypto.randomUUID()
       runRooms.current.set(quoting.id, key)
@@ -1837,6 +1910,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     }
   }
   function project(pick: boolean, decision?: string) {
+    if (transientView) return privateBoundary()
     if (active || workspaceBusy || workspacePending || boardBusy || !hasWorkspace)
       return notify(
         t(
@@ -2029,6 +2103,12 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       )}
       {view === 'compose' && (
         <Composer
+          temporary={temporary}
+          toggleTemporary={() => {
+            if (!temporary) releaseDraft('compose')
+            else changingDraft()
+            setTemporary(!temporary)
+          }}
           openBoard={showBoard}
           openProject={(pick) => project(pick)}
           recovery={
@@ -2090,6 +2170,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         <Results
           entryPoint={entryPoint?.id === result.id ? entryPoint : undefined}
           run={result}
+          temporary={transientView}
           unsaved={result.id === unsaved?.id}
           resumeProps={{
             clients,
@@ -2128,12 +2209,12 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
                   draftChanged()
                   const { turns: _history, ...pending } = draft
                   followDrafts.current.set(result.id, pending)
-                  if (rememberDrafts) saveFollowUp(result.id, pending)
+                  if (rememberDrafts && !transientView) saveFollowUp(result.id, pending)
                 }}
                 initial={() => followUpDraft(result, nextTurns ?? [])}
                 clients={clients}
                 start={start}
-                saveFlow={(next) => library.saveFlow(next)}
+                saveFlow={(next) => (transientView ? privateBoundary() : library.saveFlow(next))}
                 connect={connect}
                 busy={!!active || workspaceBusy}
                 notify={notify}
@@ -2186,6 +2267,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       {review && (
         <RunReview
           review={review}
+          temporary={transientView}
           setReview={setReview}
           missing={missing}
           only={only}
@@ -2320,10 +2402,14 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   )
   const shell = (
     <Shell
+      catalog={catalog}
+      changeCatalog={acceptCatalog}
       view={view}
       conversationTitle={
         view === 'results' && result
-          ? (result.thread?.turns[0]?.question ?? question(result)).slice(0, 80)
+          ? transientView
+            ? t('临时任务', 'Temporary task')
+            : (result.thread?.turns[0]?.question ?? question(result)).slice(0, 80)
           : undefined
       }
       menu={menu}
@@ -2395,7 +2481,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
 // continuation dialog can read an older snapshot left by an abrupt exit.
 const root = createRoot(document.getElementById('root')!)
 const sourceDraft = linkedSource(readLocalDraft<SavedComposer>('compose'))
-void changeHistory(undefined, false, sourceDraft ? [sourceDraft] : []).then(
+void Promise.all([languageReady, changeHistory(undefined, false, sourceDraft ? [sourceDraft] : [])]).then(
   () => root.render(<App historyUnavailable={false} />),
   () => root.render(<App historyUnavailable={true} />),
 )

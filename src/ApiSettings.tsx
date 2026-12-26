@@ -55,7 +55,12 @@ export function ApiRunPause({ client, onUpdate }: Props) {
           ? t('已暂停，恢复不会自动重发', 'Paused. Resuming will not resend requests.')
           : t('已发出的请求可能计费', 'Requests already sent may incur charges.')}
       </small>
-      <button type="button" className="text" disabled={pending} onClick={change}>
+      <button
+        type="button"
+        className="text"
+        disabled={pending || status.reason === 'external' || (paused && status.reason === 'reviewing')}
+        onClick={change}
+      >
         {pauseLabel(paused)}
       </button>
       {error && (
@@ -172,7 +177,7 @@ export default function ApiSettings({
   const networkEdited =
     draft.enabled !== saved.enabled ||
     (draft.enabled && (!sameAddress || draft.auth !== saved.auth || credentialsEdited))
-  const savedBlocked = saved.corrupt || (saved.auth && !saved.hasCredentials)
+  const savedBlocked = saved.corrupt || (saved.auth && !saved.hasCredentials) || saved.reason === 'reviewing'
   const canQuery =
     client.canDiscover &&
     saved.reason !== 'offline' &&
@@ -191,11 +196,13 @@ export default function ApiSettings({
       : t('沿用当前网络', 'Current network')
   const warning = saved.corrupt
     ? apiError('corrupt')
-    : savedBlocked
-      ? t('请重新输入代理凭据并保存。', 'Enter and save proxy credentials for this session.')
-      : saved.reason && !['paused', 'cooldown', 'api429'].includes(saved.reason)
-        ? apiError(saved.reason)
-        : ''
+    : saved.reason === 'reviewing'
+      ? apiError('reviewing')
+      : savedBlocked
+        ? t('请重新输入代理凭据并保存。', 'Enter and save proxy credentials for this session.')
+        : saved.reason && !['paused', 'cooldown', 'api429'].includes(saved.reason)
+          ? apiError(saved.reason)
+          : ''
 
   function change(delta: Partial<Draft>) {
     setDraft((prev) => prev && { ...prev, ...delta })
@@ -233,7 +240,10 @@ export default function ApiSettings({
       const { settings, client: updated } = reply
       setSaved(settings)
       onUpdate(updated)
-      if (action === 'save' || action === 'clear') {
+      if (action === 'reload') {
+        setDraft(editable(settings))
+        setCredentialsEdited(false)
+      } else if (action === 'save' || action === 'clear') {
         setDraft((prev) =>
           action === 'clear' && prev
             ? {
@@ -280,6 +290,16 @@ export default function ApiSettings({
       }
     }
   }
+
+  if (saved.reason === 'external')
+    return (
+      <div className="api-settings">
+        <p role="alert">{error || apiError('external')}</p>
+        <button className="outline" disabled={!!pending} onClick={() => void run({ action: 'reload' })}>
+          {t('重新读取设置', 'Reload settings')}
+        </button>
+      </div>
+    )
 
   function submit(action: 'save' | 'test', e?: FormEvent) {
     e?.preventDefault()
@@ -334,7 +354,7 @@ export default function ApiSettings({
         <button
           type="button"
           className="outline"
-          disabled={!canPause || (!!pending && saved.paused)}
+          disabled={!canPause || ((!!pending || saved.reason === 'reviewing') && saved.paused)}
           onClick={() => run({ action: saved.paused ? 'resume' : 'pause' })}
         >
           {pauseLabel(saved.paused)}
@@ -481,7 +501,7 @@ export default function ApiSettings({
           <button
             className="text"
             type="button"
-            disabled={needsRepair || disabling || saved.reason === 'offline'}
+            disabled={needsRepair || disabling || saved.reason === 'offline' || saved.reason === 'reviewing'}
             onClick={() => submit('test')}
           >
             <ShieldCheck />{' '}

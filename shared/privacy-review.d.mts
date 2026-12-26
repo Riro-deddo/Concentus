@@ -1,7 +1,7 @@
 export type PrivacyRisk = 'path' | 'network' | 'timezone' | 'credential'
 export function scanPrivacy(text: string): PrivacyRisk[]
 export function maskCredentials(text: string): string
-export function sensitiveText(text: string, known: (text: string) => boolean): boolean
+export function sensitiveText(text: string, known?: (text: string) => boolean): boolean
 export function teamSources(
   spec: import('../src/data').Spec,
   pending: number[],

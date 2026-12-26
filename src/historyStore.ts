@@ -20,6 +20,7 @@ export function cachedCounts() {
     records: committed?.length ?? 0,
     isolated: isolated.length,
     pending: committed?.filter((r) => r.interrupted && !r.resumedBy).length ?? 0,
+    ...(pendingLegacy && { pendingLegacy: true }),
   }
 }
 let notifications: BroadcastChannel | undefined
@@ -170,6 +171,10 @@ const mirrorLimit = 256 * 1024
 type Entry = { head: Run; version: string; generation?: string; parts: number; bytes: number }
 export type HistoryIndex = { revision: string; rows: Entry[]; isolated?: number; pendingLegacy?: boolean }
 type Need = 'all' | string[]
+type Operation = 'cleanup' | 'reconcile'
+const unchecked = new WeakMap<Run[], number>()
+export const unverifiedCopies = (rows: Run[]) => unchecked.get(rows)
+export const historyCleanupVerified = (rows: Run[]) => unverifiedCopies(rows) === 0
 const summaries = new WeakSet<Run>()
 const entries = new WeakMap<Run, Entry>()
 const versions = new WeakMap<Run[], string>()
@@ -364,7 +369,7 @@ async function transact(
   edit?: Edit,
   clearIsolated = false,
   need: Need = [],
-  reconcile = true,
+  operation?: Operation,
 ): Promise<Run[]> {
   const db = await connect()
   return new Promise((resolve, reject) => {
@@ -378,6 +383,8 @@ async function transact(
     let changed = false
     let initialized = false
     let pending = false
+    let indexVerified = false
+    let removedIds: string[] = []
     let recovered: ReturnType<typeof legacy> | undefined
     let legacyRows: Run[] | undefined
     let error: unknown
@@ -408,15 +415,14 @@ async function transact(
         // No readable mirror does not mean an empty mirror. Keep new tasks
         // in IndexedDB independently until the original can be reconciled.
         pending = !!book?.pendingLegacy
-        if (pending && reconcile && !edit && !clearIsolated) {
-          try {
-            recovered = legacy()
-            pending = false
-          } catch {
-            // Future reads will retry without changing the old copy.
-          }
+        // Never merge unreviewed records on focus, export or restart. The
+        // recovery action is explicit, and conflicting copies are isolated.
+        if (pending && operation === 'reconcile' && !edit && !clearIsolated) {
+          recovered = legacy()
+          pending = false
         }
         const finish = (input: Run[]) => {
+          if (pending && (clearIsolated || operation === 'cleanup')) throw new HistoryConflict('legacy')
           let rows = recoverLinks(input, damaged, !book)
           if (recovered) {
             const rescued: unknown[] = []
@@ -455,6 +461,25 @@ async function transact(
               { revision, rows: written, isolated: rejected.length, ...(pending && { pendingLegacy: true }) },
               indexKey,
             )
+            if (operation === 'cleanup') {
+              removedIds = [...old.keys()]
+              // Check the committed index and absence of retired body
+              // chunks without loading another full copy of the archive.
+              const check = table.get(indexKey)
+              const keys = table.getAllKeys()
+              keys.onsuccess = () =>
+                guard(() => {
+                  const bodies = new Set(
+                    keys.result.filter((k) => typeof k === 'string' && k.startsWith('task:')),
+                  )
+                  for (const row of written)
+                    for (let i = 0; i < row.parts; i++) if (!bodies.delete(bodyKey(row, i))) throw Error()
+                  indexVerified =
+                    !bodies.size &&
+                    check.result?.revision === revision &&
+                    (!clearIsolated || !keys.result.includes('unreadable'))
+                })
+            }
           }
           total = historySize(next)
         }
@@ -539,10 +564,8 @@ async function transact(
       })
     tx.onabort = () => {
       clearTimeout(timer)
-      // If the old copy no longer fits, keep it untouched and allow the
-      // newer committed history to be read and backed up independently.
-      if (recovered && (error instanceof DOMException ? error : tx.error)?.name === 'QuotaExceededError')
-        return resolve(transact(undefined, false, need, false))
+      // An aborted reconciliation preserves the pending flag and the
+      // original legacy copy. Only the explicit retry reports the error.
       // A full disk can block migration even though the old database is readable.
       // Keep the original visible and exportable, never acknowledge an aborted write.
       if (legacyRows) {
@@ -563,13 +586,33 @@ async function transact(
       isolated = rejected
       pendingLegacy = pending
       if (!pending && (initialized || changed)) {
-        if (total <= mirrorLimit && !next.some(isSummary)) mirror(JSON.stringify(next))
-        else
-          try {
-            localStorage.removeItem(historyKey)
-          } catch {
-            /* IndexedDB is authoritative */
+        const raw = total <= mirrorLimit && !next.some(isSummary) ? JSON.stringify(next) : null
+        let uncertain = Number(!indexVerified)
+        try {
+          if (raw === null) localStorage.removeItem(historyKey)
+          else mirror(raw)
+          if (operation === 'cleanup') {
+            const copy = localStorage.getItem(historyKey)
+            if (copy !== raw && copy !== null) uncertain++
           }
+        } catch {
+          uncertain++
+        }
+        if (operation === 'cleanup') {
+          // The view also retires drafts on history updates. Check persisted
+          // copies here, before acknowledging the operation to the user.
+          for (const id of removedIds) {
+            const key = 'concentus:draft:v1:follow:' + id
+            try {
+              if (localStorage.getItem(key) === null) continue
+              localStorage.removeItem(key)
+              if (localStorage.getItem(key) !== null) uncertain++
+            } catch {
+              uncertain++
+            }
+          }
+          unchecked.set(committed, uncertain)
+        }
       }
       if (changed) {
         // A large history has no body mirror. The independent revision
@@ -595,14 +638,14 @@ async function transact(
 // write transactions across other windows, even when Web Locks is unavailable.
 let queue: Promise<void> = Promise.resolve()
 let lastSaved = true
-export function changeHistory(edit?: Edit, clearIsolated = false, need: Need = []) {
-  const result = queue.then(() => transact(edit, clearIsolated, need))
+export function changeHistory(edit?: Edit, clearIsolated = false, need: Need = [], operation?: Operation) {
+  const result = queue.then(() => transact(edit, clearIsolated, need, operation))
   queue = result.then(
     () => {
-      if (edit) lastSaved = true
+      if (edit && !operation) lastSaved = true
     },
     (error) => {
-      if (edit && !(error instanceof HistoryConflict)) lastSaved = false
+      if (edit && !operation && !(error instanceof HistoryConflict)) lastSaved = false
     },
   )
   return result
@@ -622,11 +665,39 @@ export function discardUnsavedHistory() {
   lastSaved = true
 }
 
-export function watchHistory(sync: (runs: Run[]) => void) {
+export const retentionKey = 'concentus:history:retention:v1'
+export function watchHistory(sync: (runs: Run[]) => void, protectedId?: () => string | undefined) {
   const repaired = () => sync(readHistory())
   let closed = false
   let refreshing = false
   let again = false
+  let pruning = false
+  function expire() {
+    try {
+      if (
+        closed ||
+        document.hidden ||
+        pruning ||
+        pendingLegacy ||
+        !lastSaved ||
+        !localStorage.getItem(retentionKey)
+      )
+        return
+    } catch {
+      return
+    }
+    pruning = true
+    void import('./historyExpiry')
+      .then(async ({ pruneExpired }) => {
+        if (closed || !lastSaved) return
+        const rows = await pruneExpired(protectedId)
+        if (rows && !closed) sync(rows)
+      })
+      .catch(() => {})
+      .finally(() => {
+        pruning = false
+      })
+  }
   const reload = () => {
     if (closed) return
     if (refreshing) {
@@ -650,11 +721,13 @@ export function watchHistory(sync: (runs: Run[]) => void) {
       })
   }
   function storage(event: StorageEvent) {
+    if (event.key === retentionKey) expire()
     if (event.key === revisionKey && event.newValue === (committed && versions.get(committed))) return
     if (event.key === revisionKey || event.key === historyKey || event.key === null) reload()
   }
   async function foreground() {
     if (document.hidden || refreshing) return
+    expire()
     if (!database) {
       if (committed) reload()
       return
@@ -663,7 +736,7 @@ export function watchHistory(sync: (runs: Run[]) => void) {
       const db = await database
       const request = db.transaction(store).objectStore(store).get(indexKey)
       request.onsuccess = () => {
-        if (pendingLegacy || request.result?.revision !== (committed && versions.get(committed))) reload()
+        if (request.result?.revision !== (committed && versions.get(committed))) reload()
       }
     } catch {
       // Reopen on the next explicit history operation if the DB was closed.
@@ -680,8 +753,11 @@ export function watchHistory(sync: (runs: Run[]) => void) {
   window.addEventListener('pageshow', reload)
   window.addEventListener('focus', foreground)
   document.addEventListener('visibilitychange', foreground)
+  const timer = window.setInterval(expire, 3600000)
+  expire()
   return () => {
     closed = true
+    window.clearInterval(timer)
     notifications?.close()
     notifications = undefined
     window.removeEventListener('storage', storage)

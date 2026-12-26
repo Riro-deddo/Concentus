@@ -17,12 +17,14 @@ import { Modal } from './ui'
 import { BudgetControls, RelayLimitPreview } from './BudgetControls'
 import { TokenEstimate } from './TokenEstimate'
 import { MaterialSummary } from './MaterialSummary'
-import { ApiSummary } from './ApiSummary'
+import { ApiSummary, outboundFields } from './ApiSummary'
+import { PrivacyDecision, useDecision } from './PrivacyDecision'
 import { cascading, hasInputs } from './materialDraft'
 import type { useBudgetPlan } from './useWorkspacePlan'
 
 type Props = {
   review: Spec
+  temporary?: boolean
   setReview: (s: Spec | null) => void
   missing: Step[]
   only: Step[]
@@ -48,6 +50,7 @@ type Props = {
 
 export default function RunReview({
   review,
+  temporary,
   setReview,
   missing,
   only,
@@ -97,6 +100,10 @@ export default function RunReview({
       ? backup
       : undefined
   const recipients = review ? [...review.steps, ...(approvedBackup ? [approvedBackup] : [])] : []
+  const texts = outboundFields({ spec: review, steps: recipients }).map((f) => f.text)
+  const decision = useDecision(missing.length || review.demo ? [] : texts)
+  const [editingCopy, setEditingCopy] = useState(false)
+  const [copied, setCopied] = useState<Spec>()
   const manual = calls.filter((s) => isWeb(s.provider)).length
   const fixedManual = fixed.filter((s) => isWeb(s.provider)).length
   const manualCount = Math.min(manual, budget - fixed.length + fixedManual)
@@ -202,7 +209,38 @@ export default function RunReview({
             </label>
           )}
           {review.demo && <MaterialSummary spec={review} />}
-          <ApiSummary clients={clients} steps={recipients} spec={review} edit={() => setReview(null)} />
+          {temporary && (
+            <small className="temporary-notice">
+              {t(
+                '临时任务 · 不保存对话历史和断点，关闭后无法恢复。',
+                'Temporary task · No chat history or checkpoints. Cannot resume after closing.',
+              )}
+            </small>
+          )}
+          {!review.demo && (
+            <PrivacyDecision
+              review={review}
+              decision={decision}
+              temporary={temporary}
+              onEditing={setEditingCopy}
+              replace={(next) => {
+                setCopied(next)
+                setReview(next)
+                setConsent(undefined)
+              }}
+            />
+          )}
+          {copied === review && (
+            <p role="status">{t('已改用副本，将按下方内容执行。', 'Using the reviewed copy below.')}</p>
+          )}
+          <ApiSummary
+            clients={clients}
+            steps={recipients}
+            spec={review}
+            edit={() => setReview(null)}
+            decision={decision ?? null}
+            temporary={temporary}
+          />
           {confirmRecipients && (
             <label className="material-consent">
               <input
@@ -468,7 +506,12 @@ export default function RunReview({
             </button>
             <button
               className="primary"
-              disabled={budgetPlan.blocked || (confirmRecipients && consent !== review)}
+              disabled={
+                editingCopy ||
+                (!review.demo && (!decision || decision.failed || !!decision.hidden.size)) ||
+                budgetPlan.blocked ||
+                (confirmRecipients && consent !== review)
+              }
               onClick={() => submit(approvedBackup)}
             >
               {t('确认执行', 'Confirm run')}

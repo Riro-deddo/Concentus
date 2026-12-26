@@ -33,6 +33,7 @@ export type BoardState = {
 }
 type Snapshot = {
   board?: BoardState
+  hidden?: string
   active?: boolean
   current?: string
   currentMessage?: number
@@ -49,7 +50,14 @@ type Action =
   | { action: 'post'; requestId: string; revision: number; to: string; text: string; replyTo?: number }
   | { action: 'pin' | 'delete'; message: number }
   | { action: 'clear' | 'stop' }
-  | { action: 'start'; calls: number; usd?: number; once?: true; connectionStamp?: string }
+  | {
+      action: 'start'
+      calls: number
+      usd?: number
+      once?: true
+      connectionStamp?: string
+      reviewedQueue: true
+    }
 
 export const memberKey = (m: Member) => m.provider + ':' + m.model
 export function providerOf(key: string) {
@@ -102,6 +110,7 @@ export function useBoard(id: string, onBusy: (busy: boolean) => void) {
   const [readError, setReadError] = useState('')
   const sequence = useRef(0)
   const revision = useRef<number>(undefined)
+  const hidden = useRef<string>(undefined)
   const writing = useRef<AbortController>(undefined)
   const reading = useRef(false)
   const busy = !!snapshot.active || !!pending
@@ -121,18 +130,23 @@ export function useBoard(id: string, onBusy: (busy: boolean) => void) {
           action: 'read',
           language: language(),
           knownRevision: revision.current,
+          knownHidden: hidden.current,
         },
         AbortSignal.timeout(12000),
       )
       const data: Snapshot = await res.json()
       if (token !== sequence.current) return
-      if (data.board) revision.current = data.board.revision
+      if (data.board) {
+        revision.current = data.board.revision
+        hidden.current = data.hidden
+      }
       if (data.stopped && !data.board) {
         revision.current = undefined
         setSnapshot({ active: false })
       } else if (data.board || data.unchanged)
         setSnapshot((last) =>
           (data.unchanged || last.board?.revision === data.board?.revision) &&
+          last.hidden === data.hidden &&
           last.active === data.active &&
           last.current === data.current &&
           last.currentMessage === data.currentMessage &&
@@ -203,6 +217,7 @@ export function useBoard(id: string, onBusy: (busy: boolean) => void) {
       if (token !== sequence.current) return false
       if (data.board) {
         revision.current = data.board.revision
+        hidden.current = data.hidden
         setSnapshot(data)
       } else if (data.stopped) {
         revision.current = undefined

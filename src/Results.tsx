@@ -717,6 +717,7 @@ function phase(run: Run) {
 export function Results({
   run,
   unsaved,
+  temporary,
   active,
   entryPoint,
   edit,
@@ -728,6 +729,7 @@ export function Results({
   entryPoint?: SendOrigin
   followUp?: ReactNode
   unsaved?: boolean
+  temporary?: boolean
   run: Run
   active: boolean
   edit: () => void
@@ -775,7 +777,9 @@ export function Results({
         <section key={run.id} className="chat-latest" aria-label={t('当前问答', 'Current exchange')}>
           <Prompt text={question(run)} />
           <MaterialSummary spec={run} />
-          {!active && !unsaved && <ResumeTask key={'resume-' + run.id} source={run} {...resumeProps} />}
+          {!active && !unsaved && !temporary && (
+            <ResumeTask key={'resume-' + run.id} source={run} {...resumeProps} />
+          )}
 
           {run.team?.live ? (
             <LiveDiscussion
@@ -815,6 +819,7 @@ export function Results({
             <div className="line conversation-bar">
               <h1>
                 {ModeIcon && <ModeIcon aria-hidden />}
+                {temporary && t('临时任务 · ', 'Temporary · ')}
                 {runTitle(run)}
               </h1>
               {!active && (
@@ -823,7 +828,7 @@ export function Results({
                     <Pencil />
                     <span>{editLabel}</span>
                   </button>
-                  <button onClick={saveFlow} aria-label={saveLabel} title={saveLabel}>
+                  <button onClick={saveFlow} disabled={temporary} aria-label={saveLabel} title={saveLabel}>
                     <BookmarkPlus />
                     <span>{saveLabel}</span>
                   </button>

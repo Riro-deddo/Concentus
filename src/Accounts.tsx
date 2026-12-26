@@ -110,6 +110,7 @@ export function AuthForm({
   const [advanced, setAdvanced] = useState(false)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
+  const [reviewKey, setReviewKey] = useState<string>()
   const [model, setModel] = useState(models[0] || '')
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
@@ -118,7 +119,8 @@ export function AuthForm({
     const fields = Object.fromEntries(new FormData(form))
     setPending(true)
     setError('')
-    const request = api('connect', { provider: id, ...fields })
+    const request = api('connect', { provider: id, ...fields, ...(reviewKey && { reviewKey }) })
+    setReviewKey(undefined)
     const secret = form.querySelector<HTMLInputElement>('input[type="password"]')!
     secret.value = ''
     try {
@@ -139,6 +141,7 @@ export function AuthForm({
       )
       close()
     } catch (err) {
+      setReviewKey((err as Error & { reviewKey?: string }).reviewKey)
       setError((err as Error).message)
       secret.focus()
       if (!service) refresh()
@@ -297,6 +300,17 @@ export function AuthForm({
           <p role="alert" className="error">
             {systemText(error)}
           </p>
+        )}
+        {reviewKey && (
+          <label className="key-confirm">
+            <input type="checkbox" required />
+            {t(
+              '我已确认这把密钥也适用于 ' + source.name + '，允许与该服务共用。',
+              'I verified this key also works with ' +
+                source.name +
+                ' and allow sharing it with that service.',
+            )}
+          </label>
         )}
         <div className="actions">
           <button className="outline" type="button" disabled={pending} onClick={close}>

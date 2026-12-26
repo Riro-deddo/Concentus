@@ -10,7 +10,9 @@ import {
   type BudgetSummary,
 } from '../shared/budget-controls.mjs'
 
+export type WorkspaceExport = { path: string; kind: 'history' | 'isolated' | 'diagnostics' | 'task' }
 type Preview = {
+  exports?: WorkspaceExport[]
   stamp: string
   context: ContextPlan
   budget: BudgetSummary

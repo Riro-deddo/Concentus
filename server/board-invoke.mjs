@@ -130,13 +130,24 @@ export function createBoardInvoker({ members, language, calls, usd, clients }) {
       )
   }
 
-  async function invoke({ member, messages, read, signal, onStart, onCharge, onWithdraw, onSent }) {
+  async function invoke({
+    member,
+    messages,
+    read,
+    signal,
+    checkSource,
+    onStart,
+    onCharge,
+    onWithdraw,
+    onSent,
+  }) {
     signal.throwIfAborted()
     const self = typeof member === 'string' ? member : validWorkspaceStep(member) && key(member)
     const route = routes.get(self)
     if (!route || charges.length >= calls)
       throw new BudgetError(t('模型或调用次数超出批准范围。', 'Model or call count outside this approval.'))
     const context = turn(self, routes, messages, read, t)
+    checkSource?.(context.source, context.prompt)
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(300_000)])
     const { step } = route
     const plan = prepare(step)

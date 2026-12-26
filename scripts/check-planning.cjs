@@ -19,6 +19,7 @@ async function check() {
   const proposed = 'export const total = 2'
   await writeFile(file, original)
   await writeFile(join(root, 'private.md'), 'SECRET_FIXTURE')
+  await writeFile(join(root, 'renamed.json'), '{"format":"concentus-history-v2","runs":["PRIOR_TASK"]}')
   await writeFile(join(root, '.env'), 'NEVER_LIST_THIS')
   await writeFile(join(root, 'values.json'), '{"expected":2}')
   await writeFile(
@@ -113,10 +114,11 @@ async function check() {
       await page.goto(url)
       await l('.service .on').waitFor({ state: 'attached' })
       const home = (action, value, revision) =>
-        page.evaluate(
-          (detail) => window.dispatchEvent(new CustomEvent('concentus:home', { detail })),
-          { action, value, revision },
-        )
+        page.evaluate((detail) => window.dispatchEvent(new CustomEvent('concentus:home', { detail })), {
+          action,
+          value,
+          revision,
+        })
       // The very next keystroke after a native chat shortcut belongs in the
       // existing draft, even when a frame is queued before React commits.
       const returnToChat = async () => {
@@ -152,13 +154,8 @@ async function check() {
       assert.notEqual(list.revision, previous.revision)
       assert.deepEqual(Object.keys(list).sort(), ['paths', 'revision', 'truncated'])
       assert.equal(list.truncated, false)
-      assert.deepEqual(await page.evaluate(rev => window.concentusHomeFiles(rev).paths, list.revision), [])
-      assert.deepEqual(list.paths, [
-        'private.md',
-        'sum.mjs',
-        'sum.test.mjs',
-        'values.json',
-      ])
+      assert.deepEqual(await page.evaluate((rev) => window.concentusHomeFiles(rev).paths, list.revision), [])
+      assert.deepEqual(list.paths, ['private.md', 'sum.mjs', 'sum.test.mjs', 'values.json'])
       await home('matches', 'sum mjs', list.revision)
       await l('.ws-search input:focus').waitFor()
       assert.equal(await l('.ws-file').count(), 2)
@@ -180,6 +177,14 @@ async function check() {
       await click('项目记忆')
       await home('chat')
       await label('项目笔记').waitFor()
+      const blockedNote = 'sk-' + '9b'.repeat(20)
+      await label('项目笔记').fill(blockedNote)
+      await click('保存记忆')
+      await l('.ws-memory-editor .error').filter({ hasText: '笔记未保存' }).waitFor()
+      assert.equal(
+        await page.evaluate((text) => JSON.stringify(localStorage).includes(text), blockedNote),
+        false,
+      )
       await label('项目笔记').fill('First note')
       await click('保存记忆')
       const other = await context.newPage()
@@ -210,6 +215,21 @@ async function check() {
       await click('完成')
       await l('.ws-context > summary').click()
       await label('排除此文件').check()
+      await label('工作区任务').fill('修正 sum.mjs 的计算')
+      await label('选择 renamed.json').check()
+      const consent = l('.ws-export-consent')
+      await consent.waitFor()
+      assert.match(await consent.innerText(), /历史备份/)
+      assert.match(await consent.innerText(), /Codex/i)
+      assert.doesNotMatch(await consent.innerText(), /PRIOR_TASK/)
+      assert.ok(await button('开始执行').isDisabled())
+      await consent.locator('input').check()
+      assert.ok(await button('开始执行').isEnabled())
+      await label('工作区任务').fill('修正 sum.mjs 的计算结果')
+      await consent.waitFor()
+      assert.equal(await consent.locator('input').isChecked(), false)
+      assert.ok(await button('开始执行').isDisabled())
+      await label('选择 renamed.json').uncheck()
       await label('工作区任务').fill('修正 sum.mjs 的计算')
       await l('.ws-compose .budget-control summary').click()
       await label('最多调用次数').fill('1')
@@ -529,6 +549,7 @@ async function check() {
       }
       assert.match(await l('.budget-report:visible').first().innerText(), /费用未知/)
       await l('.language-switch').click()
+      await l('.budget-report:visible').first().filter({ hasText: 'unknown cost' }).waitFor()
       await page.setViewportSize({ width: 390, height: 844 })
       await layout()
       assert.match(await l('.budget-report:visible').first().innerText(), /unknown cost/)

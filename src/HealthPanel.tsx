@@ -172,7 +172,15 @@ export default function HealthPanel({ clients, onRefresh, status, online, watchi
         watching: !!watching,
         clients: local,
         ready,
-        storage: { status: state, records, pending, isolated, usage, quota },
+        storage: {
+          status: state,
+          records,
+          pending,
+          isolated,
+          usage,
+          quota,
+          ...(storage.pendingLegacy && { pendingLegacy: true }),
+        },
         updates: updates.phase,
         ...(status?.lastUpdate && {
           lastUpdate: {
@@ -284,13 +292,23 @@ export default function HealthPanel({ clients, onRefresh, status, online, watchi
             {used !== undefined && t(' · 已用 ' + used + '%', ' · ' + used + '% used')}
           </p>
         )}
-        {storage && storageState !== 'ok' && (
+        {storage?.pendingLegacy ? (
           <p>
             {t(
-              '请先备份历史，再检查存储权限和可用空间。',
-              'Back up history before checking storage access and free space.',
+              '旧版历史尚未合并。请到设置中的本地存储核对。当前备份不含旧版记录。',
+              'Older history is waiting for review in Settings → Local storage. Current backups exclude those records.',
             )}
           </p>
+        ) : (
+          storage &&
+          storageState !== 'ok' && (
+            <p>
+              {t(
+                '请先备份历史，再检查存储权限和可用空间。',
+                'Back up history before checking storage access and free space.',
+              )}
+            </p>
+          )
         )}
       </section>
       <section>

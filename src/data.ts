@@ -637,6 +637,7 @@ export async function api(path: string, body?: object, signal?: AbortSignal) {
     const message = systemText(data.error || t('请求失败', 'Request failed'))
     throw Object.assign(Error(message), {
       status: response.status,
+      ...(path === 'connect' && typeof data.reviewKey === 'string' && { reviewKey: data.reviewKey }),
       ...(path.startsWith('network/') && { code: data.code, settings: data.settings, client: data.client }),
     })
   }

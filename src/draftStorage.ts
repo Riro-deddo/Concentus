@@ -27,7 +27,33 @@ export function readLocalDraft<T>(id: string) {
   if (tracked(id)) revisions.set(id, before)
   return value
 }
+const writes = new Map<string, Promise<boolean | undefined>>()
+export async function flushDrafts() {
+  while (writes.size) await Promise.all(writes.values())
+}
+export async function saveCheckedDraft(id: string, value: unknown) {
+  if (!draftsEnabled()) return
+  const previous = raw(id)
+  const job = import('./privacyGate')
+    .then(async (m) => (await m.blockedFields([JSON.stringify(value)], AbortSignal.timeout(8000)))[0])
+    .catch(() => undefined)
+  writes.set(id, job)
+  const blocked = await job
+  // Never release another tab's draft or replace a newer version after I/O.
+  if (writes.get(id) !== job) return
+  writes.delete(id)
+  if (previous !== raw(id) || !draftsEnabled()) return
+  if (blocked === false) saveLocalDraft(id, value)
+  else {
+    // Closing or reloading can interrupt the check. Preserve the last verified
+    // revision on transport failure without ever writing the unverified one.
+    if (blocked) releaseDraft(id)
+    void import('./privacyEvents').then((m) => m.recordPrivacyEvent('notSaved')).catch(() => {})
+    window.dispatchEvent(new Event('concentus:draft-private'))
+  }
+}
 export function releaseDraft(id: string) {
+  writes.delete(id)
   if (revisions.has(id) && raw(id) === revisions.get(id)) cache()?.drop(id)
   revisions.delete(id)
 }
@@ -67,7 +93,10 @@ export function submittedDraft(id: string, task: string, source?: string) {
     // Draft tracking is optional. Preserve the original when storage is full.
   }
 }
-export const dropLocalDraft = (id: string) => cache()?.drop(id)
+export function dropLocalDraft(id: string) {
+  writes.delete(id)
+  cache()?.drop(id)
+}
 export function saveLocalDraft(id: string, value: unknown) {
   const local = cache()
   if (!local?.enabled()) return false
@@ -114,6 +143,7 @@ export function reviewOpen() {
 }
 let expiry = 0
 function clearDrafts() {
+  writes.clear()
   revisions.clear()
   window.clearTimeout(expiry)
   expiry = 0

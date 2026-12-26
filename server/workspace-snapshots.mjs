@@ -17,6 +17,8 @@ const lifetime = days * 86400000
 const limit = 20
 const maxBytes = 4 * 1024 * 1024
 const pattern = /^\d{13}-[a-f\d-]{36}\.backup$/
+const temporary = /^\d{13}-[a-f\d]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}\.backup\.tmp$/
+const writing = new Set()
 const project = /^[0-9a-f]{64}$/
 
 function failed() {
@@ -78,13 +80,36 @@ function validId(id) {
   if (typeof id !== 'string' || !pattern.test(id) || Date.now() - Number(id.slice(0, 13)) >= lifetime)
     invalid()
 }
-async function records(dir) {
-  const all = (await readdir(dir, { withFileTypes: true }))
+async function records(dir, summary) {
+  const entries = await readdir(dir, { withFileTypes: true })
+  const all = entries
     .filter((e) => e.isFile() && pattern.test(e.name))
     .map((e) => e.name)
     .sort()
     .reverse()
   const now = Date.now()
+  // A crash can leave an unfinished encrypted write. Require both an old
+  // app-owned ID and old mtime. Never follow a link or touch a live writer.
+  for (const entry of entries) {
+    if (!entry.isFile() || !temporary.test(entry.name) || now - Number(entry.name.slice(0, 13)) < lifetime)
+      continue
+    const path = join(dir, entry.name)
+    try {
+      const stat = await lstat(path)
+      if (
+        !stat.isFile() ||
+        stat.nlink !== 1 ||
+        stat.size > maxBytes ||
+        writing.has(path) ||
+        now - stat.mtimeMs < lifetime
+      )
+        continue
+      await unlink(path)
+      if (summary) summary.temporaryRemoved++
+    } catch (error) {
+      if (summary && error.code !== 'ENOENT') summary.temporaryFailed++
+    }
+  }
   const keep = []
   for (const id of all) {
     if (now - Number(id.slice(0, 13)) < lifetime && keep.length < limit) keep.push(id)
@@ -95,15 +120,20 @@ async function records(dir) {
 
 // Clean only names owned by this component. A forgotten project must also age out.
 export async function pruneSnapshots(dataDir) {
-  if (!dataDir) return
+  const summary = { temporaryRemoved: 0, temporaryFailed: 0 }
+  if (!dataDir) return summary
   const parent = await realpath(dataDir).catch(() => undefined)
-  if (!parent) return
+  if (!parent) return summary
   const base = join(parent, 'workspace-snapshots')
-  if (!(await lstat(base).catch(() => null))?.isDirectory()) return
+  if (!(await lstat(base).catch(() => null))?.isDirectory()) return summary
   await directory(base)
   for (const child of await readdir(base, { withFileTypes: true })) {
-    if (child.isDirectory() && project.test(child.name)) await records(join(base, child.name)).catch(() => {})
+    if (child.isDirectory() && project.test(child.name)) {
+      const dir = await directory(join(base, child.name)).catch(() => undefined)
+      if (dir) await records(dir, summary).catch(() => {})
+    }
   }
+  return summary
 }
 async function storage(dataDir, session) {
   if (!dataDir || !project.test(session.projectKey)) throw failed()
@@ -135,11 +165,13 @@ async function store(dataDir, session, changes, kind) {
   const encrypted = Buffer.concat([iv, body, cipher.final(), cipher.getAuthTag()])
   if (encrypted.length > maxBytes) throw failed()
   const temp = path + '.tmp'
+  writing.add(temp)
   try {
     await writeFile(temp, encrypted, { flag: 'wx', mode: 0o600, flush: true })
     await rename(temp, path)
   } finally {
     await unlink(temp).catch(() => {})
+    writing.delete(temp)
   }
   return { dir, path }
 }

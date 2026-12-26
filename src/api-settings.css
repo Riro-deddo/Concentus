@@ -158,3 +158,13 @@ dialog:has(.api-settings) {
     position: static;
   }
 }
+dialog .key-confirm {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55em;
+}
+dialog .key-confirm input {
+  width: 1em;
+  margin: 0.2em 0 0;
+  flex: none;
+}

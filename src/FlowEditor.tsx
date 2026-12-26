@@ -95,17 +95,35 @@ export function FlowEditor({
     field.current?.select()
   }, [removing])
   const canSave = !!name.trim() && (!configure || (enoughModels && validBudget && !callBudgetError(draft)))
-  function write(remove = false) {
+  const pending = useRef(false)
+  useEffect(
+    () => () => {
+      pending.current = false
+    },
+    [],
+  )
+  async function write(remove = false) {
+    if (pending.current) return
     try {
       if (remove) return commit(null)
       const id = update ? original.id : crypto.randomUUID()
-      commit(
-        configure
-          ? snapshotFlow({ ...draft, prompt }, name, id)
-          : { ...flow, id, name: name.trim(), prompt, updatedAt: Date.now() },
-      )
+      const next = configure
+        ? snapshotFlow({ ...draft, prompt }, name, id)
+        : { ...flow, id, name: name.trim(), prompt, updatedAt: Date.now() }
+      pending.current = true
+      const { safeToStore } = await import('./privacyGate')
+      if (!(await safeToStore(JSON.stringify(next))))
+        throw Error(
+          t(
+            '已暂停保存，请移除凭据并检查本地服务。',
+            'Save paused. Remove credentials and check the local service.',
+          ),
+        )
+      if (pending.current) commit(next)
     } catch (e) {
       setError((e as Error).message)
+    } finally {
+      pending.current = false
     }
   }
   if (removing && flow)

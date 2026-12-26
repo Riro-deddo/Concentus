@@ -18,6 +18,7 @@ import { language, setLanguage, t } from './i18n'
 import { setDraftPreference, useDraftPreference } from './draftStorage'
 import { onDemand } from './onDemand'
 import type { Client } from './data'
+import type { Catalog } from './catalog'
 
 const PrivacyCenter = onDemand(() => import('./PrivacyCenter').then((m) => m.default))
 
@@ -103,6 +104,8 @@ function DesktopDownloads({ desktop }: { desktop: boolean }) {
 
 type Props = {
   clients: Client[]
+  catalog?: Catalog
+  changeCatalog: (snapshot: Catalog) => void
   dark: boolean
   desktop: boolean
   toggle: () => void
@@ -115,7 +118,14 @@ type Props = {
 
 export default function SettingsPanel(p: Props) {
   const [privacy, setPrivacy] = useState(false)
-  if (privacy) return <PrivacyCenter clients={p.clients} back={() => setPrivacy(false)} />
+  if (privacy) return (
+    <PrivacyCenter
+      clients={p.clients}
+      catalog={p.catalog}
+      changeCatalog={p.changeCatalog}
+      back={() => setPrivacy(false)}
+    />
+  )
   return (
     <div className="settings-list">
       <label className="language-setting">

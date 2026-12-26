@@ -2,6 +2,7 @@ import { isCloud, type Client, type Spec, type Step, sources } from './data'
 import { t } from './i18n'
 import { PrivacyPreview, type PrivacyField } from './PrivacyPreview'
 import { cascading, hasInputs } from './materialDraft'
+import type { Decision } from './PrivacyDecision'
 import './materials.css'
 
 type Props = {
@@ -11,6 +12,8 @@ type Props = {
   spec: Spec
   context?: PrivacyField[]
   edit?: () => void
+  decision?: Decision | null
+  temporary?: boolean
 }
 
 // The caller supplies the remaining routes, including any approved backup.
@@ -65,8 +68,12 @@ export function ApiSummary(props: Props) {
           <b>{t('附件与引用', 'Attachments & references')}</b>
           <small>
             {t(
-              '展开「发送预览」核对文字与接收范围。共享文字会保存在本机任务历史和断点中。',
-              'Open Send preview to check text and recipients. Shared text is saved in local history and checkpoints.',
+              props.temporary
+                ? '临时任务不写入对话历史和断点。请核对资料接收范围。'
+                : '展开「发送预览」核对文字与接收范围。共享文字会保存在本机任务历史和断点中。',
+              props.temporary
+                ? 'This temporary task creates no chat history or checkpoint. Check material recipients.'
+                : 'Open Send preview to check text and recipients. Shared text is saved in local history and checkpoints.',
             )}
           </small>
           {cascading(active) && (
@@ -79,7 +86,13 @@ export function ApiSummary(props: Props) {
           )}
         </section>
       )}
-      <PrivacyPreview providers={providers} fields={outboundFields(props)} note={note} edit={edit} />
+      <PrivacyPreview
+        providers={providers}
+        fields={outboundFields(props)}
+        note={note}
+        edit={edit}
+        decision={props.decision}
+      />
     </>
   )
 }

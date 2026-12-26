@@ -91,11 +91,14 @@ export function createConnections({
   locationTransport = fetchProxyLocation,
 } = {}) {
   const sessions = new Map()
+  const keyReviews = new Map()
+  let ratingKey = () => false
+  let hasRatingKey = () => false
   function containsApiKey(text, host = false) {
     for (const { key } of sessions.values()) {
       if (text.includes(host ? key.toLowerCase() : key)) return true
     }
-    return false
+    return ratingKey(text, host)
   }
   function containsKnownSecret(text) {
     if (containsApiKey(text)) return true
@@ -104,6 +107,7 @@ export function createConnections({
   }
   // Check actual output, including late additions from relay, review and board
   // turns. Keep the authentication headers separate from the text to be sent.
+  const privacyRisk = (text) => sensitiveText(text, containsKnownSecret)
   function checkApiPayload({ model, prompt, language }) {
     if (sensitiveText(prompt, containsKnownSecret) || sensitiveText(model, containsKnownSecret))
       throw apiError('sensitive', language)
@@ -126,7 +130,8 @@ export function createConnections({
           const session = sessions.get(id)
           if (kind === 'route') {
             changed(id)
-            if (networks.get(id).status().enabled) cancelIconSync?.()
+            const route = networks.get(id).status()
+            if (route.enabled || ['external', 'reviewing', 'corrupt'].includes(route.reason)) cancelIconSync?.()
           }
           if (!session) return
           session.controller?.abort()
@@ -157,7 +162,7 @@ export function createConnections({
       signal.throwIfAborted()
       throw transportError(error, proxy)
     }
-    if (signal.aborted || sessions.get(id) !== session) {
+    if (network.staleProfile() || signal.aborted || sessions.get(id) !== session) {
       await response.body?.cancel().catch(() => {})
       throw apiError('stale')
     }
@@ -429,6 +434,7 @@ export function createConnections({
     return ids.map(info)
   }
   function forget(provider) {
+    keyReviews.clear()
     networks.get(provider).changeKey(undefined)
     sessions.get(provider)?.controller?.abort()
     sessions.delete(provider)
@@ -442,10 +448,12 @@ export function createConnections({
         ? ['email', 'password']
         : provider === 'pangu'
           ? ['domain', 'username', 'password', 'model']
-          : ['apiKey', 'model']
+          : ['apiKey', 'model', 'reviewKey']
     if (Object.keys(input).some((k) => k !== 'provider' && !fields.includes(k)))
       throw new ConnectionError('连接参数不正确，请选择对应的认证方式。')
     if (account) {
+      if (fields.some((field) => typeof input[field] === 'string' && containsKnownSecret(input[field])))
+        throw new ConnectionError('此处不能使用模型或评分服务的密钥。请核对接收方。')
       changed(provider)
       await account.connect(Object.fromEntries(fields.map((k) => [k, input[k]])))
       changed(provider)
@@ -458,12 +466,31 @@ export function createConnections({
     if (typeof selected !== 'string' || !validModel.test(selected) || selected.includes(apiKey.trim()))
       throw new ConnectionError('请指定有效的模型 ID 或接入点 ID。')
     if (containsKnownSecret(selected)) throw apiError('credentials')
+    if (ratingKey(apiKey.trim())) throw new ConnectionError('此处不能使用评分服务的密钥。请核对接收方。')
     for (const network of networks.values())
-      if (network.conflictsWithKey(apiKey.trim())) throw apiError('credentials')
+      if (network.conflictsWithKey(apiKey.trim()) || network.containsSecret(apiKey.trim()))
+        throw apiError('credentials')
     if (sessions.get(provider)?.key === apiKey.trim()) {
       sessions.get(provider).model = selected
       return info(provider)
     }
+    // A shared gateway can use one key intentionally. Require a second entry
+    // bound to the same destination and existing source session. Never retain
+    // the submitted value while awaiting that user's confirmation.
+    const review = keyReviews.get(provider)
+    keyReviews.delete(provider)
+    for (const [source, session] of sessions) {
+      if (source === provider || !apiKey.trim().includes(session.key)) continue
+      if (session.key !== apiKey.trim())
+        throw new ConnectionError('此处不能使用模型或评分服务的密钥。请核对接收方。')
+      if (review?.source === source && review.id === input.reviewKey && review.until > Date.now()) break
+      const id = randomUUID()
+      keyReviews.set(provider, { id, source, until: Date.now() + 120000 })
+      throw Object.assign(new ConnectionError('此密钥已用于其他模型连接。请核对目标服务并重新输入。'), {
+        reviewKey: id,
+      })
+    }
+    keyReviews.clear()
     networks.get(provider).changeKey(apiKey.trim())
     sessions.set(provider, {
       key: apiKey.trim(),
@@ -490,6 +517,9 @@ export function createConnections({
   async function invoke(step) {
     const { provider, model, prompt, signal, tokenLimit, onUsage } = step
     const onDelta = !tokenLimit && typeof step.onDelta === 'function' ? step.onDelta : undefined
+    // Recheck the assembled prompt, including replies produced after approval.
+    // Account routes and CLIs must not inherit another connection's credentials.
+    checkApiPayload(step)
     const account = accounts.get(provider)
     if (account)
       return account.invoke({
@@ -504,7 +534,6 @@ export function createConnections({
     if (!session) throw Error('请先到「模型连接」配置 API Key。')
     const network = networks.get(provider)
     const route = network.begin(signal)
-    checkApiPayload(step)
     let response
     try {
       const { headers, body } = requestParts(
@@ -605,6 +634,20 @@ export function createConnections({
   return {
     connectionRevision,
     checkApiPayload,
+    privacyRisk,
+    hasPrivateValues: () =>
+      sessions.size > 0 || hasRatingKey() || Array.from(networks.values()).some((n) => n.hasPrivateValues()),
+    bindRatings(library) {
+      if (!library?.containsRatingKey) return
+      ratingKey = library.containsRatingKey
+      hasRatingKey = library.hasRatingKey ?? (() => true)
+      library.checkRatingKey((candidate) => {
+        for (const { key } of sessions.values()) if (candidate.includes(key)) return true
+        for (const network of networks.values())
+          if (network.conflictsWithKey(candidate) || network.containsSecret(candidate)) return true
+        return false
+      })
+    },
     // The public catalog shares a host with a model API. It follows the same
     // route even before sign-in, with no model key, task data or billing state.
     async fetchDirectory(url, init) {
@@ -615,7 +658,7 @@ export function createConnections({
     localIcons() {
       for (const network of networks.values()) {
         const state = network.status()
-        if (state.enabled || state.reason === 'corrupt') return true
+        if (state.enabled || ['external', 'reviewing', 'corrupt'].includes(state.reason)) return true
       }
       return false
     },

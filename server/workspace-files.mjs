@@ -17,6 +17,7 @@ import { homedir, tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import cloud from '../shared/cloud.json' with { type: 'json' }
+import { sensitiveText } from '../shared/privacy-review.mjs'
 
 export class WorkspaceFileError extends Error {
   constructor(zh, en) {
@@ -247,10 +248,45 @@ async function read(root, path, onMode) {
   }
 }
 
-export async function openFolder(absolutePath, inspect, signal) {
+// These are ordinary user-owned exports, not the application's live storage.
+// Keep them available for an explicit per-file decision. Never infer permission
+// from a bulk operation, a file extension or a prior run.
+export function exportKind(path, text) {
+  const name = path.split('/').at(-1)
+  if (
+    /^Concentus-\d{13}(?: ?\(\d+\))?\.md$/i.test(name) ||
+    (/^\s*# Concentus · [^\r\n]+/i.test(text) && /^## (执行记录|Execution log)\s*$/im.test(text))
+  )
+    return 'task'
+  const named =
+    /^Concentus-(history|isolated|diagnostics)(?:[-_ ]\d{4}-\d\d-\d\d)?(?: ?\(\d+\))?\.json$/i.exec(name)
+  if (named) return named[1].toLowerCase()
+  if (!text || !/^\s*\{/.test(text)) return
+  try {
+    const data = JSON.parse(text.trim())
+    if (['concentus-history-v1', 'concentus-history-v2'].includes(data.format)) return 'history'
+    if (Array.isArray(data.isolated) && Object.keys(data).length === 1) return 'isolated'
+    if (
+      data.schema === 1 &&
+      typeof data.version === 'string' &&
+      typeof data.platform === 'string' &&
+      Array.isArray(data.clients) &&
+      data.storage &&
+      typeof data.storage === 'object' &&
+      Object.hasOwn(data, 'scans') &&
+      Object.hasOwn(data, 'updates')
+    )
+      return 'diagnostics'
+  } catch {
+    // A code fragment or an ordinary text file need not be JSON.
+  }
+}
+
+export async function openFolder(absolutePath, inspect, signal, privatePath = sensitiveText) {
   try {
     const root = await folder(absolutePath)
     const files = []
+    const exports = []
     const dirs = ['']
     let visited = 0
     let truncated = false
@@ -273,7 +309,7 @@ export async function openFolder(absolutePath, inspect, signal) {
         }
         if (!allowedPart(item.name) || item.isSymbolicLink()) continue
         const path = dir ? dir + '/' + item.name : item.name
-        if (path.length > 240) continue
+        if (path.length > 240 || privatePath(path)) continue
         if (item.isDirectory()) {
           if (!privateStorage(join(root, path))) dirs.push(path)
         } else if (item.isFile() && allowedPath(path)) {
@@ -285,13 +321,15 @@ export async function openFolder(absolutePath, inspect, signal) {
             continue
           }
           if (content !== null) {
+            const kind = exportKind(path, content)
+            if (kind) exports.push({ path, kind })
             files.push(path)
-            inspect?.(path, content)
+            inspect?.(path, content, kind)
           }
         }
       }
     }
-    return { root, files: files.sort(), truncated }
+    return { root, files: files.sort(), truncated, ...(exports.length && { exports }) }
   } catch (e) {
     signal?.throwIfAborted()
     throw safeError(e)

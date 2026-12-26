@@ -23,10 +23,15 @@ export type ApiReply = { settings: ApiSettings; client: Client }
 export type ApiIssue = Error & Partial<ApiReply> & { code?: string }
 export type ApiAction =
   | { action: 'test' | 'save'; settings: SettingsInput & { username?: string; password?: string } }
-  | { action: 'pause' | 'resume' | 'clear' | 'query' }
+  | { action: 'pause' | 'resume' | 'clear' | 'query' | 'reload' }
 
 // Only present known, local messages. A proxy response must never surface in the UI.
 const errors: Record<string, [string, string]> = {
+  external: [
+    '网络设置已在另一服务中更改。此连接已停止。请重新读取并核对后保存。',
+    'Another service changed these settings. This connection is blocked. Reload, review and save to continue.',
+  ],
+  reviewing: ['请核对并保存已重新读取的网络设置。', 'Review and save the reloaded network settings.'],
   directTest: [
     '请先保存关闭代理的设置，再测试当前网络。',
     'Save with the proxy off before testing the current network.',

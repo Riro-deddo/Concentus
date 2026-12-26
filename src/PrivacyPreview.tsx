@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { scanPrivacy, type PrivacyRisk } from '../shared/privacy-review.mjs'
 import { isCloud, isWeb, sources, type Provider } from './data'
 import { t } from './i18n'
+import { useDecision, type Decision } from './PrivacyDecision'
 import './privacy-preview.css'
 
 export type PrivacyField = {
@@ -13,6 +14,7 @@ export type PrivacyField = {
 
 type Props = {
   providers: string[]
+  decision?: Decision | null
   fields: PrivacyField[]
   note?: string
   children?: ReactNode
@@ -43,14 +45,15 @@ export function riskLabel(risk: PrivacyRisk) {
 
 // Only fixed source labels and known provider names enter a notice. Remove
 // suspect fields in full, including multiline secrets and escaped JSON.
-function reviewFields({ providers, fields }: Props) {
+function reviewFields({ providers, fields, decision }: Props) {
   return fields
     .filter((f) => (!f.provider || providers.includes(f.provider)) && (f.text || f.risks?.length))
     .map(({ label, text, provider, risks }) => {
       const found = new Set([...scanPrivacy(text), ...(risks ?? [])])
+      if (decision?.hidden.has(text) && !decision.failed) found.add('credential')
       return {
         title: label + (provider ? ' · ' + providerName(provider) : ''),
-        text: found.has('credential') ? undefined : text,
+        text: !decision || found.has('credential') || decision.hidden.has(text) ? undefined : text,
         warning: [...found].map(riskLabel).join(t('、', ', ')),
       }
     })
@@ -60,8 +63,12 @@ export function PrivacyPreview(props: Props) {
   const [open, setOpen] = useState(false)
   const { edit, note, children } = props
   const providers = [...new Set(props.providers)]
+  const check = useDecision(
+    props.fields.filter((f) => !f.provider || providers.includes(f.provider)).map((f) => f.text),
+    props.decision,
+  )
   if (!providers.length) return null
-  const fields = reviewFields(props)
+  const fields = reviewFields({ ...props, decision: check })
   const warnings = new Set(fields.filter((f) => f.warning).map((f) => f.title + ' · ' + f.warning))
   return (
     <section className="privacy-preview">
@@ -106,8 +113,8 @@ export function PrivacyPreview(props: Props) {
             {note && <small>{note}</small>}
             <small>
               {t(
-                '本机检查可能漏报或误报。预览会隐藏疑似凭据，发送仍用原文。仅模型 API 会在调用前拦截检测到的凭据。',
-                'Local checks can miss secrets or flag examples. Masking only affects the preview. Calls use the original text. Only model APIs block detected credentials before sending.',
+                '检测到凭据时停止自动发送。路径、地址和时区仅提醒，未移除的内容仍会发送。规则可能漏报或误报。',
+                'Detected credentials stop automatic delivery. Paths, addresses and time zones are warnings. Unchanged content is sent. Checks may miss secrets or flag examples.',
               )}
             </small>
             <div className="privacy-fields">
@@ -117,7 +124,9 @@ export function PrivacyPreview(props: Props) {
                   {warning && <small className="privacy-warning">{warning}</small>}
                   {text === undefined ? (
                     <small>
-                      {t('疑似含凭据，已隐藏此项。', 'Field hidden because it may contain a credential.')}
+                      {!check || check.failed
+                        ? t('待本机检查，内容已隐藏。', 'Content hidden pending local checks.')
+                        : t('疑似含凭据，已隐藏此项。', 'Field hidden because it may contain a credential.')}
                     </small>
                   ) : (
                     text && <pre dir="auto">{text}</pre>

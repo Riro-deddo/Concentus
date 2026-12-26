@@ -57,6 +57,9 @@ async function check() {
     }, ids)
     const l = (s) => page.locator(s)
     const reload = async () => {
+      // Use the same close barrier as the desktop app. A draft may enter
+      // storage only after the loopback service has cleared it.
+      assert.equal(await page.evaluate(() => window.concentusFlushHistory()), true)
       await page.reload()
       await l('.service .on').waitFor({ state: 'attached' })
       assert.equal(page.url(), url)
@@ -254,6 +257,7 @@ async function check() {
     await page.setViewportSize({ width: 390, height: 844 })
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
     await l('.language-switch').click()
+    await l('.review-trace').filter({ hasText: 'Review evidence' }).waitFor()
     assert.match(await l('.review-trace').textContent(), /Review evidence/)
     assert.deepEqual(errors, [])
     console.log(

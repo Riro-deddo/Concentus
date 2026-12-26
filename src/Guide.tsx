@@ -294,6 +294,13 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
         )}
       </p>
       <p>
+        <b>{t('发送与保存', 'Sending and storage')}</b>{' '}
+        {t(
+          '检测到凭据时先生成脱敏副本，检查内容再发送。输入前开启「临时任务」，本轮和追问不在本机保存对话草稿、历史或断点。「设置 → 本地存储」可设置历史保留时间。模型服务仍可能留存内容。',
+          'If the check detects credentials, create a redacted copy and review it before sending. Turn on Temporary task before typing to skip local chat drafts, history and recovery for the conversation. Set history retention under Settings → Local storage. Providers may retain content.',
+        )}
+      </p>
+      <p>
         <b>{t('隐私检查中心', 'Privacy center')}</b>{' '}
         {t(
           '在设置中检查日志片段，或选择已保存并启用代理的 API，点击「检测出口 IP」。GeoJS 会看到本次查询的出口 IP，位置为估算。分流或轮换代理访问模型时，出口可能不同。确认任务时可展开「发送预览」，检查时区、路径和资料范围。',

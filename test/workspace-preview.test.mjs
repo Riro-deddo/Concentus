@@ -7,7 +7,7 @@ import { createWorkspace } from '../server/workspace.mjs'
 import { randomUUID } from 'node:crypto'
 import { cleanReviews, saveReview, requireReviewCheck } from '../server/workspace-reviews.mjs'
 
-async function fixture(t, after = 'export const total = 2') {
+async function fixture(t, after = 'export const total = 2', privacyRisk) {
   const dir = await realpath(await mkdtemp(join(tmpdir(), 'concentus-preview-')))
   const root = join(dir, 'project')
   t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 3 }))
@@ -22,7 +22,7 @@ async function fixture(t, after = 'export const total = 2') {
     return JSON.stringify({ summary: 'Updated', files: [{ path: 'sum.mjs', content: after }] })
   })
   const discover = t.mock.fn(async () => [{ id: 'codex', status: 'ready', verifiedModels: ['coder'] }])
-  const workspace = createWorkspace({ discover, invoke }, undefined, dir)
+  const workspace = createWorkspace({ discover, invoke, privacyRisk }, undefined, dir)
   t.after(() => workspace.close())
   let id
   const request = (action, data = {}, emit) =>
@@ -44,6 +44,120 @@ async function fixture(t, after = 'export const total = 2') {
   const run = (changes) => request('develop-v2', { ...spec, stamp: preview.stamp, ...changes })
   return { root, original, file, spec, invoke, discover, preview, run, open, request, dir }
 }
+
+test('exports require individual, current approval even when renamed or opened from older clients', async (t) => {
+  const { root, request, invoke, spec } = await fixture(t)
+  const files = {
+    'Concentus-history-2026-03-04 (1).json': ['history', 'synthneedle'],
+    'renamed.txt': ['history', JSON.stringify({ format: 'concentus-history-v2', runs: ['synthneedle'] })],
+    'isolation.json': ['isolated', JSON.stringify({ isolated: ['synthneedle'] })],
+    'health.json': [
+      'diagnostics',
+      JSON.stringify({
+        schema: 1,
+        version: '1',
+        platform: 'test',
+        clients: [],
+        storage: {},
+        scans: [],
+        updates: {},
+        note: 'synthneedle',
+      }),
+    ],
+    'task.md': ['task', '# Concentus · synthneedle\n## Execution log\n'],
+  }
+  const paths = Object.keys(files)
+  for (const [name, [, content]] of Object.entries(files)) await writeFile(join(root, name), content)
+  await writeFile(join(root, 'history.json'), '{"ordinary":"synthneedle"}')
+  const listed = await request('list')
+  assert.deepEqual(
+    Object.fromEntries(listed.exports.map(({ path, kind }) => [path, kind])),
+    Object.fromEntries(paths.map((p) => [p, files[p][0]])),
+  )
+  const { suggestions } = await request('suggest', {
+    prompt: 'synthneedle ' + paths.join(' '),
+    paths: [],
+    excluded: [],
+  })
+  assert.ok(suggestions.some((s) => s.path === 'history.json'))
+  assert.ok(suggestions.every((s) => !paths.includes(s.path)))
+  const selected = await request('suggest', { prompt: 'synthneedle', paths, excluded: [] })
+  assert.equal(
+    selected.selectedBytes,
+    Object.values(files).reduce((n, [, text]) => n + Buffer.byteLength(text), 0),
+  )
+  const plan = { ...spec, paths: ['sum.mjs', ...paths], context: { mode: 'smart' } }
+  const preview = await request('preview', plan)
+  assert.deepEqual(preview.exports.map((f) => f.path).sort(), [...paths].sort())
+  assert.doesNotMatch(JSON.stringify(preview), /synthneedle/)
+  const run = (approvedExports) => request('develop-v2', { ...plan, stamp: preview.stamp, approvedExports })
+  await assert.rejects(run(), { en: /Approve each/ })
+  await assert.rejects(run(paths.slice(1)), { en: /Approve each/ })
+  await assert.rejects(run([...paths.slice(1), paths[1]]), { en: /Approve each/ })
+  await assert.rejects(
+    request('develop', {
+      mode: spec.mode,
+      prompt: spec.prompt,
+      steps: spec.steps,
+      paths,
+      approvedExports: paths,
+    }),
+    { en: /Approve each/ },
+  )
+  await writeFile(join(root, paths[0]), 'changed')
+  await assert.rejects(run(paths), { en: /changed/i })
+  assert.equal(invoke.mock.callCount(), 0)
+  await writeFile(join(root, paths[0]), files[paths[0]][1])
+  await run(paths)
+  assert.equal(invoke.mock.callCount(), 1)
+})
+
+test('workspace rejects known credentials on file read, preview, model dispatch and streamed replies', async (t) => {
+  const secret = 'fixture-only-value'
+  const { root, file, original, spec, invoke, request, preview } = await fixture(t, undefined, (text) =>
+    text.includes(secret),
+  )
+  await writeFile(join(root, secret + '.md'), 'a fixture')
+  assert.ok(!JSON.stringify(await request('list')).includes(secret))
+  const suggestions = await request('suggest', { prompt: secret, paths: [], excluded: [] })
+  assert.ok(!JSON.stringify(suggestions).includes(secret))
+  await writeFile(file, secret)
+  await assert.rejects(request('read', { path: 'sum.mjs' }), { en: /credential/ })
+  await assert.rejects(request('preview', spec), { en: /credential/ })
+  await writeFile(file, original)
+  await assert.rejects(request('preview', { ...spec, prompt: secret }), { en: /credential/ })
+  assert.equal(invoke.mock.callCount(), 0)
+  invoke.mock.mockImplementation(async ({ onDelta }) => {
+    onDelta('ordinary')
+    onDelta(secret.slice(0, -3))
+    onDelta(secret.slice(-3) + ' '.repeat(130))
+    return 'ordinary' + secret
+  })
+  const events = []
+  await assert.rejects(
+    request('develop-v2', { ...spec, stamp: preview.stamp, stream: true }, (e) => events.push(e)),
+    { en: /credential/ },
+  )
+  const combined = events.map((e) => e.delta).join('')
+  assert.match(combined, /ordinary/)
+  assert.ok(!combined.includes(secret))
+  assert.equal(await readFile(file, 'utf8'), original)
+})
+
+test('decoded edits are checked again before automatic writes or snapshots', async (t) => {
+  const key = 'fixture-opaque'
+  const { file, original, spec, invoke, request } = await fixture(t, undefined, (text) => text.includes(key))
+  const plan = { ...spec, mode: 'auto' }
+  const { stamp } = await request('preview', plan)
+  invoke.mock.mockImplementation(async () =>
+    JSON.stringify({ summary: 'safe', files: [{ path: 'sum.mjs', content: key }] }).replace(
+      key,
+      'fixture\\u002dopaque',
+    ),
+  )
+  await assert.rejects(request('develop-v2', { ...plan, stamp }), { en: /credential/ })
+  assert.equal(await readFile(file, 'utf8'), original)
+})
 
 test('privacy preview flags only included files and returns no file or memory excerpts', async (t) => {
   const { root, file, spec, request, invoke } = await fixture(t)

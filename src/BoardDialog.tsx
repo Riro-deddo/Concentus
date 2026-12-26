@@ -1,5 +1,5 @@
 import { memo, useState } from 'react'
-import { context, turn } from '../shared/board-turn.mjs'
+import { context, turn, queuedRisks } from '../shared/board-turn.mjs'
 import { PrivacyPreview } from './PrivacyPreview'
 import { Search } from 'lucide-react'
 import { type BoardState, type Member, type useBoard, memberKey, nameOf, unreadMessages } from './boardState'
@@ -29,6 +29,7 @@ const memberLimit = 100
 
 const BoardPreview = memo(function BoardPreview({ board, once }: { board: BoardState; once: boolean }) {
   const ids = new Set(board.members.map(memberKey))
+  const risks = queuedRisks(board, once)
   const providers: string[] = []
   const fields = board.members.flatMap((member, i) => {
     const id = memberKey(member)
@@ -36,9 +37,22 @@ const BoardPreview = memo(function BoardPreview({ board, once }: { board: BoardS
     if (trigger || !once) providers.push(member.provider)
     if (!trigger) return []
     const { prompt } = turn(id, ids, context(board, { id, trigger }), board.read[id] ?? 0, t)
+    const marked = risks.get(id)
+    const label = t('成员 ', 'Member ') + (i + 1)
     return [
+      ...(marked
+        ? [
+            {
+              label:
+                label + t(' · 待发内容涉及留言 #', ' · Queue includes #') + [...marked.keys()].join(', #'),
+              provider: member.provider,
+              text: '',
+              risks: [...new Set([...marked.values()].flat())],
+            },
+          ]
+        : []),
       {
-        label: t('成员 ', 'Member ') + (i + 1) + t(' · 留言 #', ' · Message #') + trigger.id,
+        label: label + t(' · 留言 #', ' · Message #') + trigger.id,
         text: prompt,
         provider: member.provider,
       },
@@ -48,10 +62,14 @@ const BoardPreview = memo(function BoardPreview({ board, once }: { board: BoardS
     <PrivacyPreview
       providers={providers}
       fields={fields}
-      note={t(
-        '按每位成员当前的下一条未读留言预览。实际发言顺序取决于在线状态。新留言和后续回复不在预览中。',
-        'Shows the next unread prompt per member. Order depends on availability. New posts and future replies are not included.',
-      )}
+      note={
+        once
+          ? t('下方按成员显示下一条待处理的留言。', 'Shows each member’s next unread prompt.')
+          : t(
+              '已按成员检查当前待发队列及引用，以下展示各自下一条。新增风险或敏感内容接收范围扩大时会暂停，需重新确认。',
+              'Reviewed the pending queue and quotes for each member. The next prompt is shown below. New risks or a wider audience for flagged text pause delivery for your approval.',
+            )
+      }
     />
   )
 })
@@ -105,6 +123,7 @@ export function BoardDialog({
             ? { action: 'delete', message: message! }
             : {
                 action: 'start',
+                reviewedQueue: true,
                 calls: +calls,
                 once: kind === 'once' ? true : undefined,
                 usd: priced && usd ? +usd : undefined,

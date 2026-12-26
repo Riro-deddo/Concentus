@@ -1,17 +1,21 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { ArrowLeft, ShieldCheck, ClipboardCheck, MapPin } from 'lucide-react'
-import { cloud, isCloud, type Client } from './data'
+import { cloud, isCloud } from './data'
 import { t } from './i18n'
 import { ExitLocation } from './ExitLocation'
 import { riskLabel } from './PrivacyPreview'
 import { scanPrivacy } from '../shared/privacy-review.mjs'
+import { NetworkOverview, type NetworkProps } from './NetworkOverview'
 import './privacy-center.css'
 
-type Props = { clients: Client[]; back: () => void }
+type Props = NetworkProps & { back: () => void }
 
 function LocalCheck() {
   const [sample, setSample] = useState('')
-  const risks = scanPrivacy(sample)
+  // Accept the entire paste. Never present a successful scan of a prefix as
+  // a result for the full log. A separate limit bounds synchronous work.
+  const tooLong = sample.length > 1024 * 1024
+  const risks = useMemo(() => (tooLong ? [] : scanPrivacy(sample)), [tooLong, sample])
   return (
     <section>
       <h4>
@@ -30,19 +34,29 @@ function LocalCheck() {
         onChange={(e) => setSample(e.target.value)}
         spellCheck={false}
         autoComplete="off"
-        maxLength={12000}
         aria-label={t('待检查文字', 'Text to check')}
         placeholder={t('粘贴日志片段，例如 09:30:00+08:00', 'Paste an excerpt, e.g. 09:30:00+08:00')}
       />
       {sample.length > 0 && (
         <div className="privacy-findings">
           <small role="status">
-            {risks.length
-              ? risks.map(riskLabel).join(t('、', ', '))
-              : t(
-                  '未匹配已知格式，仍请核对原文。',
-                  'No known pattern found. Check the original before sharing.',
-                )}
+            {tooLong
+              ? t(
+                  '内容过长，未检查任何文字。请分段粘贴后再检查。',
+                  'Too long. Nothing was checked. Paste shorter sections and try again.',
+                )
+              : risks.length
+                ? risks.map(riskLabel).join(t('、', ', '))
+                : t(
+                    '未匹配已知格式，仍请核对原文。',
+                    'No known pattern found. Check the original before sharing.',
+                  )}
+            <span className={tooLong ? 'scan-incomplete' : 'scan-complete'}>
+              {tooLong ? t('检查不完整', 'Incomplete') : t('已检查全文', 'Full text checked')}
+              {' · '}
+              {tooLong ? 0 : sample.length} / {sample.length}
+              {t(' 个字符单元', ' character units')}
+            </span>
           </small>
           <button className="text" onClick={() => setSample('')}>
             {t('清空', 'Clear')}
@@ -53,7 +67,7 @@ function LocalCheck() {
   )
 }
 
-export default function PrivacyCenter({ clients, back }: Props) {
+export default function PrivacyCenter({ clients, back, catalog, changeCatalog }: Props) {
   const [id, setId] = useState<string>()
   const routes = clients.filter((c) => isCloud(c.id) && c.apiStatus?.enabled)
   const target = id === undefined ? routes[0] : routes.find((c) => c.id === id)
@@ -109,6 +123,7 @@ export default function PrivacyCenter({ clients, back }: Props) {
         )}
       </section>
       <LocalCheck />
+      <NetworkOverview clients={clients} catalog={catalog} changeCatalog={changeCatalog} />
       <section>
         <h4>
           <ShieldCheck />
@@ -137,8 +152,8 @@ export default function PrivacyCenter({ clients, back }: Props) {
           </dt>
           <dd>
             {t(
-              '这些接入不沿用模型 API 代理或凭据拦截。客户端或服务也可能访问云端。',
-              'These connections do not inherit API proxy or credential checks. Some clients and services also contact cloud providers.',
+              '工作台会检查传给这些连接的任务文字。它们使用自己的网络设置，可能访问云端，另行读取或发送的内容不在检查范围内。',
+              'Concentus checks task text before handing it off. These connections use their own network settings and may contact the cloud. Separate reads and requests are outside these checks.',
             )}
           </dd>
         </dl>

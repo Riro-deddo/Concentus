@@ -6,6 +6,7 @@ const { once } = require('node:events')
 async function verify(browser, locale) {
   const { createApp } = await import('../server/http.mjs')
   const { createConnections } = await import('../server/connections.mjs')
+  const { createCatalog } = await import('../server/catalog.mjs')
   const zh = locale === 'zh-CN'
   const calls = [],
     unexpected = [],
@@ -34,7 +35,8 @@ async function verify(browser, locale) {
       })
     },
   })
-  const app = createApp(clients)
+  const library = createCatalog({ file: null, fetchImpl: stop })
+  const app = createApp(clients, library)
   const page = await browser.newPage({
     locale,
     viewport: { width: zh ? 1280 : 390, height: 800 },
@@ -96,6 +98,18 @@ async function verify(browser, locale) {
     await open()
     const select = l('.privacy-center select')
     await select.selectOption('deepseek')
+    const scanner = l('.privacy-center textarea')
+    const log = 'x'.repeat(11987) + '中文 🌏\nEurope/London'
+    await scanner.fill(log)
+    assert.equal(await scanner.inputValue(), log)
+    assert.match(await l('.privacy-findings small').innerText(), zh ? /时区/ : /Time zone/)
+    assert.ok((await l('.scan-complete').innerText()).includes(log.length + ' / ' + log.length))
+    await scanner.fill('y'.repeat(1024 * 1024 + 1))
+    assert.match(await l('.privacy-findings small').innerText(), zh ? /未检查/ : /Nothing was checked/)
+    assert.equal(await l('.scan-complete').count(), 0)
+    assert.match(await l('.scan-incomplete').innerText(), /0 \/ 1048577/)
+    await l('.privacy-findings button').click()
+    assert.equal(await scanner.inputValue(), '')
     await l('.privacy-center textarea').fill(
       'fixture-local 2026-12-26T10:00:00+08:00 192.168.0.1 /Users/dev/test',
     )
@@ -127,9 +141,22 @@ async function verify(browser, locale) {
       .filter({ hasText: zh ? /频繁/ : /Too many/ })
       .waitFor()
     assert.doesNotMatch(await l('.privacy-center').innerText(), /London|fixture-upstream/)
+    await l('.network-overview summary').click()
+    const routes = l('.network-overview li')
+    assert.equal(await routes.count(), 20)
+    assert.equal(await routes.filter({ hasText: zh ? /自定义代理/ : /Custom proxy/ }).count(), 2)
+    await fits()
+    await l('.network-pause button').click()
+    await l('.network-pause [role=status]')
+      .filter({ hasText: zh ? /已暂停/ : /paused/ })
+      .waitFor()
+    assert.equal(library.snapshot().accounts, false)
+    assert.equal(library.snapshot().auto, false)
+    assert.doesNotMatch(await l('.network-overview').innerText(), /fixture|\.invalid|203\.0\.113/)
     await page.keyboard.press('Escape')
     await l('.privacy-center').waitFor({ state: 'detached' })
     await open()
+    assert.equal(await l('.network-pause button').count(), 0)
     assert.equal(await l('.privacy-center textarea').inputValue(), '')
     assert.equal(await l('.exit-result').count(), 0)
     await page.keyboard.press('Escape')
@@ -148,6 +175,10 @@ async function verify(browser, locale) {
     assert.equal(await l('.exit-location').count(), 0)
     assert.deepEqual(calls, ['deepseek.invalid', 'moonshot.invalid', 'deepseek.invalid'])
     const locations = posts.map((body) => JSON.parse(body)).filter((body) => body?.action === 'location')
+    assert.deepEqual(
+      posts.map((body) => JSON.parse(body)).filter((body) => body?.action === 'settings'),
+      [{ action: 'settings', auto: false, accounts: false, icons: false }],
+    )
     assert.equal(locations.length, 3)
     for (const body of locations) assert.deepEqual(Object.keys(body).sort(), ['action', 'revision'])
     assert.doesNotMatch(JSON.stringify(posts), /fixture-|203\.0\.113|London/)
@@ -167,6 +198,7 @@ async function verify(browser, locale) {
     app.close()
     app.closeAllConnections()
     clients.clear()
+    library.close()
   }
 }
 ;(async () => {

@@ -46,13 +46,15 @@ async function readBody(req, url) {
     // A 1 MiB reply of control characters may occupy six times that in JSON.
     if (
       size >
-      (url === '/api/reply'
-        ? 6 * 1024 * 1024 + 1024
-        : url === '/api/resume-team' || budgetPaths.includes(url)
-          ? maxTeamBytes + maxBytes
-          : ['/api/run', '/api/resume-relay'].includes(url)
-            ? maxRelayBytes
-            : maxBytes)
+      (url === '/api/privacy-check'
+        ? 8 * 1024 * 1024
+        : url === '/api/reply'
+          ? 6 * 1024 * 1024 + 1024
+          : url === '/api/resume-team' || budgetPaths.includes(url)
+            ? maxTeamBytes + maxBytes
+            : ['/api/run', '/api/resume-relay'].includes(url)
+              ? maxRelayBytes
+              : maxBytes)
     )
       throw Error('请求太大。')
     chunks.push(chunk)
@@ -74,6 +76,7 @@ async function readBody(req, url) {
   }
   if (
     size > maxBytes &&
+    url !== '/api/privacy-check' &&
     url !== '/api/reply' &&
     url !== '/api/resume-relay' &&
     url !== '/api/resume-team' &&
@@ -98,6 +101,7 @@ export function createApp(
   { desktopSecret, webKit = false, resources, updates, dataDir, setup } = {},
 ) {
   const desktopKey = desktopSecret === undefined ? null : Buffer.from(desktopSecret)
+  clients.bindRatings?.(library)
   if (desktopKey && desktopKey.length !== 64) throw Error('无效的客户端。')
   // WKWebView sets a native header on the initial page load only. Exchange it for
   // a separate API-only session cookie, confined to the app's own WebKit store.
@@ -292,6 +296,7 @@ export function createApp(
       ![
         ...taskPaths,
         '/api/reply',
+        '/api/privacy-check',
         '/api/workspace',
         ...(boards ? ['/api/board'] : []),
         '/api/login',
@@ -313,6 +318,17 @@ export function createApp(
     let body, spec, budget, checkMaterials, attempt
     try {
       body = await readBody(req, url)
+      // This authenticated loopback endpoint returns decisions only. A missing
+      // service implementation in fixture apps still enforces the public rules.
+      if (url === '/api/privacy-check') {
+        if (body?.probe === true)
+          return json(200, { needed: clients.hasPrivateValues?.() ?? !!clients.privacyRisk })
+        const fields = body?.fields
+        if (!Array.isArray(fields) || fields.length > 2048 || fields.some((x) => typeof x !== 'string'))
+          return json(400, { error: 'Invalid privacy review.' })
+        const { sensitiveText } = await import('../shared/privacy-review.mjs')
+        return json(200, { blocked: fields.map((s) => clients.privacyRisk?.(s) ?? sensitiveText(s)) })
+      }
       if (
         setup?.busy() &&
         (taskPaths.includes(url) ||
@@ -552,6 +568,7 @@ export function createApp(
       } catch (error) {
         return json(400, {
           error: error instanceof ConnectionError ? error.message : '连接操作失败，请检查账号和服务状态。',
+          ...(error instanceof ConnectionError && error.reviewKey && { reviewKey: error.reviewKey }),
         })
       } finally {
         busy = false

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { prepareEnglish } from './deferredMessages'
 import { resolveLanguage, translator, translateSystem, type Language } from '../shared/language.mjs'
 
 const key = 'concentus:language'
@@ -17,6 +18,8 @@ function read() {
 }
 
 let current = read()
+export const languageReady = current === 'en' ? prepareEnglish() : undefined
+let requested = 0
 export const language = () => current
 export const locale = () => (current === 'en' ? 'en-US' : 'zh-CN')
 export const t = (zh: string, en: string) => translator(current)(zh, en)
@@ -36,8 +39,11 @@ function updateDocument() {
     )
 }
 
-function apply(next: Language) {
+async function apply(next: Language) {
+  const revision = ++requested
   if (next === current) return
+  if (next === 'en') await prepareEnglish()
+  if (revision !== requested) return
   current = next
   updateDocument()
   for (const notify of listeners) notify()

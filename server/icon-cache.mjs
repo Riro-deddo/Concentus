@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
 import { brandKey, publisherKey } from '../shared/publisher.mjs'
 import { iconResolver } from './icon-sources.mjs'
+import { readPublic } from './icon-https.mjs'
 import { normalizeIcon } from './icon-image.mjs'
 
 const day = 86_400_000
@@ -113,7 +114,7 @@ export function createIconCache({
       await rm(temp, { force: true }).catch(() => {})
     }
   }
-  function refresh(models, orgs = new Map()) {
+  function refresh(models, orgs = new Map(), permitted = () => true) {
     if (!bundled || active) return active
     const needed = candidates(models, bundled)
     const staged = new Map([...records].filter(([key, item]) => needed.get(key) === item.owner))
@@ -127,7 +128,16 @@ export function createIconCache({
     if (!queue.length && staged.size === records.size) return
     controller = new AbortController()
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(60_000)])
-    const find = resolve({ signal })
+    const find = resolve({
+      signal,
+      read(url, options) {
+        // One publisher can require several lookups. Recheck before each one
+        // in case another service has since paused sync or enabled a proxy.
+        if (!permitted()) controller.abort()
+        signal.throwIfAborted()
+        return readPublic(url, options)
+      },
+    })
     async function worker() {
       while (queue.length && !signal.aborted) {
         const [key, owner] = queue.shift()

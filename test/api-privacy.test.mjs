@@ -98,6 +98,7 @@ test('only model input and protocol options reach each API, never incidental dev
     )
     assert.ok(!init.body.includes(own))
     await assert.rejects(clients.invoke({ ...call, prompt: own }), { code: 'sensitive' })
+    await clients.disconnect(provider)
   }
   assert.equal(sent.length, Object.keys(cloud).length)
 })

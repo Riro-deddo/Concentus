@@ -13,18 +13,23 @@ import {
   historySize,
   legacyBackup,
   awaitingLegacyHistory,
+  historyCleanupVerified,
+  unverifiedCopies,
   sameHistory,
   repairedPreview,
 } from './historyStore'
 import { packHistory, unpackHistory } from '../shared/history-archive.mjs'
 import { mergeArchive } from '../shared/task-checkpoint.mjs'
 import { t } from './i18n'
+import { DataControls } from './DataControls'
+import { cleanableHistory } from './historyExpiry'
 import './local-storage.css'
 
 type Props = { runs: Run[]; changed: (runs: Run[]) => void; busy: boolean; protectedId?: string }
 type Action =
   | { type: 'import'; rows: Run[] }
   | { type: 'clean'; ids: string[] }
+  | { type: 'reconcile' }
   | { type: 'isolated'; items: unknown[] }
 function download(file: Blob, isolated = false) {
   const link = document.createElement('a')
@@ -178,18 +183,6 @@ function ModelProfiles({ disabled }: { disabled: boolean }) {
   )
 }
 
-// Only clean chains whose final result was saved. Never remove an earlier
-// link to an open checkpoint, even if the user has already resumed it once.
-function completed(runs: Run[], protectedId?: string) {
-  const ids = new Set(runs.filter((r) => !r.interrupted && r.id !== protectedId).map((r) => r.id))
-  for (let i = 0; i < runs.length; i++) {
-    const size = ids.size
-    for (const r of runs) if (r.id !== protectedId && r.resumedBy && ids.has(r.resumedBy)) ids.add(r.id)
-    if (size === ids.size) break
-  }
-  return ids
-}
-
 export default function LocalStoragePanel({ runs, changed, busy, protectedId }: Props) {
   const field = useRef<HTMLInputElement>(null)
   const [action, setAction] = useState<Action & { preview: Run[] }>()
@@ -201,7 +194,8 @@ export default function LocalStoragePanel({ runs, changed, busy, protectedId }: 
   const pending = runs.filter((r) => r.interrupted && !r.resumedBy).length
   const size = historySize(runs)
   const isolated = unreadableHistory()
-  const cleanable = completed(runs, protectedId)
+  const cleanable = cleanableHistory(runs, protectedId)
+  const legacyPending = awaitingLegacyHistory()
   const disabled = busy || working
   async function backup() {
     if (working) return
@@ -270,6 +264,22 @@ export default function LocalStoragePanel({ runs, changed, busy, protectedId }: 
     if (!action || disabled) return
     wait(true)
     try {
+      if (action.type === 'reconcile') {
+        const next = await withRunLock(() => changeHistory(undefined, false, [], 'reconcile'))
+        changed(next)
+        if (awaitingLegacyHistory()) throw Error()
+        message(
+          t(
+            '已核对旧版历史。当前 ' + next.length + ' 条记录，隔离 ' + unreadableHistory().length + ' 条。',
+            'Older history reviewed. ' +
+              next.length +
+              ' records, ' +
+              unreadableHistory().length +
+              ' isolated.',
+          ),
+        )
+        return
+      }
       const edit = () =>
         changeHistory(
           (all) => {
@@ -287,11 +297,13 @@ export default function LocalStoragePanel({ runs, changed, busy, protectedId }: 
                 throw new HistoryConflict()
               return all
             }
-            const safe = completed(all, protectedId)
+            if (action.type !== 'clean') throw new HistoryConflict()
+            const safe = cleanableHistory(all, protectedId)
             return all.filter((r) => !safe.has(r.id) || !action.ids.includes(r.id))
           },
           action.type === 'isolated',
           action.type === 'import' ? 'all' : [],
+          action.type === 'import' ? undefined : 'cleanup',
         )
       const next = await withRunLock(edit)
       changed(next)
@@ -300,23 +312,48 @@ export default function LocalStoragePanel({ runs, changed, busy, protectedId }: 
           ? t('新增 ', 'Imported ') +
               (next.length - runs.length) +
               t(' 条，已跳过重复项。', ' tasks. Duplicates skipped.')
-          : t('清理完成。', 'Cleanup complete.'),
+          : !historyCleanupVerified(next)
+            ? t(
+                '主存储移除 ' +
+                  (action.type === 'isolated' ? action.items.length : runs.length - next.length) +
+                  ' 条，保留任务 ' +
+                  next.length +
+                  ' 条。未能核实 ' +
+                  unverifiedCopies(next) +
+                  ' 处，请检查存储权限。',
+                'Primary records removed · ' +
+                  (action.type === 'isolated' ? action.items.length : runs.length - next.length) +
+                  '. Tasks kept · ' +
+                  next.length +
+                  '. Unverified copies · ' +
+                  unverifiedCopies(next) +
+                  '. Check storage access.',
+              )
+            : t('清理完成。已核验，移除 ', 'Cleanup complete. Verified. Removed ') +
+              (action.type === 'isolated' ? action.items.length : runs.length - next.length) +
+              t(' 条，保留任务 ', ' records. Tasks kept · ') +
+              next.length,
       )
     } catch (error) {
       if (error instanceof HistoryConflict && error.message !== 'merge')
         void changeHistory().then(changed, () => {})
       message(
-        error instanceof HistoryConflict
-          ? error.message === 'merge'
-            ? t(
-                '备份与本机记录冲突或超过容量。未覆盖任何记录。',
-                'Conflicting records or too many tasks. Nothing was overwritten.',
-              )
-            : t(
-                '任务正在运行或历史已更新，请重新检查。',
-                'A task is running or history changed. Review it again.',
-              )
-          : t('无法写入，请检查存储空间和权限。', 'Could not save. Check storage space and permissions.'),
+        action.type === 'reconcile' || (error instanceof HistoryConflict && error.message === 'legacy')
+          ? t(
+              '旧版记录尚未合并。请检查存储权限和空间后再核对。',
+              'Older records are still pending. Check storage access and available space, then review again.',
+            )
+          : error instanceof HistoryConflict
+            ? error.message === 'merge'
+              ? t(
+                  '备份与本机记录冲突或超过容量。未覆盖任何记录。',
+                  'Conflicting records or too many tasks. Nothing was overwritten.',
+                )
+              : t(
+                  '任务正在运行或历史已更新，请重新检查。',
+                  'A task is running or history changed. Review it again.',
+                )
+            : t('无法写入，请检查存储空间和权限。', 'Could not save. Check storage space and permissions.'),
       )
     } finally {
       wait(false)
@@ -343,14 +380,20 @@ export default function LocalStoragePanel({ runs, changed, busy, protectedId }: 
           <dd>{size < 1048576 ? Math.ceil(size / 1024) + ' KiB' : (size / 1048576).toFixed(1) + ' MiB'}</dd>
         </div>
       </dl>
-      <ModelProfiles disabled={disabled || !!action} />
-      {awaitingLegacyHistory() && (
-        <p className="error">
-          {t(
-            '旧记录尚未合并，新任务单独保存。请检查存储权限和可用空间后刷新。当前备份不含未合并的旧记录。',
-            'Older records have not been merged. New tasks are saved separately. Check storage permissions and space, then reload. Backups exclude unmerged records.',
+      {legacyPending && (
+        <section className="legacy-pending">
+          <p className="error" role="alert">
+            {t(
+              '旧记录尚未合并。当前备份不含旧记录，历史清理已暂停。恢复存储权限后，请核对并合并。',
+              'Older records are pending. Current backups exclude them. History cleanup is paused. Restore storage access, then review and merge.',
+            )}
+          </p>
+          {!action && (
+            <button className="outline" disabled={disabled} onClick={() => confirm({ type: 'reconcile' })}>
+              {t('核对旧版历史', 'Review older history')}
+            </button>
           )}
-        </p>
+        </section>
       )}
       {pending >= 16 && (
         <p className="error">
@@ -375,38 +418,47 @@ export default function LocalStoragePanel({ runs, changed, busy, protectedId }: 
       {action ? (
         <div role="group">
           <p>
-            {action.type === 'import'
-              ? t('合并备份中的 ', 'Merge ') +
-                action.rows.length +
-                t(
-                  ' 条记录？不会自动执行任务或替换现有记录。',
-                  ' records? No tasks will run and no records will be replaced.',
+            {action.type === 'reconcile'
+              ? t(
+                  '将旧版记录合并到当前历史？未能合并的内容将单独隔离。不会自动发送任务。',
+                  'Merge older records into current history? Unmergeable items will be isolated. No tasks will be sent.',
                 )
-              : action.type === 'clean'
-                ? t(
-                    '永久清理已完成的任务和相关续跑记录，共 ',
-                    'Permanently remove completed tasks and their continuations · ',
-                  ) +
-                  action.ids.length +
+              : action.type === 'import'
+                ? t('合并备份中的 ', 'Merge ') +
+                  action.rows.length +
                   t(
-                    ' 条？相关追问草稿也将删除。未完成任务和其他草稿会保留。',
-                    ' records? Their follow-up drafts will also be deleted. Open checkpoints and other drafts will stay.',
+                    ' 条记录？不会自动执行任务或替换现有记录。',
+                    ' records? No tasks will run and no records will be replaced.',
                   )
-                : t(
-                    '永久删除隔离的记录？请先导出备份。',
-                    'Permanently delete isolated records? Export them first.',
-                  )}
+                : action.type === 'clean'
+                  ? t(
+                      '永久清理已完成的任务和相关续跑记录，共 ',
+                      'Permanently remove completed tasks and their continuations · ',
+                    ) +
+                    action.ids.length +
+                    t(
+                      ' 条？同步清理本机兼容副本和相关追问草稿。未完成任务、其他草稿和导出文件保留。其他对话仍可能包含上文。',
+                      ' records? This also cleans the local mirror and linked follow-up drafts. Open checkpoints, other drafts and exported files stay. Other conversations may retain earlier context.',
+                    )
+                  : t(
+                      '永久删除隔离的记录？请先导出备份。',
+                      'Permanently delete isolated records? Export them first.',
+                    )}
           </p>
           <div className="actions">
             <button className="outline" disabled={working} onClick={() => confirm(undefined)}>
               {t('取消', 'Cancel')}
             </button>
             <button
-              className={action.type === 'import' ? 'primary' : 'danger'}
+              className={action.type === 'import' || action.type === 'reconcile' ? 'primary' : 'danger'}
               disabled={disabled}
               onClick={() => void apply()}
             >
-              {action.type === 'import' ? t('确认导入', 'Import backup') : t('确认清理', 'Confirm cleanup')}
+              {action.type === 'reconcile'
+                ? t('确认合并', 'Confirm merge')
+                : action.type === 'import'
+                  ? t('确认导入', 'Import backup')
+                  : t('确认清理', 'Confirm cleanup')}
             </button>
           </div>
         </div>
@@ -433,7 +485,7 @@ export default function LocalStoragePanel({ runs, changed, busy, protectedId }: 
             />
             <button
               className="danger"
-              disabled={disabled || !cleanable.size}
+              disabled={disabled || legacyPending || !cleanable.size}
               onClick={() => confirm({ type: 'clean', ids: [...cleanable] })}
             >
               <Trash2 />
@@ -452,7 +504,7 @@ export default function LocalStoragePanel({ runs, changed, busy, protectedId }: 
               </button>
               <button
                 className="danger"
-                disabled={disabled}
+                disabled={disabled || legacyPending}
                 onClick={() => confirm({ type: 'isolated', items: isolated })}
               >
                 {t('删除隔离记录', 'Delete isolated records')}
@@ -462,6 +514,8 @@ export default function LocalStoragePanel({ runs, changed, busy, protectedId }: 
         </>
       )}
       {info && !action && <p role="status">{info}</p>}
+      <DataControls disabled={disabled || !!action} runs={runs} protectedId={protectedId} changed={changed} />
+      <ModelProfiles disabled={disabled || !!action} />
     </div>
   )
 }

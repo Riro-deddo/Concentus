@@ -11,6 +11,7 @@ import {
   type ProjectRecord,
 } from '../shared/project-memory.mjs'
 import { locale, t } from './i18n'
+import { safeToStore } from './privacyGate'
 import { Modal } from './ui'
 import './project-memory.css'
 
@@ -20,14 +21,36 @@ export type TaskStats = Omit<ProjectProgress, 'time' | 'status' | 'restoredAt'>
 
 export function useProjectMemory(projectKey: string | undefined, recipients: readonly unknown[]) {
   const [record, setRecord] = useState<ProjectRecord>({ notes: '' })
-  const [draft, edit] = useState<Draft>()
-  const [issue, setIssue] = useState<'read' | 'save' | 'stale'>()
+  const [draft, setDraft] = useState<Draft>()
+  const [issue, setIssue] = useState<'read' | 'save' | 'stale' | 'private'>()
+  const [checking, setChecking] = useState(false)
+  const sequence = useRef(0)
   // A changed lineup or an edit to the note invalidates the previous audience.
   const [audience, approve] = useState<readonly unknown[]>()
   const clearingVersion = useRef<string | null>(null)
   const shared = !!record.notes && recipients === audience
 
+  function cancelCheck() {
+    sequence.current++
+    setChecking(false)
+  }
+  function edit(next?: Draft) {
+    cancelCheck()
+    setDraft(next)
+    if (issue === 'private') setIssue(undefined)
+  }
+  async function submit(change: Draft) {
+    const ticket = ++sequence.current
+    setChecking(true)
+    const safe = await safeToStore(change.notes.trim())
+    if (ticket !== sequence.current) return
+    setChecking(false)
+    if (safe) write(change)
+    else setIssue('private')
+  }
+
   function load(key?: string) {
+    cancelCheck()
     approve(undefined)
     setIssue(undefined)
     try {
@@ -44,7 +67,10 @@ export function useProjectMemory(projectKey: string | undefined, recipients: rea
       if (event.key === null || event.key === key) load(projectKey)
     }
     window.addEventListener('storage', sync)
-    return () => window.removeEventListener('storage', sync)
+    return () => {
+      sequence.current++
+      window.removeEventListener('storage', sync)
+    }
   }, [projectKey])
 
   function write(change: Draft | { last: ProjectProgress } | null) {
@@ -135,6 +161,7 @@ export function useProjectMemory(projectKey: string | undefined, recipients: rea
     load,
     prepareClear() {
       if (!projectKey) return false
+      cancelCheck()
       try {
         const key = memoryKey(projectKey)
         clearingVersion.current = localStorage.getItem(key)
@@ -149,7 +176,9 @@ export function useProjectMemory(projectKey: string | undefined, recipients: rea
         return false
       }
     },
-    write,
+    clear: () => write(null),
+    submit,
+    checking,
     open,
   }
 }
@@ -196,15 +225,20 @@ export function ProjectMemory({ memory, locked, pending, count, reuse }: Props) 
             '笔记已在其他窗口更改，请复制草稿后重新打开。',
             'Notes changed in another window. Copy your draft and reopen.',
           )
-        : issue === 'read'
+        : issue === 'private'
           ? t(
-              '无法读取本地记忆。请检查存储权限或清除损坏的记忆。',
-              'Cannot read memory. Check local storage or clear damaged data.',
+              '笔记未保存。请移除疑似凭据或检查本地服务。',
+              'Notes not saved. Remove suspected credentials or check the local service.',
             )
-          : t(
-              '项目记忆未能保存。请检查本地存储空间及权限。',
-              'Could not save project memory. Check local storage space and permissions.',
-            )}
+          : issue === 'read'
+            ? t(
+                '无法读取本地记忆。请检查存储权限或清除损坏的记忆。',
+                'Cannot read memory. Check local storage or clear damaged data.',
+              )
+            : t(
+                '项目记忆未能保存。请检查本地存储空间及权限。',
+                'Could not save project memory. Check local storage space and permissions.',
+              )}
     </small>
   )
 
@@ -271,7 +305,7 @@ export function ProjectMemory({ memory, locked, pending, count, reuse }: Props) 
                     className="outline danger ws-memory-confirm"
                     disabled={!!changed || issue === 'stale'}
                     onClick={() => {
-                      memory.write(null)
+                      memory.clear()
                       setClearing(false)
                     }}
                   >
@@ -373,8 +407,8 @@ export function ProjectMemory({ memory, locked, pending, count, reuse }: Props) 
                   </button>
                   <button
                     className="primary ws-memory-save"
-                    disabled={changed || !validNotes(draft.notes) || !draft.notes.trim()}
-                    onClick={() => memory.write(draft)}
+                    disabled={memory.checking || changed || !validNotes(draft.notes) || !draft.notes.trim()}
+                    onClick={() => void memory.submit(draft)}
                   >
                     {t('保存记忆', 'Save memory')}
                   </button>

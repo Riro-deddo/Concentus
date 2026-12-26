@@ -10,12 +10,14 @@ import {
   rename,
   rm,
   stat,
+  utimes,
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { createWorkspace } from '../server/workspace.mjs'
+import { pruneSnapshots } from '../server/workspace-snapshots.mjs'
 
 const original = 'original message\r\n'
 const prior = 'first edit\n'
@@ -170,6 +172,26 @@ test('automatic edits, manual writes, undo, expiry and a twenty-batch cap share 
   const { id } = await call('open', { path: root })
   assert.deepEqual((await call('snapshots', { id })).entries, [])
   await assert.rejects(call('snapshot-diff', { snapshot: last, id }))
+})
+
+test('snapshot cleanup retires only old owned temporary files, preserving recent writes and unrelated files', async (t) => {
+  const { data, session } = await fixture(t)
+  const dir = join(data, 'workspace-snapshots', session.projectKey)
+  await mkdir(dir, { recursive: true })
+  const old = Date.now() - 40 * 86400000
+  const expired = old + '-' + randomUUID() + '.backup'
+  const recent = Date.now() + '-' + randomUUID() + '.backup.tmp'
+  const writing = old + '-' + randomUUID() + '.backup.tmp'
+  const unrelated = old + '-' + 'a'.repeat(36) + '.backup.tmp'
+  for (const file of [expired, expired + '.tmp', recent, writing, unrelated]) {
+    const path = join(dir, file)
+    await writeFile(path, 'fixture')
+    if (file !== writing) await utimes(path, old / 1000, old / 1000)
+  }
+  const summary = await pruneSnapshots(data)
+  assert.equal(summary.temporaryRemoved, 1)
+  assert.deepEqual((await readdir(dir)).sort(), [recent, writing, unrelated].sort())
+  assert.equal((await pruneSnapshots(data)).temporaryRemoved, 0)
 })
 
 test('automatic mode always requires review to clear a populated file', async (t) => {

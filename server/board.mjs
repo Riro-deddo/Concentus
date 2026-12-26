@@ -1,4 +1,5 @@
-import { context } from '../shared/board-turn.mjs'
+import { context, queuedRisks } from '../shared/board-turn.mjs'
+import { scanPrivacy, sensitiveText } from '../shared/privacy-review.mjs'
 import { createHmac, randomUUID } from 'node:crypto'
 import { translator } from '../shared/language.mjs'
 import { validWorkspaceStep, workspaceChoices } from '../shared/workspace-models.mjs'
@@ -224,6 +225,16 @@ export function createBoardService({
   const approvals = new Map()
   const starting = new Set()
   const stampKey = randomUUID()
+  const privateMessage = (text) => (clients.privacyRisk ?? sensitiveText)(text)
+  function noSecret(text, t) {
+    if (typeof text === 'string' && privateMessage(text))
+      throw new Notice(
+        t(
+          '留言含疑似凭据，已停止。请移除敏感内容后重试。',
+          'Possible credential in a message. Remove it before trying again.',
+        ),
+      )
+  }
   let closed = false
   function connectionStamp(project, members) {
     const routes = members.map((m) => [key(m), clients.connectionRevision?.(m.provider)])
@@ -373,6 +384,19 @@ export function createBoardService({
         member,
         read,
         messages: context(state, turn),
+        checkSource(source, prompt) {
+          noSecret(prompt, t)
+          for (const message of source) {
+            noSecret(message.text, t)
+            if (!s.reviewed.get(id)?.has(message.id) && scanPrivacy(message.text).length)
+              throw new Notice(
+                t(
+                  '发现新增敏感内容或接收范围变化。已暂停，未发送本条留言，请重新核对并启动。',
+                  'New sensitive content or a wider audience. Paused before sending. Review the queue and restart.',
+                ),
+              )
+          }
+        },
         signal,
         onStart: async () => {
           inspect(s)
@@ -414,6 +438,7 @@ export function createBoardService({
       })
       inspect(s)
       await checkProject(s)
+      if (reply) noSecret(reply.text, t)
       const saved = await record(s, (b, run) => {
         inspect(s)
         Object.assign(run, s.invoker.receipts())
@@ -453,6 +478,13 @@ export function createBoardService({
     void dispatch(s)
   }
   function present(project, board, s, owner) {
+    // Older boards may predate credential checks or a newly connected account.
+    const hidden = []
+    for (const m of board.messages) {
+      if (!privateMessage(m.text)) continue
+      m.text = '••••••'
+      hidden.push(m.id)
+    }
     const { run } = board
     const active = !!s && live(s) && run?.token === s.token && run.status === 'active'
     if (run) {
@@ -462,6 +494,7 @@ export function createBoardService({
     }
     return {
       board,
+      ...(hidden.length && { hidden: hidden.join(',') }),
       active,
       mine: active && owner === s.owner,
       connectionStamp: connectionStamp(project, board.members),
@@ -538,7 +571,12 @@ export function createBoardService({
         }
         guard(board)
         const result = present(project, board, approvals.get(project), owner)
-        if (action === 'read' && body.knownRevision === board.revision) {
+        // Credentials can change without a change to the board itself.
+        if (
+          action === 'read' &&
+          body.knownRevision === board.revision &&
+          body.knownHidden === result.hidden
+        ) {
           delete result.board
           result.unchanged = true
         }
@@ -563,6 +601,11 @@ export function createBoardService({
         if (prior.messages.length >= 500) throw new Notice(full(t))
         if (once && !nextTurn(prior, null, 0))
           throw new Notice(t('暂无未读留言。', 'There are no unread messages.'))
+        const reviewed = queuedRisks(prior, once)
+        if (reviewed.size && body.reviewedQueue !== true)
+          throw new Notice(
+            t('请重新检查待发送留言和接收成员。', 'Review pending messages and recipients again.'),
+          )
         const stamp = connectionStamp(project, prior.members)
         if (
           (clients.connectionRevision || body.connectionStamp !== undefined) &&
@@ -607,6 +650,7 @@ export function createBoardService({
           invoker,
           members: prior.members,
           connectionStamp: stamp,
+          reviewed,
           through: once ? prior.seq : Infinity,
           next: 0,
           until: pending.at + lifetimeMs,
@@ -634,6 +678,7 @@ export function createBoardService({
         if (!approvals.has(project) && b.run?.status === 'active') b.run.status = 'interrupted'
         // Keep room for the answer being generated.
         if (action === 'post' && approvals.has(project) && b.messages.length >= 499) throw new Notice(full(t))
+        if (action === 'post') noSecret(body.text, t)
         edit(b, body, t, project.startsWith('task:'))
       }
       let board

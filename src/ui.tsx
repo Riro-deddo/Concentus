@@ -1,4 +1,5 @@
 import { question } from '../shared/conversation.mjs'
+import type { Catalog } from './catalog'
 import { language, locale, setLanguage, systemText, t } from './i18n'
 import { useEffect, useLayoutEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
@@ -83,6 +84,8 @@ export function Modal({ title, close, children }: { title: string; close: () => 
 
 type ShellProps = {
   clients: Client[]
+  catalog?: Catalog
+  changeCatalog: (snapshot: Catalog) => void
   watching: boolean
   checkHealth: () => Promise<void>
   view: View
@@ -471,6 +474,8 @@ export function Shell(p: ShellProps) {
         <Modal title={t('设置', 'Settings')} close={() => setSettings(false)}>
           <SettingsPanel
             clients={p.clients}
+            catalog={p.catalog}
+            changeCatalog={p.changeCatalog}
             dark={p.dark}
             desktop={p.desktop}
             toggle={p.toggle}

@@ -87,6 +87,14 @@ export function CatalogControls({
           }}
         >
           <div className="sync-modal">
+            {catalog.policyBlocked && (
+              <p className="error" role="alert">
+                {t(
+                  '后台联网设置已更改或无法读取，自动同步已暂停。请核对后重新保存。',
+                  'Background settings changed or could not be read. Automatic sync is paused. Review and save your choices.',
+                )}
+              </p>
+            )}
             <p>
               {t(
                 '目录和评分每天更新。更新失败时保留缓存，约一小时后重试。',
@@ -128,8 +136,10 @@ export function CatalogControls({
                   if (initial[field] !== f.has(field)) changes[field] = f.has(field)
                 if (initial.iconSync && catalog.iconSync && initial.iconSync.enabled !== f.has('icons'))
                   changes.icons = f.has('icons')
+                if (catalog.policyBlocked)
+                  for (const field of ['auto', 'accounts', 'icons']) changes[field] = f.has(field)
                 if (!Object.keys(changes).length) return setOpen(false)
-                void send({ action: 'settings', ...changes })
+                void send({ action: 'settings', ...changes, policyReview: initial.policyReview })
               }}
             >
               <label>

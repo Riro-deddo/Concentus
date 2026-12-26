@@ -15,6 +15,7 @@ import { diffLines } from 'diff'
 import { useQuoteTarget } from './BrowserQuote'
 import {
   draftChanged,
+  saveCheckedDraft,
   dropLocalDraft,
   readLocalDraft,
   releaseDraft,
@@ -39,7 +40,7 @@ import { BudgetControls, BudgetReport } from './BudgetControls'
 import { WorkspaceContext } from './WorkspaceContext'
 import { PrivacyPreview } from './PrivacyPreview'
 import { maskCredentials } from '../shared/privacy-review.mjs'
-import { useWorkspacePlan } from './useWorkspacePlan'
+import { useWorkspacePlan, type WorkspaceExport } from './useWorkspacePlan'
 import WorkspaceVerify, { type Verification } from './WorkspaceVerify'
 import WorkspaceSnapshots from './WorkspaceSnapshots'
 import { WorkspaceSteps, WorkspaceSuggestions, type Suggestions } from './WorkspaceSuggestions'
@@ -72,6 +73,7 @@ type Props = {
   onPending?: (pending: boolean) => void
 }
 type Folder = {
+  exports?: WorkspaceExport[]
   smartFiles?: boolean
   collaborationBoard?: boolean
   id: string
@@ -82,6 +84,14 @@ type Folder = {
   root: string
   files: string[]
   truncated: boolean
+}
+function exportLabel(kind: WorkspaceExport['kind']) {
+  return {
+    history: t('历史备份', 'History backup'),
+    isolated: t('隔离记录', 'Isolated records'),
+    diagnostics: t('诊断报告', 'Diagnostic report'),
+    task: t('任务导出', 'Task export'),
+  }[kind]
 }
 type Result = WorkspaceResult & { stats: TaskStats }
 type Recovery = {
@@ -235,6 +245,7 @@ export default function Workspace({
   const [path, setPath] = useState('')
   const [editing, setEditing] = useState(false)
   const [selected, setSelected] = useState<string[]>([])
+  const [approvedFiles, setApprovedFiles] = useState<{ stamp: string; paths: string[] }>()
   const [context, setContext] = useState<ContextOptions>({ mode: 'smart' })
   const [limits, setLimits] = useState<BudgetLimits>()
   const [exposure, setExposure] = useState<BudgetSummary>()
@@ -253,8 +264,7 @@ export default function Workspace({
     if (!projectKey || !drafts) return
     const key = 'workspace:' + projectKey
     if (!next) releaseDraft(key)
-    else if (!saveLocalDraft(key, next))
-      setError(t('工作区草稿未能保存。', 'Could not save the workspace draft.'))
+    else void saveCheckedDraft(key, next)
   }
   const [mode, setMode] = useState('review')
   const [speed, setSpeed] = useState<WorkspaceSpeed>('balanced')
@@ -400,7 +410,16 @@ export default function Workspace({
       : undefined,
   )
   const approved = preflight.plan
-  const blocked = !previewSupported || !approved
+  const allowed = approved && approvedFiles?.stamp === approved.stamp ? approvedFiles.paths : []
+  const blocked =
+    !previewSupported || !approved || approved.exports?.some((file) => !allowed.includes(file.path))
+  useEffect(() => {
+    setApprovedFiles(undefined)
+  }, [approved?.stamp])
+  const exportNames = useMemo(
+    () => new Map(folder?.exports?.map(({ path, kind }) => [path, kind])),
+    [folder?.exports],
+  )
   const test =
     folder && pending && !expired && !result.verification && mode === 'review'
       ? testCommand(folder.root, sharedPaths, result.changes)
@@ -441,6 +460,7 @@ export default function Workspace({
     // The workspace service has already excluded private and ineligible files.
     // Share only the current list of relative names. No scan, read or selection.
     const paths = folder.files
+      .filter((p) => !exportNames.has(p))
       .slice(0, 500)
       .filter((p) => p.length <= 240 && !/[:\\\x00-\x1f]|(?:^|\/)(?:\.|\/|$)/.test(p))
     // Opaque, per-open stamps. Never hand the project key, folder handle or root to the browser.
@@ -485,7 +505,7 @@ export default function Workspace({
       delete window.concentusHomeFiles
       locateFile.current = null
     }
-  }, [folder, locateFile])
+  }, [folder, locateFile, exportNames])
   // A missing last frame is ambiguous: the local service may already have
   // written to disk. Reconnect only to the receipt endpoint, never the model.
   const tracked = async <T,>(action: string, send: (requestId?: string) => Promise<T>): Promise<T> => {
@@ -953,8 +973,8 @@ export default function Workspace({
     })
   }
   function refresh(changes: Change[] = []) {
-    return request<Pick<Folder, 'files' | 'truncated'>>('list').then((data) => {
-      setFolder((current) => current && { ...current, ...data })
+    return request<Pick<Folder, 'files' | 'truncated' | 'exports'>>('list').then((data) => {
+      setFolder((current) => current && { ...current, exports: undefined, ...data })
       if (pending && !changes.length) return
       const written = changes.filter((c) => c.after !== null).map((c) => c.path)
       setSelected((current) =>
@@ -986,7 +1006,14 @@ export default function Workspace({
         const sentAt = performance.now()
         const answer = await tracked('develop-v2', (requestId) =>
           runWorkspace(
-            { ...task, requestId, id: folder.id, stamp: approved.stamp, memory: shared },
+            {
+              ...task,
+              requestId,
+              id: folder.id,
+              stamp: approved.stamp,
+              memory: shared,
+              ...(allowed.length && { approvedExports: allowed }),
+            },
             signal,
             stream.update,
             setExposure,
@@ -1427,6 +1454,7 @@ export default function Workspace({
                   >
                     <FileText />
                     <span>{p}</span>
+                    {exportNames.has(p) && <small>{exportLabel(exportNames.get(p)!)}</small>}
                   </button>
                 </div>
               ))}
@@ -1585,6 +1613,43 @@ export default function Workspace({
                         </button>
                       ))}
                     </PrivacyPreview>
+                  )}
+                  {!!approved?.exports?.length && (
+                    <fieldset className="ws-export-consent">
+                      <legend>{t('导出文件需逐个授权', 'Approve each export')}</legend>
+                      <small>
+                        {t(
+                          '文件可能包含其他任务的原文。请核对直接接收人。团队成员还可能在后续步骤转述内容。',
+                          'These files may contain other tasks. Check the direct recipients. Participants may quote the contents in later steps.',
+                        )}
+                      </small>
+                      {approved.exports.map(({ path, kind }) => (
+                        <label key={path}>
+                          <input
+                            type="checkbox"
+                            checked={allowed.includes(path)}
+                            onChange={(e) =>
+                              setApprovedFiles({
+                                stamp: approved.stamp,
+                                paths: e.target.checked
+                                  ? [...allowed, path]
+                                  : allowed.filter((p) => p !== path),
+                              })
+                            }
+                          />
+                          <span>
+                            {exportLabel(kind)} · {maskCredentials(path)}
+                            <small>
+                              {t('允许本次发送给 ', 'Allow once for ')}
+                              {approved.context.members
+                                .filter((m) => m.paths.includes(path))
+                                .map(memberName)
+                                .join(t('、', ', '))}
+                            </small>
+                          </span>
+                        </label>
+                      ))}
+                    </fieldset>
                   )}
                   <BudgetControls
                     value={limits}

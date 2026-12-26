@@ -22,6 +22,13 @@ function staticGraph(start) {
 }
 
 const initial = staticGraph(entry)
+const dictionary = chunks.find((chunk) =>
+  chunk.moduleIds.some((id) => id.endsWith('/shared/system-messages.mjs')),
+)
+assert.ok(
+  dictionary?.isDynamicEntry && !initial.includes(dictionary),
+  'English system messages must stay on demand',
+)
 const initialBytes = initial.reduce((n, chunk) => n + Buffer.byteLength(chunk.code), 0)
 assert.ok(initialBytes < 450_000, `Initial JS is ${initialBytes} bytes including dependencies`)
 const views = [

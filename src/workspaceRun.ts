@@ -31,6 +31,7 @@ export type WorkspaceResult = {
 }
 
 type Task = {
+  approvedExports?: string[]
   requestId?: string
   context?: ContextOptions
   limits?: BudgetLimits

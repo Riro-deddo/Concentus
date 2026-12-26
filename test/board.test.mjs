@@ -10,6 +10,7 @@ import { createBoardService } from '../server/board.mjs'
 import { createConnections } from '../server/connections.mjs'
 import { createApp } from '../server/http.mjs'
 import { apiError } from '../server/api-settings.mjs'
+import { queuedRisks } from '../shared/board-turn.mjs'
 
 const a = { provider: 'codex', model: '' },
   b = { provider: 'ollama', model: 'qwen:7b' }
@@ -93,6 +94,101 @@ async function priced(t, options) {
   await f.action('post', { text: 'As a private note', to: remoteKey })
   return f
 }
+
+test('each member reviews later queued risks before an automatic board run', async (t) => {
+  const { action, request, until, calls } = await setup(t)
+  await action('members', { members: [a, b] })
+  await action('post', { to: codex, text: 'ordinary' })
+  const { board, connectionStamp } = await action('post', { to: codex, text: '2026-07-04T11:45:00+08:00' })
+  assert.equal(queuedRisks(board, true).size, 0)
+  const local = { id: 3, to: 'local', from: 'user', text: 'private 2026-07-04T10:00:00+08:00' }
+  const queue = queuedRisks({ ...board, messages: [...board.messages, local] }, false)
+  assert.deepEqual([...queue.keys()], [codex])
+  assert.deepEqual([...queue.get(codex)], [[board.messages.at(-1).id, ['timezone']]])
+  const denied = await request('start', { calls: 2, revision: board.revision, connectionStamp })
+  assert.match(denied.error, /Review pending/)
+  assert.equal(calls.length, 0)
+  await action('start', { calls: 2, reviewedQueue: true })
+  const done = await until((r) => !r.active)
+  assert.equal(done.board.run.calls, 2)
+  assert.match(calls[1].trigger.text, /08:00/)
+  assert.doesNotMatch(JSON.stringify(calls), /private/)
+})
+
+test('ordinary live posts continue while new risks pause before dispatch and resume without replay', async (t) => {
+  const { action, until, calls } = await setup(t)
+  await action('members', { members: [a] })
+  await action('post', { to: codex, text: 'first' })
+  await action('start', { calls: 4, reviewedQueue: true })
+  await until((r) => r.waiting === 'empty')
+  await action('post', { to: codex, text: 'ordinary' })
+  await until((r) => r.waiting === 'empty' && r.board.run.calls === 2)
+  const sent = await action('post', { to: codex, text: '2026-07-04T11:45:00+08:00' })
+  const paused = await until((r) => !r.active)
+  assert.equal(paused.board.run.status, 'stopped')
+  assert.match(paused.board.run.reason, /Review the queue/)
+  assert.equal(paused.board.run.calls, 2)
+  assert.equal(calls.length, 2)
+  assert.ok(paused.board.read[codex] < sent.board.messages.at(-1).id)
+  await action('start', { calls: 1, reviewedQueue: true })
+  await until((r) => !r.active)
+  assert.equal(calls.length, 3)
+  assert.match(calls[2].trigger.text, /08:00/)
+})
+
+test('a risky model reply is not automatically forwarded to a new recipient', async (t) => {
+  const { action, until, calls } = await setup(t, {
+    answer: ({ you }) =>
+      you === codex ? JSON.stringify({ to: qwen, text: '2026-07-04T11:45:00+08:00' }) : '{"silent":true}',
+  })
+  await action('members', { members: [a, b] })
+  await action('post', { to: '*', text: 'brainstorm' })
+  await action('start', { calls: 4, reviewedQueue: true })
+  const { board } = await until((r) => !r.active)
+  assert.match(board.run.reason, /Review the queue/)
+  assert.equal(board.run.calls, 2)
+  assert.equal(calls.length, 2)
+  assert.doesNotMatch(JSON.stringify(calls), /08:00/)
+  assert.deepEqual([...queuedRisks(board, false).keys()], [qwen])
+})
+
+test('known credentials are neither posted nor persisted in board replies', async (t) => {
+  const secret = 'fixture-only-value'
+  const { action, clients, request, until, restart } = await setup(t, {
+    answer: () => JSON.stringify({ to: 'user', text: secret }),
+  })
+  clients.privacyRisk = (text) => text.includes(secret)
+  const { board } = await action('members', { members: [a] })
+  assert.match(
+    (await request('post', { revision: board.revision, to: codex, text: secret })).error,
+    /credential/,
+  )
+  await action('post', { to: codex, text: 'ordinary' })
+  await action('start', { calls: 2 })
+  const stopped = await until((r) => !r.active)
+  assert.match(stopped.board.run.reason, /credential/)
+  restart()
+  delete clients.privacyRisk
+  assert.ok(!JSON.stringify(await request('read')).includes(secret))
+})
+
+test('a newly configured secret hides previous messages without needing a board edit', async (t) => {
+  const { action, request, clients, calls, until } = await setup(t)
+  const secret = 'opaque-fixture-value'
+  await action('members', { members: [a] })
+  const { board } = await action('post', { to: codex, text: secret })
+  clients.privacyRisk = (text) => text.includes(secret)
+  const masked = await request('read', { knownRevision: board.revision })
+  assert.ok(!JSON.stringify(masked).includes(secret))
+  assert.equal(masked.board.messages[0].text, '••••••')
+  assert.equal(
+    (await request('read', { knownRevision: board.revision, knownHidden: masked.hidden })).unchanged,
+    true,
+  )
+  await action('start', { calls: 1, reviewedQueue: true })
+  assert.match((await until((r) => !r.active)).board.run.reason, /credential/)
+  assert.equal(calls.length, 0)
+})
 
 test('a proxy failure retains only a local notice and leaves the triggering message unread', async (t) => {
   const f = await priced(t)

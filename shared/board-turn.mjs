@@ -1,4 +1,5 @@
 import { excerpt } from './discussion-context.mjs'
+import { scanPrivacy } from './privacy-review.mjs'
 
 // The confirmation preview and dispatcher share the same audience and truncation rules.
 export const maxText = 4000
@@ -15,6 +16,59 @@ export function context(state, { id, trigger }) {
         (trigger.to !== '*' &&
           ((m.from === trigger.from && m.to === id) || (m.to === trigger.from && m.from === id)))),
   )
+}
+
+// Return message references only. Queued previews must use exactly the same
+// visibility, pin and history limits as a live model call.
+function select(self, messages) {
+  const trigger = messages.at(-1)
+  const peer = trigger.to === '*' ? undefined : trigger.from
+  const visible = messages
+    .slice(0, -1)
+    .filter(
+      (m) =>
+        m.id < trigger.id &&
+        (m.to === '*' ||
+          (peer && ((m.from === self && m.to === peer) || (m.to === self && m.from === peer)))),
+    )
+  const pins = visible.filter((m) => m.pinned).slice(-8)
+  const history = visible.filter((m) => !pins.includes(m)).slice(-16)
+  // Direct user replies can quote a peer exchange, not the rest of it.
+  const parent = messages.find((m) => m.id === trigger.replyTo && m.id < trigger.id)
+  const quote =
+    parent &&
+    !pins.includes(parent) &&
+    !history.includes(parent) &&
+    (visible.includes(parent) ||
+      (trigger.from === 'user' && trigger.to === self && (parent.from === self || parent.to === self)))
+  const source = [...pins, ...history, ...(quote ? [parent] : []), trigger]
+  return { pins, history, parent, quote, source }
+}
+
+// Board texts are immutable. Bind each visible risk to both its message ID
+// and actual recipient. Scan texts once, never create or retain 50,000 prompts.
+export function queuedRisks(state, once) {
+  const marked = new Map()
+  for (const message of state.messages) {
+    if (message.to === 'local') continue
+    const risks = scanPrivacy(message.text)
+    if (risks.length) marked.set(message.id, risks)
+  }
+  const result = new Map()
+  if (!marked.size) return result
+  for (const member of state.members) {
+    const id = member.provider + ':' + member.model
+    const read = state.read[id] ?? 0
+    const visible = new Map()
+    for (const trigger of state.messages) {
+      if (trigger.id <= read || trigger.from === id || (trigger.to !== '*' && trigger.to !== id)) continue
+      for (const m of select(id, context(state, { id, trigger })).source)
+        if (marked.has(m.id)) visible.set(m.id, marked.get(m.id))
+      if (once || visible.size === marked.size) break
+    }
+    if (visible.size) result.set(id, visible)
+  }
+  return result
 }
 
 export function turn(self, members, messages, read, t) {
@@ -36,27 +90,7 @@ export function turn(self, members, messages, read, t) {
     for (const id of members.keys()) if (id !== self) recipients.add(id)
   } else if (members.has(peer)) recipients.add(peer)
 
-  // Apply the audience filter before selecting pins or truncating history.
-  // A separate private exchange involving this same model stays out too.
-  const visible = messages
-    .slice(0, -1)
-    .filter(
-      (m) =>
-        m.id < trigger.id &&
-        (m.to === '*' ||
-          (peer && ((m.from === self && m.to === peer) || (m.to === self && m.from === peer)))),
-    )
-  const pins = visible.filter((m) => m.pinned).slice(-8)
-  const history = visible.filter((m) => !pins.includes(m)).slice(-16)
-  // The user can explicitly reply to either participant of a peer exchange.
-  // Give that participant the quoted post, never the rest of that exchange.
-  const parent = messages.find((m) => m.id === trigger.replyTo && m.id < trigger.id)
-  const quote =
-    parent &&
-    !pins.includes(parent) &&
-    !history.includes(parent) &&
-    (visible.includes(parent) ||
-      (trigger.from === 'user' && trigger.to === self && (parent.from === self || parent.to === self)))
+  const { pins, history, parent, quote, source } = select(self, messages)
   function message({ id, from, to, text, replyTo, pinned }, limit) {
     return {
       id,
@@ -113,6 +147,6 @@ export function turn(self, members, messages, read, t) {
     prompt,
     recipients,
     replyTo: trigger.id,
-    source: [...pins, ...history, ...(quote ? [parent] : []), trigger],
+    source,
   }
 }

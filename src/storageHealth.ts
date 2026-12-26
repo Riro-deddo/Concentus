@@ -5,6 +5,7 @@ export type StorageHealth = {
   records: number
   isolated: number
   pending: number
+  pendingLegacy?: boolean
   usage?: number
   quota?: number
 }
@@ -15,7 +16,10 @@ export type StorageHealth = {
 function inspect(book: HistoryIndex | undefined, keys: IDBValidKey[]): StorageHealth {
   const cached = cachedCounts()
   if (!book) {
-    return { ...cached, status: keys.length || cached.records || cached.isolated ? 'attention' : 'ok' }
+    return {
+      ...cached,
+      status: keys.length || cached.records || cached.isolated || cached.pendingLegacy ? 'attention' : 'ok',
+    }
   }
   const unreadable = keys.includes('unreadable')
   const savedCount = book.isolated ?? cached.isolated
@@ -23,7 +27,8 @@ function inspect(book: HistoryIndex | undefined, keys: IDBValidKey[]): StorageHe
   const bodies = new Set(keys.filter((k) => typeof k === 'string' && k.startsWith('task:')))
   const rows = book.rows
   const ids = new Set(rows.map((row) => row.head.id))
-  let warn = unreadable || !!isolated || keys.includes('current') || ids.size !== rows.length
+  let warn =
+    book.pendingLegacy || unreadable || !!isolated || keys.includes('current') || ids.size !== rows.length
   let pending = 0
   for (const { head, version, parts } of rows) {
     if (head.interrupted && !head.resumedBy) pending++
@@ -38,6 +43,7 @@ function inspect(book: HistoryIndex | undefined, keys: IDBValidKey[]): StorageHe
     records: rows.length,
     isolated,
     pending,
+    ...(book.pendingLegacy && { pendingLegacy: true }),
     status: warn || bodies.size || pending >= 16 ? 'attention' : 'ok',
   }
 }

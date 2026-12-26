@@ -3,9 +3,10 @@ import { lstat } from 'node:fs/promises'
 import { join, relative, sep, isAbsolute } from 'node:path'
 import { validNotes } from '../shared/project-memory.mjs'
 import { contextKey } from '../shared/context-plan.mjs'
-import { scanPrivacy } from '../shared/privacy-review.mjs'
+import { scanPrivacy, sensitiveText } from '../shared/privacy-review.mjs'
 import {
   WorkspaceFileError,
+  exportKind,
   openFolder,
   pickFolder,
   reverseChange,
@@ -36,6 +37,26 @@ function expired() {
 }
 function stale() {
   fail('这次修改已失效，请重新检查。', 'These changes are no longer current. Review again.')
+}
+
+function privateText() {
+  fail(
+    '任务、笔记、文件或回复中发现疑似凭据。已停止，请移除敏感内容或排除相关文件。',
+    'Possible credential in a task, note, file or reply. Stopped. Remove the sensitive content or exclude the file.',
+  )
+}
+
+// A decoded JSON escape or a search-and-replace can create a credential
+// that never appeared verbatim in the provider response. Check the actual
+// edited text before displaying a proposal, saving it or applying it.
+function checkReview(review, privacyRisk = sensitiveText) {
+  const unsafe = (text) => typeof text === 'string' && privacyRisk(text)
+  if (
+    unsafe(review.summary) ||
+    review.changes.some(({ path, before, after }) => unsafe(path) || unsafe(before) || unsafe(after)) ||
+    review.inputs?.some(({ path, content }) => unsafe(path) || unsafe(content))
+  )
+    privateText()
 }
 
 // Use the validated canonical path and directory identity, not a user-supplied
@@ -142,6 +163,30 @@ async function ask(clients, session, body, signal, emit, resources, timings, com
   const prepared = prepareWorkspace(body, snapshots, timings)
   const files = snapshots.filter((f) => prepared.context.paths.includes(f.path))
   const { language, limits, steps, speed, team, memory, context } = body
+  const { privacyRisk = sensitiveText } = clients
+  if (
+    privacyRisk(prompt) ||
+    (memory && privacyRisk(memory.notes)) ||
+    files.some((file) => privacyRisk(file.content) || privacyRisk(file.path))
+  )
+    privateText()
+  const exports = files.flatMap(({ path, content }) => {
+    const kind = exportKind(path, content)
+    return kind ? [{ path, kind }] : []
+  })
+  if (!preview && exports.length) {
+    const allowed = body.approvedExports
+    if (
+      !planned ||
+      !Array.isArray(allowed) ||
+      allowed.length !== exports.length ||
+      !exports.every(({ path }) => allowed.includes(path))
+    )
+      fail(
+        '导出文件可能包含历史内容，请逐个确认文件和接收模型后再执行。',
+        'Exports can contain earlier conversations. Approve each file and its recipients before running.',
+      )
+  }
   // Legacy requests have no approval stamp. Do not let an old window
   // silently send project files using a newly configured network route.
   if (!planned && clients.apiSettings) {
@@ -184,6 +229,7 @@ async function ask(clients, session, body, signal, emit, resources, timings, com
           limits,
           paths,
           snapshots,
+          exports,
           prepared.context,
           prepared.calls,
           estimate,
@@ -197,7 +243,13 @@ async function ask(clients, session, body, signal, emit, resources, timings, com
         const risks = [...new Set([...scanPrivacy(path), ...scanPrivacy(content)])]
         return risks.length ? [{ path, risks }] : []
       })
-      return { context: prepared.context, budget: estimate, stamp, ...(fileRisks.length && { fileRisks }) }
+      return {
+        context: prepared.context,
+        budget: estimate,
+        stamp,
+        ...(fileRisks.length && { fileRisks }),
+        ...(exports.length && { exports }),
+      }
     }
     if (body.stamp !== stamp)
       fail(
@@ -207,19 +259,26 @@ async function ask(clients, session, body, signal, emit, resources, timings, com
   }
   signal.throwIfAborted()
   async function invoke(step) {
-    if (!planned && !Object.hasOwn(cloud, step.provider)) return clients.invoke(step)
+    if (privacyRisk(step.prompt)) privateText()
+    if (!planned && !Object.hasOwn(cloud, step.provider)) {
+      const text = await clients.invoke(step)
+      if (privacyRisk(text)) privateText()
+      return text
+    }
     const publish = (snapshot) => {
       if (planned && !signal.aborted) emit?.({ budget: snapshot })
     }
     try {
-      return await budget.invoke(step, publish)
+      const text = await budget.invoke(step, publish)
+      if (privacyRisk(text)) privateText()
+      return text
     } finally {
       // Failed calls may still be billed. Keep the last known cost visible.
       publish(budget.summary())
     }
   }
   const { text, usage, reports } = await runModels(
-    { discover: () => clients.discover(), invoke },
+    { discover: () => clients.discover(), invoke, privacyRisk },
     body,
     snapshots,
     signal,
@@ -247,6 +306,7 @@ async function ask(clients, session, body, signal, emit, resources, timings, com
     mode === 'read'
       ? { summary: text.trim(), changes: [] }
       : await proposal(session.root, files, text, context?.excluded)
+  checkReview(plan, privacyRisk)
   // Do not expose raw reviewer JSON as a second copy of every edited file.
   reports.at(-1).summary = plan.summary
   if (!plan.changes.length) return { ...plan, status: 'answered', ...activity() }
@@ -282,6 +342,7 @@ const lifetime = 2 * 60 * 60 * 1000
 export function createWorkspace(clients, resources, dataDir, { canPark = !!dataDir } = {}) {
   // File contents stay out of browser storage, task history and logs.
   const sessions = new Map()
+  const listFolder = (path, signal) => openFolder(path, undefined, signal, clients.privacyRisk)
   const timings = createTimings()
   function prune() {
     const now = Date.now()
@@ -317,7 +378,7 @@ export function createWorkspace(clients, resources, dataDir, { canPark = !!dataD
     prune()
     if (action === 'pick') return { path: await pickFolder(signal) }
     if (action === 'open') {
-      const folder = await openFolder(body.path)
+      const folder = await listFolder(body.path, signal)
       const projectKey = await identity(folder.root)
       signal.throwIfAborted()
       // Opening a separate window may also carry an id. Retire the previous
@@ -375,6 +436,7 @@ export function createWorkspace(clients, resources, dataDir, { canPark = !!dataD
     }
     if (action === 'park') {
       if (!canPark || !dataDir || !session.pending || session.pending.token !== token) stale()
+      checkReview(session.pending, clients.privacyRisk)
       // Retrying the same save must not create another independently restorable copy.
       if (session.pending.archiveTicket) return { ticket: session.pending.archiveTicket }
       // A successful check only covers this particular in-memory review.
@@ -408,7 +470,7 @@ export function createWorkspace(clients, resources, dataDir, { canPark = !!dataD
               signal,
             )
           if (['undo', 'discard', 'snapshot-restore', 'snapshot-delete'].includes(receipt.action)) {
-            const folder = await openFolder(root)
+            const folder = await listFolder(root, signal)
             return {
               operation: receipt.action,
               folder: { id: body.id, projectKey: session.projectKey, ...folder, ...features },
@@ -417,7 +479,7 @@ export function createWorkspace(clients, resources, dataDir, { canPark = !!dataD
             }
           }
           if (receipt.result.status === 'answered' && !session.pending) {
-            const folder = await openFolder(root)
+            const folder = await listFolder(root, signal)
             return {
               folder: { id: body.id, projectKey: session.projectKey, ...folder, ...features },
               selected: [],
@@ -434,7 +496,7 @@ export function createWorkspace(clients, resources, dataDir, { canPark = !!dataD
             return review
           }
           if (receipt.token === session.undo?.token && session.undo) {
-            const folder = await openFolder(root)
+            const folder = await listFolder(root, signal)
             const edit = session.undo
             return {
               folder: { id: body.id, projectKey: session.projectKey, ...folder, ...features },
@@ -462,7 +524,7 @@ export function createWorkspace(clients, resources, dataDir, { canPark = !!dataD
       // needs a separate local key and an explicit restore into the same project.
       if (action === 'recover' && (!session.pending || session.pending.token !== token)) stale()
       if (action === 'restore' && (!canPark || !dataDir || session.pending)) stale()
-      const folder = await openFolder(root)
+      const folder = await listFolder(root, signal)
       let proposal = session.pending
       if (action === 'restore') {
         try {
@@ -475,6 +537,7 @@ export function createWorkspace(clients, resources, dataDir, { canPark = !!dataD
         proposal.archiveTicket = body.ticket
       }
       validateChanges(proposal.changes)
+      checkReview(proposal, clients.privacyRisk)
       if (action === 'recover') await syncReviewCheck(session)
       if (action === 'recover' && proposal.verification?.status === 'passed') {
         // A changed extra test dependency invalidates the check, not the diff.
@@ -518,9 +581,9 @@ export function createWorkspace(clients, resources, dataDir, { canPark = !!dataD
       if (typeof body.model !== 'string' || !validModel.test(body.model)) invalid()
       return { ready: !!(await clients.warmOllama?.(body.model, signal)) }
     }
-    if (action === 'list') return openFolder(root)
+    if (action === 'list') return listFolder(root, signal)
     if (action === 'suggest') {
-      const suggestions = await suggestFiles(root, body, signal)
+      const suggestions = await suggestFiles(root, body, signal, clients.privacyRisk)
       signal.throwIfAborted()
       if ((await identity(root)) !== session.projectKey) expired()
       return suggestions
@@ -528,6 +591,8 @@ export function createWorkspace(clients, resources, dataDir, { canPark = !!dataD
     if (action === 'read') {
       const [file] = await snapshotFiles(root, [body.path])
       if (file.content === null) stale()
+      const { privacyRisk = sensitiveText } = clients
+      if (privacyRisk(file.path) || privacyRisk(file.content)) privateText()
       return file
     }
     if (['run', 'develop', 'develop-v2', 'preview'].includes(action)) {
@@ -553,6 +618,7 @@ export function createWorkspace(clients, resources, dataDir, { canPark = !!dataD
     if (action === 'apply' || action === 'discard') {
       if (!session.pending || session.pending.token !== token) stale()
       if (action === 'apply') {
+        checkReview(session.pending, clients.privacyRisk)
         await syncReviewCheck(session)
         if (session.pending.inputs.length) await checkInputs(root, session.pending.inputs)
         await checkVerification(session, body, identity)

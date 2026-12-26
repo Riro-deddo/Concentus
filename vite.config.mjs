@@ -63,13 +63,24 @@ export default defineConfig({
   build: { assetsInlineLimit: 0 },
   plugins: [
     {
+      name: 'defer-english-dictionary',
+      apply: 'build',
+      enforce: 'pre',
+      resolveId(id, importer) {
+        if (
+          id === './system-messages.mjs' &&
+          importer?.replaceAll('\\', '/').endsWith('/shared/language.mjs')
+        )
+          return this.resolve('/src/deferredMessages.ts', importer, { skipSelf: true })
+      },
+    },
+    {
       // The OCR runtime, trained models and PDF worker have no CDN fallback.
       // Stable paths use the local server's default no-store policy.
       name: 'attachment-readers',
       apply: 'build',
       buildStart() {
-        const asset = (file, source) =>
-          this.emitFile({ type: 'asset', fileName: 'assets/' + file, source })
+        const asset = (file, source) => this.emitFile({ type: 'asset', fileName: 'assets/' + file, source })
         const pdf = 'node_modules/pdfjs-dist/'
         asset('pdfText.js', readFileSync(pdf + 'legacy/build/pdf.worker.min.mjs'))
         for (const name of readdirSync(pdf + 'cmaps'))

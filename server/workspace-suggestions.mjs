@@ -63,7 +63,7 @@ function rank(records, selected, excluded) {
   const paths = [...records.keys()]
   const compare = (a, b) => b.score - a.score || a.path.localeCompare(b.path, 'en')
   const ranked = [...records.values()].filter((r) => r.score > 0 && !selected.has(r.path)).sort(compare)
-  const seeds = [...selected].filter((p) => !excluded.has(p))
+  const seeds = [...selected].filter((p) => !excluded.has(p) && records.has(p))
   for (const record of ranked.slice(0, 3)) {
     if (record.score >= 10 || !seeds.length) seeds.push(record.path)
   }
@@ -99,7 +99,7 @@ function rank(records, selected, excluded) {
     .map(({ path, bytes, reason }) => ({ path, bytes, reason }))
 }
 
-export async function suggestFiles(root, { prompt, paths, excluded }, signal) {
+export async function suggestFiles(root, { prompt, paths, excluded }, signal, privatePath) {
   validatePaths(paths)
   validatePaths(excluded)
   const selected = new Set(paths)
@@ -119,15 +119,20 @@ export async function suggestFiles(root, { prompt, paths, excluded }, signal) {
   // explorer. Retain scores, sizes and imports in memory only for this call.
   const folder = await openFolder(
     root,
-    (path, content) => {
+    (path, content, kind) => {
       if (blocked.has(path)) return
+      if (kind) {
+        if (selected.has(path)) selectedBytes += Buffer.byteLength(content)
+        return
+      }
       const record = inspect(path, content, task, terms)
       records.set(path, record)
       if (selected.has(path)) selectedBytes += record.bytes
     },
     signal,
+    privatePath,
   )
-  if (paths.some((p) => !blocked.has(p) && !records.has(p)))
+  if (paths.some((p) => !blocked.has(p) && !folder.files.includes(p)))
     throw new WorkspaceFileError('请刷新项目文件后重试。', 'Refresh project files and try again.')
   return { suggestions: rank(records, selected, blocked), selectedBytes, truncated: folder.truncated }
 }

@@ -4,9 +4,9 @@
 
 Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://github.com/RS0077) · [简体中文](README.md) · [User guide](docs/guide.en.md) · [Release notes](https://github.com/Riro-deddo/Concentus/releases/latest)
 
-> **v0.33.8 · Privacy center**<br>
-> Open **Settings → Privacy center** to check a log excerpt locally or look up a saved proxy’s approximate exit location on demand. At confirmation, open **Send preview** to check time zones, paths and the material each connection may receive.<br>
-> [Release notes](docs/releases/v0.33.8.md) · [v0.33.7](docs/releases/v0.33.7.md) · [Evaluation](docs/quality.md)
+> **v0.33.9 · Review before sending and temporary tasks**<br>
+> Review a redacted copy before sending, pause optional background traffic or start a temporary conversation without local chat history.<br>
+> [Release notes](docs/releases/v0.33.9.md) · [v0.33.8](docs/releases/v0.33.8.md) · [Evaluation](docs/quality.md)
 
 ![Concentus task editor with model selection, lead and reviewer roles, discussion options and a call budget](docs/workbench-en.png)
 
@@ -95,7 +95,11 @@ The model library refreshes daily by default. When scores are available, the lea
 
 ## Where data goes
 
-**Privacy center**　All 20 model APIs support manual proxy exit checks. GeoJS sees the lookup’s exit IP only when you click **Check exit IP**. Model traffic can take a different route. Previews hide suspected credentials without changing the source text. Only model API calls block detected credentials before sending. [Usage and connection scope](docs/guide.en.md#privacy-center)
+**Review before sending**　Open **Send preview** to check the text, files and quotes for each recipient. Detected credentials pause delivery. Create a redacted copy, edit the question and review it again before confirming. Paths, local addresses and time zones are warnings. Confirming unchanged sends the original text.
+
+**Privacy center**　Review network access for APIs, catalog data, logos, updates and separate clients. Pause optional background requests when needed. All 20 model APIs support manual proxy checks. GeoJS sees the lookup’s exit IP when you click **Check exit IP**. Split or rotating routes may use a different exit for model calls.
+
+**Local storage**　Turn on **Temporary task** before typing to skip local chat drafts, history and recovery for the conversation and follow-ups. Automatic history cleanup is off by default. Choose 7, 30, 90 or 365 days. Checks can miss secrets or flag examples. Providers, separate clients and exported files have independent retention.
 
 Workspace snapshots contain only the affected files. Snapshots and the key are in local app data, accessible to the same OS account. Each project retains up to 20 batches for 30 days. You can delete them manually. Keep a separate full project backup.
 

@@ -300,12 +300,23 @@ function totals(reports) {
   return Object.keys(result).length ? result : undefined
 }
 
-function preview(emit, phase, index, signal) {
+function preview(emit, phase, index, signal, privacyRisk) {
   let left = 16384,
+    shown = '',
     pending = '',
     last
   function flush() {
     if (!pending || signal.aborted) return
+    // Check the whole bounded preview at the existing flush cadence. A
+    // credential can span more than one chunk or previously flushed delta.
+    if (privacyRisk) {
+      shown += pending
+      if (privacyRisk(shown)) {
+        pending = ''
+        left = 0
+        return
+      }
+    }
     emit({ phase, index, status: 'running', delta: pending })
     last = performance.now()
     pending = ''
@@ -360,7 +371,8 @@ export async function runModels(
     const deadline = AbortSignal.any([combined, AbortSignal.timeout(300_000)])
     deadline.throwIfAborted()
     emit({ phase, index, status: 'running' })
-    const live = speed && body.stream === true ? preview(emit, phase, index, deadline) : undefined
+    const live =
+      speed && body.stream === true ? preview(emit, phase, index, deadline, clients.privacyRisk) : undefined
     const start = performance.now()
     let text, usage
     try {
@@ -375,7 +387,7 @@ export async function runModels(
       })
     } catch (error) {
       deadline.throwIfAborted()
-      if (error instanceof BudgetError) throw error
+      if (error instanceof BudgetError || error instanceof WorkspaceFileError) throw error
       const notice = apiNotice(error, language)
       if (notice) fail(notice + '文件未写入。', notice + ' Nothing was written.')
       const name = step.provider + (step.model ? ' / ' + step.model : '')

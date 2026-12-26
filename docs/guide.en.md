@@ -338,7 +338,9 @@ The provider usually sees the proxy’s exit IP. If you share a public IP with t
 
 ### Privacy center
 
-Open **Settings → Privacy center**. Paste a log excerpt to check for time zones, UTC offsets, local paths, private network addresses and common credential patterns. This check runs in the current window. The text stays out of history and model requests. Never test with a real secret.
+In **Settings → Privacy center**, check a log in the current window for common credential patterns, time zones, UTC offsets, paths and private network addresses. Above 1,048,576 UTF-16 units the counter reports zero checked and the total length. Split the log with overlapping boundaries to avoid cutting a marker in two. A clean result can miss secrets.
+
+**Network access**　Pause catalog and benchmark sync, account model discovery and logo fetching. In-flight requests can finish. Manual actions, updates, websites and separate clients can still connect. Re-enable each option in catalog sync settings. Cache damage cannot re-enable disabled permissions. Review unreadable or changed settings before saving again. A service with outdated proxy settings pauses instead of continuing on a stale route.
 
 **Check the proxy exit**
 
@@ -350,9 +352,10 @@ Each click queries [GeoJS](https://www.geojs.io/docs/v1/endpoints/geo/) through 
 
 **Review before sending**
 
-- Open **Send preview** when confirming or resuming a chat. Review available task text, materials and context by source. Workspace lets you inspect assigned files and shared project notes. The board previews each member’s next unread prompt. Later replies, step instructions and execution order may affect the final request.
+- Open **Send preview** to check each recipient’s material and prior context. The workspace excludes recognized Concentus backups and diagnostics by default. Manual inclusion requires separate consent. The board reviews each member’s visible queue and pauses for new risks or recipient changes.
+- Detected credentials pause sending. **Make a redacted copy** replaces entire affected fields and removes lines flagged for paths, time zones or similar warnings. Edit the question, inspect the remaining material and review it again before confirming. Nothing is sent automatically. Original files and older copies remain separate.
 - A time zone or UTC offset warning can flag `Asia/Shanghai` or `09:30:00+08:00` in a log. Edit the source or exclude the file as needed. Warnings leave the system time zone and original text intact. Privacy previews hide fields with suspected credentials. Other views may show the original text.
-- Websites can read browser time zones and languages. Account connections, clients and local models have separate network settings and may contact cloud services. They do not inherit the model API proxy or blocking rules.
+- Websites can read browser time zones and languages. Clients, local models and account connections may use the cloud with their own settings. Local checks do not control what independent programs read or send.
 
 ### API privacy checks
 
@@ -362,7 +365,13 @@ All 20 connections under **My models → API** run these checks automatically, w
 - **Blocked locally**. Before each model API call, Concentus checks for API keys and proxy passwords known across the current session and common credential formats such as private keys, authorization headers and URLs with passwords. The error omits the matched text. This check also covers API calls from Workspace, boards, relays and reviews. Inspect files, project memory, earlier answers and quotes. Remove sensitive content before retrying. If you cannot edit earlier context, start a new task with reviewed text.
 - **Credential conflict during proxy setup**. Use separate proxy credentials. Keep current API keys out of proxy hostnames, usernames and passwords, even across providers.
 
-A proxy changes the network route. Selected files, relative paths, project memory and quoted replies can still contain personal details. Detection may miss short passwords or flag sample code. A block stops only that call. Earlier calls may already have incurred charges. Credentials pasted into a prompt can remain in local drafts, history, checkpoints or board messages. Clear these copies separately. Blocking a request cannot recall previously sent content.
+Local checks include the benchmark key. Keep benchmark and model keys separate. To intentionally share a key between model providers, confirm the destination and enter the key again. Checks can miss short passwords or flag examples. Inspect files and quotes before confirming. Blocking a step cannot recall earlier requests or charges.
+
+### Temporary tasks and cleanup
+
+Enable **Temporary task** before typing in chat. This conversation and its follow-ups skip local chat drafts, history and recovery. Closing loses the conversation. Projects, boards, independent clients, providers and manual exports have separate retention. Ordinary chat storage also checks for sensitive content. Upgrading leaves previous copies in place.
+
+Open **Settings → Local storage** for cleanup results, storage details and event totals without message text. History expiry is off by default. Choose 7, 30, 90 or 365 days. Unfinished tasks, linked conversations still needed and draft context are protected. Restore access to pending legacy records and decide whether to merge. Restore permissions and check again if any locations remain unverified. Project snapshots expire separately after 30 days, including inactive temporary snapshots created by the app.
 
 ### Local clients
 

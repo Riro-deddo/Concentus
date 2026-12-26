@@ -1,6 +1,20 @@
 // Translate app-owned messages at the display boundary so older local services
 // and stored error records remain compatible. Do not translate model output.
 export const englishMessages = {
+  '其他服务更改了网络设置。请重新读取并核对后保存。':
+    'Another service changed the network settings. Reload, review and save them.',
+  '请核对并保存已重新读取的网络设置。': 'Review and save the reloaded network settings.',
+  '此处不能使用模型或评分服务的密钥。请核对接收方。':
+    'This field cannot use an API or ratings key. Check the intended recipient.',
+  '此处不能使用评分服务的密钥。请核对接收方。':
+    'This field cannot use a ratings key. Check the intended recipient.',
+  '此密钥已用于其他模型连接。请核对目标服务并重新输入。':
+    'Another provider already uses this key. Check the destination, then re-enter the key.',
+  '请使用独立的 Artificial Analysis 评分密钥。': 'Use a separate Artificial Analysis ratings key.',
+  '后台联网设置已更改或无法读取，自动同步已暂停。请核对后重新保存。':
+    'Background settings changed or could not be read. Automatic sync is paused. Review and save your choices.',
+  '无法保存后台联网设置，本次会话已暂停自动同步。':
+    'Background settings could not be saved. Automatic sync is paused for this session.',
   '模型 API 设置无效。': 'Invalid API settings.',
   '请为当前 HTTPS 代理重新输入独立的用户名和密码。': 'Enter separate credentials for this HTTPS proxy again.',
   '请先配置 API Key。': 'Set up an API key first.',

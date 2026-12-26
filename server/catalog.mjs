@@ -1,9 +1,11 @@
+import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, writeFile, rename, rm, stat } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { dirname } from 'node:path'
 import { parseAnalysis, parseRouter } from './feeds.mjs'
 import { assemble, nextDirectory } from './library.mjs'
 import { ConnectionError } from './errors.mjs'
+import { networkProfile } from './network-profile.mjs'
 import routes from '../shared/routes.json' with { type: 'json' }
 
 const day = 86400000
@@ -191,14 +193,56 @@ export function createCatalog({
     retry = 0,
     diskIssue = ''
   let modelsRefresh = async () => {}
-  const controller = new AbortController()
-  const { signal } = controller
+  let controller = new AbortController()
+  let conflicts = () => false
+  const permissionsPath = file && file + '.network.json'
+  let permissions = networkProfile(permissionsPath)
+  let policyBlocked = false
+  let policyReview
+  const disabled = { auto: false, icons: false, accounts: false }
+  const validOptions = (value) =>
+    value && ['auto', 'accounts', 'icons'].every((field) => typeof value[field] === 'boolean')
+  function blockBackground() {
+    permissions = networkProfile(permissionsPath)
+    policyBlocked = true
+    policyReview = randomUUID()
+    state = { ...state, ...disabled }
+    iconCache?.cancel()
+    controller.abort()
+  }
+  function checkPermissions() {
+    if (permissions.changed()) blockBackground()
+    return !policyBlocked
+  }
+  const mayFetchIcons = () => !closed && !offline && checkPermissions() && state.icons && !localIcons()
+  // Consent is independent of the downloadable catalog. A damaged cache
+  // cannot silently opt the user back in. Migrate legacy opt-outs once.
+  function loadPermissions(cache, damaged) {
+    permissions = networkProfile(permissionsPath)
+    try {
+      if (permissions.missing()) {
+        if (damaged || cache?.networkPolicy || (cache && !validOptions(cache))) return blockBackground()
+        if (!cache || (cache.auto && cache.accounts && cache.icons)) return
+        permissions.write({ schema: 1, auto: cache.auto, accounts: cache.accounts, icons: cache.icons })
+      }
+      const policy = permissions.read()
+      if (policy?.schema !== 1 || !validOptions(policy)) return blockBackground()
+      state = { ...state, auto: policy.auto, accounts: policy.accounts, icons: policy.icons }
+    } catch {
+      blockBackground()
+    }
+  }
   async function save() {
     if (!file) return
-    const temp = file + '.' + process.pid + '.tmp'
+    const temp = file + '.' + randomUUID() + '.tmp'
     try {
       await mkdir(dirname(file), { recursive: true, mode: 0o700 })
-      await writeFile(temp, JSON.stringify({ schema: 1, ...state }), { mode: 0o600 })
+      const data = { schema: 1, ...state }
+      if (!permissions.missing() || policyBlocked) {
+        // Older versions must not silently resume background work either.
+        Object.assign(data, disabled, { networkPolicy: true })
+      }
+      await writeFile(temp, JSON.stringify(data), { mode: 0o600 })
       await rename(temp, file)
       diskIssue = ''
     } catch {
@@ -213,10 +257,12 @@ export function createCatalog({
     return retry || (needs ? 0 : last + day)
   }
   const snapshot = () => {
+    checkPermissions()
     const { directory: d, analysis: a } = state
     const useAA = key ? a : !d?.ratingsAt ? a : null
     return {
       auto: state.auto && !offline,
+      ...(policyBlocked && { policyBlocked: true, policyReview }),
       accounts: state.accounts && !offline,
       offline,
       keyType,
@@ -228,7 +274,11 @@ export function createCatalog({
       changes: d?.changes ?? null,
       ratingsAt: useAA?.at ?? d?.ratingsAt ?? null,
       version: useAA?.version ?? null,
-      issues: [...issues, diskIssue].filter(Boolean),
+      issues: [
+        ...issues,
+        diskIssue,
+        policyBlocked && '后台联网设置已更改或无法读取，自动同步已暂停。请核对后重新保存。',
+      ].filter(Boolean),
       ...(iconCache && {
         iconSync: { enabled: state.icons && !offline, localOnly: localIcons(), ...iconCache.status() },
       }),
@@ -236,7 +286,7 @@ export function createCatalog({
     }
   }
 
-  async function updateDirectory() {
+  async function updateDirectory(signal) {
     const old = state.directory
     const time = now()
     const at = new Date(time).toISOString()
@@ -297,8 +347,12 @@ export function createCatalog({
       }
       if (next.ratingsAt !== at) issues.push('公开评分不完整，已保留匹配版本的上次评分。')
       return next
-    } catch {
-      if (signal.aborted) return old
+    } catch (error) {
+      if (signal.aborted || !checkPermissions()) return old
+      if (['external', 'stale', 'reviewing', 'corrupt'].includes(error.code)) {
+        issues.push('公开目录无法更新，已保留现有模型。')
+        return old
+      }
       try {
         const backup = await jsonRequest(fetchImpl, backupURL, signal)
         const date = iso(backup.date, time)
@@ -317,10 +371,18 @@ export function createCatalog({
       }
     }
   }
-  async function updateAnalysis() {
+  async function updateAnalysis(signal) {
     if (!key) return state.analysis
     try {
-      const a = await fetchAnalysis(fetchImpl, signal, key)
+      const a = await fetchAnalysis(
+        (url, init) => {
+          checkPermissions()
+          signal.throwIfAborted()
+          return fetchImpl(url, init)
+        },
+        signal,
+        key,
+      )
       if (a.models.length < (state.analysis?.models.length ?? 0) * 0.75) throw Error()
       return { ...a, at: new Date(now()).toISOString() }
     } catch (e) {
@@ -334,25 +396,27 @@ export function createCatalog({
     }
   }
   async function perform(force) {
+    controller = new AbortController()
+    const { signal } = controller
     issues = []
     checkedAt = new Date(now()).toISOString()
     const [directory, analysis] = await Promise.all([
-      updateDirectory(),
+      updateDirectory(signal),
       !force && state.analysis && now() - Date.parse(state.analysis.at) < day
         ? state.analysis
-        : updateAnalysis(),
+        : updateAnalysis(signal),
       state.accounts ? modelsRefresh(undefined, force).catch(() => issues.push('账号模型发现失败。')) : null,
     ])
-    if (closed) return
+    if (closed || signal.aborted || !checkPermissions()) return
     const updated = directory !== state.directory && directory?.source === 'openrouter'
     state = { ...state, directory, analysis }
     retry = issues.length ? now() + hour : 0
     await save()
-    if (updated && !closed && state.icons && !localIcons() && (force || state.auto))
-      void iconCache?.refresh(directory.models, organizations)
+    if (updated && mayFetchIcons() && (force || state.auto))
+      void iconCache?.refresh(directory.models, organizations, mayFetchIcons)
   }
   function refresh(force = false) {
-    if (closed || offline) return Promise.resolve()
+    if (closed || offline || !checkPermissions()) return Promise.resolve()
     if (busy) return busy
     if (!force && (!state.auto || now() < due())) return Promise.resolve()
     busy = perform(force)
@@ -370,6 +434,7 @@ export function createCatalog({
       throw new ConnectionError(msg)
     }
     if (offline) fail('已禁用联网更新。')
+    const allowed = checkPermissions()
     const { action, auto = state.auto, accounts = state.accounts, apiKey, icons = state.icons } = input ?? {}
     if (
       !input ||
@@ -378,23 +443,53 @@ export function createCatalog({
     )
       fail('无效的更新操作。')
     const fields = action === 'settings' ? ['auto', 'accounts', 'icons'] : action === 'key' ? ['apiKey'] : []
-    if (Object.keys(input).some((k) => k !== 'action' && !fields.includes(k))) fail('更新参数不正确。')
+    if (
+      Object.keys(input).some(
+        (k) => k !== 'action' && !fields.includes(k) && !(action === 'settings' && k === 'policyReview'),
+      )
+    )
+      fail('更新参数不正确。')
     if (action === 'refresh' && busy) {
       await busy
       return snapshot()
     }
-    if (busy) fail('正在同步，请稍后再修改设置。')
+    const pause = action === 'settings' && !auto && !accounts && !icons
+    if (busy && !pause) fail('正在同步，请稍后再修改设置。')
+    if (!allowed && action !== 'settings' && action !== 'clearKey')
+      fail('后台联网设置已更改或无法读取，自动同步已暂停。请核对后重新保存。')
     if (action === 'settings') {
       if (!fields.some((name) => Object.hasOwn(input, name))) fail('请检查自动更新选项。')
       if ([auto, accounts, icons].some((option) => typeof option !== 'boolean')) fail('请检查自动更新选项。')
+      // A form opened before another service's change cannot restore access.
+      // Closing all three routes is always safe, even from a stale window.
+      if (
+        (policyBlocked && !fields.every((field) => Object.hasOwn(input, field))) ||
+        (!pause && input.policyReview !== policyReview)
+      )
+        fail('后台联网设置已更改或无法读取，自动同步已暂停。请核对后重新保存。')
+      try {
+        permissions.write({ schema: 1, auto, accounts, icons })
+      } catch {
+        blockBackground()
+        throw new ConnectionError('无法保存后台联网设置，本次会话已暂停自动同步。')
+      }
+      policyBlocked = false
+      policyReview = undefined
+      if (pause) controller.abort()
       const startAccounts = accounts && !state.accounts
       const startIcons = auto && icons && (!state.icons || !state.auto)
       state = { ...state, auto, accounts, icons }
       if (!auto || !icons) iconCache?.cancel()
       await save()
-      if (startIcons && !closed && !localIcons() && state.directory?.source === 'openrouter' && now() < due())
-        void iconCache?.refresh(state.directory.models, organizations)
-      if (startAccounts) await modelsRefresh().catch(() => {})
+      if (
+        startIcons &&
+        state.auto &&
+        mayFetchIcons() &&
+        state.directory?.source === 'openrouter' &&
+        now() < due()
+      )
+        void iconCache?.refresh(state.directory.models, organizations, mayFetchIcons)
+      if (startAccounts && state.accounts && checkPermissions()) await modelsRefresh().catch(() => {})
       if (auto) void refresh()
     } else if (action === 'clearKey') {
       key = ''
@@ -406,6 +501,7 @@ export function createCatalog({
       if (action === 'key') {
         if (typeof apiKey !== 'string' || !validKey(apiKey.trim()))
           fail('请输入有效的 Artificial Analysis API Key。')
+        if (conflicts(apiKey.trim())) fail('请使用独立的 Artificial Analysis 评分密钥。')
         key = apiKey.trim()
         keyType = 'session'
       } else if (now() - lastManual < 30000) fail('刚刚检查过更新，请稍后再试。')
@@ -416,6 +512,11 @@ export function createCatalog({
   }
   return {
     snapshot,
+    hasRatingKey: () => !!key,
+    containsRatingKey: (text, host) => !!key && text.includes(host ? key.toLowerCase() : key),
+    checkRatingKey(fn) {
+      conflicts = fn
+    },
     images: () => iconCache?.images() ?? [],
     quote(model) {
       const directory = state.directory
@@ -432,7 +533,7 @@ export function createCatalog({
       if (rate.expires && rate.expires <= new Date(time).toISOString().slice(0, 10)) return
       return { ...rate }
     },
-    discoverAccounts: () => state.accounts && !offline && !closed,
+    discoverAccounts: () => checkPermissions() && state.accounts && !offline && !closed,
     action,
     refresh,
     retiredRouterModels() {
@@ -453,7 +554,14 @@ export function createCatalog({
         .map((m) => m.id) ?? [],
     async afterConnect(client) {
       // A network-aware connection only lists models on explicit request or its own schedule.
-      if (!client.apiStatus && client.canDiscover && state.accounts && !offline && !closed) {
+      if (
+        !client.apiStatus &&
+        client.canDiscover &&
+        checkPermissions() &&
+        state.accounts &&
+        !offline &&
+        !closed
+      ) {
         const list = await modelsRefresh(client.id).catch(() => [])
         return list?.[0] ?? client
       }
@@ -462,27 +570,28 @@ export function createCatalog({
     async start(discover) {
       if (discover) modelsRefresh = discover
       if (file) {
+        let cache,
+          damaged = false
         try {
           if ((await stat(file)).size > maxBytes) throw Error()
-          state = localState(JSON.parse(await readFile(file, 'utf8')), now())
+          cache = JSON.parse(await readFile(file, 'utf8'))
+          state = localState(cache, now())
         } catch (e) {
-          if (e.code !== 'ENOENT') issues.push('无法读取本地缓存，已使用内置目录。')
+          if (e.code !== 'ENOENT') {
+            damaged = true
+            issues.push('无法读取本地缓存，已使用内置目录。')
+          }
         }
+        loadPermissions(cache, damaged)
       }
       if (iconCache) await iconCache.load()
       if (closed || offline) return
-      if (
-        state.icons &&
-        state.auto &&
-        !localIcons() &&
-        state.directory?.source === 'openrouter' &&
-        now() < due()
-      )
-        void iconCache?.refresh(state.directory.models)
+      if (mayFetchIcons() && state.auto && state.directory?.source === 'openrouter' && now() < due())
+        void iconCache?.refresh(state.directory.models, undefined, mayFetchIcons)
       void refresh()
       interval = setInterval(() => {
         void refresh()
-        if (state.accounts && !closed) void modelsRefresh().catch(() => {})
+        if (checkPermissions() && state.accounts && !closed) void modelsRefresh().catch(() => {})
       }, 60000)
       interval.unref()
     },

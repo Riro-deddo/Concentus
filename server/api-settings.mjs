@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { networkProfile } from './network-profile.mjs'
 import { isIP } from 'node:net'
-import { dirname } from 'node:path'
 import { translateSystem } from '../shared/language.mjs'
 import { ConnectionError } from './errors.mjs'
 import { containsPassword } from './api-privacy.mjs'
@@ -26,6 +25,8 @@ const errors = {
   credentials: '请为当前 HTTPS 代理重新输入独立的用户名和密码。',
   missing: '请先配置 API Key。',
   stale: '模型 API 连接已变化，请刷新后重新确认。',
+  external: '其他服务更改了网络设置。请重新读取并核对后保存。',
+  reviewing: '请核对并保存已重新读取的网络设置。',
   busy: '任务正在运行，请先暂停此 API 再修改设置。已发出的请求可能产生费用。',
   paused: '模型 API 已暂停。请在高级设置中恢复后重新确认任务。',
   cooldown: '模型 API 仍在等待期内，请在高级设置查看剩余时间。',
@@ -133,12 +134,10 @@ function parse(input, saved, disk = false) {
   }
   return settings
 }
-function load(file) {
-  if (file) {
+function load(profile) {
+  if (!profile.missing()) {
     try {
-      const stat = lstatSync(file)
-      check(stat.isFile() && stat.size <= 4096)
-      const data = JSON.parse(readFileSync(file, 'utf8'))
+      const data = profile.read()
       check(
         record(data, ['version', 'settings', 'paused', 'retryAt', 'refusal']) &&
           data.version === 1 &&
@@ -156,30 +155,17 @@ function load(file) {
         retryAt: data.retryAt,
         refusal: data.refusal,
       }
-    } catch (error) {
-      if (error.code !== 'ENOENT') return { settings: defaults, paused: false, corrupt: true }
+    } catch {
+      return { settings: defaults, paused: false, corrupt: true }
     }
   }
   return { settings: defaults, paused: false, corrupt: false }
 }
-function persist(file, settings, paused, retryAt, refusal) {
-  if (!file) return
-  const tmp = file + '.' + randomUUID() + '.tmp'
+function persist(profile, settings, paused, retryAt, refusal) {
   try {
-    mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
-    writeFileSync(
-      tmp,
-      JSON.stringify({ version: 1, settings, paused, refusal, ...(retryAt > Date.now() && { retryAt }) }),
-      { flag: 'wx', mode: 0o600, flush: true },
-    )
-    renameSync(tmp, file)
+    profile.write({ version: 1, settings, paused, refusal, ...(retryAt > Date.now() && { retryAt }) })
   } catch {
-    try {
-      unlinkSync(tmp)
-    } catch {
-      /* No temporary file. */
-    }
-    throw apiError('save')
+    throw apiError(profile.changed() ? 'external' : 'save')
   }
 }
 const sameRoute = (a, b) =>
@@ -201,7 +187,10 @@ export function createApiSettings({
   testTransport,
   locationTransport,
 }) {
-  let { settings, paused, corrupt, refusal, retryAt = 0 } = load(file)
+  let profile = networkProfile(file)
+  let { settings, paused, corrupt, refusal, retryAt = 0 } = load(profile)
+  let external = false,
+    reviewing = false
   let revision = randomUUID(),
     credentials,
     pendingLocation
@@ -214,15 +203,26 @@ export function createApiSettings({
     invalidate(kind)
     if (kind === 'route') old.abort(apiError('stale'))
   }
+  function staleProfile() {
+    if (!external && profile.changed()) {
+      external = true
+      revoke('route')
+    }
+    return external
+  }
   function reason() {
     if (offline) return 'offline'
+    if (staleProfile()) return 'external'
     if (corrupt) return 'corrupt'
+    if (reviewing) return 'reviewing'
     if (refusal) return refusal
     if (Date.now() < retryAt) return 'cooldown'
     if (paused) return 'paused'
     if (settings.auth && !credentials) return 'credentials'
   }
   function status() {
+    // Checking the file can invalidate the in-memory revision.
+    const blocked = reason()
     const { enabled, maxCalls, maxOutput, autoRefresh } = settings
     return {
       enabled,
@@ -232,7 +232,7 @@ export function createApiSettings({
       paused,
       revision,
       retryAt: retryAt > Date.now() ? retryAt : 0,
-      reason: reason(),
+      reason: blocked,
     }
   }
   function snapshot() {
@@ -285,7 +285,7 @@ export function createApiSettings({
     // profile must still honor the provider's refusal for this session.
     if (!corrupt && (paused || retryAt > Date.now())) {
       try {
-        persist(file, settings, paused, retryAt, refusal)
+        persist(profile, settings, paused, retryAt, refusal)
       } catch {
         /* Keep the in-memory block. */
       }
@@ -295,7 +295,22 @@ export function createApiSettings({
   async function action(body, busy, query, signal) {
     check(record(body, ['action', 'settings', 'revision']))
     const { action, settings: input } = body
-    check(['save', 'test', 'clear', 'query', 'pause', 'resume', 'location'].includes(action))
+    check(['save', 'test', 'clear', 'query', 'pause', 'resume', 'location', 'reload'].includes(action))
+    if (action === 'reload') {
+      check(!busy, 'busy')
+      check(!input && staleProfile() && body.revision === revision, 'stale')
+      profile = networkProfile(file)
+      ;({ settings, paused, corrupt, refusal, retryAt = 0 } = load(profile))
+      // If the file vanished, require an explicit repair or clear. Never
+      // treat a missing proxy profile as consent to direct requests.
+      corrupt ||= profile.missing()
+      external = false
+      reviewing = true
+      credentials = undefined
+      revoke('route')
+      return
+    }
+    check(!staleProfile(), 'external')
     check(body.revision === revision, 'stale')
     if (action === 'location') {
       // Use only the saved route. No API key or live model session is needed.
@@ -309,7 +324,7 @@ export function createApiSettings({
       const stop = AbortSignal.any([route.signal, pendingLocation.signal, timeout])
       try {
         const result = await lookupLocation(locationTransport, route.proxy, stop)
-        check(body.revision === revision && !route.signal.aborted, 'stale')
+        check(!staleProfile() && body.revision === revision && !route.signal.aborted, 'stale')
         check(!timeout.aborted, 'locationTimeout')
         check(!result.error, result.error)
         return result
@@ -321,10 +336,11 @@ export function createApiSettings({
       limits()
       check(key(), 'missing')
       await query()
-      check(body.revision === revision, 'stale')
+      check(!staleProfile() && body.revision === revision, 'stale')
       return
     }
     if (action === 'test') {
+      check(!reviewing, 'reviewing')
       check(!offline, 'offline')
       check(!corrupt || input?.enabled, 'corrupt')
       check(!settings.enabled || input?.enabled === true, 'directTest')
@@ -338,22 +354,23 @@ export function createApiSettings({
       } catch (error) {
         throw transportError(error, proxy)
       }
-      check(body.revision === revision, 'stale')
+      check(!staleProfile() && body.revision === revision, 'stale')
       return
     }
     if (action === 'pause' || action === 'resume') {
       const stop = action === 'pause'
+      check(stop || !reviewing, 'reviewing')
       if (paused === stop) return
       check(!corrupt || stop, 'corrupt')
       if (!stop) {
         check(Date.now() >= retryAt, 'cooldown')
-        persist(file, settings, false)
+        persist(profile, settings, false)
         refusal = undefined
       }
       paused = stop
       revoke('route')
       // Even a disk failure must not prevent a user from stopping in-flight work.
-      if (stop && !corrupt) persist(file, settings, true, retryAt, refusal)
+      if (stop && !corrupt) persist(profile, settings, true, retryAt, refusal)
       return
     }
     check(!busy || paused, 'busy')
@@ -365,25 +382,29 @@ export function createApiSettings({
     const nextAuth = proxy?.auth ? { username: proxy.username, password: proxy.password } : undefined
     const changed =
       corrupt ||
+      reviewing ||
       !sameRoute(next, settings) ||
       nextAuth?.username !== credentials?.username ||
       nextAuth?.password !== credentials?.password
     const limitsChanged = settings.maxCalls !== next.maxCalls || settings.maxOutput !== next.maxOutput
     const discoveryChanged = settings.autoRefresh !== next.autoRefresh
     const erasedAddress = action === 'clear' && !!settings.host
-    persist(file, next, paused, retryAt, refusal)
+    persist(profile, next, paused, retryAt, refusal)
     settings = next
     credentials = nextAuth
     corrupt = false
+    reviewing = false
     if (changed || limitsChanged || discoveryChanged || erasedAddress) revoke(changed ? 'route' : 'policy')
   }
   return {
+    staleProfile,
     limits,
     begin,
     action,
     status,
     snapshot,
     refuse,
+    hasPrivateValues: () => !!credentials?.password,
     containsSecret(text) {
       return containsPassword(text, credentials?.password)
     },

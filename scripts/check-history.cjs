@@ -1107,17 +1107,147 @@ const assert = require('node:assert/strict')
       })
       await load(full)
       await entry(full, 'independent-db').waitFor()
+      await settings(full)
+      await button(full, '核对旧版历史').click()
+      await button(full, '确认合并').click()
+      await full.locator('.local-store [role=status]').filter({ hasText: '尚未合并' }).waitFor()
       assert.deepEqual(await full.evaluate(stored), [seeded])
       await full.close()
       const other = await context.newPage()
       await load(other)
       await entry(other, 'independent-db').waitFor()
+      assert.equal(await entry(other, seeded.prompt).count(), 0)
+      await other.locator('aside nav button').nth(2).click()
+      await button(other, '清空历史').click()
+      await other.locator('dialog[open] .danger').click()
+      await other
+        .locator('.toast')
+        .filter({ hasText: /旧版|旧记录/ })
+        .waitFor()
+      assert.deepEqual(await other.evaluate(stored), [seeded])
+      await other.evaluate(() => window.dispatchEvent(new Event('focus')))
+      await other.locator('aside .bottom > button').click()
+      await other.locator('button.health-setting').click()
+      await other.locator('[data-storage=attention]').waitFor()
+      const report = JSON.parse(await readDownload(other, () => other.locator('.health-export').click()))
+      assert.equal(report.storage.pendingLegacy, true)
+      assert.equal(report.storage.status, 'attention')
+      assert.equal(report.storage.records, 1)
+      assert.ok(!JSON.stringify(report).includes(seeded.prompt))
+      await other.keyboard.press('Escape')
+      await settings(other)
+      assert.equal(await button(other, '清理已完成任务').isDisabled(), true)
+      await button(other, '核对旧版历史').click()
+      await button(other, '确认合并').click()
+      await other.locator('.local-store [role=status]').filter({ hasText: '已核对' }).waitFor()
+      await other.keyboard.press('Escape')
       await entry(other, seeded.prompt).waitFor()
       assert.equal((await other.evaluate(stored)).length, 2)
       await context.close()
       console.log(
         'PASS independent IndexedDB writes preserve inaccessible prior history for later reconciliation',
       )
+    }
+    {
+      const old = Date.now() - 40 * 86400000
+      const expired = { ...seeded, id: 'expired', time: old }
+      const pending = { ...parent, id: 'pending', resumedBy: undefined, time: old }
+      const older = { ...parent, time: old }
+      const { context, page } = await open('opt-in-expiry', [child, older, pending, expired])
+      await load(page)
+      assert.equal((await page.evaluate(stored)).length, 4)
+      await settings(page)
+      await page.locator('.data-expiry summary').click()
+      await page.locator('.data-expiry select').selectOption('30')
+      await page.locator('.data-expiry p').filter({ hasText: '永久删除 1 条' }).waitFor()
+      assert.equal((await page.evaluate(stored)).length, 4)
+      await button(page, '确认开启并清理').click()
+      await page.locator('.data-expiry p').filter({ hasText: '已核验' }).waitFor()
+      assert.deepEqual((await page.evaluate(stored)).map((r) => r.id).sort(), ['child', 'parent', 'pending'])
+      await page.locator('.data-expiry select').selectOption('0')
+      await button(page, '关闭自动清理').click()
+      await page.locator('.data-expiry [role=status]').filter({ hasText: '已关闭' }).waitFor()
+      await page.evaluate(() => {
+        localStorage.setItem('concentus:privacy-count:v1:blocked', '3')
+        localStorage.setItem('concentus:privacy-count:v1:redacted', 'do-not-render')
+        window.dispatchEvent(new Event('concentus:privacy-count'))
+      })
+      await page.locator('.privacy-totals summary').click()
+      assert.deepEqual(await page.locator('.privacy-totals dd').allTextContents(), ['3', '0', '0', '0'])
+      await button(page, '清空计数').click()
+      await button(page, '确认清空计数').click()
+      assert.deepEqual(await page.locator('.privacy-totals dd').allTextContents(), ['0', '0', '0', '0'])
+      assert.equal(
+        await page.evaluate(() =>
+          Object.keys(localStorage).some((k) => k.startsWith('concentus:privacy-count:')),
+        ),
+        false,
+      )
+      assert.equal((await page.evaluate(stored)).length, 3)
+      await context.close()
+      console.log(
+        'PASS opt-in expiration, preserved continuation chains, verified removal and counts-only reset',
+      )
+    }
+    {
+      const { context, page } = await open('unverified-cleanup', [seeded])
+      await load(page)
+      await settings(page)
+      await page.evaluate(() => {
+        const blockedDraft = 'concentus:draft:v1:follow:qa'
+        localStorage.setItem(
+          blockedDraft,
+          JSON.stringify({ expires: Date.now() + 86400000, value: { prompt: 'test draft' } }),
+        )
+        for (const name of ['setItem', 'removeItem']) {
+          const original = Storage.prototype[name]
+          Storage.prototype[name] = function (key, ...values) {
+            if (key === 'concentus:history:v1' || key === blockedDraft)
+              throw new DOMException('denied', 'SecurityError')
+            return original.call(this, key, ...values)
+          }
+        }
+      })
+      await button(page, '清理已完成任务').click()
+      await button(page, '确认清理').click()
+      await page.locator('.local-store [role=status]').filter({ hasText: '未能核实 2 处' }).waitFor()
+      assert.equal(await page.locator('.local-store dd').first().textContent(), '0')
+      assert.deepEqual(await page.evaluate(stored), [seeded])
+      await load(page)
+      assert.equal(await entry(page, seeded.prompt).count(), 0)
+      assert.deepEqual(await page.evaluate(stored), [])
+      await context.close()
+      console.log('PASS stale compatibility mirror never yields a successful cleanup receipt')
+    }
+    {
+      const old = Date.now() - 40 * 86400000
+      const linked = { ...seeded, time: old, id: 'linked' }
+      const follow = { ...seeded, time: old, id: 'follow' }
+      const { context, page } = await open('automatic-expiry', [
+        { ...child, time: old },
+        { ...parent, time: old },
+        seeded,
+        linked,
+        follow,
+      ])
+      await page.evaluate(() => {
+        localStorage.setItem('concentus:history:retention:v1', '7')
+        localStorage.setItem('concentus:keep-drafts:v1', 'yes')
+        const expires = Date.now() + 86400000
+        const draft = { prompt: 'unsent', selected: [], slots: [], mode: 'single', demo: false }
+        localStorage.setItem(
+          'concentus:draft:v1:compose',
+          JSON.stringify({ expires, value: { context: 'thread', source: 'linked', draft } }),
+        )
+        localStorage.setItem('concentus:draft:v1:follow:follow', JSON.stringify({ expires, value: draft }))
+      })
+      await load(page)
+      await page.waitForFunction(
+        () => JSON.parse(localStorage.getItem('concentus:history:v1') || '[]').length === 3,
+      )
+      assert.deepEqual(await page.evaluate(stored), [seeded, linked, follow])
+      await context.close()
+      console.log('PASS startup cleanup prunes the entire expired chain but retains references from drafts')
     }
     {
       const otherRecord = {

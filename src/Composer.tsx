@@ -1,4 +1,5 @@
 import { t } from './i18n'
+import './privacy-task.css'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { maxPrompt, maxQuestion, threadPrompt, type ThreadTurn } from '../shared/conversation.mjs'
 import { FollowUpContext } from './FollowUpContext'
@@ -50,6 +51,8 @@ type Props = {
   openBoard: () => void
   openProject: (pick: boolean) => void
   recovery?: React.ReactNode
+  temporary?: boolean
+  toggleTemporary?: () => void
   followUp?: boolean
   stop?: () => void
   draft: Draft
@@ -85,6 +88,8 @@ export function Composer({
   notify,
   outdated,
   recovery,
+  temporary,
+  toggleTemporary,
   followUp = false,
   stop,
 }: Props) {
@@ -330,7 +335,7 @@ export function Composer({
             className="save-flow"
             aria-label={saveLabel}
             title={saveLabel}
-            disabled={invalidBudget}
+            disabled={invalidBudget || !!temporary}
             onClick={saveFlow}
           >
             <BookmarkPlus />
@@ -386,7 +391,30 @@ export function Composer({
           <Roles draft={draft} patch={patch} steps={steps} choose={() => choose(true)} />
         </div>
       )}
-      {recovery}
+      {toggleTemporary && (
+        <div className="temporary-setting">
+          <button
+            type="button"
+            className="text temporary-toggle"
+            role="switch"
+            aria-checked={!!temporary}
+            disabled={busy}
+            onClick={toggleTemporary}
+          >
+            <span aria-hidden="true" />
+            {t('临时任务', 'Temporary task')}
+          </button>
+          {temporary && (
+            <small>
+              {t(
+                '本轮及追问不保存草稿、历史或断点。模型服务仍可能留存。',
+                'No local chat drafts, history or recovery for this conversation. Providers may retain data.',
+              )}
+            </small>
+          )}
+        </div>
+      )}
+      {!temporary && recovery}
       {choosing && !editing && (
         <ModelPicker
           draft={draft}
