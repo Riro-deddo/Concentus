@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.IO;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
@@ -142,6 +143,7 @@ namespace Concentus
         sealed class Page
         {
             internal readonly WebView2 View = new WebView2 { Dock = DockStyle.Fill };
+            internal readonly string Key = Guid.NewGuid().ToString("N");
             internal FlatButton Tab, Close;
             internal bool Closed, Loading, Fresh;
             internal string PreviewOrigin;
@@ -160,16 +162,24 @@ namespace Concentus
         readonly CoreWebView2Environment environment;
         readonly int workspacePort;
         readonly Func<string, string, Task<bool>> sendQuote;
+        readonly Func<string, string, Task<string[]>> homeAction;
+        WebView2 home;
+        bool homeReady, homeFailed, english;
+        Page shownHome;
+        int fileRequest;
         Theme theme = Theme.Light;
         Page current;
 
         internal event EventHandler HideRequested;
+        internal event EventHandler StyleRequested;
 
-        internal BrowserPane(CoreWebView2Environment shared, int port, Func<string, string, Task<bool>> onQuote)
+        internal BrowserPane(CoreWebView2Environment shared, int port, Func<string, string, Task<bool>> onQuote,
+            Func<string, string, Task<string[]>> onHome)
         {
             environment = shared;
             workspacePort = port;
             sendQuote = onQuote;
+            homeAction = onHome;
             Font = SystemFonts.MessageBoxFont;
             back = Icon("\uE72B", Desktop.T("后退", "Back"), delegate { Run(core => core.GoBack()); });
             forward = Icon("\uE72A", Desktop.T("前进", "Forward"), delegate { Run(core => core.GoForward()); });
@@ -202,8 +212,13 @@ namespace Concentus
             Controls.Add(bar);
             Controls.Add(tabs);
             SizeChanged += delegate { Arrange(); };
-            VisibleChanged += delegate { if (Visible) Arrange(); };
-            SetTheme(false);
+            VisibleChanged += delegate {
+                shownHome = null;
+                if (Visible) { Arrange(); Refresh(current); }
+            };
+            tabs.MouseEnter += RequestStyle;
+            bar.MouseEnter += RequestStyle;
+            SetTheme(false, Desktop.T("zh", "en") == "en");
             Refresh(null);
         }
 
@@ -221,8 +236,15 @@ namespace Concentus
         int Scaled(int value) { return WindowLayout.Pixels(value, Workspace.DpiFor(this)); }
 
         // Follow the workspace's own light or dark setting, including on websites.
-        internal void SetTheme(bool dark)
+        void RequestStyle(object sender, EventArgs e)
         {
+            if (Visible && StyleRequested != null) StyleRequested(this, EventArgs.Empty);
+        }
+
+        internal void SetTheme(bool dark, bool en)
+        {
+            bool changed = english != en || dark != (theme == Theme.Dark);
+            english = en;
             theme = dark ? Theme.Dark : Theme.Light;
             BackColor = content.BackColor = blank.BackColor = bar.BackColor = theme.Paper;
             tabs.BackColor = theme.Side;
@@ -230,6 +252,8 @@ namespace Concentus
             address.ForeColor = theme.Ink;
             foreach (var button in new[] { back, forward, reload, add, more, hide, quote }) button.Theme = theme;
             foreach (var page in pages) Dress(page);
+            if (home != null) home.DefaultBackgroundColor = theme.Paper;
+            if (changed && shownHome != null) SetupHome(false);
             Invalidate(true);
         }
 
@@ -306,7 +330,7 @@ namespace Concentus
             var menu = new ContextMenuStrip { ShowImageMargin = false, ShowCheckMargin = true };
             foreach (var button in new[] { add, back, forward, reload, quote })
             {
-                if (button.Visible) continue;
+                if (button.Visible || (!bar.Visible && button != add)) continue;
                 var item = menu.Items.Add(button.AccessibleName);
                 item.Enabled = button.Enabled;
                 item.Click += delegate { button.InvokeFromMenu(); };
@@ -339,7 +363,7 @@ namespace Concentus
             Action action;
             switch (keys)
             {
-                case Keys.Control | Keys.L: action = () => { address.Focus(); address.SelectAll(); }; break;
+                case Keys.Control | Keys.L: action = FocusAddress; break;
                 case Keys.Control | Keys.T: action = () => Open(null); break;
                 case Keys.Control | Keys.W: action = () => { if (current != null) Remove(current); }; break;
                 case Keys.Control | Keys.R: action = () => Run(core => core.Reload()); break;
@@ -377,6 +401,7 @@ namespace Concentus
 
         void PaintBlank(object sender, PaintEventArgs e)
         {
+            if (current != null && current.Fresh && !homeFailed) return;
             int middle = blank.Height * 2 / 5;
             string text = current != null && current.Loading ? Desktop.T("正在打开…", "Opening…")
                 : Desktop.T("在上方搜索或输入网址", "Search or enter an address above");
@@ -387,12 +412,154 @@ namespace Concentus
                 theme.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
         }
 
+        // The start surface is an isolated, in-memory document. It never hosts
+        // a website, and a website never receives its messages or file names.
+        async void LoadHome()
+        {
+            try
+            {
+                string html = File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,
+                    "app", "dist", "browser-home.html"));
+                home = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = theme.Paper,
+                    AllowExternalDrop = false };
+                blank.Controls.Add(home);
+                var options = environment.CreateCoreWebView2ControllerOptions();
+                options.ProfileName = "BrowserHome";
+                options.IsInPrivateModeEnabled = true;
+                await home.EnsureCoreWebView2Async(environment, options);
+                if (IsDisposed || home.IsDisposed) return;
+                var core = home.CoreWebView2;
+                core.Settings.AreHostObjectsAllowed = false;
+                core.Settings.IsWebMessageEnabled = true;
+                core.Settings.AreDevToolsEnabled = false;
+                core.Settings.IsPasswordAutosaveEnabled = false;
+                core.Settings.IsGeneralAutofillEnabled = false;
+                core.Settings.AreBrowserAcceleratorKeysEnabled = false;
+                // NavigateToString reports the UTF-8 data URL while starting,
+                // then about:blank as the committed document and message origin.
+                string initial = "data:text/html;charset=utf-8;base64," +
+                    Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(html));
+                core.NavigationStarting += (s, e) => {
+                    e.Cancel = initial == null || (e.Uri != initial && e.Uri != "about:blank");
+                    initial = null;
+                };
+                core.FrameNavigationStarting += (s, e) => e.Cancel = true;
+                core.NewWindowRequested += (s, e) => e.Handled = true;
+                core.DownloadStarting += (s, e) => e.Cancel = true;
+                core.PermissionRequested += (s, e) => e.State = CoreWebView2PermissionState.Deny;
+                core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
+                    CoreWebView2WebResourceRequestSourceKinds.All);
+                core.WebResourceRequested += (s, e) => {
+                    string uri = e.Request.Uri;
+                    if (uri == "about:blank" || uri.StartsWith("data:", StringComparison.Ordinal)) return;
+                    if (e.ResourceContext == CoreWebView2WebResourceContext.Image &&
+                        uri.StartsWith("blob:null/", StringComparison.Ordinal)) return;
+                    e.Response = environment.CreateWebResourceResponse(Stream.Null, 403, "Forbidden", "");
+                };
+                home.KeyDown += (s, e) => { if (Shortcut(e.KeyData)) e.Handled = true; };
+                home.MouseEnter += RequestStyle;
+                core.WebMessageReceived += HomeMessage;
+                core.NavigateToString(html);
+                await Task.Delay(8000);
+                if (!homeReady) HomeUnavailable();
+            }
+            catch (Exception) { HomeUnavailable(); }
+        }
+
+        void HomeUnavailable()
+        {
+            if (IsDisposed || homeFailed) return;
+            homeFailed = true;
+            homeReady = false;
+            if (home != null) { home.Dispose(); home = null; }
+            Refresh(current);
+            if (Visible && current != null && current.Fresh) FocusAddress();
+        }
+
+        static string Json(object data)
+        {
+            return new JavaScriptSerializer().Serialize(data).Replace("\u2028", "\\u2028").Replace("\u2029", "\\u2029");
+        }
+
+        async void HomeScript(string script)
+        {
+            if (!homeReady || IsDisposed) return;
+            try { await home.CoreWebView2.ExecuteScriptAsync(script); }
+            catch (Exception) { HomeUnavailable(); }
+        }
+
+        void SetupHome(bool focus)
+        {
+            shownHome = current;
+            if (focus) home.Focus();
+            HomeScript("window.homeSetup(" + Json(new {
+                dark = theme == Theme.Dark, en = english, key = current.Key, focus
+            }) + ")");
+        }
+
+        void FocusAddress()
+        {
+            if (shownHome != null)
+            {
+                home.Focus();
+                HomeScript("window.homeFocus()");
+            }
+            else { address.Focus(); address.SelectAll(); }
+        }
+
+        void ReleaseHome(Page page)
+        {
+            if (!page.Fresh) return;
+            page.Fresh = false;
+            if (shownHome == page) shownHome = null;
+            HomeScript("window.homeDrop(" + Json(page.Key) + ")");
+        }
+
+        async void HomeMessage(object sender, CoreWebView2WebMessageReceivedEventArgs e)
+        {
+            try
+            {
+                if (IsDisposed || home == null || e.Source != "about:blank" || home.CoreWebView2.Source != e.Source) return;
+                var raw = e.TryGetWebMessageAsString();
+                if (String.IsNullOrEmpty(raw) || raw.Length > 16384) return;
+                var data = new JavaScriptSerializer { RecursionLimit = 4 }.Deserialize<Dictionary<string, string>>(raw);
+                string action, value, key;
+                if (data == null || !data.TryGetValue("action", out action)) return;
+                if (action == "ready" && !homeReady)
+                {
+                    homeReady = true;
+                    Refresh(current);
+                    return;
+                }
+                var page = current;
+                if (page == null || page != shownHome || !home.Visible || !page.Fresh || page.Loading ||
+                    !data.TryGetValue("key", out key) || key != page.Key) return;
+                data.TryGetValue("value", out value);
+                if (value != null && (value.Length > 8192 || value.IndexOf('\0') >= 0)) return;
+                if (action == "navigate")
+                {
+                    if (!String.IsNullOrWhiteSpace(value)) Navigate(value);
+                    return;
+                }
+                if (action == "file")
+                {
+                    if (String.IsNullOrEmpty(value) || value.Length > 240) return;
+                }
+                else if (action != "files" && action != "chat" && action != "workspace" && action != "search") return;
+                var request = ++fileRequest;
+                var files = await homeAction(action, value ?? "");
+                if (action == "files" && request == fileRequest && page == shownHome && !IsDisposed && home.Visible)
+                    HomeScript("window.homeFiles(" + Json(files) + "," + Json(page.Key) + ")");
+            }
+            catch (Exception) { /* Ignore malformed messages and stale in-flight replies. */ }
+        }
+
         void Run(Action<CoreWebView2> action)
         {
             if (current != null && current.View.CoreWebView2 != null) action(current.View.CoreWebView2);
         }
 
-        // Only an explicit address-bar request may start a loopback preview.
+        // Only explicit input in the address bar or local home may start a loopback preview.
         // Links, redirects and pop-ups must never opt a tab in on their own.
         static bool Local(Uri uri)
         {
@@ -436,7 +603,7 @@ namespace Concentus
                 preview = uri.GetLeftPart(UriPartial.Authority);
                 return uri.AbsoluteUri;
             }
-            if (Regex.IsMatch(text, @"^(?:localhost\b|127\.|\[?::1|0\.0\.0\.0|javascript:|data:|file:)", flags))
+            if (Regex.IsMatch(text, @"^(?:localhost\b|127\.|\[?::1|0\.0\.0\.0|javascript:|data:|file:|(?:[a-z]:|~|\.{1,2})?[\\/])", flags))
                 return null;
             if (text.IndexOf("://", StringComparison.Ordinal) > 0)
                 return Allowed(text) && Uri.TryCreate(text, UriKind.Absolute, out uri) ? uri.AbsoluteUri : null;
@@ -451,15 +618,20 @@ namespace Concentus
             if (Visible && !IsDisposed) hints.Show(message, control, control.Width / 2, control.Height + Scaled(6), 3500);
         }
 
-        async void Submit()
+        void Submit() { Navigate(address.Text); }
+
+        async void Navigate(string text)
         {
             if (!Ready) return;
             string preview;
-            var target = Resolve(address.Text, out preview);
+            var target = Resolve(text, out preview);
             if (target == null)
             {
-                Notice(address, Desktop.T("无法打开此地址。预览请使用其他端口，如 localhost:5173。",
-                    "Cannot open this address. Use a different preview port, e.g. localhost:5173."));
+                const string zh = "无法打开此地址。预览请使用其他端口，如 localhost:5173。";
+                const string en = "Cannot open this address. Use a different preview port, e.g. localhost:5173.";
+                if (shownHome != null)
+                    HomeScript("window.homeError(" + Json(english ? en : zh) + "," + Json(current.Key) + ")");
+                else Notice(address, Desktop.T(zh, en));
                 return;
             }
             // Never grant a remote document or its blank popup access to a
@@ -469,7 +641,7 @@ namespace Concentus
                 page = await Create();
             if (page == null || page.Closed) return;
             page.PreviewOrigin = preview;
-            page.Fresh = false;
+            ReleaseHome(page);
             page.View.CoreWebView2.Navigate(target);
             if (page == current) page.View.Focus();
         }
@@ -535,7 +707,7 @@ namespace Concentus
                 ? current : await Create(target == null);
             if (page == null) return;
             if (target != null) page.View.CoreWebView2.Navigate(target);
-            else if (page == current) address.Focus();
+            else if (page == current && homeFailed) FocusAddress();
         }
 
         async Task<Page> Create(bool fresh = false)
@@ -578,13 +750,14 @@ namespace Concentus
             core.Settings.IsWebMessageEnabled = false;
             Dress(page);
             page.View.KeyDown += (sender, e) => { if (page == current && Shortcut(e.KeyData)) e.Handled = true; };
+            page.View.MouseEnter += RequestStyle;
             core.NavigationStarting += (sender, e) => {
                 if (!SamePreview(e.Uri, page.PreviewOrigin))
                 {
                     if (!Allowed(e.Uri)) { e.Cancel = true; return; }
                     page.PreviewOrigin = null;
                 }
-                page.Fresh = false;
+                ReleaseHome(page);
                 page.Navigation = e.NavigationId;
                 page.Loading = true;
                 Refresh(page);
@@ -659,6 +832,7 @@ namespace Concentus
         void Remove(Page page)
         {
             if (page.Closed) return;
+            ReleaseHome(page);
             page.Closed = true;
             int index = pages.IndexOf(page);
             pages.Remove(page);
@@ -704,6 +878,15 @@ namespace Concentus
             if (!address.Focused || core == null) address.Text = unused ? "" : core.Source;
             blank.Visible = unused;
             if (unused) { blank.BringToFront(); blank.Invalidate(); }
+            bool start = page != null && page.Fresh && unused && !loading && !homeFailed;
+            bar.Visible = !start;
+            if (home != null) home.Visible = start;
+            if (!start) shownHome = null;
+            else if (Ready && Visible)
+            {
+                if (home == null) LoadHome();
+                else if (homeReady && shownHome != page) SetupHome(true);
+            }
         }
 
         protected override void Dispose(bool disposing)

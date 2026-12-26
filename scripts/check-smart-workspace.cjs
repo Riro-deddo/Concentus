@@ -81,6 +81,12 @@ async function check() {
       await project('修复登录按钮')
       await waitForDraft('修复登录按钮')
       assert.equal(picked, 1)
+      // The browser build must never expose the desktop new-tab bridge.
+      assert.equal(await page.evaluate(() => typeof window.concentusHomeFiles), 'undefined')
+      await page.evaluate(() =>
+        window.dispatchEvent(new CustomEvent('concentus:home', { detail: { action: 'chat' } })),
+      )
+      await el('.ws-compose textarea').waitFor()
       await click('新建任务')
       await project('Do not overwrite the previous draft')
       await click('选择文件夹')

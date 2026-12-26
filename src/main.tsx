@@ -1486,6 +1486,41 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       return !routeAvailable(s, c, true)
     }) || []
   const result = active || current
+  // New-tab shortcuts only move focus. In particular, never call newTask()
+  // here because it can replace the draft that the user just left.
+  const lastChat = useRef<'compose' | 'results'>('compose')
+  const locateFile = useRef<((path: string) => boolean) | null>(null)
+  useEffect(() => {
+    if (view === 'compose' || view === 'results') lastChat.current = view
+    if (!desktop) return
+    function launch(event: Event) {
+      const choice = (event as CustomEvent).detail
+      if (!choice || document.querySelector('dialog[open]')) return
+      switch (choice.action) {
+        case 'chat':
+          nav(result ? lastChat.current : 'compose')
+          requestAnimationFrame(() =>
+            document.querySelector<HTMLTextAreaElement>('.composer textarea')?.focus(),
+          )
+          break
+        case 'search':
+          nav('history')
+          // The history field already autofocuses when it first mounts.
+          document.querySelector<HTMLInputElement>('.history-search input')?.focus()
+          break
+        case 'workspace':
+          nav('workspace')
+          break
+        case 'file':
+          nav('workspace')
+          if (typeof choice.value !== 'string' || !locateFile.current?.(choice.value))
+            notify(t('文件不在当前项目中，请刷新文件列表。', 'File not in this project. Refresh the file list.'))
+          break
+      }
+    }
+    window.addEventListener('concentus:home', launch)
+    return () => window.removeEventListener('concentus:home', launch)
+  }, [desktop, view, !!active, !!result, notify])
   // A partially completed comparison must never become the next question's context.
   const nextTurns = useMemo(
     () => (!active && current && view === 'results' ? continueThread(current, display, t) : undefined),
@@ -1929,6 +1964,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           {hasWorkspace ? (
             <Workspace
               visible={view === 'workspace'}
+              locateFile={desktop ? locateFile : undefined}
               entry={entry}
               onEntry={(id) => setEntry((old) => (old?.id === id ? undefined : old))}
               tools={(prompt, append) => (

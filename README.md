@@ -7,10 +7,10 @@ Connect multiple AI models on your computer. Compare answers, discuss a plan as 
 
 [下载 / Download](#download) · [中文手册](docs/guide.md) · [User guide](docs/guide.en.md) · [English only](README.en.md) · [发行说明 / Releases](https://github.com/Riro-deddo/Concentus/releases/latest)
 
-> **v0.33.3 · 逐段对比回答 / Compare answers passage by passage**<br>
-> 「查看差异」可折叠相同内容、筛选数字变化。Windows 更新后首次启动会刷新本副本的标准快捷方式图标。<br>
-> **Show changes** now folds identical text and lets you filter by numbers. On Windows, the first launch after an update refreshes the standard shortcut icons for that copy.<br>
-> [更新说明 / Release notes](docs/releases/v0.33.3.md) · [v0.33.2](docs/releases/v0.33.2.md) · [质量评测 / Evaluation](docs/quality.md)
+> **v0.33.4 · 内置浏览器新标签页 / A new tab for the built-in browser**<br>
+> 在 Windows 和 macOS 桌面端，打开新标签页就能查找项目文件、输入网址或预览本地文件。点「侧边聊天」回到刚才的草稿。<br>
+> On Windows and macOS, open a new tab to find a project file, enter a URL or preview a local file. Choose **Side chat** to return to your draft.<br>
+> [更新说明 / Release notes](docs/releases/v0.33.4.md) · [v0.33.3](docs/releases/v0.33.3.md) · [质量评测 / Evaluation](docs/quality.md)
 
 ![和声工作台，可选择模型、分工与调用预算 / Concentus task editor with model selection, roles and a call budget](docs/workbench.png)
 
@@ -102,9 +102,20 @@ Expand **Review evidence** to inspect quotations, disputes, open questions and r
 
 ## 一边看网页，一边改项目 · Work alongside a web page
 
-桌面端右上角可打开侧栏浏览器。拖动分隔线调整宽度，收起侧栏会保留标签页。可以打开参考网页，也可以输入已经运行的开发地址，例如 `localhost:5173`。
+点桌面端右上角的浏览器图标，或点标签栏的 **＋**。在搜索框输入网址或本机开发地址，例如 `localhost:5173`。拖动分隔线调整宽度，收起侧栏会保留标签页。<br>
+Open the browser at the top right of the desktop app or click **+** in the tab strip. Enter a URL or the address of a running development server such as `localhost:5173`. Drag the divider to resize the panel. Hiding it keeps your tabs open.
 
-Open the browser at the top right of the desktop app. Drag the divider to resize it. Hiding the panel keeps your tabs open. Browse a reference site or enter the address of a running development server such as `localhost:5173`.
+![新标签页的搜索框和三个入口 / The new tab with search, Side chat, Workspace and Open file](docs/browser-home.png)
+
+- **侧边聊天 / Side chat**<br>
+  回到当前任务或追问草稿。要找以前的对话，点 **… → 搜索任务**。<br>
+  Return to your task or follow-up draft. Choose **… → Search tasks** to find a past conversation.
+- **工作区 / Workspace**<br>
+  打开项目后，在新标签页输入文件名或相对路径。选中结果会定位到文件的预览按钮，文件不会自动勾选或发给模型。<br>
+  Open a project, then search by file name or relative path in a new tab. Choosing a result focuses its preview button without selecting the file or sending it to a model.
+- **打开文件 / Open file**<br>
+  在本机预览 UTF-8 文本或 PNG、JPEG、WebP 图片，按 `Esc` 返回。[新标签页使用说明](docs/guide.md#浏览器新标签页)<br>
+  Preview UTF-8 text or a PNG, JPEG or WebP image locally. Press `Esc` to return. [New tab guide](docs/guide.en.md#new-browser-tab)
 
 ![从网页选取读书会文案并核对引用 / Review selected text from a book club website in the desktop browser](docs/browser-preview.png)
 
@@ -115,8 +126,8 @@ Open the browser at the top right of the desktop app. Drag the divider to resize
 3. 在 **工作区** 打开项目，查看文件推荐理由并选择共享范围。审阅差异后再决定是否应用修改。项目记忆按文件夹分开保存，只有勾选 **本次共享项目记忆** 才会随该次任务发送。<br>
    Open a project in **Workspace**. Review file suggestions, choose what to share and inspect the changes before applying them. Project notes stay separate by folder. Select **Share project memory for this task** to include them in a single run.
 
-浏览器获得焦点时，用 Windows 的 `Ctrl` 或 macOS 的 `⌘` 配合 `L`、`T`、`W`、`R`，分别定位地址栏、新建标签、关闭标签和刷新。<br>
-With the browser focused, use `Ctrl` on Windows or `⌘` on Mac with `L`, `T`, `W` and `R` to focus the address bar, open a tab, close a tab and reload.
+浏览器获得焦点时，用 Windows 的 `Ctrl` 或 macOS 的 `⌘` 配合 `L`、`T`、`W`、`R`，分别定位搜索框或地址栏、新建标签、关闭标签和刷新网页。<br>
+With the browser focused, use `Ctrl` on Windows or `⌘` on Mac with `L`, `T`, `W` and `R` to focus search or the address bar, open a tab, close a tab and reload a page.
 
 ## 连接已有账号 · Connect your accounts
 

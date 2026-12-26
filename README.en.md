@@ -4,9 +4,9 @@
 
 Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://github.com/RS0077) · [简体中文](README.md) · [User guide](docs/guide.en.md) · [Release notes](https://github.com/Riro-deddo/Concentus/releases/latest)
 
-> **v0.33.3 · Compare answers passage by passage**<br>
-> **Show changes** now folds identical text and lets you filter by numbers. On Windows, the first launch after an update refreshes the standard shortcut icons for that copy.<br>
-> [Release notes](docs/releases/v0.33.3.md) · [v0.33.2](docs/releases/v0.33.2.md) · [Evaluation](docs/quality.md)
+> **v0.33.4 · A new tab for the built-in browser**<br>
+> On Windows and macOS, open a new tab to find a project file, enter a URL or preview a local file. Choose **Side chat** to return to your draft.<br>
+> [Release notes](docs/releases/v0.33.4.md) · [v0.33.3](docs/releases/v0.33.3.md) · [Evaluation](docs/quality.md)
 
 ![Concentus task editor with model selection, lead and reviewer roles, discussion options and a call budget](docs/workbench-en.png)
 
@@ -58,7 +58,13 @@ After a Compare or Team task, choose **Show changes** and pick two answers or in
 
 ## Keep a website beside your work
 
-Open the browser at the top right of the desktop app and drag the divider to resize it. Browse a reference site or type the address of a running development server, such as `localhost:5173`. Hiding the panel keeps your tabs open.
+Open the browser at the top right of the desktop app or click **+** in the tab strip. Enter a URL or the address of a running development server such as `localhost:5173`. Drag the divider to resize the panel. Hiding it keeps your tabs open.
+
+![Chinese interface. The new tab with search, Side chat, Workspace and Open file](docs/browser-home.png)
+
+- **Side chat** returns to your task or follow-up draft. Choose **… → Search tasks** to find a past conversation.
+- **Workspace** opens your project. Search by file name or relative path in a new tab. Choosing a result focuses its preview button without selecting the file or sending it to a model.
+- **Open file** previews UTF-8 text or a PNG, JPEG or WebP image locally. Press `Esc` to return. [New tab guide](docs/guide.en.md#new-browser-tab)
 
 ![Windows example in Chinese. Selected text from a book club website appears in the quotation editor beside the page](docs/browser-preview.png)
 
@@ -66,7 +72,7 @@ Open the browser at the top right of the desktop app and drag the divider to res
 2. Choose **Add to draft** to append it to a task, follow-up or workspace prompt. Edit it before sending.
 3. In **Workspace**, open a project and choose which files to share. Review the proposed changes before applying them. Project notes stay separate by folder. Select **Share project memory for this task** to include them in a single run.
 
-With focus in the browser, use `Ctrl` on Windows or `⌘` on Mac with `L`, `T`, `W` and `R` to focus the address bar, open a tab, close a tab and reload. See the [Windows](docs/windows.md) and [Mac](docs/macos.md) guides for details.
+With focus in the browser, use `Ctrl` on Windows or `⌘` on Mac with `L`, `T`, `W` and `R` to focus search or the address bar, open a tab, close a tab and reload a page. See the [Windows](docs/windows.md) and [Mac](docs/macos.md) guides for details.
 
 ## Connect your accounts
 

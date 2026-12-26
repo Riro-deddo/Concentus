@@ -2,8 +2,19 @@ import AppKit
 import Darwin
 import WebKit
 
-// A plain browser beside the workspace. It uses its own website data store and
-// never receives the desktop credential or workspace messages.
+// The launcher is a local document, never a website tab or pop-up. Its
+// content controller must not retain the pane through the message handler.
+@MainActor
+private final class HomeMessages: NSObject, WKScriptMessageHandler {
+    let receive: (WKScriptMessage) -> Void
+    init(_ receive: @escaping (WKScriptMessage) -> Void) { self.receive = receive }
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        receive(message)
+    }
+}
+
+// Website tabs have their own data store and never receive the desktop
+// credential, workspace messages or the launcher's content controller.
 @MainActor
 final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
     private final class Page {
@@ -13,6 +24,7 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
         let item: NSStackView
         var observers: [NSKeyValueObservation] = []
         var preview: URL?
+        var homeKey: String?
 
         @MainActor init(view: WKWebView, tab: NSButton, close: NSButton) {
             self.view = view
@@ -30,12 +42,21 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
     var onHide: (() -> Void)?
     var onEnter: (() -> Void)?
     var onQuote: ((String, String) -> Void)?
+    var onHome: ((String, String) -> Void)?
+    var onFiles: ((@escaping ([String]) -> Void) -> Void)?
     private let servicePort: Int
     private let translate: (String, String) -> String
     private let tabs = NSStackView()
     private let content = NSView()
     private let header = NSView()
+    private let bar = NSStackView()
+    private var linePosition: NSLayoutConstraint!
     private let blank = NSView()
+    private var launcher: WKWebView?
+    private var homeReady = false
+    private var english = false
+    private var fileRequest: UUID?
+    private var listedFiles: Set<String> = []
     private let hint = NSTextField(labelWithString: "")
     private let address = NSTextField()
     private let notice = NSTextField(labelWithString: "")
@@ -51,6 +72,7 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
     init(translate: @escaping (String, String) -> String, servicePort: Int) {
         self.translate = translate
         self.servicePort = servicePort
+        english = translate("zh", "en") == "en"
         super.init(frame: .zero)
         back = button("chevron.left", translate("后退", "Back"), #selector(goBack))
         forward = button("chevron.right", translate("前进", "Forward"), #selector(goForward))
@@ -75,9 +97,11 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(rawValue: 1), for: .horizontal)
         let strip = NSStackView(views: [tabs, add, spacer, list, hide])
-        let bar = NSStackView(views: [back, forward, reload, address, quote])
+        let controls: [NSView] = [back, forward, reload, address, quote]
+        for control in controls { bar.addArrangedSubview(control) }
         let line = NSBox()
         line.boxType = .separator
+        linePosition = line.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 46)
         let globe = NSImageView(image: NSImage(systemSymbolName: "globe", accessibilityDescription: nil) ?? NSImage())
         globe.symbolConfiguration = .init(pointSize: 38, weight: .light)
         globe.contentTintColor = .quaternaryLabelColor
@@ -119,7 +143,7 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
             bar.topAnchor.constraint(equalTo: header.bottomAnchor),
             bar.heightAnchor.constraint(equalToConstant: 46),
             line.trailingAnchor.constraint(equalTo: trailingAnchor),
-            line.topAnchor.constraint(equalTo: bar.bottomAnchor),
+            linePosition,
             line.heightAnchor.constraint(equalToConstant: 1),
             prompt.centerXAnchor.constraint(equalTo: blank.centerXAnchor),
             prompt.centerYAnchor.constraint(equalTo: blank.centerYAnchor, constant: -40),
@@ -137,6 +161,100 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
     required init?(coder: NSCoder) { fatalError() }
 
     var isEmpty: Bool { pages.isEmpty }
+
+    private var homeKey: String? {
+        pages.first(where: { $0.view === current })?.homeKey
+    }
+
+    // Only a user-created blank tab gets a launcher. An about:blank opened
+    // by a site can retain its opener and must never acquire this capability.
+    private func prepareHome() {
+        guard launcher == nil,
+              let file = Bundle.main.resourceURL?.appendingPathComponent("app/dist/browser-home.html"),
+              let html = try? String(contentsOf: file, encoding: .utf8) else { return }
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        config.userContentController.add(HomeMessages { [weak self] in self?.receiveHome($0) }, name: "home")
+        let web = WKWebView(frame: blank.bounds, configuration: config)
+        web.autoresizingMask = [.width, .height]
+        web.navigationDelegate = self
+        web.uiDelegate = self
+        web.isHidden = true
+        launcher = web
+        blank.addSubview(web)
+        web.loadHTMLString(html, baseURL: nil)
+    }
+
+    private func discardHome() {
+        launcher?.configuration.userContentController.removeScriptMessageHandler(forName: "home")
+        launcher?.navigationDelegate = nil
+        launcher?.uiDelegate = nil
+        launcher?.removeFromSuperview()
+        launcher = nil
+        homeReady = false
+        fileRequest = nil
+        listedFiles.removeAll()
+    }
+
+    private func leaveHome(_ page: Page) {
+        guard let key = page.homeKey else { return }
+        page.homeKey = nil
+        if current === page.view {
+            fileRequest = nil
+            listedFiles.removeAll()
+        }
+        launcher?.callAsyncJavaScript("window.homeDrop?.(key)", arguments: ["key": key],
+                                      in: nil, in: .page, completionHandler: nil)
+    }
+
+    func syncHome(english: Bool, focus: Bool = false) {
+        self.english = english
+        guard !isHidden, homeReady, let web = launcher, let key = homeKey else { return }
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        if focus { window?.makeFirstResponder(web) }
+        web.callAsyncJavaScript("window.homeSetup({dark, en, key, focus})",
+                                arguments: ["dark": dark, "en": english, "key": key, "focus": focus],
+                                in: nil, in: .page, completionHandler: nil)
+    }
+
+    private func receiveHome(_ message: WKScriptMessage) {
+        guard let web = launcher, message.webView === web, message.frameInfo.isMainFrame,
+              let raw = message.body as? String, raw.utf8.count <= 32768,
+              let body = try? JSONDecoder().decode([String: String].self, from: Data(raw.utf8)),
+              let action = body["action"] else { return }
+        if action == "ready" {
+            guard !homeReady else { return }
+            homeReady = true
+            refresh()
+            syncHome(english: english, focus: true)
+            return
+        }
+        guard !isHidden, !web.isHidden, let key = homeKey, body["key"] == key else { return }
+        let value = body["value"] ?? ""
+        guard value.utf16.count <= 4096, value.rangeOfCharacter(from: .controlCharacters) == nil else { return }
+        switch action {
+        case "navigate":
+            submitAddress(value)
+        case "files":
+            let request = UUID()
+            fileRequest = request
+            onFiles? { [weak self, weak web] names in
+                guard let self, let web, self.launcher === web, !self.isHidden,
+                      self.fileRequest == request, self.homeKey == key else { return }
+                let paths = names.prefix(500).filter { path in
+                    !path.isEmpty && path.utf16.count <= 240 && !path.hasPrefix("/") &&
+                    !path.contains("\\") && !path.contains(":") && !path.split(separator: "/").contains("..")
+                }
+                self.listedFiles = Set(paths)
+                web.callAsyncJavaScript("window.homeFiles(files, key)", arguments: ["files": paths, "key": key],
+                                        in: nil, in: .page, completionHandler: nil)
+            }
+        case "chat", "workspace", "search": onHome?(action, value)
+        case "file" where listedFiles.contains(value): onHome?(action, value)
+        default: break
+        }
+    }
 
     private func showNotice(_ message: String) {
         noticeTimer?.invalidate()
@@ -188,7 +306,9 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
 
     private func resolve(_ value: String) -> URL? {
         let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return nil }
+        // Never send a pasted file path or unsupported URI to a search engine.
+        guard !text.isEmpty, !text.hasPrefix("/"), !text.hasPrefix("~/"), !text.hasPrefix("./"),
+              !text.hasPrefix("../"), !text.contains("\\") else { return nil }
         let lower = text.lowercased()
         let bare = lower.hasPrefix("localhost:") || lower.hasPrefix("127.0.0.1:")
         if bare || lower.hasPrefix("http://") || lower.hasPrefix("https://") {
@@ -202,7 +322,8 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
         // Don't send malformed local addresses, including their paths, to search.
         if lower.hasPrefix("localhost") || lower.hasPrefix("127.") || lower.hasPrefix("[::") ||
             lower.hasPrefix("::") { return nil }
-        if text.contains("://") { return URL(string: text).flatMap { Self.allowed($0) ? $0 : nil } }
+        if text.contains("://") || lower.hasPrefix("javascript:") || lower.hasPrefix("data:") ||
+            lower.hasPrefix("file:") || lower.range(of: "^[a-z][a-z0-9+.-]*:(?![0-9])", options: .regularExpression) != nil { return nil }
         if !text.contains(" "), let dot = text.firstIndex(of: "."), dot != text.startIndex,
            let url = URL(string: "https://" + text) { return Self.allowed(url) ? url : nil }
         var search = URLComponents(string: "https://www.google.com/search")
@@ -223,6 +344,7 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         paint()
+        syncHome(english: english)
     }
 
     override func updateTrackingAreas() {
@@ -249,19 +371,21 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
     func open(_ url: URL?) {
         if let url = url, !Self.allowed(url) { return }
         // Fill an unused tab first. Otherwise keep pages that may still be answering.
-        if let url = url, let view = current, view.url == nil, !view.isLoading {
+        if let url = url, let view = current, view.url == nil, !view.isLoading,
+           let page = pages.first(where: { $0.view === view }), page.homeKey != nil {
+            leaveHome(page)
             view.load(URLRequest(url: url))
             return
         }
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = WKWebsiteDataStore(forIdentifier: UUID(uuidString: "6D0C9B1E-3B53-4B62-9A0C-5E7D2B6C41F8")!)
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
-        let view = create(configuration)
+        if url == nil { prepareHome() }
+        let view = create(configuration, fresh: url == nil)
         if let url = url { view.load(URLRequest(url: url)) }
-        else { window?.makeFirstResponder(address) }
     }
 
-    private func create(_ configuration: WKWebViewConfiguration) -> WKWebView {
+    private func create(_ configuration: WKWebViewConfiguration, fresh: Bool = false) -> WKWebView {
         let view = WKWebView(frame: content.bounds, configuration: configuration)
         view.autoresizingMask = [.width, .height]
         view.navigationDelegate = self
@@ -278,6 +402,7 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
         tab.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         tab.widthAnchor.constraint(lessThanOrEqualToConstant: 160).isActive = true
         let page = Page(view: view, tab: tab, close: button("xmark", translate("关闭标签页", "Close tab"), #selector(closeTab(_:))))
+        if fresh { page.homeKey = UUID().uuidString }
         // WebKit delivers these changes on the main thread.
         let update: @Sendable () -> Void = { [weak self] in MainActor.assumeIsolated { self?.refresh() } }
         page.observers = [
@@ -295,18 +420,22 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
     }
 
     private func select(_ view: WKWebView) {
+        fileRequest = nil
+        listedFiles.removeAll()
         current = view
         notice.isHidden = true
         for page in pages { page.view.isHidden = page.view !== view }
         // A focused address belongs to the tab that was just left.
         if address.currentEditor() != nil { window?.makeFirstResponder(nil) }
         refresh()
-        window?.makeFirstResponder(view.url == nil ? address : view)
+        if homeReady && homeKey != nil { syncHome(english: english, focus: true) }
+        else { window?.makeFirstResponder(view.url == nil ? address : view) }
     }
 
     private func remove(_ view: WKWebView) {
         guard let index = pages.firstIndex(where: { $0.view === view }) else { return }
         let page = pages.remove(at: index)
+        leaveHome(page)
         page.observers.forEach { $0.invalidate() }
         page.item.removeFromSuperview()
         view.stopLoading()
@@ -375,6 +504,10 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
         quote.isEnabled = current?.url?.host != nil && !loading
         blank.isHidden = !unused
         blank.frame = content.bounds
+        let showingHome = unused && homeReady && homeKey != nil
+        launcher?.isHidden = !showingHome
+        bar.isHidden = showingHome
+        linePosition.constant = showingHome ? 0 : 46
         hint.stringValue = current?.isLoading == true ? translate("正在打开…", "Opening…")
             : translate("在上方搜索或输入网址", "Search or enter an address above")
         paint()
@@ -388,6 +521,9 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
         noticeTimer?.invalidate()
         onHide = nil
         onQuote = nil
+        onHome = nil
+        onFiles = nil
+        discardHome()
         for page in pages { remove(page.view) }
     }
 
@@ -398,7 +534,11 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
            (focus.isDescendant(of: self) || focus === address.currentEditor()),
            event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command {
             switch event.charactersIgnoringModifiers?.lowercased() {
-            case "l": address.selectText(nil)
+            case "l":
+                if let web = launcher, !web.isHidden, homeKey != nil {
+                    window?.makeFirstResponder(web)
+                    web.evaluateJavaScript("window.homeFocus()", completionHandler: nil)
+                } else { address.selectText(nil) }
             case "t": newTab()
             case "w": if let view = current { remove(view) }
             case "r": current?.reload()
@@ -454,13 +594,22 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
     }
 
     @objc private func submit() {
-        guard let url = resolve(address.stringValue), var view = current else {
-            showNotice(translate("地址不可用。预览请输入 localhost:端口。", "Invalid address. For previews use localhost:port."))
+        submitAddress(address.stringValue)
+    }
+
+    private func submitAddress(_ text: String) {
+        guard let url = resolve(text), var view = current else {
+            let zh = "地址不可用。预览请输入 localhost:端口。"
+            let en = "Invalid address. For previews use localhost:port."
+            if let web = launcher, !web.isHidden, let key = homeKey {
+                web.callAsyncJavaScript("window.homeError(message, key)", arguments: ["message": english ? en : zh, "key": key],
+                                        in: nil, in: .page, completionHandler: nil)
+            } else { showNotice(translate(zh, en)) }
             return
         }
         if !Self.allowed(url) {
             // Never arm a remote page for local navigation, even briefly.
-            if view.url != nil || view.isLoading {
+            if homeKey == nil || view.url != nil || view.isLoading {
                 open(nil)
                 guard let fresh = current else { return }
                 view = fresh
@@ -468,12 +617,26 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
             pages.first(where: { $0.view === view })?.preview = url
         }
         notice.isHidden = true
+        if let page = pages.first(where: { $0.view === view }) { leaveHome(page) }
         window?.makeFirstResponder(view)
         view.load(URLRequest(url: url))
     }
 
+    // loadHTMLString has no base URL. Depending on WebKit's load phase
+    // the in-memory document can be identified by either of these URLs.
+    private func initialHomeURL(_ url: URL?) -> Bool {
+        !homeReady && (url?.absoluteString == "about:blank" || url?.scheme == "applewebdata")
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if webView === launcher {
+            // Only the initial, in-memory loadHTMLString document is allowed.
+            let initial = action.navigationType == .other &&
+                action.targetFrame?.isMainFrame == true && initialHomeURL(action.request.url)
+            decisionHandler(initial ? .allow : .cancel)
+            return
+        }
         guard let url = action.request.url else { decisionHandler(.cancel); return }
         if action.targetFrame?.isMainFrame == false {
             let blocked = url.host.map(Self.isLocal) == true && !permitted(url, in: webView)
@@ -489,6 +652,11 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
                  decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        if webView === launcher {
+            let initial = response.isForMainFrame && initialHomeURL(response.response.url)
+            decisionHandler(initial ? .allow : .cancel)
+            return
+        }
         if response.isForMainFrame, let url = response.response.url {
             guard permitted(url, in: webView) else { decisionHandler(.cancel); return }
             if Self.allowed(url) { pages.first(where: { $0.view === webView })?.preview = nil }
@@ -503,12 +671,19 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        guard webView !== launcher else { return nil }
         // Return the supplied configuration so sign-in pop-ups keep their opener.
         if let url = action.request.url, !url.absoluteString.isEmpty, !Self.allowed(url) { return nil }
         return create(configuration)
     }
 
     func webViewDidClose(_ webView: WKWebView) { remove(webView) }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard webView === launcher else { return }
+        discardHome()
+        refresh()
+    }
 
     func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
                  initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
@@ -520,9 +695,18 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
         guard let window = window else { completionHandler(nil); return }
         let panel = NSOpenPanel()
-        panel.canChooseDirectories = parameters.allowsDirectories
+        let local = webView === launcher
+        let key = homeKey
+        if local && (!frame.isMainFrame || isHidden || webView.isHidden || key == nil) {
+            completionHandler(nil)
+            return
+        }
+        panel.canChooseDirectories = !local && parameters.allowsDirectories
         panel.allowsMultipleSelection = parameters.allowsMultipleSelection
-        panel.beginSheetModal(for: window) { completionHandler($0 == .OK ? panel.urls : nil) }
+        panel.beginSheetModal(for: window) { [weak self] response in
+            let valid = !local || (self?.launcher === webView && self?.homeKey == key && self?.isHidden == false)
+            completionHandler(response == .OK && valid ? panel.urls : nil)
+        }
     }
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
@@ -548,7 +732,7 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
     // Only run in the disposable offline smoke profile, using the loopback
     // fixture from check.sh. Do not seed any workspace state or browser events.
     func verifySelection(_ port: Int, workspace: WKWebView) async throws {
-        enum Failure: Error { case policy, preview, selection, draft }
+        enum Failure: Error { case policy, startPage, preview, selection, draft }
         func run(_ script: String, in web: WKWebView) async throws -> Bool {
             try await withCheckedThrowingContinuation { continuation in
                 web.callAsyncJavaScript(script, arguments: [:], in: nil, in: .page) { result in
@@ -558,18 +742,37 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
         }
         guard let view = current, port != servicePort,
               resolve("localhost:\(servicePort)") == nil, resolve("127.0.0.1:bad") == nil,
+              resolve("/Users/test/project.txt") == nil, resolve("file:///tmp/notes.txt") == nil,
               let addressURL = resolve("127.0.0.1:\(port)/preview?private=fixture"),
               !Self.allowed(addressURL), !permitted(addressURL, in: view) else { throw Failure.policy }
-        address.stringValue = addressURL.absoluteString
-        submit()
+        for _ in 0..<100 {
+            if homeReady { break }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        guard let web = launcher, homeReady, !web.isHidden, bar.isHidden,
+              web !== view, web.configuration.userContentController !== view.configuration.userContentController
+        else { throw Failure.startPage }
+        syncHome(english: english, focus: true)
+        let launch = """
+        const query = document.querySelector('#query'), form = document.querySelector('#lookup')
+        if (!query || !form || !document.querySelector('[data-action="chat"]') ||
+            !document.querySelector('[data-action="workspace"]') || !document.querySelector('[data-action="open"]')) return false
+        query.value = 'http://127.0.0.1:\(port)/preview?private=fixture'
+        query.dispatchEvent(new Event('input', {bubbles:true}))
+        form.requestSubmit()
+        return true
+        """
+        guard try await run(launch, in: web) else { throw Failure.startPage }
         for _ in 0..<150 {
             if view.url == addressURL && !view.isLoading && view.title == "Preview" { break }
             try await Task.sleep(nanoseconds: 100_000_000)
         }
         guard view.url == addressURL, view.title == "Preview", !view.isLoading, quote.isEnabled,
+              web.isHidden, !bar.isHidden, homeKey == nil,
               permitted(addressURL, in: view),
               !permitted(URL(string: "http://localhost:\(port)/")!, in: view) else { throw Failure.preview }
         let select = """
+        if (window.webkit?.messageHandlers?.home) return false
         const selection = getSelection()
         selection.selectAllChildren(document.querySelector('p'))
         return selection.toString() === 'Review spacing: <paper> & text.'

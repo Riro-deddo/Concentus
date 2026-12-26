@@ -57,9 +57,80 @@ static class RecoveryCheck
         }
     }
 
-    // Serve an offline preview from memory. The native address bar, navigation
+    static async Task CheckHome(Control pane, CoreWebView2 workspace, CoreWebView2 page, string address, string dir)
+    {
+        var watch = Stopwatch.StartNew();
+        while (Field(pane, "shownHome") == null)
+        {
+            if ((bool)Field(pane, "homeFailed") || watch.Elapsed.TotalSeconds > 15)
+                throw new TimeoutException("New tab home did not open.");
+            await Task.Delay(50);
+        }
+        var view = (WebView2)Field(pane, "home");
+        var home = view.CoreWebView2;
+        if (!view.Visible || ((Control)Field(pane, "bar")).Visible || home.Source != "about:blank" ||
+            home.Settings.AreHostObjectsAllowed || !home.Profile.IsInPrivateModeEnabled ||
+            home.Profile.ProfileName == workspace.Profile.ProfileName || home.Profile.ProfileName == page.Profile.ProfileName)
+            throw new InvalidDataException("New tab home is not isolated.");
+        if (await home.ExecuteScriptAsync(
+            "['#query','#lookup','[data-action=chat]','[data-action=workspace]','[data-action=open]']" +
+            ".every(id=>!!document.querySelector(id))") != "true")
+            throw new InvalidDataException("Missing new tab controls.");
+
+        // Exercise the actual bridge without switching tasks in the recovery fixture.
+        await workspace.ExecuteScriptAsync(
+            "window.addEventListener('concentus:home',e=>{e.stopImmediatePropagation();" +
+            "window.__homeAction=e.detail.action},{once:true,capture:true})");
+        await home.ExecuteScriptAsync("document.querySelector('[data-action=chat]').click()");
+        while (await workspace.ExecuteScriptAsync("window.__homeAction==='chat'") != "true")
+        {
+            if (watch.Elapsed.TotalSeconds > 18) throw new TimeoutException("Home action not delivered.");
+            await Task.Delay(50);
+        }
+        await workspace.ExecuteScriptAsync("delete window.__homeAction");
+        // Pass a tiny, generated PNG through the same FileList and blob URL
+        // path as an actual pick. Never open an OS picker on the runner.
+        await home.ExecuteScriptAsync(@"(() => {
+            const picker = document.querySelector('#picker')
+            picker.addEventListener('click', e => e.preventDefault(), { once: true })
+            document.querySelector('[data-action=open]').click()
+            const canvas = document.createElement('canvas')
+            canvas.width = 3; canvas.height = 2
+            canvas.toBlob(blob => {
+                const data = new DataTransfer()
+                data.items.add(new File([blob], 'preview.png', { type: 'image/png' }))
+                picker.files = data.files
+                picker.dispatchEvent(new Event('change'))
+            })
+        })()");
+        while (await home.ExecuteScriptAsync("document.querySelector('#preview img')?.naturalWidth===3") != "true")
+        {
+            if (watch.Elapsed.TotalSeconds > 20) throw new TimeoutException("Local image preview did not load.");
+            await Task.Delay(50);
+        }
+        pane.GetType().GetMethod("Shortcut", flags).Invoke(pane, new object[] { Keys.Control | Keys.L });
+        while (await home.ExecuteScriptAsync("document.activeElement.id==='query'") != "true")
+        {
+            if (watch.Elapsed.TotalSeconds > 22) throw new TimeoutException("New tab search not focused.");
+            await Task.Delay(50);
+        }
+        string shot = Environment.GetEnvironmentVariable("CONCENTUS_HOME_SCREENSHOT");
+        if (shot == "1") shot = Path.Combine(dir, "browser-home.png");
+        if (!String.IsNullOrEmpty(shot) && Path.IsPathRooted(shot) &&
+            shot.EndsWith(".png", StringComparison.OrdinalIgnoreCase) && !File.Exists(shot))
+        {
+            await Task.Delay(250);
+            using (var stream = File.Open(shot, FileMode.CreateNew))
+                await home.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, stream);
+        }
+        await home.ExecuteScriptAsync("(()=>{const q=document.querySelector('#query');q.value=" +
+            new JavaScriptSerializer().Serialize(address) + ";q.dispatchEvent(new Event('input',{bubbles:true}));" +
+            "document.querySelector('#lookup').requestSubmit()})()");
+    }
+
+    // Serve an offline preview from memory. The native start surface, navigation
     // policy, selection, toolbar and workspace must all participate in this test.
-    static async Task CheckBrowser(Form form, CoreWebView2 workspace)
+    static async Task CheckBrowser(Form form, CoreWebView2 workspace, string dir)
     {
         var toggle = form.GetType().GetMethod("ToggleBrowser", flags);
         toggle.Invoke(form, null);
@@ -78,7 +149,11 @@ static class RecoveryCheck
         int port = new Uri(workspace.Source).Port;
         string host = port == 5173 ? "localhost:5174" : "localhost:5173";
         var resolve = pane.GetType().GetMethod("Resolve", flags);
-        foreach (var denied in new[] { "127.0.0.1:" + port, "https://localhost:" + port, "localhost:bad", "127.0.0.1:65536" })
+        var blocked = new System.Collections.Generic.List<string> {
+            "127.0.0.1:" + port, "https://localhost:" + port, "localhost:bad", "127.0.0.1:65536" };
+        if (pane.GetType().GetField("home", flags) != null)
+            blocked.AddRange(new[] { @"C:\Users\me\file.txt", @"\\share\file", "/Users/me", "~/project", "./file", "../test" });
+        foreach (var denied in blocked)
             if (resolve.Invoke(pane, new object[] { denied, null }) != null)
                 throw new InvalidDataException("Invalid preview was accepted.");
 
@@ -94,8 +169,14 @@ static class RecoveryCheck
             e.Response = browser.Environment.CreateWebResourceResponse(new MemoryStream(Encoding.UTF8.GetBytes(html)),
                 200, "OK", "Content-Type: text/html; charset=utf-8");
         };
-        ((TextBox)Field(pane, "address")).Text = host + "/events?day=saturday";
-        pane.GetType().GetMethod("Submit", flags).Invoke(pane, null);
+        string target = host + "/events?day=saturday";
+        if (pane.GetType().GetField("home", flags) == null) // Previous client in a cross-version test.
+        {
+            ((TextBox)Field(pane, "address")).Text = target;
+            pane.GetType().GetMethod("Submit", flags).Invoke(pane, null);
+        }
+        else await CheckHome(pane, workspace, browser, target, dir);
+        watch.Restart();
         var quote = (Button)Field(pane, "quote");
         while (!quote.Enabled || browser.DocumentTitle != "周末读书会")
         {
@@ -103,6 +184,8 @@ static class RecoveryCheck
             await Task.Delay(50);
         }
         if (leaked) throw new InvalidDataException("Unexpected credential.");
+        if (!((Control)Field(pane, "bar")).Visible || ((TextBox)Field(pane, "address")).Text != "http://" + target)
+            throw new InvalidDataException("Address bar was not restored after navigation.");
         var read = (string)pane.GetType().GetField("SelectionScript", BindingFlags.Static | BindingFlags.NonPublic)
             .GetRawConstantValue();
         if (await browser.ExecuteScriptAsync("const test = document.createElement('div'); document.body.append(test);" +
@@ -175,7 +258,7 @@ static class RecoveryCheck
                         await Task.Delay(150);
                     }
                     var core = view.CoreWebView2;
-                    if (!again) await CheckBrowser(form, core);
+                    if (!again) await CheckBrowser(form, core, dir);
                     var json = new JavaScriptSerializer();
                     for (int step = again ? 1 : 0; step <= 1; step++)
                     {

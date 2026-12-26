@@ -360,6 +360,7 @@ namespace Concentus
             settings.IsGeneralAutofillEnabled = false;
             settings.AreDevToolsEnabled = false;
             settings.IsStatusBarEnabled = false;
+            core.DocumentTitleChanged += delegate { if (!split.Panel2Collapsed) SyncTheme(); };
             core.AddWebResourceRequestedFilter(origin + "/api/*", CoreWebView2WebResourceContext.All,
                 CoreWebView2WebResourceRequestSourceKinds.All);
             core.WebResourceRequested += (sender, e) => {
@@ -457,14 +458,41 @@ namespace Concentus
             bool first = browser == null;
             if (first)
             {
-                browser = new BrowserPane(environment, new Uri(origin).Port, SendQuote) { Dock = DockStyle.Fill };
+                browser = new BrowserPane(environment, new Uri(origin).Port, SendQuote, HomeAction) { Dock = DockStyle.Fill };
                 browser.HideRequested += delegate { HideBrowser(); };
+                browser.StyleRequested += delegate { SyncTheme(); };
                 split.Panel2.Controls.Add(browser);
             }
             split.Panel2Collapsed = false;
             BrowserVisibility(true);
             FitPanels(first);
             SyncTheme();
+        }
+
+        // Only the dedicated local start surface calls this bridge. Leave
+        // authorization and file selection to the authenticated workspace.
+        async Task<string[]> HomeAction(string action, string value)
+        {
+            var empty = new string[0];
+            var core = view.CoreWebView2;
+            if (closing || updating || !loaded || service.HasExited || split.Panel2Collapsed ||
+                core == null || core.Source != origin + "/") return empty;
+            var json = new JavaScriptSerializer();
+            string guard = "location.href === " + json.Serialize(origin + "/") + " && ";
+            if (action == "files")
+            {
+                string result = await core.ExecuteScriptAsync(guard + "(window.concentusHomeFiles?.() ?? [])");
+                if (closing || split.Panel2Collapsed || result.Length > 800000 || !result.StartsWith("[", StringComparison.Ordinal))
+                    return empty;
+                var files = json.Deserialize<string[]>(result);
+                if (files.Length > 500 || Array.Exists(files, file => String.IsNullOrEmpty(file) || file.Length > 240))
+                    return empty;
+                return files;
+            }
+            var detail = json.Serialize(new { action, value }).Replace("\u2028", "\\u2028").Replace("\u2029", "\\u2029");
+            view.Focus();
+            await core.ExecuteScriptAsync(guard + "window.dispatchEvent(new CustomEvent('concentus:home',{detail:" + detail + "}))");
+            return empty;
         }
 
         async Task<bool> SendQuote(string host, string text)
@@ -487,9 +515,11 @@ namespace Concentus
         {
             try
             {
-                bool dark = await view.CoreWebView2.ExecuteScriptAsync("!!document.querySelector('.shell.dark')") == "true";
-                if (closing || browser.IsDisposed) return;
-                browser.SetTheme(dark);
+                string style = await view.CoreWebView2.ExecuteScriptAsync(
+                    "(document.querySelector('.shell.dark') ? 1 : 0) + (document.documentElement.lang.startsWith('en') ? 2 : 0)");
+                if (closing || browser == null || browser.IsDisposed) return;
+                bool dark = style == "1" || style == "3";
+                browser.SetTheme(dark, style == "2" || style == "3");
                 split.BackColor = (dark ? Theme.Dark : Theme.Light).Line;
             }
             catch (Exception) { }

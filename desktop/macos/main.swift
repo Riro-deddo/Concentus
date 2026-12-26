@@ -258,6 +258,24 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
             browser = pane
             pane.onHide = { [weak self] in self?.hideBrowser() }
             pane.onEnter = { [weak self] in self?.syncTheme() }
+            pane.onHome = { [weak self] action, value in
+                guard let self, self.canUseHome, let base = self.home else { return }
+                self.window.makeFirstResponder(self.view)
+                self.view.callAsyncJavaScript(
+                    "if (location.href === base) window.dispatchEvent(new CustomEvent('concentus:home', {detail: {action, value}}))",
+                    arguments: ["base": base.absoluteString, "action": action, "value": value],
+                    in: nil, in: .page, completionHandler: nil)
+            }
+            pane.onFiles = { [weak self] reply in
+                guard let self, self.canUseHome, let base = self.home else { reply([]); return }
+                self.view.callAsyncJavaScript(
+                    "return location.href === base ? (window.concentusHomeFiles?.() ?? []) : []",
+                    arguments: ["base": base.absoluteString], in: nil, in: .page) { [weak self] result in
+                        guard self?.canUseHome == true, case let .success(value) = result,
+                              let names = value as? [String] else { reply([]); return }
+                        reply(names)
+                    }
+            }
             pane.onQuote = { [weak self] host, text in
                 guard let self = self, self.ready, !self.stopping, !self.installing,
                       self.service.isRunning, self.view.url == self.home else { return }
@@ -277,14 +295,21 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
         split.adjustSubviews()
         split.layoutSubtreeIfNeeded()
         if first { split.setPosition(split.bounds.width * 0.55, ofDividerAt: 0) }
-        syncTheme()
+        syncTheme(focusHome: !first)
+    }
+
+    private var canUseHome: Bool {
+        ready && !stopping && !installing && service.isRunning && view.url == home && browser?.isHidden == false
     }
 
     // Follow the workspace's own light or dark setting, including on websites.
-    private func syncTheme() {
-        view.evaluateJavaScript("!!document.querySelector('.shell.dark')") { [weak self] result, _ in
-            guard let dark = result as? Bool else { return }
-            self?.browser?.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+    private func syncTheme(focusHome: Bool = false) {
+        guard canUseHome else { return }
+        let script = "[!!document.querySelector('.shell.dark'), document.documentElement.lang.startsWith('en')]"
+        view.evaluateJavaScript(script) { [weak self] result, _ in
+            guard self?.canUseHome == true, let state = result as? [Bool], state.count == 2 else { return }
+            self?.browser?.appearance = NSAppearance(named: state[0] ? .darkAqua : .aqua)
+            self?.browser?.syncHome(english: state[1], focus: focusHome)
         }
     }
 

@@ -3,11 +3,59 @@ name: Pull request checks
 on:
   pull_request:
   workflow_dispatch:
+    inputs:
+      desktop:
+        description: Test Windows and both Mac architectures without publishing
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
+  # Exercise a candidate on an isolated branch, without release credentials.
+  # Normal pull requests keep the lightweight workbench check.
+  macos:
+    if: github.event_name == 'workflow_dispatch' && inputs.desktop
+    uses: ./.github/workflows/macos.yml
+    with:
+      signing: adhoc
+
+  windows:
+    if: github.event_name == 'workflow_dispatch' && inputs.desktop
+    runs-on: windows-2025
+    timeout-minutes: 25
+    env:
+      CONCENTUS_WINDOWS_SIGNING: unsigned
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - run: npm run build
+      - name: Build the installer and portable client
+        shell: pwsh
+        run: ./desktop/windows/build.ps1
+      - name: Check the packaged browser, recovery, upgrades and uninstall
+        shell: pwsh
+        run: |
+          $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
+          ./desktop/windows/check.ps1 -Directory desktop-dist -Version $version
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Concentus-Windows
+          path: |
+            desktop-dist/Concentus-Setup-x64.exe
+            desktop-dist/Concentus-Windows-x64.zip
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
   workbench:
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -26,6 +74,7 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/qa" --ignore-scripts --no-audit --no-fund playwright-core@1.62.1
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-workbench.cjs
+          NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-browser-home.cjs
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-recovery.cjs
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-history.cjs
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-autonomy.cjs

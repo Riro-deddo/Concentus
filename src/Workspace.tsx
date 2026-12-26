@@ -48,7 +48,14 @@ import { onDemand } from './onDemand'
 
 const Board = onDemand(() => import('./Board').then((m) => m.Board))
 
+declare global {
+  interface Window {
+    concentusHomeFiles?: () => string[]
+  }
+}
+
 type Props = {
+  locateFile?: React.RefObject<((path: string) => boolean) | null>
   entry?: { id: string; prompt: string; pick: boolean; decision?: boolean }
   onEntry?: (id: string) => void
   tools?: (prompt: string, append: (text: string) => void) => React.ReactNode
@@ -192,6 +199,7 @@ function Changes({ changes }: { changes: Change[] }) {
 }
 
 export default function Workspace({
+  locateFile,
   entry,
   onEntry,
   tools,
@@ -403,6 +411,32 @@ export default function Workspace({
     ? script
     : (scripts.find((p) => selected.includes(p)) ?? scripts[0] ?? '')
   const visible = folder?.files.filter((p) => p.toLowerCase().includes(query.trim().toLowerCase())) ?? []
+  const fileList = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (!folder || !locateFile) return
+    // The workspace service has already excluded private and ineligible files.
+    // Share only the current list of relative names. No scan, read or selection.
+    const paths = folder.files.slice(0, 500).filter(
+      (p) => p.length <= 240 && !/[:\\\x00-\x1f]|(?:^|\/)(?:\.|\/|$)/.test(p),
+    )
+    window.concentusHomeFiles = () => paths.slice()
+    locateFile.current = (path) => {
+      if (!paths.includes(path)) return false
+      setBoardOpen(false)
+      setQuery(path)
+      requestAnimationFrame(() => {
+        const buttons = fileList.current?.querySelectorAll('button') ?? []
+        const target = Array.from(buttons).find((button) => button.title === path)
+        target?.scrollIntoView({ block: 'center' })
+        target?.focus({ preventScroll: true })
+      })
+      return true
+    }
+    return () => {
+      delete window.concentusHomeFiles
+      locateFile.current = null
+    }
+  }, [folder, locateFile])
   // A missing last frame is ambiguous: the local service may already have
   // written to disk. Reconnect only to the receipt endpoint, never the model.
   const tracked = async <T,>(action: string, send: (requestId?: string) => Promise<T>): Promise<T> => {
@@ -1319,7 +1353,7 @@ export default function Workspace({
                 onChange={(e) => setQuery(e.target.value)}
               />
             </label>
-            <div className="ws-files">
+            <div className="ws-files" ref={fileList}>
               {visible.map((p) => (
                 <div className="ws-file" key={p}>
                   <input

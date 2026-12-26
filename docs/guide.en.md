@@ -71,7 +71,15 @@ In the same window, each task keeps its own follow-up draft, models and answer s
 
 **Settings → Save drafts on this device** is off by default. Enable it to keep task, follow-up and workspace inputs in plain text for seven days, including inserted text and quotes. Avoid secrets. Turning it off clears saved drafts and the keys to saved reviews. Open drafts and history remain. Unsubmitted web replies stay in the current window only.
 
-On the desktop app, open the browser at the top right. Select up to 4,000 characters of page text and choose **Quote selection**. Check the excerpt, add a comment and choose **Add to draft**. New tasks, follow-ups and workspace tasks receive the hostname and text. Paths and query parameters are left out. Review text for private information before sending.
+### New browser tab
+
+Open the browser at the top right of the desktop app or click **+** in the tab strip. Enter a URL or `localhost:5173` to preview a site alongside your task. Use Ctrl+L (⌘L on Mac) to focus search, ↑ and ↓ to select a result and Enter to open it. The new tab matches file names locally. Choose **Search Google** to send a query to the search engine.
+
+- **Side chat** returns to your task or follow-up draft. Use **…** to search task history.
+- **Workspace** opens your project. Once you have chosen a folder, search its file names or relative paths in a new tab. Choosing a match focuses its preview button without selecting or sending the file.
+- **Open file** previews a local UTF-8 text file up to 2 MB or a PNG, JPEG or WebP image up to 10 MB. Press Esc to return. HTML and source files appear as plain text.
+
+On a website, select up to 4,000 characters of page text and choose **Quote selection**. Check the excerpt, add a comment and choose **Add to draft**. New tasks, follow-ups and workspace tasks receive the hostname and text. Paths and query parameters are left out. Review text for private information before sending.
 
 For manual web steps, choose the destination if multiple replies are waiting. Only the selected text goes into a reply. Check the full response, especially JSON, before submitting it. Independent first drafts may match. Pasting the task itself or repeating a published message in a later live reply triggers a warning. Use copy and paste for longer answers or exact formatting.
 
