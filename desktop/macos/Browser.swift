@@ -788,22 +788,7 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
         """
         guard try await run(select, in: view) else { throw Failure.selection }
         quote.performClick(nil)
-        let check = """
-        const find = selector => document.querySelector(selector)
-        const delay = () => new Promise(resolve => setTimeout(resolve, 50))
-        for (let i = 0; i < 150 && !find('dialog[open] .browser-quote'); i++) await delay()
-        const draft = find('.composer textarea')
-        const text = 'Review spacing: <paper> & text.'
-        if (!draft || draft.value || find('.quote-host')?.textContent !== '127.0.0.1' ||
-            find('.quote-text')?.value !== text) return false
-        find('.quote-apply').click()
-        for (let i = 0; i < 50 && !draft.value; i++) await delay()
-        if (!draft.value.includes(text) || draft.value.includes('private=fixture') ||
-            find('[data-task-active]') || find('dialog[open]')) return false
-        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(draft, '')
-        draft.dispatchEvent(new Event('input', {bubbles:true}))
-        return true
-        """
+        let check = recoveryCheck + "\nreturn await checkPrivateQuote('Review spacing: <paper> & text.')"
         guard try await run(check, in: workspace) else { throw Failure.draft }
     }
 }

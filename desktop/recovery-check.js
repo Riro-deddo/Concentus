@@ -2,6 +2,26 @@
 // independent evidence of completed work across all three launches. On the
 // first interruption only, replay an older, observed localStorage mirror.
 
+// Use the same loopback quote contract in WebView2 and WebKit. Exact draft
+// equality catches a leaked port, host, path or query as well as altered text.
+async function checkPrivateQuote(text) {
+  const find = (selector) => document.querySelector(selector)
+  const delay = () => new Promise((resolve) => setTimeout(resolve, 50))
+  for (let i = 0; i < 150 && !find('dialog[open] .browser-quote'); i++) await delay()
+  const draft = find('.composer textarea')
+  const label = find('.quote-host')?.textContent
+  const source = label === '已隐藏来源地址' ? '网页摘录' : label === 'Source address hidden' ? 'Web excerpt' : ''
+  if (!source || !draft || draft.value || find('.quote-text')?.value !== text) return false
+  const apply = find('.quote-apply')
+  if (!apply || apply.disabled) return false
+  apply.click()
+  for (let i = 0; i < 50 && (!draft.value || find('dialog[open]')); i++) await delay()
+  if (draft.value !== source + '\n> ' + text || find('[data-task-active]') || find('dialog[open]')) return false
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(draft, '')
+  draft.dispatchEvent(new Event('input', { bubbles: true }))
+  return true
+}
+
 // Test only the transport here. Workspace authorization and file lookup use
 // real temporary project directories in check-planning.cjs.
 function installLauncherFixture() {

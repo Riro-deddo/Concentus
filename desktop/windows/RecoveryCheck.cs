@@ -220,11 +220,31 @@ static class RecoveryCheck
             if (watch.Elapsed.TotalSeconds > 28) throw new TimeoutException("Quote preview did not open.");
             await Task.Delay(50);
         }
-        if (await workspace.ExecuteScriptAsync("document.querySelector('.quote-host').textContent === 'localhost' && " +
-            "document.querySelector('.quote-text').value === '" + text + "' && !document.querySelector('.composer textarea').value && " +
-            "getComputedStyle(document.querySelector('dialog[open]')).getPropertyValue('--paper').trim() !== ''") != "true")
-            throw new InvalidDataException("Unexpected quote or automatic insertion.");
-        await workspace.ExecuteScriptAsync("document.querySelector('.quote-cancel').click()");
+        if (await workspace.ExecuteScriptAsync("getComputedStyle(document.querySelector('dialog[open]')).getPropertyValue('--paper').trim() !== ''") != "true")
+            throw new InvalidDataException("Quote preview theme missing.");
+        if (form.GetType().Assembly.GetName().Version.CompareTo(new Version(0, 33, 7, 0)) >= 0)
+        {
+            string fixture = File.ReadAllText(Path.Combine(dir, "recovery-check.js"));
+            await workspace.ExecuteScriptAsync("(()=>{" + fixture + "\ncheckPrivateQuote(" +
+                new JavaScriptSerializer().Serialize(text) +
+                ").then(ok=>window.privateQuoteOK=ok,()=>window.privateQuoteOK=false)})()");
+            var timer = Stopwatch.StartNew();
+            string ok;
+            while ((ok = await workspace.ExecuteScriptAsync("window.privateQuoteOK")) == "null")
+            {
+                if (timer.Elapsed.TotalSeconds > 12) throw new TimeoutException("Quote check stalled.");
+                await Task.Delay(50);
+            }
+            if (ok != "true") throw new InvalidDataException("Private source or quote draft mismatch.");
+        }
+        else
+        {
+            // A pre-0.33.7 client can still be the starting point of an upgrade check.
+            if (await workspace.ExecuteScriptAsync("document.querySelector('.quote-host').textContent === 'localhost' && " +
+                "document.querySelector('.quote-text').value === '" + text + "' && !document.querySelector('.composer textarea').value") != "true")
+                throw new InvalidDataException("Unexpected quote or automatic insertion.");
+            await workspace.ExecuteScriptAsync("document.querySelector('.quote-cancel').click()");
+        }
         ((Button)Field(pane, "hide")).PerformClick();
         if (pane.Visible) throw new InvalidDataException("Side browser did not hide.");
         toggle.Invoke(form, null);
