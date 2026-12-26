@@ -10,11 +10,14 @@ export type BoardDialogState = {
   kind: 'members' | 'once' | 'auto' | 'delete' | 'clear'
   revision: number
   message?: number
+  reviewed?: boolean
   connectionStamp?: string
 }
 type Props = {
   dialog: BoardDialogState
   board: BoardState
+  hidden?: string
+  identity?: string
   suggested?: Member[]
   choices: Member[]
   online: Set<string>
@@ -27,9 +30,26 @@ type Props = {
 
 const memberLimit = 100
 
-const BoardPreview = memo(function BoardPreview({ board, once }: { board: BoardState; once: boolean }) {
+const BoardPreview = memo(function BoardPreview({
+  board,
+  once,
+  hidden,
+  identity,
+  onChecked,
+}: {
+  board: BoardState
+  once: boolean
+  hidden?: string
+  identity?: string
+  onChecked: (ok: boolean) => void
+}) {
   const ids = new Set(board.members.map(memberKey))
-  const risks = queuedRisks(board, once)
+  const risks = queuedRisks(
+    board,
+    once,
+    new Set(hidden?.split(',').map(Number)),
+    new Set(identity?.split(',').map(Number)),
+  )
   const providers: string[] = []
   const fields = board.members.flatMap((member, i) => {
     const id = memberKey(member)
@@ -60,6 +80,7 @@ const BoardPreview = memo(function BoardPreview({ board, once }: { board: BoardS
   })
   return (
     <PrivacyPreview
+      onChecked={onChecked}
       providers={providers}
       fields={fields}
       note={
@@ -77,6 +98,8 @@ const BoardPreview = memo(function BoardPreview({ board, once }: { board: BoardS
 export function BoardDialog({
   dialog,
   board,
+  hidden,
+  identity,
   suggested,
   choices,
   online,
@@ -99,6 +122,7 @@ export function BoardDialog({
     ...board.members,
     ...choices.filter((m) => !board.members.some((saved) => memberKey(saved) === memberKey(m))),
   ].filter((m) => nameOf(memberKey(m)).toLowerCase().includes(query.trim().toLowerCase()))
+  const [checked, setChecked] = useState(false)
   const starting = kind === 'once' || kind === 'auto'
   const changed = starting && dialog.connectionStamp !== connectionStamp
   const priced = board.members.every((m) => m.provider === 'openrouter')
@@ -113,7 +137,7 @@ export function BoardDialog({
   }[kind]
 
   async function submit() {
-    if (locked || stale || changed) return
+    if (locked || stale || changed || (starting && !checked)) return
     const saved = await change(
       kind === 'members'
         ? { action: 'members', members }
@@ -124,6 +148,7 @@ export function BoardDialog({
             : {
                 action: 'start',
                 reviewedQueue: true,
+                identity,
                 calls: +calls,
                 once: kind === 'once' ? true : undefined,
                 usd: priced && usd ? +usd : undefined,
@@ -229,7 +254,15 @@ export function BoardDialog({
                 'Calls can cost money, even without a reply. Models see public history, visible pins and relevant directed exchanges. Future members can read public posts. No project files are attached. Check connections and default models.',
               )}
             </p>
-            {!stale && !changed && <BoardPreview board={board} once={kind === 'once'} />}
+            {!stale && !changed && (
+              <BoardPreview
+                board={board}
+                once={kind === 'once'}
+                hidden={hidden}
+                identity={identity}
+                onChecked={setChecked}
+              />
+            )}
             {kind === 'auto' && (
               <label>
                 {t('最多调用次数（1–100）', 'Maximum calls (1–100)')}
@@ -280,7 +313,9 @@ export function BoardDialog({
         ) : kind === 'delete' ? (
           <>
             <p>{t('删除这条留言？此操作无法撤销。', 'Delete this message? This cannot be undone.')}</p>
-            <pre className="board-excerpt">{board.messages.find((m) => m.id === message)?.text}</pre>
+            <pre className="board-excerpt">
+              {dialog.reviewed ? '#' + message : board.messages.find((m) => m.id === message)?.text}
+            </pre>
           </>
         ) : (
           <p>
@@ -321,7 +356,7 @@ export function BoardDialog({
                   ? 'primary board-save-members'
                   : 'outline danger board-confirm-' + kind
             }
-            disabled={locked || changed || stale || (starting && (!validCalls || !validUSD))}
+            disabled={locked || changed || stale || (starting && (!checked || !validCalls || !validUSD))}
             onClick={submit}
           >
             {kind === 'members'

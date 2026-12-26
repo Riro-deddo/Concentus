@@ -34,6 +34,7 @@ export type BoardState = {
 type Snapshot = {
   board?: BoardState
   hidden?: string
+  identity?: string
   active?: boolean
   current?: string
   currentMessage?: number
@@ -56,6 +57,7 @@ type Action =
       usd?: number
       once?: true
       connectionStamp?: string
+      identity?: string
       reviewedQueue: true
     }
 
@@ -147,6 +149,7 @@ export function useBoard(id: string, onBusy: (busy: boolean) => void) {
         setSnapshot((last) =>
           (data.unchanged || last.board?.revision === data.board?.revision) &&
           last.hidden === data.hidden &&
+          last.identity === data.identity &&
           last.active === data.active &&
           last.current === data.current &&
           last.currentMessage === data.currentMessage &&

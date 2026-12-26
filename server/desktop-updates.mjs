@@ -33,6 +33,7 @@ async function readFeed(response, key) {
 
 // One session, one verified candidate. The page can choose a version, never a package or command.
 export function createUpdates({
+  activity,
   current,
   target,
   dataDir,
@@ -197,7 +198,7 @@ export function createUpdates({
       delete state.error
       state.phase = 'checking'
       pending = pending
-        .then(check)
+        .then(() => (activity ? activity.run('check', 'github', 'independent', 'update', check) : check()))
         .then(() => {
           checkRequired = false
         })
@@ -218,7 +219,13 @@ export function createUpdates({
         transfer = controller
         const selected = asset
         pending = pending
-          .then(() => (state.error === 'discard' ? undefined : download(version, controller, selected)))
+          .then(() => {
+            if (state.error === 'discard') return
+            const fetchPackage = () => download(version, controller, selected)
+            return activity
+              ? activity.run('download', 'github', 'independent', 'manual', fetchPackage)
+              : fetchPackage()
+          })
           .catch((error) => {
             if (transfer === controller && !shutdown.signal.aborted) failed('download', error)
           })

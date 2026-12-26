@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { usePrivacyRevision } from './privacySession'
 import {
   ArrowUp,
   FileSearch,
@@ -128,7 +129,7 @@ type Confirmation = {
   message: string
   label: string
   details: string[]
-  requiresModels?: boolean
+  privacyKey?: string
   accept: () => void
 }
 
@@ -410,12 +411,26 @@ export default function Workspace({
       : undefined,
   )
   const approved = preflight.plan
-  const allowed = approved && approvedFiles?.stamp === approved.stamp ? approvedFiles.paths : []
+  const privacyRevision = usePrivacyRevision()
+  const privacyKey = JSON.stringify([approved?.stamp, privacyRevision])
+  const allowed = approved && approvedFiles?.stamp === privacyKey ? approvedFiles.paths : []
+  const [checkedKey, setCheckedKey] = useState<string>()
+  const onChecked = useCallback((ok: boolean) => setCheckedKey(ok ? privacyKey : undefined), [privacyKey])
   const blocked =
-    !previewSupported || !approved || approved.exports?.some((file) => !allowed.includes(file.path))
+    !previewSupported ||
+    !approved ||
+    checkedKey !== privacyKey ||
+    approved.exports?.some((file) => !allowed.includes(file.path))
+  const lastPrivacyRevision = useRef(privacyRevision)
+  useLayoutEffect(() => {
+    if (lastPrivacyRevision.current !== privacyRevision) {
+      lastPrivacyRevision.current = privacyRevision
+      preflight.retry()
+    }
+  }, [privacyRevision])
   useEffect(() => {
     setApprovedFiles(undefined)
-  }, [approved?.stamp])
+  }, [privacyKey])
   const exportNames = useMemo(
     () => new Map(folder?.exports?.map(({ path, kind }) => [path, kind])),
     [folder?.exports],
@@ -1049,7 +1064,7 @@ export default function Workspace({
           ? [t('本次共享项目记忆', 'Share project memory for this task'), memory.record.notes]
           : []),
       ],
-      requiresModels: true,
+      privacyKey,
       label: t('允许并执行', 'Allow and run'),
       accept: start,
     })
@@ -1475,6 +1490,44 @@ export default function Workspace({
                 </button>
               )}
             </div>
+            {!!folder.exports?.length && (
+              <details className="ws-review-exports">
+                <summary>
+                  {t('复查项目导出', 'Review project exports')} · {folder.exports.length}
+                </summary>
+                <small>
+                  {t(
+                    '仅列出当前文件列表中可识别的导出。排除只清理本次选择，不删除磁盘文件。',
+                    'Only recognized exports in this file list are shown. Excluding them clears the selection only. Files on disk are kept.',
+                  )}
+                </small>
+                <ul>
+                  {folder.exports.map(({ path, kind }) => (
+                    <li key={path}>
+                      {exportLabel(kind)} · {maskCredentials(path)}
+                      {selected.includes(path) && t('（已选）', ' (selected)')}
+                    </li>
+                  ))}
+                </ul>
+                <button
+                  className="text"
+                  disabled={locked || pending || !selected.some((p) => exportNames.has(p))}
+                  onClick={() => {
+                    setApprovedFiles(undefined)
+                    setSelected((paths) => paths.filter((p) => !exportNames.has(p)))
+                  }}
+                >
+                  {t('从本次选择排除导出', 'Deselect exports')}
+                </button>
+                <button
+                  className="text"
+                  disabled={locked || pending}
+                  onClick={() => void perform('list', () => refresh())}
+                >
+                  {t('重新检查文件', 'Recheck files')}
+                </button>
+              </details>
+            )}
             {folder.truncated && (
               <small>
                 {t(
@@ -1573,6 +1626,7 @@ export default function Workspace({
                   />
                   {approved && (
                     <PrivacyPreview
+                      onChecked={onChecked}
                       providers={steps.map((s) => s.provider)}
                       fields={[
                         { label: t('任务正文', 'Task text'), text: prompt },
@@ -1630,7 +1684,7 @@ export default function Workspace({
                             checked={allowed.includes(path)}
                             onChange={(e) =>
                               setApprovedFiles({
-                                stamp: approved.stamp,
+                                stamp: privacyKey,
                                 paths: e.target.checked
                                   ? [...allowed, path]
                                   : allowed.filter((p) => p !== path),
@@ -2064,7 +2118,15 @@ export default function Workspace({
           <Modal title={confirm.title} close={() => setConfirm(undefined)}>
             <p>{confirm.message}</p>
             <pre className="ws-code">{confirm.details.join('\n')}</pre>
-            {confirm.requiresModels && !ready && (
+            {confirm.privacyKey && ready && (blocked || confirm.privacyKey !== privacyKey) && (
+              <p role="alert" className="error">
+                {t(
+                  '检查结果或连接已变化，请取消后重新核对。',
+                  'The check or connection has changed. Cancel and review again.',
+                )}
+              </p>
+            )}
+            {confirm.privacyKey && !ready && (
               <p className="error" role="alert">
                 {t(
                   '有模型已不可用，请返回重新选择。',
@@ -2082,7 +2144,11 @@ export default function Workspace({
                   confirm.accept()
                   setConfirm(undefined)
                 }}
-                disabled={locked || (confirm.requiresModels && !ready)}
+                disabled={
+                  locked ||
+                  (confirm.privacyKey !== undefined &&
+                    (!ready || blocked || confirm.privacyKey !== privacyKey))
+                }
               >
                 {confirm.label}
               </button>

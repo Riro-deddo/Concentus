@@ -54,6 +54,7 @@ export function createIconCache({
   manifest = new URL('../dist/publishers.json', import.meta.url),
   now = Date.now,
   resolve = iconResolver,
+  activity,
 } = {}) {
   let bundled,
     issue = '',
@@ -125,6 +126,7 @@ export function createIconCache({
       .filter(([key]) => (staged.get(key)?.next ?? 0) <= started)
       .sort(([a], [b]) => (staged.get(a)?.next ?? 0) - (staged.get(b)?.next ?? 0))
       .slice(0, 12)
+    const jobs = queue.map(() => activity?.queue('icons', 'publishers', 'independent', 'background'))
     if (!queue.length && staged.size === records.size) return
     controller = new AbortController()
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(60_000)])
@@ -142,7 +144,9 @@ export function createIconCache({
       while (queue.length && !signal.aborted) {
         const [key, owner] = queue.shift()
         const old = staged.get(key)
-        const image = await find(owner, orgs.get(owner)).catch(() => null)
+        const entry = jobs.shift()
+        const lookup = () => find(owner, orgs.get(owner))
+        const image = await (entry ? entry.run(lookup) : lookup()).catch(() => null)
         if (controller.signal.aborted) return
         const failures = Math.min(4, (old?.failures ?? 0) + 1)
         const next = image
@@ -171,6 +175,7 @@ export function createIconCache({
         issue = '本次图标更新失败，保留已有图标。'
       })
       .finally(() => {
+        for (const entry of jobs) entry?.cancel()
         active = null
       })
     return active

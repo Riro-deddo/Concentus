@@ -42,6 +42,24 @@ export function CatalogControls({
       } else setErrors(data.issues)
       if (body.action !== 'clearKey') refresh()
     } catch (e) {
+      if (open && body.action === 'settings') {
+        try {
+          const fresh: Catalog = await (await api('catalog', undefined, AbortSignal.timeout(8000))).json()
+          if (fresh.networkRevision && fresh.networkRevision !== initial.networkRevision) {
+            change(fresh)
+            setInitial(fresh)
+            setErrors([
+              t(
+                '后台权限已变化，已重新读取。请核对当前选项后再保存。',
+                'Background permissions changed. Review the reloaded options before saving.',
+              ),
+            ])
+            return
+          }
+        } catch {
+          // Keep the original error and never retry an access grant automatically.
+        }
+      }
       const message = (e as Error).message
       if (open) setErrors([message])
       else notify(systemText(message))
@@ -128,6 +146,7 @@ export function CatalogControls({
             </div>
             <form
               id="sync-options"
+              key={initial.networkRevision}
               onSubmit={(e) => {
                 e.preventDefault()
                 const f = new FormData(e.currentTarget)
@@ -139,7 +158,12 @@ export function CatalogControls({
                 if (catalog.policyBlocked)
                   for (const field of ['auto', 'accounts', 'icons']) changes[field] = f.has(field)
                 if (!Object.keys(changes).length) return setOpen(false)
-                void send({ action: 'settings', ...changes, policyReview: initial.policyReview })
+                void send({
+                  action: 'settings',
+                  ...changes,
+                  policyReview: initial.policyReview,
+                  networkRevision: initial.networkRevision,
+                })
               }}
             >
               <label>

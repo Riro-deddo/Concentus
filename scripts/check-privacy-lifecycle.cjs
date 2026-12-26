@@ -1,0 +1,333 @@
+const assert = require('node:assert/strict')
+const { once } = require('node:events')
+const { pathToFileURL } = require('node:url')
+const { resolve, join } = require('node:path')
+const { chromium } = require('playwright-core')
+const repo = resolve(process.argv[2] || '.')
+const load = (name) => import(pathToFileURL(join(repo, 'server', name + '.mjs')))
+async function check(browser, locale, width, proxy, scenario) {
+  const { createConnections } = await load('connections')
+  const { createApp } = await load('http')
+  const zh = locale === 'zh-CN'
+  const errors = [],
+    sent = []
+  const clients = createConnections({
+    native: { discover: async () => [] },
+    fetchImpl: async () => assert.fail('unexpected traffic'),
+    transport: async (url, init, route) => {
+      sent.push({ route: route?.host ?? 'direct', body: init.body })
+      const content = 'clean reply'
+      return Response.json({ choices: [{ message: { content }, finish_reason: 'stop' }] })
+    },
+  })
+  const provider = 'deepseek'
+  await clients.connect({ provider, apiKey: 'synthetic-user-01357', model: 'deepseek-chat' })
+  if (proxy)
+    await clients.configureApi(provider, {
+      action: 'save',
+      revision: clients.apiSettings(provider).settings.revision,
+      settings: {
+        enabled: true,
+        type: 'http',
+        host: 'local-test.invalid',
+        port: 8118,
+        auth: false,
+        autoRefresh: false,
+      },
+    })
+  const desktopSecret = 'b'.repeat(64)
+  const app = createApp(clients, undefined, { desktopSecret })
+  const context = await browser.newContext({
+    locale,
+    viewport: { width, height: 785 },
+    reducedMotion: 'reduce',
+    serviceWorkers: 'block',
+  })
+  const page = await context.newPage()
+  page.setDefaultTimeout(15000)
+  page.on('pageerror', (e) => errors.push(e.message))
+  page.on('console', (msg) => {
+    if (/synthetic-user|local-test\.invalid|local-marker-35/.test(msg.text()))
+      errors.push('marker in console')
+  })
+  try {
+    app.listen(0, '127.0.0.1')
+    await once(app, 'listening')
+    const origin = 'http://127.0.0.1:' + app.address().port + '/'
+    await page.route('**/*', (r) =>
+      r.request().url().startsWith(origin)
+        ? r.continue({ headers: { ...r.request().headers(), 'x-concentus-desktop': desktopSecret } })
+        : r.abort(),
+    )
+    await page.addInitScript(() => localStorage.setItem('concentus:keep-drafts:v1', 'yes'))
+
+    const checks = [],
+      probes = [],
+      external = []
+    page.on('request', (r) => {
+      if (!r.url().startsWith(origin)) external.push(r.url())
+      if (!r.url().endsWith('/api/privacy-check')) return
+      const body = r.postDataJSON()
+      if (body.probe) probes.push(1)
+      if (body.fields) checks.push(body.fields)
+    })
+    await page.goto(origin)
+    const l = (s) => page.locator(s)
+    await l('.service .on').waitFor({ state: 'attached' })
+    await l('.mode-switch button')
+      .filter({ hasText: zh ? '单模型' : 'Single' })
+      .click()
+    const input = l('.composer textarea')
+
+    const confirm = l('dialog[open] .confirm-actions button.primary')
+
+    async function stored(value) {
+      return page.evaluate(async (marker) => {
+        let inHistory = false
+        if ((await indexedDB.databases()).some((x) => x.name === 'concentus-history')) {
+          const db = await new Promise((resolve, reject) => {
+            let r = indexedDB.open('concentus-history')
+            r.onsuccess = () => resolve(r.result)
+            r.onerror = () => reject(r.error)
+          })
+          const entries = await Promise.all(
+            [...db.objectStoreNames].map(
+              (name) =>
+                new Promise((resolve, reject) => {
+                  const q = db.transaction(name).objectStore(name).getAll()
+                  q.onsuccess = () => resolve(q.result)
+                  q.onerror = () => reject(q.error)
+                }),
+            ),
+          )
+          db.close()
+          inHistory = JSON.stringify(entries).includes(marker)
+        }
+
+        return (
+          inHistory ||
+          JSON.stringify(localStorage).includes(marker) ||
+          JSON.stringify(sessionStorage).includes(marker)
+        )
+      }, value)
+    }
+    const flush = () => page.evaluate(() => window.concentusFlushHistory())
+    async function show(text) {
+      await input.fill(text)
+      await l('.send-task').click()
+      await l('dialog .confirm-actions button.primary:enabled').waitFor()
+    }
+    if (scenario === 'undo') {
+      const toggle = l('button.temporary-toggle')
+      await toggle.click()
+      const secret = 'unsaved-local-marker-35'
+      await input.fill(secret)
+      await page
+        .getByRole('button', { name: zh ? '新建任务' : 'New task', exact: true })
+        .first()
+        .click()
+      await toggle.click()
+      await l('.toast button').click()
+      await flush()
+      assert.equal(await input.inputValue(), secret)
+      assert.equal(await toggle.getAttribute('aria-checked'), 'true')
+      assert.equal(await stored(secret), false)
+      await toggle.click()
+      await l('dialog[open] button.outline').click()
+      assert.equal(await toggle.getAttribute('aria-checked'), 'true')
+      await flush()
+      assert.equal(await stored(secret), false)
+      await page.reload()
+      await l('.service .on').waitFor({ state: 'attached' })
+      assert.equal(await stored(secret), false)
+      assert.equal(await input.inputValue(), '')
+    } else if (scenario === 'typing') {
+      const text = 'Review my draft for next quarter.'
+      await input.pressSequentially(text, { delay: 23 })
+      await flush()
+      assert.equal(await stored(text), true)
+      assert.ok(checks.length >= 1 && checks.length <= 2 && probes.length <= 2)
+      assert.ok(checks.at(-1).some((v) => v.includes(text)))
+      console.log(
+        locale,
+        'draft characters',
+        text.length,
+        'probes',
+        probes.length,
+        'field checks',
+        checks.length,
+      )
+    } else if (scenario === 'follow') {
+      const original = 'mock-project-title-944'
+      await show('Review ' + original)
+      await confirm.click()
+      const follow = l('.follow-up textarea')
+      await follow.fill('try a different title\nUTC+08:00')
+      await follow.press('Enter')
+      await l('.redact-copy').click()
+      const copy = await l('.privacy-decision textarea').inputValue()
+      assert.ok(
+        copy.includes('try a different title') && !copy.includes(original) && !copy.includes('UTC+08'),
+      )
+      await l('.use-redacted').click()
+      await confirm.click()
+      await page.waitForFunction(
+        () =>
+          document.querySelector('.chat-latest')?.innerText.includes('clean reply') &&
+          document.querySelector('.chat-latest')?.innerText.includes('try a different title'),
+      )
+      assert.equal(sent.length, 2)
+      assert.ok(
+        sent[1].body.includes('try a different title') &&
+          !sent[1].body.includes(original) &&
+          !sent[1].body.includes('UTC+08'),
+      )
+    } else if (scenario === 'copy') {
+      await show('A draft with a proxy label local-test.invalid')
+      await l('.redact-copy').click()
+      const copy = l('.privacy-decision textarea')
+      assert.ok(!(await copy.inputValue()).includes('local-test.invalid'))
+      await copy.fill('A'.repeat(12001))
+      assert.ok(await l('.use-redacted').isDisabled())
+      await copy.fill('try synthetic-user-01357')
+      await l('.use-redacted').click()
+      await l('.privacy-decision .redact-copy').waitFor()
+      assert.ok(await confirm.isDisabled())
+      await page.waitForFunction(() => Number(localStorage.getItem('concentus:privacy-count:v1:blocked')) > 0)
+      assert.equal(
+        await page.evaluate(() => Number(localStorage.getItem('concentus:privacy-count:v1:redacted'))),
+        0,
+      )
+      await l('.redact-copy').click()
+      await copy.fill('short safe copy')
+      await l('.use-redacted').click()
+      await page.waitForFunction(
+        () => Number(localStorage.getItem('concentus:privacy-count:v1:redacted')) === 1,
+      )
+      assert.ok(await confirm.isEnabled())
+    } else if (scenario === 'key') {
+      const later = 'fixture-inert-window-credential-789'
+      await show('Review ' + later)
+      await l('dialog .privacy-preview summary').click()
+      const preview = l('dialog .privacy-fields')
+      assert.ok((await preview.innerText()).includes(later))
+      await clients.connect({ provider: 'moonshot', apiKey: later })
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+      await l('.review-route-again').waitFor()
+      assert.ok(!(await preview.innerText()).includes(later))
+      assert.ok(await confirm.isDisabled())
+      await l('.review-route-again').click()
+      await l('.redact-copy').waitFor()
+      assert.ok(await confirm.isDisabled())
+    } else {
+      const other = await page.context().newPage()
+      other.setDefaultTimeout(15000)
+      const describe = async () =>
+        ((await l('dialog[open] .api-summary').count())
+          ? await l('dialog[open] .api-summary').innerText()
+          : 'none'
+        ).replace(/\s+/g, ' ')
+      try {
+        await input.fill('等我确认后再发送一段离线样稿')
+        await l('.send-task').click()
+        await l('dialog .confirm-actions button.primary:enabled').waitFor()
+        const before = await describe()
+        await other.route('**/*', (r) =>
+          r.request().url().startsWith(origin)
+            ? r.continue({ headers: { ...r.request().headers(), 'x-concentus-desktop': desktopSecret } })
+            : r.abort(),
+        )
+        await other.goto(origin)
+        await other.locator('.service .on').waitFor({ state: 'attached' })
+        await other.locator('aside nav button:nth-child(4)').click()
+        await other.locator('.connect-tabs button').filter({ hasText: /^API$/ }).click()
+        await other
+          .locator('.provider-grid article')
+          .filter({ has: other.locator('.logo.deepseek') })
+          .locator('.api-advanced')
+          .click()
+        const panel = other.locator('.api-settings')
+        const toggle = panel.getByRole('switch', { name: zh ? '使用自定义代理' : 'Use custom proxy' })
+        await toggle.waitFor()
+        if (scenario === 'off') await toggle.click()
+        if (scenario === 'change')
+          await panel
+            .getByLabel(zh ? '主机名或 IP 地址' : 'Hostname or IP', { exact: true })
+            .fill('secondary-test.invalid')
+        if (scenario !== 'keep') {
+          await panel.getByRole('button', { name: zh ? '保存' : 'Save', exact: true }).click()
+
+          await panel.getByText(zh ? '设置已保存在本机。' : 'Settings saved locally.').waitFor()
+        }
+        const actual = clients.apiSettings(provider).settings
+        await page.bringToFront()
+        await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+        assert.ok(before.includes(zh ? '自定义代理' : 'Custom proxy'))
+        assert.ok(!before.includes('local-test.invalid'))
+        assert.match(before, /#\w{6}/)
+        if (scenario !== 'keep') {
+          await l('.review-route-again').waitFor()
+          assert.equal(sent.length, 0)
+          assert.ok(await confirm.isDisabled())
+          assert.equal(actual.enabled, scenario !== 'off')
+          const after = await describe()
+          assert.ok(
+            after.includes(
+              scenario === 'off'
+                ? zh
+                  ? '沿用当前网络'
+                  : 'Current network'
+                : zh
+                  ? '自定义代理'
+                  : 'Custom proxy',
+            ),
+          )
+          await l('.review-route-again').click()
+        }
+        await confirm.click()
+        await l('.follow-up textarea').waitFor()
+        assert.deepEqual(
+          sent.map((x) => x.route),
+          [
+            scenario === 'off'
+              ? 'direct'
+              : scenario === 'change'
+                ? 'secondary-test.invalid'
+                : 'local-test.invalid',
+          ],
+        )
+      } finally {
+        await other.close()
+      }
+    }
+    if (['undo', 'typing', 'key', 'copy'].includes(scenario)) assert.equal(sent.length, 0)
+    assert.deepEqual(errors, [])
+    assert.deepEqual(external, [])
+    console.log('PASS', locale, scenario)
+  } finally {
+    await context.close()
+    app.emit('shutdown')
+    app.closeAllConnections()
+    app.close()
+  }
+}
+;(async () => {
+  const browser = await chromium.launch({ channel: 'chrome' })
+  try {
+    const cases = ['off', 'change', 'keep', 'undo', 'typing', 'key', 'copy', 'follow']
+    for (const scenario of cases)
+      for (const locale of ['zh-CN', 'en-US']) {
+        try {
+          await check(browser, locale, 1280, true, scenario)
+        } catch (e) {
+          console.log('incomplete', scenario, locale, e.stack?.slice(0, 380))
+          process.exitCode = 1
+        }
+      }
+  } finally {
+    await browser.close()
+  }
+})().catch((e) => {
+  console.error(e)
+  process.exitCode = 1
+})

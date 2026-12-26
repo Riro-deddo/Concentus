@@ -7,10 +7,10 @@ Connect multiple AI models on your computer. Compare answers, discuss a plan as 
 
 [下载 / Download](#download) · [中文手册](docs/guide.md) · [User guide](docs/guide.en.md) · [English only](README.en.md) · [发行说明 / Releases](https://github.com/Riro-deddo/Concentus/releases/latest)
 
-> **v0.33.9 · 发送前核对与临时任务 / Review before sending and temporary tasks**<br>
-> 发送前可核对脱敏副本，隐私检查中心可暂停可选后台联网。输入前开启「临时任务」，本轮和追问不写入本机对话历史。<br>
-> Review a redacted copy before sending, pause optional background traffic or start a temporary conversation without local chat history.<br>
-> [更新说明 / Release notes](docs/releases/v0.33.9.md) · [v0.33.8](docs/releases/v0.33.8.md) · [质量评测 / Evaluation](docs/quality.md)
+> **v0.33.10 · 接收范围、本地清理与联网活动 / Recipients, local cleanup and network activity**<br>
+> 发送前看清哪些模型会收到什么，清理前核对本机副本，随时查看和暂停可选后台同步。<br>
+> Check who receives each part of a task. Review local copies before deleting them and see which background requests you can pause.<br>
+> [更新说明 / Release notes](docs/releases/v0.33.10.md) · [v0.33.9](docs/releases/v0.33.9.md) · [质量评测 / Evaluation](docs/quality.md)
 
 ![和声工作台，可选择模型、分工与调用预算 / Concentus task editor with model selection, roles and a call budget](docs/workbench.png)
 
@@ -162,17 +162,17 @@ The catalog refreshes daily by default. When scores are available, the leaderboa
 
 ## 数据留在哪里 · Where data goes
 
-**发送前核对**　展开「发送预览」，按接收方核对正文、附件和引用。检测到凭据时会暂停发送。可生成脱敏副本，补写问题、复查资料后再确认。时区、路径和内网地址只提醒，直接确认会发送原文。
+**发送前核对**　展开「接收范围」和「发送预览」，核对每个模型、API 会话账号代号、线路、资料及上文。连接改变后需重新确认。检测到凭据会暂停发送，网页手动交接也会检查复制内容。追问的脱敏副本仅从本次问题和资料重新规划。路径、时区或代理标识等提醒仍需你决定是否修改。
 
-**隐私检查中心**　查看模型 API、目录、图标、更新与独立客户端的联网范围，按需暂停可选后台请求。所有 20 个模型 API 都支持手动检测代理出口。点击「检测出口 IP」后，GeoJS 会看到该次查询的出口 IP。分流或轮换代理访问模型时，出口可能不同。
+**隐私检查中心**　「联网活动」按服务、用途和线路显示本次运行的计数，支持暂停可选后台同步。在途请求可能完成，手动操作、独立客户端和更新仍可联网。所有 20 个模型 API 均支持手动检测代理出口。GeoJS 会看到本次查询的出口 IP，分流或轮换代理的模型请求可能使用不同出口。
 
-**本地存储**　输入前开启「临时任务」，本轮和追问不保存对话草稿、历史和断点。普通历史的自动清理默认关闭，可选 7、30、90 或 365 天。检测规则可能误报或漏检，模型服务、独立客户端和手动导出的文件各自留存数据。
+**本地存储**　输入前开启「临时任务」，本轮和追问不保存对话草稿、历史和断点。撤销会一并恢复临时状态。打开「设置 → 本地存储 → 本地隐私体检」，勾选要检查的记录，预览后再删除。手选导出文件仅检查。历史自动清理默认关闭，可选 7、30、90 或 365 天。检查可能误报或漏检，服务商和独立客户端可能另有留存。
 
-**Review before sending**　Open **Send preview** to check the text, files and quotes for each recipient. Detected credentials pause delivery. Create a redacted copy, edit the question and review it again before confirming. Paths, local addresses and time zones are warnings. Confirming unchanged sends the original text.
+**Review before sending**　Open **Recipients** and **Send preview** to check models, API session labels, routes, materials and prior context. A connection change requires fresh approval. Detected credentials pause delivery. Website handoffs include a check of the text to be copied. A redacted follow-up starts from the current question and materials. You decide whether to edit warnings such as paths, time zones and proxy identifiers.
 
-**Privacy center**　Review network access for APIs, catalog data, logos, updates and separate clients. Pause optional background requests when needed. All 20 model APIs support manual proxy checks. GeoJS sees the lookup’s exit IP when you click **Check exit IP**. Split or rotating routes may use a different exit for model calls.
+**Privacy center**　**Network activity** groups session counts by service, purpose and route. Pause optional background sync even during a task. In-flight operations can finish. Manual requests, separate apps and updates can still connect. All 20 model APIs support manual proxy checks. GeoJS sees the lookup’s exit IP. Split or rotating routes can use a different exit for model calls.
 
-**Local storage**　Turn on **Temporary task** before typing to skip local chat drafts, history and recovery for the conversation and follow-ups. Automatic history cleanup is off by default. Choose 7, 30, 90 or 365 days. Checks can miss secrets or flag examples. Providers, separate clients and exported files have independent retention.
+**Local storage**　Turn on **Temporary task** before typing to skip local drafts, history and checkpoints for the chat and its follow-ups. Undo restores temporary mode. In **Settings → Local storage → Local privacy review**, select records to check and preview deletion. Selected export files are read-only. History expiry is off by default with options for 7, 30, 90 or 365 days. Checks can miss secrets or flag examples. Providers and separate clients may retain data.
 
 | 项目 / Data | 保存和共享方式 / Storage and sharing |
 | --- | --- |

@@ -112,6 +112,134 @@ const assert = require('node:assert/strict')
       await page.locator('.local-store').waitFor()
     }
     {
+      const before = calls
+      const marker = 'synthetic-review-3310'
+      const follow = {
+        ...seeded,
+        id: 'follow',
+        prompt: 'Issue UTC+08:00',
+        thread: { parentId: 'qa', question: 'turn', turns: [] },
+        results: [{ status: 'done', output: 'Authorization: Bearer ' + marker }],
+      }
+      const { context, page } = await open('privacy-review', [follow, seeded, { ...seeded, id: 'keep' }])
+      await load(page)
+      let downloads = 0
+      page.on('download', () => downloads++)
+      await page.locator('.history-entry > button:first-child').first().click()
+      await button(page, '导出').click()
+      await page.getByText(/未导出。检测到凭据/).waitFor()
+      await settings(page)
+      await button(page, '导出全部历史').click()
+      await page.getByText(/未导出。请先做本地隐私体检/).waitFor()
+      assert.equal(downloads, 0)
+      const review = page.locator('.local-review')
+      await review.locator('summary').click()
+      const chooser = page.waitForEvent('filechooser')
+      await button(review, '选择导出文件').click()
+      await (
+        await chooser
+      ).setFiles([
+        {
+          name: 'private-' + marker + '.md',
+          mimeType: 'text/markdown',
+          buffer: Buffer.from('<!-- concentus-task:v1 -->\nUTC+08:00'),
+        },
+        { name: 'other.md', mimeType: 'text/markdown', buffer: Buffer.from('ordinary file') },
+      ])
+      await button(review, '开始体检').click()
+      await review
+        .locator('.review-count')
+        .filter({ hasText: /发现风险 1.*跳过文件 1/ })
+        .waitFor()
+      assert.ok(!(await review.innerText()).includes(marker))
+      await button(review, '移除文件选择').click()
+      await review.locator('.review-scope input').first().check()
+      await button(review, '开始体检').click()
+      await review
+        .locator('.review-count')
+        .filter({ hasText: /发现风险 1.*已检查 3/ })
+        .waitFor()
+      assert.ok(!(await review.innerText()).includes(marker))
+      await review.locator('.review-findings label').filter({ hasText: '疑似凭据' }).locator('input').check()
+      await button(review, '预览清理').click()
+      await review
+        .locator('.review-confirm')
+        .filter({ hasText: /永久删除任务 1/ })
+        .waitFor()
+      assert.equal((await page.evaluate(stored)).length, 3)
+      await button(review, '返回').click()
+      await review.getByLabel(/包括整段关联/).check()
+      await button(review, '预览清理').click()
+      await review
+        .locator('.review-confirm')
+        .filter({ hasText: /永久删除任务 2/ })
+        .waitFor()
+      await button(review, '永久删除所选内容').click()
+      await review.getByText(/已核验本次操作/).waitFor()
+      assert.deepEqual(
+        (await page.evaluate(stored)).map((r) => r.id),
+        ['keep'],
+      )
+      assert.equal(calls, before)
+      await context.close()
+      console.log(
+        'PASS file opt-in, counts-only review, single vs linked cleanup preview and unrelated records',
+      )
+    }
+    {
+      const record = { ...seeded, demo: false }
+      const { context, page } = await open('unlinked-follow', [record])
+      await page.evaluate(() => localStorage.setItem('concentus:keep-drafts:v1', 'yes'))
+      await load(page)
+      await page.locator('.history-entry > button:first-child').first().click()
+      const key = 'concentus:draft:v1:follow:qa'
+      const marker = 'private unlinked rehearsal'
+      await page.locator('.follow-up textarea').fill(marker)
+      await page.waitForFunction(
+        ([key, marker]) => localStorage.getItem(key)?.includes(marker),
+        [key, marker],
+      )
+      await settings(page)
+      await page.evaluate((blocked) => {
+        const original = Storage.prototype.removeItem
+        Storage.prototype.removeItem = function (key, ...values) {
+          if (key === blocked) throw new DOMException('Denied', 'SecurityError')
+          return original.call(this, key, ...values)
+        }
+      }, key)
+      await button(page, '清理已完成任务').click()
+      await button(page, '确认清理').click()
+      await page.locator('.local-store [role=status]').filter({ hasText: '未能核实 1 处' }).waitFor()
+      await load(page)
+      await settings(page)
+      await page.locator('.review-pending').waitFor()
+      const restore = async () => {
+        await page.locator('.local-store input[type=file]').setInputFiles({
+          name: 'archive.json',
+          mimeType: 'application/json',
+          buffer: Buffer.from(JSON.stringify({ format: 'concentus-history-v1', runs: [record] })),
+        })
+        await button(page, '确认导入').click()
+      }
+      await restore()
+      await page.getByText(/已暂停合并/).waitFor()
+      assert.deepEqual(await page.evaluate(stored), [])
+      assert.ok((await page.evaluate((key) => localStorage.getItem(key), key)).includes(marker))
+      await button(page, '复查未清理副本').click()
+      await page.locator('.review-confirm .danger').click()
+      await page.locator('.review-pending').waitFor({ state: 'detached' })
+      assert.equal(await page.evaluate((key) => localStorage.getItem(key), key), null)
+      await restore()
+      await page.locator('.local-store [role=status]').filter({ hasText: '新增 1' }).waitFor()
+      await load(page)
+      await page.locator('.history-entry > button:first-child').first().click()
+      assert.equal(await page.locator('.follow-up textarea').inputValue(), '')
+      await context.close()
+      console.log(
+        'PASS unconfirmed draft cleanup survives restart, blocks accidental reattachment and retries',
+      )
+    }
+    {
       const { context, page } = await open('storage-unavailable-at-send')
       await page.addInitScript(() => {
         const open = indexedDB.open.bind(indexedDB)
@@ -288,6 +416,9 @@ const assert = require('node:assert/strict')
       await page.addInitScript(() => localStorage.setItem('concentus:keep-drafts:v1', 'yes'))
       await load(page)
       await page.locator('.composer textarea').fill('first draft')
+      await page.waitForFunction(() =>
+        localStorage.getItem('concentus:draft:v1:compose')?.includes('first draft'),
+      )
       const other = await context.newPage()
       await load(other)
       await other.locator('.composer textarea').fill('other draft')
@@ -725,6 +856,25 @@ const assert = require('node:assert/strict')
       await context.close()
       console.log('PASS removing a continuation keeps parent details and Markdown export intact')
     }
+    {
+      const { context, page } = await open('privacy-review-parent', [child, parent, large])
+      await load(page)
+      await settings(page)
+      const review = page.locator('.local-review')
+      await review.locator('summary').click()
+      await review.locator('.review-scope input').first().check()
+      await button(review, '开始体检').click()
+      await review.locator('.review-findings input').first().check()
+      await button(review, '预览清理').click()
+      await button(review, '永久删除所选内容').click()
+      await review.getByText(/已核验本次操作/).waitFor()
+      await load(page)
+      await entry(page, parent.prompt).locator('button').first().click()
+      await page.getByText(parent.results[0].output, { exact: true }).first().waitFor()
+      assert.equal(await entry(page, child.prompt).count(), 0)
+      await context.close()
+      console.log('PASS selective review cleanup hydrates the retained continuation parent')
+    }
     async function database(options = {}) {
       const db = await new Promise((resolve, reject) => {
         const req = indexedDB.open('concentus-history', 1)
@@ -1137,6 +1287,21 @@ const assert = require('node:assert/strict')
       await other.keyboard.press('Escape')
       await settings(other)
       assert.equal(await button(other, '清理已完成任务').isDisabled(), true)
+      await other.evaluate(() => {
+        localStorage.setItem('concentus:keep-drafts:v1', 'yes')
+        localStorage.setItem(
+          'concentus:draft:v1:follow:qa',
+          JSON.stringify({ expires: Date.now() + 86400000, value: { prompt: 'orphan' } }),
+        )
+      })
+      await button(other, '核对旧版历史').click()
+      await button(other, '确认合并').click()
+      await other.getByText(/已暂停合并/).waitFor()
+      await button(other, '复查未清理副本').click()
+      await other.getByText(/本次只处理所选草稿/).waitFor()
+      await other.locator('.review-confirm .danger').click()
+      await other.locator('.review-pending').waitFor({ state: 'detached' })
+      assert.deepEqual(await other.evaluate(stored), [seeded])
       await button(other, '核对旧版历史').click()
       await button(other, '确认合并').click()
       await other.locator('.local-store [role=status]').filter({ hasText: '已核对' }).waitFor()

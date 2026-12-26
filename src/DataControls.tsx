@@ -157,8 +157,8 @@ export function DataControls({ runs, disabled, changed, protectedId }: Props) {
         </summary>
         <p>
           {t(
-            '按任务创建时间清理本机历史。开启时、启动后、返回窗口和使用期间每小时检查。保留未完成断点、未到期的续跑链和本机草稿引用的任务。',
-            'Local history expires by task creation date. Checks run on activation, startup, return and hourly while open. Open checkpoints, newer continuation chains and tasks linked to local drafts stay.',
+            '按单条记录的创建时间清理。新的追问可能仍保留旧问答，可在本地隐私体检中选择整段对话。开启时、启动后、返回窗口和使用期间每小时检查。保留未完成断点、未到期的续跑链和本机草稿引用的任务。',
+            'Each record expires separately. Later turns can retain earlier answers. Select the full conversation in Local privacy review to remove those copies. Checks run on activation, startup, return and hourly while open. Open checkpoints, newer continuation chains and tasks linked to local drafts stay.',
           )}
         </p>
         <label>

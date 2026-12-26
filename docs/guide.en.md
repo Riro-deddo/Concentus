@@ -340,7 +340,11 @@ The provider usually sees the proxy’s exit IP. If you share a public IP with t
 
 In **Settings → Privacy center**, check a log in the current window for common credential patterns, time zones, UTC offsets, paths and private network addresses. Above 1,048,576 UTF-16 units the counter reports zero checked and the total length. Split the log with overlapping boundaries to avoid cutting a marker in two. A clean result can miss secrets.
 
-**Network access**　Pause catalog and benchmark sync, account model discovery and logo fetching. In-flight requests can finish. Manual actions, updates, websites and separate clients can still connect. Re-enable each option in catalog sync settings. Cache damage cannot re-enable disabled permissions. Review unreadable or changed settings before saving again. A service with outdated proxy settings pauses instead of continuing on a stale route.
+**Network activity** groups queued and started operations by service, purpose, route and initiator. It keeps up to 128 groups of counts in service memory without message text, full URLs or account labels. A model API operation stops counting at response headers while the answer can still be streaming. Later traffic inside other apps is outside this view.
+
+**Pause background sync** works during tasks. It stops optional catalog, ratings, account list (including Open WebUI) and logo refreshes. In-flight requests can finish. Manual actions, active tasks, sign-in status checks, updates, websites and separate clients can still connect. Restore each permission in catalog sync settings. Review changed or unreadable permissions before saving again.
+
+Browser installations share background permissions in `~/.concentus/browser-network-v1.json`. On the first upgrade, launch from the previous folder once to migrate existing choices. Other installation folders are never searched. Catalog data stays in the local cache.
 
 **Check the proxy exit**
 
@@ -352,14 +356,15 @@ Each click queries [GeoJS](https://www.geojs.io/docs/v1/endpoints/geo/) through 
 
 **Review before sending**
 
-- Open **Send preview** to check each recipient’s material and prior context. The workspace excludes recognized Concentus backups and diagnostics by default. Manual inclusion requires separate consent. The board reviews each member’s visible queue and pauses for new risks or recipient changes.
-- Detected credentials pause sending. **Make a redacted copy** replaces entire affected fields and removes lines flagged for paths, time zones or similar warnings. Edit the question, inspect the remaining material and review it again before confirming. Nothing is sent automatically. Original files and older copies remain separate.
+- Open **Recipients** and **Send preview** to review models, shared and directed materials, prior turns and any fallback reviewer. The short label for an API account is random and changes on a new login. A route or credential change invalidates previous approval. Return to the editor to review material recipients.
+- A detected credential or failed check stops sending. Edit or retry. **Make a redacted copy** removes fields with credentials or proxy identifiers and other flagged lines. A follow-up copy uses only the latest question and materials. Auto replans for the new question. Check the recipients and budget again. The task limit is 12,000 characters. Manual handoffs check the final clipboard text and pasted reply separately.
+- **Review project exports** lets you deselect recognized files. Recognized backups, diagnostics and task exports are excluded by default and require separate approval. Boards check queued messages visible to each member. New risks require a fresh review. **Review this board** covers the current board and asks before deleting each message.
 - A time zone or UTC offset warning can flag `Asia/Shanghai` or `09:30:00+08:00` in a log. Edit the source or exclude the file as needed. Warnings leave the system time zone and original text intact. Privacy previews hide fields with suspected credentials. Other views may show the original text.
 - Websites can read browser time zones and languages. Clients, local models and account connections may use the cloud with their own settings. Local checks do not control what independent programs read or send.
 
 ### API privacy checks
 
-All 20 connections under **My models → API** run these checks automatically, with or without a proxy. Concentus inspects only the outgoing model ID and task text, including any context added for that call. This check does not read environment variables or scan your disk. Account connections (Open WebUI and Pangu IAM), websites, independent clients and Ollama use separate routes outside this check. Review each participant when mixing connection types.
+The local preview covers all participants. All 20 model APIs also check the outgoing model ID and task text, including context added for each call, with or without a proxy. Concentus checks the task it hands to account connections and local clients. The clients and providers control what happens next. These checks do not read system environment variables or search personal folders.
 
 - **Local path or network address warning**. When you confirm or resume a chat, Concentus checks the task, shared and directed material, relevant step instructions and resume context. The warning lists the source and type of risk. Other previews may still show the original text. Go back to remove usernames, folders or private addresses. If you proceed, the text stays intact.
 - **Blocked locally**. Before each model API call, Concentus checks for API keys and proxy passwords known across the current session and common credential formats such as private keys, authorization headers and URLs with passwords. The error omits the matched text. This check also covers API calls from Workspace, boards, relays and reviews. Inspect files, project memory, earlier answers and quotes. Remove sensitive content before retrying. If you cannot edit earlier context, start a new task with reviewed text.
@@ -369,7 +374,9 @@ Local checks include the benchmark key. Keep benchmark and model keys separate. 
 
 ### Temporary tasks and cleanup
 
-Enable **Temporary task** before typing in chat. This conversation and its follow-ups skip local chat drafts, history and recovery. Closing loses the conversation. Projects, boards, independent clients, providers and manual exports have separate retention. Ordinary chat storage also checks for sensitive content. Upgrading leaves previous copies in place.
+Enable **Temporary task** before typing. This conversation and its follow-ups skip local drafts, history and recovery. Undo restores the temporary setting. Switching existing content to regular storage requires confirmation. When regular drafts are enabled, Concentus checks after about 300 ms of idle time or sooner on navigation and orderly desktop shutdown. A failed check withholds the new draft. Sensitive replies lose their assignments, handoffs and review evidence together. Removed steps cannot be reused for recovery. Projects, boards, independent clients and providers have separate retention.
+
+In **Settings → Local storage → Local privacy review**, choose history, unfinished checkpoints, drafts, compatibility copies or isolated records. You can also select up to eight Concentus Markdown or JSON exports, up to 64 MiB each. The local report shows categories, dates, anonymous groups and counts. Preview the selection and linked conversations before deletion. Retry pending cleanup separately. Isolated records need separate handling. Delete exported files yourself. Quotes elsewhere, open editors and external copies remain.
 
 Open **Settings → Local storage** for cleanup results, storage details and event totals without message text. History expiry is off by default. Choose 7, 30, 90 or 365 days. Unfinished tasks, linked conversations still needed and draft context are protected. Restore access to pending legacy records and decide whether to merge. Restore permissions and check again if any locations remain unverified. Project snapshots expire separately after 30 days, including inactive temporary snapshots created by the app.
 

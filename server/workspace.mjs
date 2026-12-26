@@ -234,6 +234,7 @@ async function ask(clients, session, body, signal, emit, resources, timings, com
           prepared.calls,
           estimate,
           budget.fingerprint(),
+          clients.privacyRevision?.(),
         ]),
       )
       .digest('hex')
@@ -241,6 +242,7 @@ async function ask(clients, session, body, signal, emit, resources, timings, com
       // Never include snippets, matches or excluded files in the preview.
       const fileRisks = files.flatMap(({ path, content }) => {
         const risks = [...new Set([...scanPrivacy(path), ...scanPrivacy(content)])]
+        if (clients.privacyIdentity?.(path) || clients.privacyIdentity?.(content)) risks.push('identity')
         return risks.length ? [{ path, risks }] : []
       })
       return {

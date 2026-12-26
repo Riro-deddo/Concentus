@@ -738,6 +738,7 @@ export function Results({
 } & Replies) {
   const rows = runRows(run)
   const [diffRun, setDiffRun] = useState<string>()
+  const [exportFailure, setExportFailure] = useState<string>()
   const answers = !active && run.mode === 'parallel' ? comparableAnswers(run) : []
   const open = answers.length >= 2 && diffRun === run.id
   const collaborative = !!(run.team || run.tokenLimit)
@@ -833,7 +834,12 @@ export function Results({
                     <span>{saveLabel}</span>
                   </button>
                   <button
-                    onClick={() => exportRun(run, usageMarkdown(run), traceMarkdown(run))}
+                    onClick={() => {
+                      setExportFailure(undefined)
+                      void exportRun(run, usageMarkdown(run), traceMarkdown(run)).catch(() =>
+                        setExportFailure(run.id),
+                      )
+                    }}
                     aria-label={exportLabel}
                     title={exportLabel}
                   >
@@ -843,6 +849,14 @@ export function Results({
                 </div>
               )}
             </div>
+            {exportFailure === run.id && (
+              <p className="error" role="alert">
+                {t(
+                  '未导出。检测到凭据或本机检查未完成，请在设置的本地存储中复查。',
+                  'Export paused. Credentials detected or local check incomplete. Review in Settings → Local storage.',
+                )}
+              </p>
+            )}
             <div className="result-summary">
               <div className="conversation-state" role="status">
                 {active

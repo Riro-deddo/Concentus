@@ -210,6 +210,18 @@ export function createApiSettings({
     }
     return external
   }
+  // Hostnames and account labels are hints, never authentication secrets.
+  // Ignore generic loopback names and short, frequently occurring usernames.
+  function identifiers() {
+    const host = settings.host
+    const name = credentials?.username?.trim()
+    return [
+      host && host.length >= 6 && !['localhost', '127.0.0.1', '::1'].includes(host) ? host : '',
+      name && name.length >= 8 && !/^(?:username|administrator|anonymous|password)$/i.test(name)
+        ? name.toLowerCase()
+        : '',
+    ].filter(Boolean)
+  }
   function reason() {
     if (offline) return 'offline'
     if (staleProfile()) return 'external'
@@ -404,7 +416,8 @@ export function createApiSettings({
     status,
     snapshot,
     refuse,
-    hasPrivateValues: () => !!credentials?.password,
+    hasPrivateValues: () => !!credentials?.password || identifiers().length > 0,
+    containsIdentity: (lowercase) => identifiers().some((value) => lowercase.includes(value)),
     containsSecret(text) {
       return containsPassword(text, credentials?.password)
     },

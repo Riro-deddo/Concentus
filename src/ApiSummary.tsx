@@ -1,4 +1,5 @@
-import { isCloud, type Client, type Spec, type Step, sources } from './data'
+import { useState } from 'react'
+import { display, isCloud, type Client, type Spec, type Step, sources } from './data'
 import { t } from './i18n'
 import { PrivacyPreview, type PrivacyField } from './PrivacyPreview'
 import { cascading, hasInputs } from './materialDraft'
@@ -13,6 +14,7 @@ type Props = {
   context?: PrivacyField[]
   edit?: () => void
   decision?: Decision | null
+  onChecked?: (ok: boolean) => void
   temporary?: boolean
 }
 
@@ -39,6 +41,7 @@ export function outboundFields({ spec, steps, context }: Pick<Props, 'spec' | 's
 }
 
 export function ApiSummary(props: Props) {
+  const [expanded, setExpanded] = useState(false)
   const { clients, steps, prior, spec, edit } = props
   if (spec.demo || !steps.length) return null
   const active = { ...spec, steps }
@@ -63,6 +66,33 @@ export function ApiSummary(props: Props) {
   return (
     <>
       <ConnectionDetails clients={clients} steps={steps} prior={prior} />
+      <details className="recipient-summary" onToggle={(e) => setExpanded(e.currentTarget.open)}>
+        <summary>
+          {t('接收范围', 'Recipients')} · {steps.length}
+        </summary>
+        {expanded &&
+          steps.map((step, i) => {
+            const fallback = i >= spec.steps.length && !!spec.automatic
+            const directed = !!step.material
+            return (
+              <div key={i}>
+                <b>{display(step)}</b>
+                <small>
+                  {[
+                    fallback ? t('仅校验失败后复核', 'Fallback review only') : t('任务正文', 'Task'),
+                    spec.thread && t('对话上文', 'Previous turns'),
+                    !fallback && spec.sharedMaterial && t('共享资料', 'Shared material'),
+                    directed && t('定向资料', 'Directed material'),
+                    !!props.context?.length && t('续跑上下文见预览', 'See preview for reused context'),
+                    (spec.team || spec.mode === 'relay') && t('可能含其他回复', 'May include peer replies'),
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </small>
+              </div>
+            )
+          })}
+      </details>
       {hasInputs(active) && (
         <section className="material-summary">
           <b>{t('附件与引用', 'Attachments & references')}</b>
@@ -91,6 +121,7 @@ export function ApiSummary(props: Props) {
         fields={outboundFields(props)}
         note={note}
         edit={edit}
+        onChecked={props.onChecked}
         decision={props.decision}
       />
     </>
@@ -99,22 +130,24 @@ export function ApiSummary(props: Props) {
 
 // No proxy addresses, credentials or unrelated account metadata.
 function ConnectionDetails({ clients, steps, prior }: Pick<Props, 'clients' | 'steps' | 'prior'>) {
-  const selected = clients.filter(
+  const details = clients.filter(
     (c) => isCloud(c.id) && c.apiStatus && steps.some((s) => s.provider === c.id),
-  )
-  const details = selected.filter(
-    (c) =>
-      c.apiStatus?.enabled || c.apiStatus?.maxCalls || c.apiStatus?.maxOutput || prior || selected.length > 1,
   )
   if (!details.length) return null
   return (
     <section className="material-summary api-summary">
       {details.map((c) => {
-        const { enabled, maxCalls, maxOutput } = c.apiStatus!
+        const { enabled, maxCalls, maxOutput, accountLabel } = c.apiStatus!
         const used = prior?.[c.id] ?? 0
         return (
           <div key={c.id}>
             <b>{sources[c.id].name}</b>
+            {accountLabel && /^[a-f0-9]{6}$/i.test(accountLabel) && (
+              <span>
+                {t(' · 会话账号 #', ' · Session account #')}
+                {accountLabel}
+              </span>
+            )}
             {' · '}
             {enabled ? t('自定义代理', 'Custom proxy') : t('沿用当前网络', 'Current network')}
             <small>

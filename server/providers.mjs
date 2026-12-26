@@ -206,8 +206,9 @@ async function inTempDir(action) {
   }
 }
 
-async function clientModels(id, command, chatgpt) {
+async function clientModels(id, command, chatgpt, allowed, activity) {
   if (id !== 'agy' && !(id === 'codex' && chatgpt)) return []
+  const entry = activity?.queue('list', id, 'client', 'background')
   const args =
     id === 'agy'
       ? ['--output-format', 'json', 'models']
@@ -228,17 +229,23 @@ async function clientModels(id, command, chatgpt) {
           'models',
         ]
   try {
-    const { code, output } = await inTempDir((cwd) =>
-      run(command, args, '', cwd, AbortSignal.timeout(6500), { maxBytes: 8 * limit }),
-    )
-    if (code === 0) return id === 'agy' ? parseAgyModels(output) : parseCodexModels(output)
+    const result = await inTempDir((cwd) => {
+      // A user can pause between login detection, a retry and process launch.
+      if (!allowed()) return
+      const launch = () => run(command, args, '', cwd, AbortSignal.timeout(6500), { maxBytes: 8 * limit })
+      return entry ? entry.run(launch) : launch()
+    })
+    if (result?.code === 0 && allowed())
+      return id === 'agy' ? parseAgyModels(result.output) : parseCodexModels(result.output)
   } catch {
     // A missing account catalog should not invalidate a working CLI login.
+  } finally {
+    entry?.cancel()
   }
   return []
 }
 
-async function probe(id, discoverModels, early) {
+async function probe(id, allowed, early, activity) {
   const { name, status } = clients[id]
   const { command, ...details } = await inspectClient(id)
   const info = { id, name, models: [], ...details }
@@ -249,7 +256,7 @@ async function probe(id, discoverModels, early) {
         run(command, status, '', cwd, AbortSignal.timeout(5000), { loginType: id === 'codex' }),
       )
       if (code === 0) {
-        if (discoverModels && (id === 'agy' || (id === 'codex' && chatgpt)))
+        if (allowed() && (id === 'agy' || (id === 'codex' && chatgpt)))
           early?.({
             ...info,
             status: 'ready',
@@ -257,7 +264,7 @@ async function probe(id, discoverModels, early) {
             verifiedModels: [],
             detail: '已检测到客户端登录状态',
           })
-        const verifiedModels = discoverModels ? await clientModels(id, command, chatgpt) : []
+        const verifiedModels = allowed() ? await clientModels(id, command, chatgpt, allowed, activity) : []
         return { ...info, status: 'ready', detail: '已检测到客户端登录状态', verifiedModels }
       }
       if (code === 1) return { ...info, status: 'login', detail: '请在「模型连接」中登录 ' + name }
@@ -430,8 +437,15 @@ export async function scanClients(ids, read, report, retry = false, waitMs = 350
   )
 }
 
-export async function probeClients(discoverModels = true, report, retry = false) {
-  return scanClients(Object.keys(clients), (id, early) => probe(id, discoverModels, early), report, retry)
+export async function probeClients(
+  discoverModels = true,
+  report,
+  retry = false,
+  stillAllowed = () => true,
+  activity,
+) {
+  const allowed = () => discoverModels && stillAllowed()
+  return scanClients(Object.keys(clients), (id, early) => probe(id, allowed, early, activity), report, retry)
 }
 
 export async function discover() {

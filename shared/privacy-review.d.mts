@@ -1,4 +1,4 @@
-export type PrivacyRisk = 'path' | 'network' | 'timezone' | 'credential'
+export type PrivacyRisk = 'path' | 'network' | 'timezone' | 'credential' | 'identity'
 export function scanPrivacy(text: string): PrivacyRisk[]
 export function maskCredentials(text: string): string
 export function sensitiveText(text: string, known?: (text: string) => boolean): boolean

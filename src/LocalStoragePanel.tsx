@@ -23,6 +23,9 @@ import { mergeArchive } from '../shared/task-checkpoint.mjs'
 import { t } from './i18n'
 import { DataControls } from './DataControls'
 import { cleanableHistory } from './historyExpiry'
+import { LocalPrivacyReview } from './LocalPrivacyReview'
+import { checkExport } from './retainedPrivacy'
+import { privacyRevision } from './privacySession'
 import './local-storage.css'
 
 type Props = { runs: Run[]; changed: (runs: Run[]) => void; busy: boolean; protectedId?: string }
@@ -197,6 +200,24 @@ export default function LocalStoragePanel({ runs, changed, busy, protectedId }: 
   const cleanable = cleanableHistory(runs, protectedId)
   const legacyPending = awaitingLegacyHistory()
   const disabled = busy || working
+  async function exportIsolated() {
+    if (working) return
+    wait(true)
+    try {
+      await checkExport(isolated)
+      if (unreadableHistory() !== isolated) throw new HistoryConflict()
+      download(new Blob([JSON.stringify({ isolated })], { type: 'application/json' }), true)
+    } catch {
+      message(
+        t(
+          '未导出。隔离记录已变化、含疑似凭据或本机检查未完成。',
+          'Export paused. Isolated records changed, contain possible credentials or could not be checked.',
+        ),
+      )
+    } finally {
+      wait(false)
+    }
+  }
   async function backup() {
     if (working) return
     wait(true)
@@ -206,8 +227,10 @@ export default function LocalStoragePanel({ runs, changed, busy, protectedId }: 
       if ((!sameHistory(rows, runs) && !repairedPreview(rows, runs)) || !rows.length)
         throw new HistoryConflict()
       mergeArchive([], rows)
+      const stamp = privacyRevision()
+      await checkExport(rows)
       const { blob, volumes } = await packHistory(rows)
-      if (!(await backupIsCurrent(rows))) throw new HistoryConflict()
+      if (!(await backupIsCurrent(rows)) || stamp !== privacyRevision()) throw new HistoryConflict()
       download(blob)
       if (legacyBackup(rows))
         return message(
@@ -234,7 +257,10 @@ export default function LocalStoragePanel({ runs, changed, busy, protectedId }: 
       message(
         e instanceof HistoryConflict
           ? t('历史已更新，请重新导出。', 'History changed. Export again.')
-          : t('备份未通过校验，请保留本机历史。', 'Backup could not be verified. Keep your local history.'),
+          : t(
+              '未导出。请先做本地隐私体检，检查凭据、服务连接和备份完整性。',
+              'Export paused. Run the local privacy review and check credentials, service access and backup integrity.',
+            ),
       )
     } finally {
       wait(false)
@@ -303,7 +329,7 @@ export default function LocalStoragePanel({ runs, changed, busy, protectedId }: 
           },
           action.type === 'isolated',
           action.type === 'import' ? 'all' : [],
-          action.type === 'import' ? undefined : 'cleanup',
+          action.type === 'import' ? 'restore' : 'cleanup',
         )
       const next = await withRunLock(edit)
       changed(next)
@@ -338,22 +364,27 @@ export default function LocalStoragePanel({ runs, changed, busy, protectedId }: 
       if (error instanceof HistoryConflict && error.message !== 'merge')
         void changeHistory().then(changed, () => {})
       message(
-        action.type === 'reconcile' || (error instanceof HistoryConflict && error.message === 'legacy')
+        error instanceof HistoryConflict && error.message === 'orphan'
           ? t(
-              '旧版记录尚未合并。请检查存储权限和空间后再核对。',
-              'Older records are still pending. Check storage access and available space, then review again.',
+              '已暂停合并。发现同一任务的未关联追问草稿。请先核对并清理草稿，再重新导入。',
+              'Merge paused. An unlinked draft matches this task. Review and clear the draft before importing.',
             )
-          : error instanceof HistoryConflict
-            ? error.message === 'merge'
-              ? t(
-                  '备份与本机记录冲突或超过容量。未覆盖任何记录。',
-                  'Conflicting records or too many tasks. Nothing was overwritten.',
-                )
-              : t(
-                  '任务正在运行或历史已更新，请重新检查。',
-                  'A task is running or history changed. Review it again.',
-                )
-            : t('无法写入，请检查存储空间和权限。', 'Could not save. Check storage space and permissions.'),
+          : action.type === 'reconcile' || (error instanceof HistoryConflict && error.message === 'legacy')
+            ? t(
+                '旧版记录尚未合并。请检查存储权限和空间后再核对。',
+                'Older records are still pending. Check storage access and available space, then review again.',
+              )
+            : error instanceof HistoryConflict
+              ? error.message === 'merge'
+                ? t(
+                    '备份与本机记录冲突或超过容量。未覆盖任何记录。',
+                    'Conflicting records or too many tasks. Nothing was overwritten.',
+                  )
+                : t(
+                    '任务正在运行或历史已更新，请重新检查。',
+                    'A task is running or history changed. Review it again.',
+                  )
+              : t('无法写入，请检查存储空间和权限。', 'Could not save. Check storage space and permissions.'),
       )
     } finally {
       wait(false)
@@ -494,12 +525,7 @@ export default function LocalStoragePanel({ runs, changed, busy, protectedId }: 
           </div>
           {isolated.length > 0 && (
             <div className="storage-buttons">
-              <button
-                className="text"
-                onClick={() =>
-                  download(new Blob([JSON.stringify({ isolated })], { type: 'application/json' }), true)
-                }
-              >
+              <button className="text" disabled={working} onClick={() => void exportIsolated()}>
                 {t('导出隔离记录', 'Export isolated records')}
               </button>
               <button
@@ -514,6 +540,15 @@ export default function LocalStoragePanel({ runs, changed, busy, protectedId }: 
         </>
       )}
       {info && !action && <p role="status">{info}</p>}
+      <LocalPrivacyReview
+        disabled={disabled || !!action}
+        runs={runs}
+        protectedId={protectedId}
+        changed={(next) => {
+          message('')
+          changed(next)
+        }}
+      />
       <DataControls disabled={disabled || !!action} runs={runs} protectedId={protectedId} changed={changed} />
       <ModelProfiles disabled={disabled || !!action} />
     </div>

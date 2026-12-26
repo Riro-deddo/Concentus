@@ -150,6 +150,9 @@ async function check() {
     assert.equal(await l('.context-item input:checked').count(), 1)
     const expiry = () =>
       page.evaluate(() => JSON.parse(localStorage.getItem('concentus:draft:v1:compose')).expires)
+    await page.waitForFunction(() =>
+      localStorage.getItem('concentus:draft:v1:compose')?.includes('unfinished task'),
+    )
     const expiryBefore = await expiry()
     await reload()
     assert.equal(await composer.inputValue(), 'unfinished task')

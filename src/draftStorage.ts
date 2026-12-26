@@ -27,33 +27,65 @@ export function readLocalDraft<T>(id: string) {
   if (tracked(id)) revisions.set(id, before)
   return value
 }
-const writes = new Map<string, Promise<boolean | undefined>>()
-export async function flushDrafts() {
-  while (writes.size) await Promise.all(writes.values())
+type Pending = { cancel: () => void; flush: () => Promise<void> }
+const writes = new Map<string, Pending>()
+
+function cancelWrite(id: string) {
+  writes.get(id)?.cancel()
+  writes.delete(id)
 }
-export async function saveCheckedDraft(id: string, value: unknown) {
+export function forgetDraftWrite(id: string) {
+  cancelWrite(id)
+  revisions.delete(id)
+}
+export async function flushDrafts() {
+  while (writes.size) await Promise.all([...writes.values()].map((job) => job.flush()))
+}
+export function saveCheckedDraft(id: string, value: unknown) {
+  cancelWrite(id)
   if (!draftsEnabled()) return
   const previous = raw(id)
-  const job = import('./privacyGate')
-    .then(async (m) => (await m.blockedFields([JSON.stringify(value)], AbortSignal.timeout(8000)))[0])
-    .catch(() => undefined)
-  writes.set(id, job)
-  const blocked = await job
-  // Never release another tab's draft or replace a newer version after I/O.
-  if (writes.get(id) !== job) return
-  writes.delete(id)
-  if (previous !== raw(id) || !draftsEnabled()) return
-  if (blocked === false) saveLocalDraft(id, value)
-  else {
-    // Closing or reloading can interrupt the check. Preserve the last verified
-    // revision on transport failure without ever writing the unverified one.
-    if (blocked) releaseDraft(id)
-    void import('./privacyEvents').then((m) => m.recordPrivacyEvent('notSaved')).catch(() => {})
-    window.dispatchEvent(new Event('concentus:draft-private'))
+  const control = new AbortController()
+  let running: Promise<void> | undefined
+  const job: Pending = {
+    cancel() {
+      window.clearTimeout(timer)
+      control.abort()
+    },
+    flush() {
+      window.clearTimeout(timer)
+      return (running ??= check())
+    },
   }
+  async function check() {
+    let blocked: boolean | undefined
+    try {
+      const { blockedFields } = await import('./privacyGate')
+      if (control.signal.aborted) return
+      blocked = (
+        await blockedFields(
+          [JSON.stringify(value)],
+          AbortSignal.any([control.signal, AbortSignal.timeout(8000)]),
+        )
+      )[0]
+    } catch {
+      // Keep the last verified revision if the service is unavailable.
+    }
+    if (writes.get(id) !== job) return
+    writes.delete(id)
+    if (previous !== raw(id) || !draftsEnabled()) return
+    if (blocked === false) saveLocalDraft(id, value)
+    else {
+      if (blocked) releaseDraft(id)
+      void import('./privacyEvents').then((m) => m.recordPrivacyEvent('notSaved')).catch(() => {})
+      window.dispatchEvent(new Event('concentus:draft-private'))
+    }
+  }
+  const timer = window.setTimeout(() => void job.flush(), 300)
+  writes.set(id, job)
 }
 export function releaseDraft(id: string) {
-  writes.delete(id)
+  cancelWrite(id)
   if (revisions.has(id) && raw(id) === revisions.get(id)) cache()?.drop(id)
   revisions.delete(id)
 }
@@ -94,7 +126,7 @@ export function submittedDraft(id: string, task: string, source?: string) {
   }
 }
 export function dropLocalDraft(id: string) {
-  writes.delete(id)
+  cancelWrite(id)
   cache()?.drop(id)
 }
 export function saveLocalDraft(id: string, value: unknown) {
@@ -143,6 +175,7 @@ export function reviewOpen() {
 }
 let expiry = 0
 function clearDrafts() {
+  for (const job of writes.values()) job.cancel()
   writes.clear()
   revisions.clear()
   window.clearTimeout(expiry)
@@ -162,8 +195,10 @@ function refreshDrafts() {
   }
 }
 refreshDrafts()
+window.addEventListener('blur', () => void flushDrafts())
 window.addEventListener('focus', refreshDrafts)
 window.addEventListener('pageshow', refreshDrafts)
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) refreshDrafts()
+  else void flushDrafts()
 })

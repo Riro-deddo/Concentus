@@ -24,13 +24,14 @@ import { useBudgetPlan } from './useWorkspacePlan'
 import { hideRecent } from '../shared/recent-combinations.mjs'
 import { autoPool, restoreFlow, snapshotFlow, type SavedFlow } from '../shared/saved-flows.mjs'
 import { useFlowLibrary } from './Flows'
+import { privacyRevision, setPrivacyRevision, usePrivacyRevision } from './privacySession'
 import { continueThread, maxPrompt, maxQuestion, question, threadPrompt } from '../shared/conversation.mjs'
 import { BrowserQuotes } from './BrowserQuote'
 import { chooseModelWithReason } from '../shared/policy.mjs'
 import { portableDraft } from '../shared/draft-cache.mjs'
 import {
   draftChanged,
-  dropLocalDraft,
+  forgetDraftWrite,
   flushDrafts,
   releaseDraft,
   readLocalDraft,
@@ -204,6 +205,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   const [followRefresh, setFollowRefresh] = useState(0)
   const room = useRef<string>('')
   const runRooms = useRef(new Map<string, string>())
+  const routeStamp = usePrivacyRevision()
   const [materialKey, setMaterialKey] = useState('')
   const previewKey = useRef('')
   const currentKey = useRef('')
@@ -211,7 +213,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   const [hasWorkspace, setHasWorkspace] = useState(false)
   const [previewSupported, setPreviewSupported] = useState(false)
   const [budgetSupported, setBudgetSupported] = useState(false)
-  const [retry, setRetry] = useState<{ spec: Spec; source: Run }>()
+  const [retry, setRetry] = useState<{ spec: Spec; source: Run; stamp: string }>()
   const [target, setTarget] = useState<Provider>()
   const [mineVisit, setMineVisit] = useState(0)
   const [mobile, setMobile] = useState(narrow)
@@ -239,6 +241,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   const [desktop, setDesktop] = useState(false)
   const [desktopUpdates, setDesktopUpdates] = useState(false)
   const [online, setOnline] = useState<boolean>()
+  const [confirmStorage, setConfirmStorage] = useState(false)
   const [temporary, setTemporary] = useState(false)
   const transient = useRef(new Set<string>())
   const rememberDrafts = useDraftPreference()
@@ -267,7 +270,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   function forgetFollowUp(id: string, submitted = false) {
     followDrafts.current.delete(id)
     if (submitted) releaseDraft('follow:' + id)
-    else dropLocalDraft('follow:' + id)
+    else forgetDraftWrite('follow:' + id)
   }
   // Retire drafts when history is trimmed for space or deleted in another window.
   const previousHistory = useRef(history)
@@ -298,6 +301,8 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         plan?: ReturnType<typeof autoPlan>
         routing: ReturnType<typeof routingContext>
         backup?: Step
+        redacted?: boolean
+        scopeChanged?: boolean
       }
     | undefined
   >(undefined)
@@ -332,7 +337,13 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   const [supportsBlind, setSupportsBlind] = useState(false)
   const [adaptive, setAdaptive] = useState(false)
   const [flowId, setFlowId] = useState<string>()
-  const [undo, setUndo] = useState<{ draft: Draft; flowId?: string; source?: string; roomId: string }>()
+  const [undo, setUndo] = useState<{
+    draft: Draft
+    flowId?: string
+    source?: string
+    roomId: string
+    temporary: boolean
+  }>()
   const [pendingFlow, setPendingFlow] = useState<SavedFlow>()
   const [unsaved, setUnsaved] = useState<Run>()
   const unwritten = useRef<Run | undefined>(undefined)
@@ -471,6 +482,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   }
   const selectedFlow = library.flows.find((f) => f.id === flowId)
   function nav(page: View) {
+    void flushDrafts()
     viewing.current++
     setBoardOpen(undefined)
     if (page !== 'workspace') setProjectFiles(undefined)
@@ -534,6 +546,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
               followDrafts.current.set(id, { ...row, materials: unshare(row.materials) })
           setFollowRefresh((v) => v + 1)
         }
+        setPrivacyRevision(data.routeStamp)
         currentKey.current = key
         setMaterialKey(key)
         setSupportsDiscussions(data.discussions === true)
@@ -576,6 +589,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       } catch {
         if (ticket !== scan.current) return trace.finish('stale')
         trace.finish('failed')
+        setPrivacyRevision('')
         setOnline(false)
         setWatching(false)
         revision.current = undefined
@@ -973,6 +987,11 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         return notify((error as Error).message)
       }
     }
+    if (
+      !spec.demo &&
+      (!routeStamp || privacyRevision() !== routeStamp || (retry && retry.stamp !== routeStamp))
+    )
+      return notify(t('连接已变化，请重新核对。', 'Connection changed. Review again.'))
     setRetry(undefined)
     setReview(null)
     const start = () => {
@@ -1031,7 +1050,12 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       id: crypto.randomUUID(),
       results: runRows(spec).map((_, i) => carried[i] ?? { status: 'waiting' }),
     }
-    const priorRoom = source || followId ? runRooms.current.get(source?.id ?? followId!) : room.current
+    const priorRoom =
+      followId && !thread
+        ? undefined
+        : source || followId
+          ? runRooms.current.get(source?.id ?? followId!)
+          : room.current
     // Keep the editor on screen until the conversation and stop controls are ready.
     const ticket = viewing.current
     let execution: typeof import('./taskExecution')
@@ -1068,7 +1092,10 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         notify(privacy.blockMessage())
         return
       }
-      if (!ephemeral) await prepareHistory()
+      if (!ephemeral) {
+        await flushDrafts()
+        await prepareHistory()
+      }
     } catch {
       controller.current = null
       notify(
@@ -1078,6 +1105,10 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         ),
       )
       return
+    }
+    if (!spec.demo && privacyRevision() !== routeStamp) {
+      controller.current = null
+      return notify(t('连接已变化，请重新核对。', 'Connection changed. Review again.'))
     }
     if (viewing.current !== ticket || cancel.signal.aborted) {
       controller.current = null
@@ -1232,7 +1263,8 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         comparison ? comparisonRequest(spec, comparison.remaining) : request,
         cancel.signal,
         (index, row) => update(originalIndex(index), row),
-        (s, signal, update, reply) => stream(s, signal, update, reply, approvedStamp, materialKey, approval),
+        (s, signal, update, reply) =>
+          stream(s, signal, update, reply, approvedStamp, materialKey, approval, routeStamp),
         (index, prompt) => handoff(originalIndex(index), prompt),
         spec.team?.blind
           ? supportsBlind
@@ -1264,6 +1296,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           undefined,
           undefined,
           approval,
+          routeStamp,
         )
       }
     } catch (e) {
@@ -1287,7 +1320,8 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       cancel.abort()
       pendingReplies.current.clear()
       setReplies({})
-      task = taskSnapshot(task)
+      await writing
+      task = ephemeral ? taskSnapshot(task) : await protect(taskSnapshot(task))
       const recorded = await checkpoint(task)
       controller.current = null
       if (recorded && !ephemeral) setHistory(recorded)
@@ -1327,9 +1361,14 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       if (!spec.demo && spec.steps.some((s) => category(s.provider) !== '本机客户端')) void refresh()
     }
   }
-  function start(draft: Draft, patch: (change: Partial<Draft>) => void) {
+  function start(draft: Draft, patch: (change: Partial<Draft>) => void, copy?: Spec) {
     if (unwritten.current) return notify(t('请先处理未保存的回答。', 'Resolve the unsaved answer first.'))
-    if (controller.current || review || document.querySelector('dialog[open]')) return
+    if (controller.current || (!copy && (review || document.querySelector('dialog[open]')))) return
+    const previous = copy ? reviewed.current : undefined
+    if (copy && draft.materials?.length && previewKey.current !== currentKey.current) {
+      setReview(null)
+      return notify(t('资料连接已变化，请重新核对。', 'Material routes changed. Review again.'))
+    }
     const limit = draft.turns?.length ? maxQuestion : maxPrompt
     if (!draft.prompt.trim() || draft.prompt.length > limit) {
       document.querySelector<HTMLTextAreaElement>('.composer textarea')?.focus()
@@ -1458,9 +1497,10 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     }
     setAllowCorrection(
       !backup ||
-        (selected[0].provider === backup.provider && !['openrouter', 'openwebui'].includes(backup.provider)),
+        (!copy &&
+          selected[0].provider === backup.provider &&
+          !['openrouter', 'openwebui'].includes(backup.provider)),
     )
-    reviewed.current = { draft, patch, plan, backup, routing }
     const spec: Spec = {
       language: language(),
       mode: plan ? (steps.length === 1 ? 'single' : 'parallel') : draft.mode,
@@ -1547,7 +1587,14 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           ),
         )
       try {
-        attachToSpec(routed, spec)
+        if (copy && previous) {
+          const oldSlots = previous.plan?.selected ?? previous.draft.selected
+          spec.sharedMaterial = copy.sharedMaterial
+          spec.steps.forEach((step, i) => {
+            const material = copy.steps[oldSlots.indexOf(requested[i])]?.material
+            if (material) step.material = material
+          })
+        } else attachToSpec(routed, spec)
       } catch {
         return notify(inputError())
       }
@@ -1555,6 +1602,18 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         return notify(t('请使用新版接力。', 'Use a token-based relay.'))
       previewKey.current = materialKey
     }
+    if (copy?.limits) spec.limits = copy.limits
+    const scope = (s: Spec) =>
+      JSON.stringify([
+        s.mode,
+        s.routing,
+        s.team,
+        s.steps.map((step) => [step.provider, step.model, !!step.material]),
+        !!s.sharedMaterial,
+      ])
+    const scopeChanged =
+      !!copy && (scope(copy) !== scope(spec) || JSON.stringify(previous?.backup) !== JSON.stringify(backup))
+    reviewed.current = { draft, patch, plan, backup, routing, redacted: !!copy, scopeChanged }
     // Warm the lazy view during review without starting a task.
     void import('./taskExecution').catch(() => {})
     void Results.prepare().catch(() => {})
@@ -1595,6 +1654,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     manualScan.current = false
     setLoading(false)
     setClients((list) => list.map((item) => (item.id === c.id ? c : item)))
+    void refresh('change')
   }
   // New-tab shortcuts only move focus. In particular, never call newTask()
   // here because it can replace the draft that the user just left.
@@ -1834,7 +1894,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
             (flow.id.startsWith('recent:') ? systemText(flow.name) : flow.name) +
             t('」', '”'),
     )
-    setUndo({ draft, flowId, source, roomId })
+    setUndo({ draft, flowId, source, roomId, temporary })
   }
   function newTask() {
     if (
@@ -1855,7 +1915,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     })
     if (draft.prompt || draft.demo || draft.turns || draft.materials?.length || flowId || roomId) {
       notify(t('已新建任务', 'New task created'))
-      setUndo({ draft, flowId, source, roomId })
+      setUndo({ draft, flowId, source, roomId, temporary })
     } else if (undo) {
       setMessage('')
       setUndo(undefined)
@@ -2106,6 +2166,13 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           temporary={temporary}
           toggleTemporary={() => {
             if (!temporary) releaseDraft('compose')
+            else if (
+              draft.prompt.trim() ||
+              draft.turns?.length ||
+              draft.materials?.length ||
+              draft.slots.some((s) => s.instruction.trim())
+            )
+              return setConfirmStorage(true)
             else changingDraft()
             setTemporary(!temporary)
           }}
@@ -2178,7 +2245,11 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
             teamSupported: supportsTeamResume,
             execute: (spec) => {
               if (spec.limits || result.limits)
-                setRetry({ spec: { ...spec, limits: spec.limits ?? result.limits }, source: result })
+                setRetry({
+                  spec: { ...spec, limits: spec.limits ?? result.limits },
+                  source: result,
+                  stamp: routeStamp,
+                })
               else void run(spec, result)
             },
           }}
@@ -2253,12 +2324,22 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
             </button>
             <button
               className="primary"
-              disabled={!budgetSupported || budgetPlan.blocked || !!offlineRoutes.length}
+              disabled={
+                (!retry.spec.demo && retry.stamp !== routeStamp) ||
+                !budgetSupported ||
+                budgetPlan.blocked ||
+                !!offlineRoutes.length
+              }
               onClick={() => void run(retry.spec, retry.source)}
             >
               {t('批准并继续', 'Approve and resume')}
             </button>
           </div>
+          {!retry.spec.demo && retry.stamp !== routeStamp && (
+            <p role="alert">
+              {t('连接已更改。请取消并重新核对。', 'Connection changed. Cancel and review again.')}
+            </p>
+          )}
           {!budgetSupported && (
             <p role="alert">{t('请更新本地服务后再继续。', 'Update the local service to resume.')}</p>
           )}
@@ -2266,6 +2347,17 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       )}
       {review && (
         <RunReview
+          redacted={reviewed.current?.redacted}
+          scopeChanged={reviewed.current?.scopeChanged}
+          applyCopy={(next) => {
+            const src = reviewed.current
+            if (src)
+              start(
+                { ...src.draft, prompt: next.prompt.trim(), turns: undefined, answerSelection: undefined },
+                src.patch,
+                next,
+              )
+          }}
           review={review}
           temporary={transientView}
           setReview={setReview}
@@ -2381,6 +2473,34 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           </div>
         </Modal>
       )}
+      {confirmStorage && (
+        <Modal
+          title={t('允许保存这份临时内容？', 'Allow saving this temporary content?')}
+          close={() => setConfirmStorage(false)}
+        >
+          <p>
+            {t(
+              '改为普通任务后，本次问题、上文和资料可能写入本机草稿、历史和断点。',
+              'A regular task can save this question, earlier turns and materials in local drafts, history and checkpoints.',
+            )}
+          </p>
+          <div className="actions">
+            <button className="outline" onClick={() => setConfirmStorage(false)}>
+              {t('保持临时', 'Keep temporary')}
+            </button>
+            <button
+              className="primary"
+              onClick={() => {
+                changingDraft()
+                setTemporary(false)
+                setConfirmStorage(false)
+              }}
+            >
+              {t('允许并转为普通任务', 'Allow and switch')}
+            </button>
+          </div>
+        </Modal>
+      )}
       {library.dialog}
       {message && (
         <div role="status" className="toast">
@@ -2388,6 +2508,8 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           {undo && (
             <button
               onClick={() => {
+                setTemporary(undo.temporary)
+                if (undo.temporary) releaseDraft('compose')
                 replaceDraft(undo.draft, undo.flowId, undo.source, undo.roomId)
                 setUndo(undefined)
                 setMessage('')

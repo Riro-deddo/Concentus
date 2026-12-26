@@ -4,6 +4,7 @@ import { Readable } from 'node:stream'
 import { ConnectionError } from './errors.mjs'
 import { apiAnswer } from './protocols.mjs'
 import { modelDenied, rateLimited } from './answer-stream.mjs'
+import { createNetworkActivity } from './network-activity.mjs'
 
 const modelId = /^[a-z0-9][a-z0-9_.:/-]{0,127}(?:\[1m\])?$/i
 const maxAge = 15 * 60_000
@@ -45,6 +46,7 @@ async function readJson(body, limit) {
 }
 
 export function createWebUI({
+  activity = createNetworkActivity(),
   fetchImpl = nativeRequest,
   port = process.env.CONCENTUS_WEBUI_PORT || '3000',
 } = {}) {
@@ -164,8 +166,10 @@ export function createWebUI({
     }
   }
 
-  async function listModels(token, blocked, signal) {
-    const result = await call('/api/models', { token, signal, limit: 4 * 1024 * 1024 })
+  async function listModels(token, blocked, signal, manual = true) {
+    const result = await activity.run('list', 'openwebui', 'device', manual ? 'manual' : 'background', () =>
+      call('/api/models', { token, signal, limit: 4 * 1024 * 1024 }),
+    )
     if (result?.error || !Array.isArray(result?.data)) throw new WebUIError('Open WebUI 模型列表格式无效。')
     const models = new Set()
     for (const item of result.data) {
@@ -183,13 +187,13 @@ export function createWebUI({
     return [...models]
   }
 
-  async function refreshModels(force = false) {
+  async function refreshModels(force = false, manual = false) {
     const active = current()
     if (!active) return
     if (active.refreshing) return active.refreshing
     if (!force && Date.now() - active.lastCheck < refreshInterval) return
     active.lastCheck = Date.now()
-    active.refreshing = listModels(active.token, active.blocked, active.controller.signal)
+    active.refreshing = listModels(active.token, active.blocked, active.controller.signal, manual)
       .then((models) => {
         if (current() !== active) return
         active.models = models

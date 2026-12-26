@@ -49,7 +49,8 @@ try {
     return html
   }
   assert.match(render(), /发送预览/)
-  assert.doesNotMatch(render(), /role="status"|A task|api-summary/)
+  assert.doesNotMatch(render(), /role="status"|A task/)
+  assert.match(render(), /api-summary.*沿用当前网络/)
   assert.equal(render({}, []), '')
   assert.equal(render({ demo: true, prompt: secret }), '')
   assert.match(render({ prompt: secret }, [local]), /定向资料.*Codex.*本机路径/)

@@ -101,6 +101,10 @@ test('each member reviews later queued risks before an automatic board run', asy
   await action('post', { to: codex, text: 'ordinary' })
   const { board, connectionStamp } = await action('post', { to: codex, text: '2026-07-04T11:45:00+08:00' })
   assert.equal(queuedRisks(board, true).size, 0)
+  const hidden = new Set([board.messages[0].id])
+  const pending = queuedRisks(board, true, hidden)
+  assert.deepEqual([...pending.keys()], [codex])
+  assert.deepEqual([...pending.get(codex)], [[board.messages[0].id, ['credential']]])
   const local = { id: 3, to: 'local', from: 'user', text: 'private 2026-07-04T10:00:00+08:00' }
   const queue = queuedRisks({ ...board, messages: [...board.messages, local] }, false)
   assert.deepEqual([...queue.keys()], [codex])
@@ -150,6 +154,25 @@ test('a risky model reply is not automatically forwarded to a new recipient', as
   assert.equal(calls.length, 2)
   assert.doesNotMatch(JSON.stringify(calls), /08:00/)
   assert.deepEqual([...queuedRisks(board, false).keys()], [qwen])
+})
+
+test('board warns on later proxy identifiers for the intended recipient and expires stale settings', async (t) => {
+  const { clients, action, request, calls } = await setup(t)
+  clients.privacyIdentity = (text) => text.includes('example-proxy-user')
+  await action('members', { members: [a, b] })
+  await action('post', { to: codex, text: 'ordinary' })
+  const { board, connectionStamp, identity } = await action('post', { to: codex, text: 'example-proxy-user' })
+  assert.equal(identity, String(board.messages.at(-1).id))
+  const identities = new Set(identity.split(',').map(Number))
+  assert.equal(queuedRisks(board, true, undefined, identities).size, 0)
+  const marked = queuedRisks(board, false, undefined, identities)
+  assert.deepEqual([...marked.keys()], [codex])
+  assert.deepEqual([...marked.get(codex)], [[board.messages.at(-1).id, ['identity']]])
+  const start = { calls: 2, revision: board.revision, connectionStamp }
+  assert.match((await request('start', start)).error, /Review pending/)
+  assert.match((await request('start', { ...start, reviewedQueue: true })).error, /Review pending/)
+  assert.equal(calls.length, 0)
+  assert.equal((await request('start', { ...start, reviewedQueue: true, identity })).error, undefined)
 })
 
 test('known credentials are neither posted nor persisted in board replies', async (t) => {

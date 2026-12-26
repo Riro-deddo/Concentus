@@ -4,9 +4,9 @@
 
 Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://github.com/RS0077) · [简体中文](README.md) · [User guide](docs/guide.en.md) · [Release notes](https://github.com/Riro-deddo/Concentus/releases/latest)
 
-> **v0.33.9 · Review before sending and temporary tasks**<br>
-> Review a redacted copy before sending, pause optional background traffic or start a temporary conversation without local chat history.<br>
-> [Release notes](docs/releases/v0.33.9.md) · [v0.33.8](docs/releases/v0.33.8.md) · [Evaluation](docs/quality.md)
+> **v0.33.10 · Recipients, local cleanup and network activity**<br>
+> Check who receives each part of a task. Review local copies before deleting them and see which background requests you can pause.<br>
+> [Release notes](docs/releases/v0.33.10.md) · [v0.33.9](docs/releases/v0.33.9.md) · [Evaluation](docs/quality.md)
 
 ![Concentus task editor with model selection, lead and reviewer roles, discussion options and a call budget](docs/workbench-en.png)
 
@@ -95,11 +95,11 @@ The model library refreshes daily by default. When scores are available, the lea
 
 ## Where data goes
 
-**Review before sending**　Open **Send preview** to check the text, files and quotes for each recipient. Detected credentials pause delivery. Create a redacted copy, edit the question and review it again before confirming. Paths, local addresses and time zones are warnings. Confirming unchanged sends the original text.
+**Review before sending**　Open **Recipients** and **Send preview** to check models, API session labels, routes, materials and prior context. A connection change requires fresh approval. Detected credentials pause delivery. Website handoffs include a check of the text to be copied. A redacted follow-up starts from the current question and materials. You decide whether to edit warnings such as paths, time zones and proxy identifiers.
 
-**Privacy center**　Review network access for APIs, catalog data, logos, updates and separate clients. Pause optional background requests when needed. All 20 model APIs support manual proxy checks. GeoJS sees the lookup’s exit IP when you click **Check exit IP**. Split or rotating routes may use a different exit for model calls.
+**Privacy center**　**Network activity** groups session counts by service, purpose and route. Pause optional background sync even during a task. In-flight operations can finish. Manual requests, separate apps and updates can still connect. All 20 model APIs support manual proxy checks. GeoJS sees the lookup’s exit IP. Split or rotating routes can use a different exit for model calls.
 
-**Local storage**　Turn on **Temporary task** before typing to skip local chat drafts, history and recovery for the conversation and follow-ups. Automatic history cleanup is off by default. Choose 7, 30, 90 or 365 days. Checks can miss secrets or flag examples. Providers, separate clients and exported files have independent retention.
+**Local storage**　Turn on **Temporary task** before typing to skip local drafts, history and checkpoints for the chat and its follow-ups. Undo restores temporary mode. In **Settings → Local storage → Local privacy review**, select records to check and preview deletion. Selected export files are read-only. History expiry is off by default with options for 7, 30, 90 or 365 days. Checks can miss secrets or flag examples. Providers and separate clients may retain data.
 
 Workspace snapshots contain only the affected files. Snapshots and the key are in local app data, accessible to the same OS account. Each project retains up to 20 batches for 30 days. You can delete them manually. Keep a separate full project backup.
 

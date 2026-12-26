@@ -1,5 +1,6 @@
 import { policyLabels } from './catalog'
 import { question } from '../shared/conversation.mjs'
+import { taskMarker } from '../shared/export-kind.mjs'
 import {
   called,
   cumulativeTotals,
@@ -201,7 +202,7 @@ export function discussionLimit(run: Run) {
   return Math.min(policy - local, prior + (run.limits?.calls ?? Infinity))
 }
 
-export function exportRun(run: Run, usage = '', trace = '') {
+export async function exportRun(run: Run, usage = '', trace = '') {
   const rows = runRows(run)
   // Unused reply slots share the same stop reason as the review. Keep actual
   // votes, failed calls and the final row, without exporting placeholder turns.
@@ -261,6 +262,7 @@ export function exportRun(run: Run, usage = '', trace = '') {
     (run.demo ? t(' · 离线演练', ' · Offline demo') : '') +
     '\n\n' +
     [
+      taskMarker,
       ...(run.thread?.turns ?? []).flatMap((turn) => [
         t('## 先前提问', '## Earlier question') + '\n\n' + turn.question,
         t('## 先前回答', '## Earlier answer') + '\n\n' + turn.answer,
@@ -282,6 +284,8 @@ export function exportRun(run: Run, usage = '', trace = '') {
     ]
       .filter(Boolean)
       .join('\n\n')
+  const { checkExport } = await import('./retainedPrivacy')
+  await checkExport([md])
   const a = document.createElement('a')
   a.href = URL.createObjectURL(new Blob([md], { type: 'text/markdown;charset=utf-8' }))
   a.download = brand + '-' + run.time + '.md'

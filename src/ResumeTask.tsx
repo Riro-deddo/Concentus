@@ -1,3 +1,4 @@
+import { usePrivacyRevision } from './privacySession'
 import { MaterialSummary } from './MaterialSummary'
 import { ApiSummary } from './ApiSummary'
 import { correctionRequest } from '../shared/answer-review.mjs'
@@ -35,8 +36,31 @@ function resumeContext(spec: Spec, indices: number[]) {
 // model policy, switches providers, or upgrades an offline demo to a real run.
 export function ResumeTask(props: Props) {
   const [open, setOpen] = useState(false)
+  const stamp = usePrivacyRevision()
+  const [seen, markSeen] = useState(stamp)
+  const [checked, setChecked] = useState(false)
+  const launch = () => {
+    markSeen(stamp)
+    setChecked(false)
+    setOpen(true)
+  }
+  const changed = !stamp || stamp !== seen
+  const warning = changed && !props.source.demo && (
+    <p className="error" role="alert">
+      {t('连接已变化，请关闭后重新核对。', 'Connection changed. Close and review again.')}
+    </p>
+  )
   const [showSaved, setShowSaved] = useState(false)
   const { source, clients, execute, teamSupported, native } = props
+  if (source.results.some((r) => r.privacyRemoved))
+    return (
+      <p className="resume-relay">
+        {t(
+          '部分内容已被隐私检查移除，无法沿用。请核对后另建任务。',
+          'Privacy checks removed part of this task. Review it and start a new one.',
+        )}
+      </p>
+    )
   if (source.resumedBy || source.results.some((r) => r.final && r.status === 'done')) return null
   if (
     source.apiTaskId &&
@@ -55,7 +79,7 @@ export function ResumeTask(props: Props) {
     return (
       <section className="resume-relay resume-task">
         <span>{t('首答已保留，复核未完成。', 'First answer saved. Review incomplete.')}</span>
-        <button type="button" onClick={() => setOpen(true)}>
+        <button type="button" onClick={launch}>
           <Play />
           {t('仅重试复核', 'Retry review only')}
         </button>
@@ -68,7 +92,9 @@ export function ResumeTask(props: Props) {
                 'Open Send preview to check the review text. Your first answer stays local. Earlier calls may have incurred charges.',
               )}
             </p>
+            {warning}
             <ApiSummary
+              onChecked={setChecked}
               clients={clients}
               steps={correction.steps}
               spec={correction}
@@ -83,7 +109,7 @@ export function ResumeTask(props: Props) {
               </button>
               <button
                 className="primary"
-                disabled={!available}
+                disabled={!available || changed || !checked}
                 onClick={() => {
                   close()
                   execute(correction)
@@ -199,7 +225,7 @@ export function ResumeTask(props: Props) {
           ? t('可沿用 ' + retained + ' 项已完成结果。', 'Saved results to reuse · ' + retained)
           : t('第一步尚未完成，可重新请求。', 'The first step did not finish. Retry when ready.')}
       </span>
-      <button onClick={() => setOpen(true)}>
+      <button onClick={launch}>
         <Play />
         {t('从断点继续', 'Resume task')}
       </button>
@@ -315,13 +341,17 @@ export function ResumeTask(props: Props) {
           {demo ? (
             <MaterialSummary spec={{ ...spec, steps: pending }} />
           ) : (
-            <ApiSummary
-              clients={clients}
-              steps={pending}
-              spec={{ ...spec, thread: source.thread }}
-              context={resumeContext(spec, indices)}
-              prior={source.apiCalls}
-            />
+            <>
+              {warning}
+              <ApiSummary
+                onChecked={setChecked}
+                clients={clients}
+                steps={pending}
+                spec={{ ...spec, thread: source.thread }}
+                context={resumeContext(spec, indices)}
+                prior={source.apiCalls}
+              />
+            </>
           )}
           <div className="actions">
             <button className="outline" onClick={close}>
@@ -329,7 +359,12 @@ export function ResumeTask(props: Props) {
             </button>
             <button
               className="primary resume-confirm"
-              disabled={!!incompatible || (!!missing.length && !canAdjust) || !(limit > 0)}
+              disabled={
+                (!demo && (changed || !checked)) ||
+                !!incompatible ||
+                (!!missing.length && !canAdjust) ||
+                !(limit > 0)
+              }
               onClick={() => {
                 close()
                 execute(

@@ -6,6 +6,7 @@ import { isAbsolute, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { createUpdates } from './desktop-updates.mjs'
 import { createRuntime } from './runtime.mjs'
+import { createNetworkActivity } from './network-activity.mjs'
 
 // The WebView profile keys local history by origin. Reserve a random loopback
 // port on the first launch, then either reclaim this exact port or fail closed.
@@ -54,11 +55,13 @@ async function launch() {
   const secret = randomBytes(32).toString('hex')
   const webKit = process.platform === 'darwin' && process.env.CONCENTUS_MAC_APP === '1'
   let updates
+  const activity = createNetworkActivity()
   if (target) {
     const { version: current } = JSON.parse(
       await readFile(new URL('../package.json', import.meta.url), 'utf8'),
     )
     updates = createUpdates({
+      activity,
       current,
       target,
       dataDir,
@@ -72,7 +75,7 @@ async function launch() {
       if (line === 'UPDATE_PAUSED') updates.installPaused()
     })
   }
-  runtime = createRuntime({ dataDir, desktopSecret: secret, webKit, updates })
+  runtime = createRuntime({ dataDir, desktopSecret: secret, webKit, updates, activity })
   const { app } = runtime
   app.listen(preferred, '127.0.0.1')
   await once(app, 'listening')

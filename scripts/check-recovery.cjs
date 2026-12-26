@@ -314,6 +314,7 @@ async function check() {
     await scenario(browser, { locale: 'zh-CN' })
     await scenario(browser, { locale: 'en-US', compare: true, capped: true })
     await scenario(browser, { locale: 'zh-CN', relay: true })
+    await require('./check-web-handoff.cjs')(browser)
   } finally {
     await browser.close()
   }

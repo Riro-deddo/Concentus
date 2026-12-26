@@ -76,6 +76,7 @@ export const englishMessages = {
   '无效的更新操作。': 'Invalid update action.',
   '更新参数不正确。': 'Invalid update settings.',
   '正在同步，请稍后再修改设置。': 'Sync in progress. Wait for it to finish before changing settings.',
+  '后台联网设置已更改，本次同步已停止。': 'Background access changed. Sync stopped.',
   '请检查自动更新选项。': 'Check your automatic update settings.',
   '请输入有效的 Artificial Analysis API Key。': 'Enter a valid Artificial Analysis API key.',
   '刚刚检查过更新，请稍后再试。': 'Updates were checked recently. Try again later.',

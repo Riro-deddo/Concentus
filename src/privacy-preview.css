@@ -1,3 +1,21 @@
+.recipient-summary {
+  margin: 10px 0;
+  font-size: 0.9rem;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.recipient-summary summary {
+  color: var(--blue);
+  cursor: pointer;
+}
+.recipient-summary > div {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+.recipient-summary small {
+  display: block;
+  color: var(--muted);
+}
 .privacy-preview {
   min-width: 0;
   max-width: 100%;

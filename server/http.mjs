@@ -159,7 +159,9 @@ export function createApp(
     const list = setup ? rows.map(setup.decorate) : rows
     // A slower scan alone doesn't change the available accounts or models.
     const stable = list.map(({ probeMs, probeAttempts, previousProbe, ...row }) => row)
-    const revision = createHash('sha256').update(JSON.stringify(stable)).digest('hex')
+    const revision = createHash('sha256')
+      .update(JSON.stringify([stable, library?.networkRevision?.(), clients.privacyRevision?.()]))
+      .digest('hex')
     return { clients: list, revision }
   }
   // A draft must not silently follow a new connection or a restarted service.
@@ -171,7 +173,15 @@ export function createApp(
     const epochs = [...seenRoutes].sort().map((id) => [id, clients.connectionRevision?.(id)])
     return createHash('sha256').update(materialSession).update(JSON.stringify(epochs)).digest('hex')
   }
+  // A per-process, opaque approval epoch. Neither connection addresses nor
+  // credentials belong in a task, an export, the UI or the watch response.
+  const routeStamp = () =>
+    createHash('sha256')
+      .update(materialSession)
+      .update(clients.privacyRevision?.() ?? '')
+      .digest('hex')
   const state = (data) => ({
+    routeStamp: routeStamp(),
     materialKey: materialKey(data.clients),
     ...data,
     ...(desktopKey && { desktop: true }),
@@ -278,6 +288,11 @@ export function createApp(
       return json(200, { desktop: true, status: 'ok' })
     if (library && method === 'GET' && url === '/api/publisher-icons') return json(200, library.images())
     if (library && method === 'GET' && url === '/api/catalog') return json(200, library.snapshot())
+    if (method === 'GET' && url === '/api/network-activity') {
+      const monitors = new Set([library?.activity, clients.activity])
+      const rows = [...monitors].flatMap((monitor) => monitor?.snapshot() ?? [])
+      return json(200, { policy: library?.networkSummary?.(), rows })
+    }
     const networkId = /^\/api\/network\/([a-z0-9]+)$/.exec(url)?.[1]
     const network = networkId && clients.apiSettings?.(networkId)
     if (method === 'GET' && network) return json(200, network)
@@ -322,12 +337,19 @@ export function createApp(
       // service implementation in fixture apps still enforces the public rules.
       if (url === '/api/privacy-check') {
         if (body?.probe === true)
-          return json(200, { needed: clients.hasPrivateValues?.() ?? !!clients.privacyRisk })
+          return json(200, {
+            needed: clients.hasPrivateValues?.() ?? !!clients.privacyRisk,
+            routeStamp: routeStamp(),
+          })
         const fields = body?.fields
         if (!Array.isArray(fields) || fields.length > 2048 || fields.some((x) => typeof x !== 'string'))
           return json(400, { error: 'Invalid privacy review.' })
         const { sensitiveText } = await import('../shared/privacy-review.mjs')
-        return json(200, { blocked: fields.map((s) => clients.privacyRisk?.(s) ?? sensitiveText(s)) })
+        return json(200, {
+          blocked: fields.map((s) => clients.privacyRisk?.(s) ?? sensitiveText(s)),
+          identity: fields.map((s) => clients.privacyIdentity?.(s) ?? false),
+          routeStamp: routeStamp(),
+        })
       }
       if (
         setup?.busy() &&
@@ -339,14 +361,17 @@ export function createApp(
         return json(409, { error: '客户端正在安装或切换，请稍后再试。' })
       if (taskPaths.includes(url)) {
         spec = validate(body)
-        if (url !== '/api/budget-preview') attempt = prepareAttempt(spec, body.apiApproval)
         if (independent && !spec.team?.independent) throw Error('请选择独立首答。')
-        if (
-          url !== '/api/budget-preview' &&
-          (spec.sharedMaterial || spec.steps.some((step) => step.material))
-        ) {
+        const materials = spec.sharedMaterial || spec.steps.some((step) => step.material)
+        if (url !== '/api/budget-preview' && (materials || body.routeStamp !== undefined)) {
           checkMaterials = () => {
-            if (body.materialKey !== materialKey())
+            if (body.routeStamp !== undefined && body.routeStamp !== routeStamp())
+              throw Error(
+                spec.language === 'en'
+                  ? 'The connection changed. Review recipients and routes again.'
+                  : '连接已变化，请重新核对接收方和网络路线。',
+              )
+            if (materials && body.materialKey !== materialKey())
               throw Error(
                 spec.language === 'en'
                   ? 'Connection changed. Refresh and approve the attachments again.'
@@ -355,6 +380,7 @@ export function createApp(
           }
           checkMaterials()
         }
+        if (url !== '/api/budget-preview') attempt = prepareAttempt(spec, body.apiApproval)
         if (budgetPaths.includes(url) !== !!spec.limits)
           throw Error(
             spec.language === 'en'
@@ -506,6 +532,22 @@ export function createApp(
       }
     }
 
+    // Revoking all optional access is allowed even while a task or a manual
+    // refresh owns the service. Never release somebody else's task lock.
+    if (
+      url === '/api/catalog' &&
+      body?.action === 'settings' &&
+      body.auto === false &&
+      body.accounts === false &&
+      body.icons === false &&
+      Object.keys(body).length === 4
+    ) {
+      try {
+        return json(200, await library.action(body))
+      } catch (e) {
+        return json(400, { error: e instanceof ConnectionError ? e.message : '无法更新模型库。' })
+      }
+    }
     if (busy) return json(409, { error: '本机正在处理其他请求，请稍后再试。' })
     if (url === '/api/workspace') {
       // Warming local weights does not take the task lock or delay Run.

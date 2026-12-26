@@ -37,12 +37,13 @@ async function verify(browser, locale) {
   })
   const library = createCatalog({ file: null, fetchImpl: stop })
   const app = createApp(clients, library)
-  const page = await browser.newPage({
+  const context = await browser.newContext({
     locale,
     viewport: { width: zh ? 1280 : 390, height: 800 },
     reducedMotion: 'reduce',
     serviceWorkers: 'block',
   })
+  const page = await context.newPage()
   page.setDefaultTimeout(10000)
   page.on('pageerror', (e) => unexpected.push(e.message))
   page.on('console', (m) => {
@@ -153,9 +154,69 @@ async function verify(browser, locale) {
     assert.equal(library.snapshot().accounts, false)
     assert.equal(library.snapshot().auto, false)
     assert.doesNotMatch(await l('.network-overview').innerText(), /fixture|\.invalid|203\.0\.113/)
+    const activity = l('.network-activity')
+    await activity
+      .locator('summary')
+      .filter({ hasText: zh ? /已发起 2/ : /Started 2/ })
+      .click()
+    assert.match(await activity.innerText(), /GeoJS/)
+    assert.doesNotMatch(await activity.innerText(), /fixture|\.invalid|203\.0\.113|London/)
+    await fits()
+    // A second tab changes permissions and an API route. The foreground
+    // window must re-read clients, including configuration-only changes.
+    const second = await page.context().newPage()
+    try {
+      await second.route('**/*', (route) =>
+        route.request().url().startsWith(origin) ? route.continue() : route.abort(),
+      )
+      await second.goto(origin)
+      await second.locator('.service .on').waitFor({ state: 'attached' })
+      await page.bringToFront()
+      let refreshed = false
+      page.on('response', (r) => {
+        if (r.url() === origin + 'api/clients' && r.status() === 200) refreshed = true
+      })
+      const statuses = await second.evaluate(async () => {
+        const headers = { 'X-Local-Client': '1', 'Content-Type': 'application/json' }
+        const path = '/api/network/moonshot'
+        const { settings } = await (await fetch(path, { headers })).json()
+        const post = async (url, body) =>
+          (await fetch(url, { method: 'POST', headers, body: JSON.stringify(body) })).status
+        return [
+          await post(path, { action: 'pause', revision: settings.revision }),
+          await post('/api/catalog', { action: 'settings', accounts: true }),
+        ]
+      })
+      assert.deepEqual(statuses, [200, 200])
+      await routes
+        .filter({ hasText: zh ? /已停止/ : /Blocked/ })
+        .first()
+        .waitFor()
+      assert.equal(refreshed, true)
+    } finally {
+      await second.close()
+    }
+    await l('.network-pause [role=status]')
+      .filter({ hasText: zh ? /已开启/ : /enabled/ })
+      .waitFor()
+    await l('.network-pause button').click()
+    await l('.network-pause [role=status]')
+      .filter({ hasText: zh ? /已暂停/ : /paused/ })
+      .waitFor()
     await page.keyboard.press('Escape')
     await l('.privacy-center').waitFor({ state: 'detached' })
+    await page.route('**/api/network-activity', (route) =>
+      route.fulfill({ status: 503, json: { error: 'Unknown' } }),
+    )
     await open()
+    await l('.network-pause [role=alert]')
+      .filter({ hasText: zh ? /无法核对/ : /Cannot verify/ })
+      .waitFor()
+    assert.equal(await l('.network-pause button').count(), 1)
+    await page.unroute('**/api/network-activity')
+    await l('.network-pause [role=status]')
+      .filter({ hasText: zh ? /已暂停/ : /paused/ })
+      .waitFor()
     assert.equal(await l('.network-pause button').count(), 0)
     assert.equal(await l('.privacy-center textarea').inputValue(), '')
     assert.equal(await l('.exit-result').count(), 0)
@@ -177,7 +238,7 @@ async function verify(browser, locale) {
     const locations = posts.map((body) => JSON.parse(body)).filter((body) => body?.action === 'location')
     assert.deepEqual(
       posts.map((body) => JSON.parse(body)).filter((body) => body?.action === 'settings'),
-      [{ action: 'settings', auto: false, accounts: false, icons: false }],
+      Array(2).fill({ action: 'settings', auto: false, accounts: false, icons: false }),
     )
     assert.equal(locations.length, 3)
     for (const body of locations) assert.deepEqual(Object.keys(body).sort(), ['action', 'revision'])
@@ -190,10 +251,10 @@ async function verify(browser, locale) {
     console.log(
       'PASS',
       locale,
-      'privacy center, local scan, saved exit, masking, stale results, throttling, no automatic lookup',
+      'privacy center, local scan, saved exit, masking, stale results, throttling, no automatic lookup, redacted activity, cross-window refresh and pause recovery',
     )
   } finally {
-    await page.close()
+    await context.close()
     app.emit('shutdown')
     app.close()
     app.closeAllConnections()

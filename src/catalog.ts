@@ -24,6 +24,7 @@ export type Item = {
   open: boolean
 }
 export type Catalog = {
+  networkRevision?: string
   policyBlocked?: boolean
   policyReview?: string
   auto: boolean

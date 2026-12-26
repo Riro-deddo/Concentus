@@ -256,6 +256,29 @@ async function check(app, bin, file) {
       await api('clients/refresh', { accounts: false })
       console.log('Packaged browser sign-in, status verification and sign-out passed for ' + provider)
     }
+    // Run through the packaged loopback service in the same isolated profile.
+    // Revoke discovery before configuring a disposable synthetic account.
+    await api('catalog', { action: 'settings', auto: false, accounts: false, icons: false })
+    const before = await api('privacy-check', { probe: true })
+    const provider = 'deepseek'
+    const apiKey = 'fixture-only-privacy-3310'
+    const { client } = await api('connect', { provider, apiKey, model: 'deepseek-chat' })
+    assert.match(client.apiStatus.accountLabel, /^[a-f0-9]{6}$/)
+    const probe = await api('privacy-check', { probe: true })
+    assert.ok(probe.needed && probe.routeStamp && before.routeStamp !== probe.routeStamp)
+    const checked = await api('privacy-check', { fields: ['ordinary task', apiKey] })
+    assert.deepEqual(checked.blocked, [false, true])
+    assert.equal(checked.routeStamp, probe.routeStamp)
+    const activity = await api('network-activity')
+    assert.ok(Array.isArray(activity.rows))
+    for (const key of ['accounts', 'icons', 'auto']) assert.equal(activity.policy[key], false)
+    assert.ok(!JSON.stringify([checked, client, activity]).includes(apiKey))
+    assert.ok(!JSON.stringify(activity).includes(client.apiStatus.accountLabel))
+    await api('disconnect', { provider })
+    assert.notEqual((await api('privacy-check', { probe: true })).routeStamp, probe.routeStamp)
+    console.log(
+      'Packaged service verified background pause, activity privacy and credential review invalidation.',
+    )
   } finally {
     lines.close()
     child.stdin.end()

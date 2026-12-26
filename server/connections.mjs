@@ -14,6 +14,7 @@ import { createPangu } from './pangu.mjs'
 import { validModel } from './engine.mjs'
 import { ConnectionError } from './errors.mjs'
 import { createModelWatch } from './model-watch.mjs'
+import { createNetworkActivity } from './network-activity.mjs'
 
 const apiErrors = {
   400: '请求未被接受，请检查模型 ID 和文本长度。',
@@ -74,9 +75,10 @@ async function readAnswer(response, key, provider, tokenLimit, onDelta, signal, 
 // Each local service owns a separate set of credentials. No provider accepts a client-supplied URL.
 export function createConnections({
   native = providers,
+  activity = createNetworkActivity(),
   browserLogin,
   qwenLogin,
-  webui = createWebUI(),
+  webui = createWebUI({ activity }),
   pangu = createPangu(),
   fetchImpl = globalThis.fetch,
   quote,
@@ -94,6 +96,8 @@ export function createConnections({
   const keyReviews = new Map()
   let ratingKey = () => false
   let hasRatingKey = () => false
+  let ratingRevision = () => ''
+  let privateGeneration = randomUUID()
   function containsApiKey(text, host = false) {
     for (const { key } of sessions.values()) {
       if (text.includes(host ? key.toLowerCase() : key)) return true
@@ -103,6 +107,12 @@ export function createConnections({
   function containsKnownSecret(text) {
     if (containsApiKey(text)) return true
     for (const network of networks.values()) if (network.containsSecret(text)) return true
+    return false
+  }
+  function privacyIdentity(text) {
+    if (typeof text !== 'string') return false
+    const lower = text.toLowerCase()
+    for (const network of networks.values()) if (network.containsIdentity(lower)) return true
     return false
   }
   // Check actual output, including late additions from relay, review and board
@@ -122,16 +132,22 @@ export function createConnections({
       createApiSettings({
         file: networkDir && join(networkDir, id + '.json'),
         offline,
-        testTransport: (proxy, signal) => testTransport(proxy, signal, id),
-        locationTransport,
+        testTransport: (proxy, signal) =>
+          activity.run('test', id, proxy ? 'proxy' : 'current', 'manual', () =>
+            testTransport(proxy, signal, id),
+          ),
+        locationTransport: (...args) =>
+          activity.run('location', 'geojs', 'proxy', 'manual', () => locationTransport(...args)),
         key: () => sessions.get(id)?.key,
         containsApiKey,
         invalidate(kind) {
           const session = sessions.get(id)
           if (kind === 'route') {
+            privateGeneration = randomUUID()
             changed(id)
             const route = networks.get(id).status()
-            if (route.enabled || ['external', 'reviewing', 'corrupt'].includes(route.reason)) cancelIconSync?.()
+            if (route.enabled || ['external', 'reviewing', 'corrupt'].includes(route.reason))
+              cancelIconSync?.()
           }
           if (!session) return
           session.controller?.abort()
@@ -145,19 +161,26 @@ export function createConnections({
   )
   function apiStatus(id) {
     const status = networks.get(id).status()
+    const accountLabel = sessions.get(id)?.accountLabel
     return {
-      apiStatus: status,
+      apiStatus: accountLabel ? { ...status, accountLabel } : status,
       ...(status.reason && status.reason !== 'cooldown' && { apiBlocked: true }),
       ...(status.retryAt && { retryAfter: status.retryAt }),
     }
   }
-  async function networkRequest(id, url, init, session, route) {
+  async function networkRequest(id, url, init, session, route, initiator = 'manual') {
     const network = networks.get(id)
     const { proxy, signal } = route ?? network.begin(init.signal)
     signal.throwIfAborted()
     let response
     try {
-      response = await transport(url, { ...init, signal }, proxy, fetchImpl, id)
+      response = await activity.run(
+        init.method === 'GET' ? 'list' : 'model',
+        id,
+        proxy ? 'proxy' : 'current',
+        initiator,
+        () => transport(url, { ...init, signal }, proxy, fetchImpl, id),
+      )
     } catch (error) {
       signal.throwIfAborted()
       throw transportError(error, proxy)
@@ -357,7 +380,8 @@ export function createConnections({
     native.probeClients &&
     native.probeOllama &&
     createModelWatch({
-      probeClients: (force, report) => native.probeClients(discoverAccounts(), report, force),
+      probeClients: (force, report) =>
+        native.probeClients(discoverAccounts(), report, force, discoverAccounts, activity),
       probeOllama: native.probeOllama,
     })
   const accounts = new Map([
@@ -425,7 +449,14 @@ export function createConnections({
             session,
             (url, init) => {
               if (!provider && !discoverAccounts()) throw apiError('stale')
-              return networkRequest(id, url, init, session)
+              return networkRequest(
+                id,
+                url,
+                init,
+                session,
+                undefined,
+                provider || force ? 'manual' : 'background',
+              )
             },
             force,
           )
@@ -454,8 +485,10 @@ export function createConnections({
     if (account) {
       if (fields.some((field) => typeof input[field] === 'string' && containsKnownSecret(input[field])))
         throw new ConnectionError('此处不能使用模型或评分服务的密钥。请核对接收方。')
+      privateGeneration = randomUUID()
       changed(provider)
       await account.connect(Object.fromEntries(fields.map((k) => [k, input[k]])))
+      privateGeneration = randomUUID()
       changed(provider)
       return account.info()
     }
@@ -492,7 +525,12 @@ export function createConnections({
     }
     keyReviews.clear()
     networks.get(provider).changeKey(apiKey.trim())
+    // Disposable labels distinguish active accounts without encoding part of a key.
+    let accountLabel
+    do accountLabel = randomUUID().slice(0, 6)
+    while ([...sessions.values()].some((s) => s.accountLabel === accountLabel))
     sessions.set(provider, {
+      accountLabel,
       key: apiKey.trim(),
       model: selected,
       verified: false,
@@ -505,6 +543,7 @@ export function createConnections({
   async function disconnect(provider) {
     const account = accounts.get(provider)
     if (account) {
+      privateGeneration = randomUUID()
       changed(provider)
       await account.disconnect()
       return account.info()
@@ -522,14 +561,24 @@ export function createConnections({
     checkApiPayload(step)
     const account = accounts.get(provider)
     if (account)
-      return account.invoke({
-        model,
-        prompt,
-        signal,
-        ...(tokenLimit && { tokenLimit }),
-        ...(onUsage && { onUsage }),
-      })
-    if (!Object.hasOwn(catalog, provider)) return invokeNative(step)
+      return activity.run(
+        'model',
+        provider,
+        provider === 'openwebui' ? 'device' : 'independent',
+        'manual',
+        () =>
+          account.invoke({
+            model,
+            prompt,
+            signal,
+            ...(tokenLimit && { tokenLimit }),
+            ...(onUsage && { onUsage }),
+          }),
+      )
+    if (!Object.hasOwn(catalog, provider))
+      return activity.run('model', provider, provider === 'ollama' ? 'device' : 'client', 'manual', () =>
+        invokeNative(step),
+      )
     const session = sessions.get(provider)
     if (!session) throw Error('请先到「模型连接」配置 API Key。')
     const network = networks.get(provider)
@@ -633,6 +682,9 @@ export function createConnections({
   }
   return {
     connectionRevision,
+    activity,
+    privacyIdentity,
+    privacyRevision: () => privateGeneration + ':' + ratingRevision(),
     checkApiPayload,
     privacyRisk,
     hasPrivateValues: () =>
@@ -641,6 +693,7 @@ export function createConnections({
       if (!library?.containsRatingKey) return
       ratingKey = library.containsRatingKey
       hasRatingKey = library.hasRatingKey ?? (() => true)
+      ratingRevision = library.ratingRevision ?? (() => '')
       library.checkRatingKey((candidate) => {
         for (const { key } of sessions.values()) if (candidate.includes(key)) return true
         for (const network of networks.values())
@@ -650,10 +703,16 @@ export function createConnections({
     },
     // The public catalog shares a host with a model API. It follows the same
     // route even before sign-in, with no model key, task data or billing state.
-    async fetchDirectory(url, init) {
+    async fetchDirectory(url, init, manual = false) {
       const { proxy, signal } = networks.get('openrouter').begin(init.signal)
       signal.throwIfAborted()
-      return transport(url, { ...init, signal }, proxy, fetchImpl, 'openrouter')
+      return activity.run(
+        'catalog',
+        'openrouter',
+        proxy ? 'proxy' : 'current',
+        manual ? 'manual' : 'background',
+        () => transport(url, { ...init, signal }, proxy, fetchImpl, 'openrouter'),
+      )
     },
     localIcons() {
       for (const network of networks.values()) {
@@ -751,7 +810,7 @@ export function createConnections({
       await Promise.all([
         observe(),
         refreshAccounts?.(),
-        webui.refreshModels?.(force),
+        (manual || discoverAccounts()) && webui.refreshModels?.(force, manual),
         manual && discoverAccounts() && qwenLogin?.revalidate(),
       ])
       return [

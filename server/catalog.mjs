@@ -6,6 +6,7 @@ import { parseAnalysis, parseRouter } from './feeds.mjs'
 import { assemble, nextDirectory } from './library.mjs'
 import { ConnectionError } from './errors.mjs'
 import { networkProfile } from './network-profile.mjs'
+import { createNetworkActivity } from './network-activity.mjs'
 import routes from '../shared/routes.json' with { type: 'json' }
 
 const day = 86400000
@@ -173,6 +174,8 @@ export function createCatalog({
   localIcons = () => false,
   now = Date.now,
   file = fileURLToPath(new URL('../.concentus/catalog-v1.json', import.meta.url)),
+  policyFile,
+  activity = createNetworkActivity(),
   key = '',
   offline = false,
   iconCache,
@@ -195,7 +198,10 @@ export function createCatalog({
   let modelsRefresh = async () => {}
   let controller = new AbortController()
   let conflicts = () => false
-  const permissionsPath = file && file + '.network.json'
+  const legacyPath = file && file + '.network.json'
+  const permissionsPath = policyFile ?? legacyPath
+  let accessRevision = randomUUID()
+  let ratingGeneration = randomUUID()
   let permissions = networkProfile(permissionsPath)
   let policyBlocked = false
   let policyReview
@@ -206,6 +212,7 @@ export function createCatalog({
     permissions = networkProfile(permissionsPath)
     policyBlocked = true
     policyReview = randomUUID()
+    accessRevision = randomUUID()
     state = { ...state, ...disabled }
     iconCache?.cancel()
     controller.abort()
@@ -214,22 +221,62 @@ export function createCatalog({
     if (permissions.changed()) blockBackground()
     return !policyBlocked
   }
+  function networkRevision() {
+    checkPermissions()
+    return accessRevision
+  }
+  function networkSummary() {
+    return {
+      networkRevision: networkRevision(),
+      auto: state.auto && !offline,
+      accounts: state.accounts && !offline,
+      icons: state.icons && !offline && !!iconCache,
+      localOnly: localIcons(),
+      offline,
+      policyBlocked,
+      ratings: !!key,
+      syncing: !!busy,
+    }
+  }
   const mayFetchIcons = () => !closed && !offline && checkPermissions() && state.icons && !localIcons()
   // Consent is independent of the downloadable catalog. A damaged cache
   // cannot silently opt the user back in. Migrate legacy opt-outs once.
   function loadPermissions(cache, damaged) {
     permissions = networkProfile(permissionsPath)
+    function unavailable() {
+      if (policyFile && permissions.missing()) {
+        // Do not let a damaged legacy opt-out turn into a fresh grant in
+        // another installation. A concurrent writer always wins this race.
+        try {
+          permissions.write({ schema: 1, ...disabled })
+        } catch {
+          // Unwritable settings still disable background work in this service.
+        }
+      }
+      blockBackground()
+    }
     try {
       if (permissions.missing()) {
-        if (damaged || cache?.networkPolicy || (cache && !validOptions(cache))) return blockBackground()
-        if (!cache || (cache.auto && cache.accounts && cache.icons)) return
-        permissions.write({ schema: 1, auto: cache.auto, accounts: cache.accounts, icons: cache.icons })
+        // Browser ZIP releases share one user's policy. Read only the current
+        // installation's old sidecar on first migration, never other profiles.
+        const legacy =
+          policyFile && legacyPath && legacyPath !== permissionsPath
+            ? networkProfile(legacyPath).read()
+            : undefined
+        if (legacy !== undefined) {
+          if (legacy?.schema !== 1 || !validOptions(legacy)) return unavailable()
+          permissions.write({ schema: 1, auto: legacy.auto, accounts: legacy.accounts, icons: legacy.icons })
+        } else {
+          if (damaged || cache?.networkPolicy || (cache && !validOptions(cache))) return unavailable()
+          if (!cache || (cache.auto && cache.accounts && cache.icons)) return
+          permissions.write({ schema: 1, auto: cache.auto, accounts: cache.accounts, icons: cache.icons })
+        }
       }
       const policy = permissions.read()
-      if (policy?.schema !== 1 || !validOptions(policy)) return blockBackground()
+      if (policy?.schema !== 1 || !validOptions(policy)) return unavailable()
       state = { ...state, auto: policy.auto, accounts: policy.accounts, icons: policy.icons }
     } catch {
-      blockBackground()
+      unavailable()
     }
   }
   async function save() {
@@ -262,6 +309,7 @@ export function createCatalog({
     const useAA = key ? a : !d?.ratingsAt ? a : null
     return {
       auto: state.auto && !offline,
+      networkRevision: accessRevision,
       ...(policyBlocked && { policyBlocked: true, policyReview }),
       accounts: state.accounts && !offline,
       offline,
@@ -286,12 +334,19 @@ export function createCatalog({
     }
   }
 
-  async function updateDirectory(signal) {
+  async function updateDirectory(signal, manual) {
+    const cause = manual ? 'manual' : 'background'
     const old = state.directory
     const time = now()
     const at = new Date(time).toISOString()
     try {
-      const publicFeed = await jsonRequest(routerFetch, routerURL, signal)
+      const publicFeed = await jsonRequest(
+        routerFetch === fetchImpl
+          ? (url, init) => activity.run('catalog', 'openrouter', 'current', cause, () => fetchImpl(url, init))
+          : (url, init) => routerFetch(url, init, manual),
+        routerURL,
+        signal,
+      )
       const models = parseRouter(publicFeed)
       const next = nextDirectory(old, models, 'openrouter', at, time)
       const rates = new Map()
@@ -354,7 +409,11 @@ export function createCatalog({
         return old
       }
       try {
-        const backup = await jsonRequest(fetchImpl, backupURL, signal)
+        const backup = await jsonRequest(
+          (url, init) => activity.run('backup', 'github', 'independent', cause, () => fetchImpl(url, init)),
+          backupURL,
+          signal,
+        )
         const date = iso(backup.date, time)
         if (
           backup.schema !== 1 ||
@@ -371,14 +430,16 @@ export function createCatalog({
       }
     }
   }
-  async function updateAnalysis(signal) {
+  async function updateAnalysis(signal, manual) {
     if (!key) return state.analysis
     try {
       const a = await fetchAnalysis(
         (url, init) => {
           checkPermissions()
           signal.throwIfAborted()
-          return fetchImpl(url, init)
+          return activity.run('ratings', 'analysis', 'independent', manual ? 'manual' : 'background', () =>
+            fetchImpl(url, init),
+          )
         },
         signal,
         key,
@@ -401,10 +462,10 @@ export function createCatalog({
     issues = []
     checkedAt = new Date(now()).toISOString()
     const [directory, analysis] = await Promise.all([
-      updateDirectory(signal),
+      updateDirectory(signal, force),
       !force && state.analysis && now() - Date.parse(state.analysis.at) < day
         ? state.analysis
-        : updateAnalysis(signal),
+        : updateAnalysis(signal, force),
       state.accounts ? modelsRefresh(undefined, force).catch(() => issues.push('账号模型发现失败。')) : null,
     ])
     if (closed || signal.aborted || !checkPermissions()) return
@@ -445,12 +506,17 @@ export function createCatalog({
     const fields = action === 'settings' ? ['auto', 'accounts', 'icons'] : action === 'key' ? ['apiKey'] : []
     if (
       Object.keys(input).some(
-        (k) => k !== 'action' && !fields.includes(k) && !(action === 'settings' && k === 'policyReview'),
+        (k) =>
+          k !== 'action' &&
+          !fields.includes(k) &&
+          !(action === 'settings' && ['policyReview', 'networkRevision'].includes(k)),
       )
     )
       fail('更新参数不正确。')
     if (action === 'refresh' && busy) {
+      const approved = accessRevision
       await busy
+      if (!allowed || approved !== networkRevision()) fail('后台联网设置已更改，本次同步已停止。')
       return snapshot()
     }
     const pause = action === 'settings' && !auto && !accounts && !icons
@@ -464,7 +530,9 @@ export function createCatalog({
       // Closing all three routes is always safe, even from a stale window.
       if (
         (policyBlocked && !fields.every((field) => Object.hasOwn(input, field))) ||
-        (!pause && input.policyReview !== policyReview)
+        (!pause &&
+          (input.policyReview !== policyReview ||
+            (input.networkRevision !== undefined && input.networkRevision !== accessRevision)))
       )
         fail('后台联网设置已更改或无法读取，自动同步已暂停。请核对后重新保存。')
       try {
@@ -475,6 +543,7 @@ export function createCatalog({
       }
       policyBlocked = false
       policyReview = undefined
+      accessRevision = randomUUID()
       if (pause) controller.abort()
       const startAccounts = accounts && !state.accounts
       const startIcons = auto && icons && (!state.icons || !state.auto)
@@ -493,6 +562,7 @@ export function createCatalog({
       if (auto) void refresh()
     } else if (action === 'clearKey') {
       key = ''
+      ratingGeneration = randomUUID()
       keyType = null
       state = { ...state, analysis: null }
       issues = issues.filter((i) => !i.startsWith('Artificial Analysis'))
@@ -503,15 +573,22 @@ export function createCatalog({
           fail('请输入有效的 Artificial Analysis API Key。')
         if (conflicts(apiKey.trim())) fail('请使用独立的 Artificial Analysis 评分密钥。')
         key = apiKey.trim()
+        ratingGeneration = randomUUID()
         keyType = 'session'
       } else if (now() - lastManual < 30000) fail('刚刚检查过更新，请稍后再试。')
       lastManual = now()
+      const approved = accessRevision
       await refresh(true)
+      if (approved !== networkRevision()) fail('后台联网设置已更改，本次同步已停止。')
     }
     return snapshot()
   }
   return {
     snapshot,
+    activity,
+    networkRevision,
+    networkSummary,
+    ratingRevision: () => ratingGeneration,
     hasRatingKey: () => !!key,
     containsRatingKey: (text, host) => !!key && text.includes(host ? key.toLowerCase() : key),
     checkRatingKey(fn) {
@@ -567,23 +644,26 @@ export function createCatalog({
       }
       return client
     },
-    async start(discover) {
+    async start(discover, loaded) {
       if (discover) modelsRefresh = discover
-      if (file) {
+      if (file || policyFile) {
         let cache,
           damaged = false
-        try {
-          if ((await stat(file)).size > maxBytes) throw Error()
-          cache = JSON.parse(await readFile(file, 'utf8'))
-          state = localState(cache, now())
-        } catch (e) {
-          if (e.code !== 'ENOENT') {
-            damaged = true
-            issues.push('无法读取本地缓存，已使用内置目录。')
+        if (file) {
+          try {
+            if ((await stat(file)).size > maxBytes) throw Error()
+            cache = JSON.parse(await readFile(file, 'utf8'))
+            state = localState(cache, now())
+          } catch (e) {
+            if (e.code !== 'ENOENT') {
+              damaged = true
+              issues.push('无法读取本地缓存，已使用内置目录。')
+            }
           }
         }
         loadPermissions(cache, damaged)
       }
+      loaded?.()
       if (iconCache) await iconCache.load()
       if (closed || offline) return
       if (mayFetchIcons() && state.auto && state.directory?.source === 'openrouter' && now() < due())

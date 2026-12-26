@@ -5,9 +5,18 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createWorkspace } from '../server/workspace.mjs'
 import { randomUUID } from 'node:crypto'
+import { exportKind, taskMarker } from '../shared/export-kind.mjs'
 import { cleanReviews, saveReview, requireReviewCheck } from '../server/workspace-reviews.mjs'
 
-async function fixture(t, after = 'export const total = 2', privacyRisk) {
+test('task markers work across locales and ordinary Concentus documents are not mislabeled', () => {
+  assert.equal(exportKind('meeting.md', '# Concentus · Engineering\n## Introductions'), undefined)
+  assert.equal(exportKind('meeting.md', '# Concentus · Engineering\n## Offline demo'), undefined)
+  assert.equal(exportKind('meeting.md', '# Concentus · 工程设计\n## 执行记录'), 'task')
+  assert.equal(exportKind('meeting.md', '\uFEFF' + taskMarker + '\r\n# 自定义标题'), 'task')
+  assert.equal(exportKind('Concentus-1234567890123.md', 'ordinary content'), 'task')
+})
+
+async function fixture(t, after = 'export const total = 2', privacyRisk, privacy = {}) {
   const dir = await realpath(await mkdtemp(join(tmpdir(), 'concentus-preview-')))
   const root = join(dir, 'project')
   t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 3 }))
@@ -22,7 +31,7 @@ async function fixture(t, after = 'export const total = 2', privacyRisk) {
     return JSON.stringify({ summary: 'Updated', files: [{ path: 'sum.mjs', content: after }] })
   })
   const discover = t.mock.fn(async () => [{ id: 'codex', status: 'ready', verifiedModels: ['coder'] }])
-  const workspace = createWorkspace({ discover, invoke, privacyRisk }, undefined, dir)
+  const workspace = createWorkspace({ discover, invoke, privacyRisk, ...privacy }, undefined, dir)
   t.after(() => workspace.close())
   let id
   const request = (action, data = {}, emit) =>
@@ -65,6 +74,9 @@ test('exports require individual, current approval even when renamed or opened f
       }),
     ],
     'task.md': ['task', '# Concentus · synthneedle\n## Execution log\n'],
+    'english.md': ['task', '# Concentus · Parallel · Offline demo\r\n\r\nsynthneedle'],
+    'chinese.md': ['task', '# Concentus · 并行协作 · 离线演练\n\nsynthneedle'],
+    'marked.md': ['task', '# Concentus · 任务\n\n' + taskMarker + '\n\nsynthneedle'],
   }
   const paths = Object.keys(files)
   for (const [name, [, content]] of Object.entries(files)) await writeFile(join(root, name), content)
@@ -109,6 +121,22 @@ test('exports require individual, current approval even when renamed or opened f
   assert.equal(invoke.mock.callCount(), 0)
   await writeFile(join(root, paths[0]), files[paths[0]][1])
   await run(paths)
+  assert.equal(invoke.mock.callCount(), 1)
+})
+
+test('workspace flags proxy identifiers in included files and expires approvals after settings change', async (t) => {
+  let version = 'first'
+  const { preview, invoke, run, spec, request } = await fixture(t, undefined, undefined, {
+    privacyIdentity: (text) => text.includes('total = 1') || text.includes('do not send'),
+    privacyRevision: () => version,
+  })
+  assert.deepEqual(preview.fileRisks, [{ path: 'sum.mjs', risks: ['identity'] }])
+  assert.doesNotMatch(JSON.stringify(preview), /total = 1|do not send/)
+  version = 'second'
+  await assert.rejects(run(), { en: /settings changed/ })
+  assert.equal(invoke.mock.callCount(), 0)
+  const next = await request('preview', spec)
+  await run({ stamp: next.stamp })
   assert.equal(invoke.mock.callCount(), 1)
 })
 

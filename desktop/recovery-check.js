@@ -10,13 +10,15 @@ async function checkPrivateQuote(text) {
   for (let i = 0; i < 150 && !find('dialog[open] .browser-quote'); i++) await delay()
   const draft = find('.composer textarea')
   const label = find('.quote-host')?.textContent
-  const source = label === '已隐藏来源地址' ? '网页摘录' : label === 'Source address hidden' ? 'Web excerpt' : ''
+  const source =
+    label === '已隐藏来源地址' ? '网页摘录' : label === 'Source address hidden' ? 'Web excerpt' : ''
   if (!source || !draft || draft.value || find('.quote-text')?.value !== text) return false
   const apply = find('.quote-apply')
   if (!apply || apply.disabled) return false
   apply.click()
   for (let i = 0; i < 50 && (!draft.value || find('dialog[open]')); i++) await delay()
-  if (draft.value !== source + '\n> ' + text || find('[data-task-active]') || find('dialog[open]')) return false
+  if (draft.value !== source + '\n> ' + text || find('[data-task-active]') || find('dialog[open]'))
+    return false
   Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(draft, '')
   draft.dispatchEvent(new Event('input', { bubbles: true }))
   return true
@@ -478,6 +480,18 @@ async function checkRecovery(
       }
     })
     assert(book?.rows.length === 3 && book.rows[0].head.id === result.id, 'missing task index after recovery')
+    // Use the installed WebView against its restored IndexedDB and loopback
+    // service. A read-only check must neither select nor reveal chat content.
+    await click('.local-review > summary')
+    const scopes = document.querySelectorAll('.local-review .review-scope input')
+    assert(scopes.length >= 5 && Array.from(scopes).every((item) => !item.checked), 'unexpected review scope')
+    await click('.local-review .review-scope input')
+    await click('.local-review .run-review')
+    await element('.local-review .review-count')
+    const reviewed = document.querySelectorAll('.local-review .review-findings label')
+    assert(reviewed.length === 3 && history().length === 3, 'restored history review incomplete')
+    assert(!query('.local-review').textContent.includes(prompt), 'review revealed the original prompt')
+    assert(!query('.local-review .review-findings input:checked'), 'automatic cleanup selection')
     await click('dialog[open] .dialog-inner > .line > button.icon')
     await wait(() => !query('dialog[open]'), 'storage closing')
     // Exercise the packaged UI, authenticated local service and real scheduler.
@@ -516,6 +530,21 @@ async function checkRecovery(
       rows.some((r) => r.status === 'done' && r.final) && rows.at(-1)?.finished,
       'Auto final review missing',
     )
+    await click('aside nav button:first-child')
+    await click('button.temporary-toggle')
+    await wait(() => query('.temporary-toggle')?.getAttribute('aria-checked') === 'true', 'temporary mode')
+    const marker = 'desktop-undo-fixture-3310'
+    type(await element('.task-home .composer textarea'), marker)
+    await wait(() => query('.task-home .composer textarea')?.value === marker, 'temporary text')
+    await click('aside nav button:first-child')
+    await wait(() => query('.task-home .composer textarea')?.value === '', 'empty replacement task')
+    await click('button.temporary-toggle')
+    await wait(() => query('.temporary-toggle')?.getAttribute('aria-checked') === 'false', 'regular mode')
+    await click('.toast button')
+    await wait(() => query('.task-home .composer textarea')?.value === marker, 'undo content')
+    assert(query('.temporary-toggle').getAttribute('aria-checked') === 'true', 'undo lost temporary mode')
+    await window.concentusFlushHistory()
+    assert(!JSON.stringify(localStorage).includes(marker), 'temporary undo persisted text')
     return 'resumed'
   } catch (error) {
     return 'failed: ' + error.message

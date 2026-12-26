@@ -1,4 +1,5 @@
 import { MaterialSummary } from './MaterialSummary'
+import { usePrivacyRevision } from './privacySession'
 import { ApiSummary } from './ApiSummary'
 import { useState } from 'react'
 import { Play } from 'lucide-react'
@@ -48,6 +49,9 @@ function ResumeDialog({
   parts,
   close,
 }: ResumeProps & { close: () => void }) {
+  const stamp = usePrivacyRevision()
+  const [seen] = useState(stamp)
+  const [checked, setChecked] = useState(false)
   const [selected, setSelected] = useState('remaining')
   const [error, setError] = useState('')
   const { prompt, tokenLimit, demo } = source
@@ -163,7 +167,21 @@ function ResumeDialog({
       {demo ? (
         <MaterialSummary spec={{ ...source, steps: next }} />
       ) : (
-        <ApiSummary clients={clients} steps={next} prior={source.apiCalls} spec={source} context={context} />
+        <>
+          {(!stamp || seen !== stamp) && (
+            <p className="error" role="alert">
+              {t('连接已变化，请关闭后重新核对。', 'Connection changed. Close and review again.')}
+            </p>
+          )}
+          <ApiSummary
+            onChecked={setChecked}
+            clients={clients}
+            steps={next}
+            prior={source.apiCalls}
+            spec={source}
+            context={context}
+          />
+        </>
       )}
       <p>
         {t('每棒申请预算 ', 'Requested per step · ')}
@@ -229,7 +247,11 @@ function ResumeDialog({
         <button className="outline" onClick={close}>
           {t('取消', 'Cancel')}
         </button>
-        <button className="primary" onClick={start} disabled={!next.length || outdated}>
+        <button
+          className="primary"
+          onClick={start}
+          disabled={!next.length || outdated || (!demo && (!stamp || stamp !== seen || !checked))}
+        >
           {content ? t('确认续写', 'Confirm continuation') : t('确认继续', 'Confirm and resume')}
         </button>
       </div>

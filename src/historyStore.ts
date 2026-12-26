@@ -1,5 +1,6 @@
 import { decodeHistory, historyKey, type Run } from './data'
 import { mergeArchive } from '../shared/task-checkpoint.mjs'
+import { forgetDraftWrite } from './draftStorage'
 
 // A DOM storage read can see a new value before a second WebKit process can
 // recover it. Only publish a checkpoint after the database transaction commits.
@@ -7,6 +8,18 @@ import { mergeArchive } from '../shared/task-checkpoint.mjs'
 const store = 'history'
 const key = 'current'
 const revisionKey = 'concentus:history:revision'
+// Cross-store deletion cannot be atomic. Store a random receipt only, never
+// raw prompts, original record identifiers, filenames or credentials.
+const cleanupKey = 'cleanup-pending:v1'
+const followPrefix = 'concentus:draft:v1:follow:'
+let pendingCleanup = false
+export const awaitingCleanup = () => pendingCleanup
+export function orphanDraftKeys(rows: Run[]) {
+  const ids = new Set(rows.map((r) => r.id))
+  return Object.keys(localStorage).filter(
+    (k) => k.startsWith(followPrefix) && !ids.has(k.slice(followPrefix.length)),
+  )
+}
 let database: Promise<IDBDatabase> | undefined
 let committed: Run[] | undefined
 let isolated: unknown[] = []
@@ -171,7 +184,7 @@ const mirrorLimit = 256 * 1024
 type Entry = { head: Run; version: string; generation?: string; parts: number; bytes: number }
 export type HistoryIndex = { revision: string; rows: Entry[]; isolated?: number; pendingLegacy?: boolean }
 type Need = 'all' | string[]
-type Operation = 'cleanup' | 'reconcile'
+type Operation = 'cleanup' | 'reconcile' | 'restore'
 const unchecked = new WeakMap<Run[], number>()
 export const unverifiedCopies = (rows: Run[]) => unchecked.get(rows)
 export const historyCleanupVerified = (rows: Run[]) => unverifiedCopies(rows) === 0
@@ -213,6 +226,42 @@ export async function backupIsCurrent(rows: Run[]) {
   // Versioned records can be compared using the index alone.
   return sameHistory(rows, versions.has(rows) ? await changeHistory() : await backupHistory(rows))
 }
+
+// Scanning must not run migration, rewrite an old mirror or repair history.
+// Read only the selected bodies and verify their generation against the list
+// the user saw. Never expose this raw text to the rendering layer.
+export async function readForPrivacy(preview: Run[], ids: Set<string>) {
+  const db = await connect()
+  return new Promise<Map<string, string>>((resolve, reject) => {
+    const tx = db.transaction(store, 'readonly')
+    const table = tx.objectStore(store)
+    const index = table.get(indexKey)
+    const chunks = new Map<string, string[]>()
+    index.onsuccess = () => {
+      const book = index.result as HistoryIndex | undefined
+      if (!book || book.revision !== versions.get(preview)) return tx.abort()
+      for (const entry of book.rows) {
+        const id = entry.head.id
+        if (!ids.has(id)) continue
+        if (!Number.isSafeInteger(entry.parts) || entry.parts < 1 || entry.parts > 2048) return tx.abort()
+        const fields = [JSON.stringify(entry.head), '\n']
+        chunks.set(id, fields)
+        for (let i = 0; i < entry.parts; i++) {
+          const request = table.get(bodyKey(entry, i))
+          request.onsuccess = () => {
+            if (typeof request.result !== 'string') return tx.abort()
+            fields.push(request.result)
+          }
+        }
+      }
+    }
+    tx.oncomplete = () => {
+      if (chunks.size !== ids.size) return reject(new HistoryConflict())
+      resolve(new Map([...chunks].map(([id, parts]) => [id, parts.join('')])))
+    }
+    tx.onabort = () => reject(new HistoryConflict())
+  })
+}
 export function historySize(rows: Run[]) {
   return rows.reduce(
     (sum, r) => sum + (entries.get(r)?.bytes ?? new Blob([JSON.stringify(r)]).size),
@@ -253,7 +302,12 @@ function headline(run: Run): Run {
     ...(thread && {
       thread: { question: thread.question, turns: [], ...(thread.parentId && { parentId: thread.parentId }) },
     }),
-    results: results.map(({ status, final, note }) => ({ status, final, ...(note && { note: '…' }) })),
+    results: results.map(({ status, final, note, privacyRemoved }) => ({
+      status,
+      final,
+      ...(note && { note: '…' }),
+      ...(privacyRemoved && { privacyRemoved: true }),
+    })),
   }
 }
 function bodyKey(record: Entry, i: number) {
@@ -335,6 +389,25 @@ function removeBody(table: IDBObjectStore, row: Entry) {
     for (let i = 0; i < row.parts; i++) table.delete(bodyKey(row, i))
 }
 
+// Called while holding the same run lock as a restore or cleanup. A late
+// acknowledgement from an old window cannot cancel a more recent receipt.
+function acknowledge(db: IDBDatabase, nonce: string) {
+  return new Promise<boolean>((resolve) => {
+    const tx = db.transaction(store, 'readwrite', { durability: 'strict' })
+    const table = tx.objectStore(store)
+    const check = table.get(cleanupKey)
+    let matched = false
+    check.onsuccess = () => {
+      if (check.result === nonce) {
+        table.delete(cleanupKey)
+        matched = true
+      }
+    }
+    tx.oncomplete = () => resolve(matched)
+    tx.onabort = () => resolve(false)
+  })
+}
+
 // Only repair the local store. Backups supplied by the user must still pass
 // the strict merge checks. A broken link must never dispatch another call.
 function brokenLink(rows: Run[]) {
@@ -370,12 +443,14 @@ async function transact(
   clearIsolated = false,
   need: Need = [],
   operation?: Operation,
+  approvedDrafts?: ReadonlyMap<string, string | null>,
 ): Promise<Run[]> {
   const db = await connect()
   return new Promise((resolve, reject) => {
     const tx = db.transaction(store, 'readwrite', { durability: 'strict' })
     const table = tx.objectStore(store)
     const previous = table.get('unreadable')
+    const receipt = table.get(cleanupKey)
     const prior = table.get(key)
     const index = table.get(indexKey)
     let rejected: unknown[] = []
@@ -385,6 +460,7 @@ async function transact(
     let pending = false
     let indexVerified = false
     let removedIds: string[] = []
+    let cleanupNonce = ''
     let recovered: ReturnType<typeof legacy> | undefined
     let legacyRows: Run[] | undefined
     let error: unknown
@@ -440,6 +516,14 @@ async function transact(
           if (book) versions.set(rows, book.revision)
           rejected = clearIsolated ? [] : [...(Array.isArray(saved) ? saved : []), ...damaged]
           next = edit ? edit(rows) : rows
+          if (operation === 'restore' || recovered) {
+            // Old backups do not contain follow-up drafts. Never silently
+            // attach an abandoned local draft just because its ID matches.
+            const oldIds = new Set(before.map((r) => r.head.id))
+            for (const run of next)
+              if (!oldIds.has(run.id) && localStorage.getItem(followPrefix + run.id) !== null)
+                throw new HistoryConflict('orphan')
+          }
           changed =
             !!edit || !!recovered || original !== undefined || !!damaged.length || (!book && rows.length > 0)
           if (changed) {
@@ -461,8 +545,10 @@ async function transact(
               { revision, rows: written, isolated: rejected.length, ...(pending && { pendingLegacy: true }) },
               indexKey,
             )
+            removedIds = [...old.keys()]
             if (operation === 'cleanup') {
-              removedIds = [...old.keys()]
+              cleanupNonce = crypto.randomUUID()
+              table.put(cleanupNonce, cleanupKey)
               // Check the committed index and absence of retired body
               // chunks without loading another full copy of the archive.
               const check = table.get(indexKey)
@@ -579,12 +665,13 @@ async function transact(
       }
       reject(error ?? tx.error ?? Error('History write interrupted'))
     }
-    tx.oncomplete = () => {
+    tx.oncomplete = async () => {
       clearTimeout(timer)
       // Retain the lightweight index, not the content of a previous global search or export.
       committed = total > mirrorLimit ? overview(next, need) : next
       isolated = rejected
       pendingLegacy = pending
+      pendingCleanup = !!receipt.result || !!cleanupNonce
       if (!pending && (initialized || changed)) {
         const raw = total <= mirrorLimit && !next.some(isSummary) ? JSON.stringify(next) : null
         let uncertain = Number(!indexVerified)
@@ -598,20 +685,39 @@ async function transact(
         } catch {
           uncertain++
         }
-        if (operation === 'cleanup') {
-          // The view also retires drafts on history updates. Check persisted
-          // copies here, before acknowledging the operation to the user.
-          for (const id of removedIds) {
-            const key = 'concentus:draft:v1:follow:' + id
+        if (operation === 'cleanup' || removedIds.length) {
+          // Include explicitly approved drafts in the same cleanup receipt.
+          // A changed value belongs to the editor and must not be removed.
+          const targets = new Set(removedIds.map((id) => followPrefix + id))
+          for (const name of approvedDrafts?.keys() ?? []) targets.add(name)
+          for (const key of targets) {
             try {
-              if (localStorage.getItem(key) === null) continue
+              const existing = localStorage.getItem(key)
+              if (approvedDrafts && approvedDrafts.get(key) !== existing) {
+                uncertain++
+                continue
+              }
+              forgetDraftWrite(key.slice('concentus:draft:v1:'.length))
+              if (existing === null) continue
               localStorage.removeItem(key)
               if (localStorage.getItem(key) !== null) uncertain++
             } catch {
               uncertain++
             }
           }
-          unchecked.set(committed, uncertain)
+          if (operation === 'cleanup') {
+            try {
+              uncertain += orphanDraftKeys(next).filter((k) => !targets.has(k)).length
+              if (!uncertain) {
+                pendingCleanup = !(await acknowledge(db, cleanupNonce))
+                if (pendingCleanup) uncertain++
+              }
+            } catch {
+              uncertain++
+            }
+            unchecked.set(committed, uncertain)
+            window.dispatchEvent(new Event('concentus:cleanup-status'))
+          }
         }
       }
       if (changed) {
@@ -638,8 +744,14 @@ async function transact(
 // write transactions across other windows, even when Web Locks is unavailable.
 let queue: Promise<void> = Promise.resolve()
 let lastSaved = true
-export function changeHistory(edit?: Edit, clearIsolated = false, need: Need = [], operation?: Operation) {
-  const result = queue.then(() => transact(edit, clearIsolated, need, operation))
+export function changeHistory(
+  edit?: Edit,
+  clearIsolated = false,
+  need: Need = [],
+  operation?: Operation,
+  approvedDrafts?: ReadonlyMap<string, string | null>,
+) {
+  const result = queue.then(() => transact(edit, clearIsolated, need, operation, approvedDrafts))
   queue = result.then(
     () => {
       if (edit && !operation) lastSaved = true

@@ -7,7 +7,7 @@ const { tmpdir } = require('node:os')
 const { join } = require('node:path')
 const { chromium } = require('playwright-core')
 
-async function check(english) {
+async function check(english, traceMarker = '') {
   const messages = english
     ? {
         solo: 'Our doors open Saturday.',
@@ -53,7 +53,7 @@ async function check(english) {
               counter: messages.before,
               before: messages.before,
               after: messages.after,
-              reason: messages.reason,
+              reason: traceMarker ? 'Authorization: Bearer ' + traceMarker : messages.reason,
             },
           ]) +
           '</concentus-review>'
@@ -144,6 +144,45 @@ async function check(english) {
       .waitFor()
     assert.equal(calls.length, 1)
     await confirm.click()
+    if (traceMarker) {
+      await page
+        .getByText(/未保存原文/)
+        .first()
+        .waitFor()
+      await page.waitForFunction(() =>
+        localStorage.getItem('concentus:history:v1')?.includes('"privacyRemoved":true'),
+      )
+      await page.evaluate(() => window.concentusFlushHistory())
+      const persisted = await page.evaluate(async () => {
+        const rows = await new Promise((resolve, reject) => {
+          const request = indexedDB.open('concentus-history')
+          request.onerror = () => reject(request.error)
+          request.onsuccess = () => {
+            const db = request.result
+            const query = db.transaction('history').objectStore('history').getAll()
+            query.onsuccess = () => resolve(query.result)
+            query.onerror = () => reject(query.error)
+            db.close()
+          }
+        })
+        return JSON.stringify([rows, localStorage])
+      })
+      assert.ok(!persisted.includes(traceMarker))
+      await page.reload()
+      await l('.history-entry > button:first-child').first().click()
+      await page
+        .getByText(/未保存原文/)
+        .first()
+        .waitFor()
+      assert.ok(!(await page.locator('body').textContent()).includes(traceMarker))
+      const download = page.waitForEvent('download')
+      await btn('导出').click()
+      const text = await require('node:fs/promises').readFile(await (await download).path(), 'utf8')
+      assert.ok(!text.includes(traceMarker))
+      assert.deepEqual(errors, [])
+      console.log('PASS structured review trace omitted from task storage, mirror, reload and Markdown')
+      return
+    }
     await l('.chat-latest .final-answer .turn-response').filter({ hasText: messages.after }).waitFor()
     assert.equal(calls.length, 4)
     assert.deepEqual(new Set(calls.slice(1, 3).map((c) => c.provider)), new Set(['codex', 'agy']))
@@ -178,6 +217,7 @@ async function check(english) {
 }
 check(false)
   .then(() => check(true))
+  .then(() => check(false, 'synthetic-trace-review-3310'))
   .catch((e) => {
     console.error(e)
     process.exitCode = 1

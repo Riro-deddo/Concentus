@@ -301,10 +301,17 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
         )}
       </p>
       <p>
+        <b>{t('接收范围与清理', 'Recipients and cleanup')}</b>{' '}
+        {t(
+          '确认时查看模型、会话账号代号、线路和资料。连接变化后请重新核对。追问的脱敏副本不带旧对话。打开「设置 → 本地存储 → 本地隐私体检」选择记录并预览删除范围。手选导出文件只检查。',
+          'Review models, session account labels, routes and materials at confirmation. Check again after a connection change. Redacted follow-ups omit past turns. Open Settings → Local storage → Local privacy review to select records and preview deletion. Manually selected exports are read-only.',
+        )}
+      </p>
+      <p>
         <b>{t('隐私检查中心', 'Privacy center')}</b>{' '}
         {t(
-          '在设置中检查日志片段，或选择已保存并启用代理的 API，点击「检测出口 IP」。GeoJS 会看到本次查询的出口 IP，位置为估算。分流或轮换代理访问模型时，出口可能不同。确认任务时可展开「发送预览」，检查时区、路径和资料范围。',
-          'In Settings, check a log excerpt locally or select an API with an enabled, saved proxy and click Check exit IP. GeoJS sees the exit IP for this lookup. Location is approximate. Split or rotating routes can differ for model traffic. At confirmation, open Send preview to review time zones, paths and shared material.',
+          '在设置中查看本次联网活动，暂停可选后台同步，检查日志片段，或选择已保存并启用代理的 API，点击「检测出口 IP」。GeoJS 会看到本次查询的出口 IP，位置为估算。分流或轮换代理访问模型时，出口可能不同。确认任务时可展开「发送预览」，检查时区、路径和资料范围。',
+          'In Settings, review network activity, pause optional background sync, check a log excerpt locally or select an API with an enabled, saved proxy and click Check exit IP. GeoJS sees the exit IP for this lookup. Location is approximate. Split or rotating routes can differ for model traffic. At confirmation, open Send preview to review time zones, paths and shared material.',
         )}
       </p>
       <p>

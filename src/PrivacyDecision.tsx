@@ -1,31 +1,55 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useState } from 'react'
 import { t } from './i18n'
 import type { Spec } from './data'
 import { scanPrivacy } from '../shared/privacy-review.mjs'
-import { blockedFields, sanitizedCopy } from './privacyGate'
+import { maxPrompt } from '../shared/conversation.mjs'
+import { usePrivacyRevision } from './privacySession'
+import { inspectFields, sanitizedCopy } from './privacyGate'
 import { recordPrivacyEvent } from './privacyEvents'
 
-export type Decision = { text: string[]; hidden: Set<string>; failed?: boolean }
+export type Decision = {
+  text: string[]
+  hidden: Set<string>
+  identity: Set<string>
+  retry?: () => void
+  failed?: boolean
+}
 
 export function useDecision(texts: string[], provided?: Decision | null) {
-  const [result, set] = useState<Decision>()
-  const key = JSON.stringify(texts)
+  const [result, set] = useState<Decision & { key: string }>()
+  const [generation, bump] = useState(0)
+  const stamp = usePrivacyRevision()
+  const key = JSON.stringify([texts, stamp, generation])
   useEffect(() => {
     if (provided !== undefined || !texts.length) return
     const controller = new AbortController()
-    const text: string[] = JSON.parse(key)
-    blockedFields(text, AbortSignal.any([controller.signal, AbortSignal.timeout(8000)])).then(
-      (flags) => {
-        if (!controller.signal.aborted) set({ text, hidden: new Set(text.filter((_, i) => flags[i])) })
+    const [text]: [string[]] = JSON.parse(key)
+    inspectFields(text, AbortSignal.any([controller.signal, AbortSignal.timeout(8000)])).then(
+      ({ blocked: flags, identity }) => {
+        if (!controller.signal.aborted)
+          set({
+            key,
+            text,
+            identity: new Set(text.filter((_, i) => identity[i])),
+            hidden: new Set(text.filter((_, i) => flags[i])),
+          })
       },
       () => {
-        if (!controller.signal.aborted) set({ text, hidden: new Set(text), failed: true })
+        if (!controller.signal.aborted)
+          set({
+            key,
+            text,
+            identity: new Set(),
+            hidden: new Set(text),
+            failed: true,
+            retry: () => bump((v) => v + 1),
+          })
       },
     )
     return () => controller.abort()
   }, [key, provided !== undefined])
   if (provided !== undefined) return provided ?? undefined
-  if (result && JSON.stringify(result.text) === key) return result
+  if (result && result.key === key) return result
 }
 
 export function PrivacyDecision({
@@ -42,11 +66,11 @@ export function PrivacyDecision({
   onEditing: (v: boolean) => void
 }) {
   const [copy, setCopy] = useState<Spec>()
-  useEffect(() => {
+  useLayoutEffect(() => {
     onEditing(!!copy)
   }, [!!copy, onEditing])
   const blocked = !!decision?.hidden.size
-  const risks = decision?.text.some((text) => scanPrivacy(text).length > 0)
+  const risks = !!decision?.identity.size || decision?.text.some((text) => scanPrivacy(text).length > 0)
   useEffect(() => {
     if (!temporary && decision && !decision.failed && (blocked || risks))
       recordPrivacyEvent(blocked ? 'blocked' : 'warning')
@@ -55,10 +79,10 @@ export function PrivacyDecision({
   if (decision.failed)
     return (
       <p className="error" role="alert">
-        {t(
-          '本机检查未完成，已暂停发送。请关闭后重试。',
-          'Local check incomplete. Sending paused. Close and retry.',
-        )}
+        {t('本机检查未完成，已暂停发送。', 'Local check incomplete. Sending paused.')}
+        <button type="button" className="text retry-privacy" onClick={decision.retry}>
+          {t('重新检查', 'Retry check')}
+        </button>
       </p>
     )
   if (!risks && !blocked) return null
@@ -73,7 +97,7 @@ export function PrivacyDecision({
         <button
           type="button"
           className="outline redact-copy"
-          onClick={() => setCopy(sanitizedCopy(review, decision.hidden))}
+          onClick={() => setCopy(sanitizedCopy(review, new Set([...decision.hidden, ...decision.identity])))}
         >
           {t('生成脱敏副本', 'Make a redacted copy')}
         </button>
@@ -81,8 +105,8 @@ export function PrivacyDecision({
         <>
           <small>
             {t(
-              '含凭据的字段整项移除，其他风险按行移除。请补全任务并核对资料。此副本独立发送，不保留原对话关联。',
-              'Fields containing credentials and lines with other risks are removed. Check the task and materials. This copy starts a separate conversation.',
+              '仅保留本次问题和资料，移除上文、含凭据或代理标识的字段和其他风险行。请补全任务并核对资料。',
+              'Only this question and its materials carry over. Prior turns, fields with credentials or proxy identifiers and other risky lines are removed. Check the copy.',
             )}
           </small>
           <textarea
@@ -91,6 +115,13 @@ export function PrivacyDecision({
             value={copy.prompt}
             onChange={(e) => setCopy({ ...copy, prompt: e.target.value })}
           />
+          {copy.prompt.trim().length > maxPrompt && (
+            <small role="alert">
+              {t('请缩短副本至 ', 'Shorten this copy to ')}
+              {maxPrompt}
+              {t(' 字以内。', ' characters or fewer.')}
+            </small>
+          )}
           {[copy.sharedMaterial, ...copy.steps.map((s) => s.material)].filter(Boolean).map((text, i) => (
             <pre key={i}>{text}</pre>
           ))}
@@ -101,9 +132,11 @@ export function PrivacyDecision({
             <button
               type="button"
               className="outline use-redacted"
-              disabled={!copy.prompt.replace(/\[已移除\]|\[Removed\]/g, '').trim()}
+              disabled={
+                copy.prompt.trim().length > maxPrompt ||
+                !copy.prompt.replace(/\[已移除\]|\[Removed\]/g, '').trim()
+              }
               onClick={() => {
-                if (!temporary) recordPrivacyEvent('redacted')
                 setCopy(undefined)
                 replace(copy)
               }}

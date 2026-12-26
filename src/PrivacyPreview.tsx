@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useLayoutEffect, useState, type ReactNode } from 'react'
 import { scanPrivacy, type PrivacyRisk } from '../shared/privacy-review.mjs'
 import { isCloud, isWeb, sources, type Provider } from './data'
 import { t } from './i18n'
@@ -18,6 +18,7 @@ type Props = {
   fields: PrivacyField[]
   note?: string
   children?: ReactNode
+  onChecked?: (ok: boolean) => void
   edit?: () => void
 }
 
@@ -39,6 +40,7 @@ export function riskLabel(risk: PrivacyRisk) {
     path: t('本机路径', 'Local path'),
     network: t('局域网地址', 'Local network address'),
     timezone: t('时区或 UTC 偏移', 'Time zone or UTC offset'),
+    identity: t('代理标识', 'Proxy identifier'),
     credential: t('疑似凭据', 'Possible credential'),
   }[risk]
 }
@@ -53,8 +55,18 @@ function reviewFields({ providers, fields, decision }: Props) {
       if (decision?.hidden.has(text) && !decision.failed) found.add('credential')
       return {
         title: label + (provider ? ' · ' + providerName(provider) : ''),
-        text: !decision || found.has('credential') || decision.hidden.has(text) ? undefined : text,
-        warning: [...found].map(riskLabel).join(t('、', ', ')),
+        text:
+          !decision ||
+          decision.identity.has(text) ||
+          found.has('identity') ||
+          found.has('credential') ||
+          decision.hidden.has(text)
+            ? undefined
+            : text,
+        warning: [
+          ...[...found].map(riskLabel),
+          ...(decision?.identity.has(text) ? [t('含代理标识', 'Contains a proxy identifier')] : []),
+        ].join(t('、', ', ')),
       }
     })
 }
@@ -67,11 +79,36 @@ export function PrivacyPreview(props: Props) {
     props.fields.filter((f) => !f.provider || providers.includes(f.provider)).map((f) => f.text),
     props.decision,
   )
+  const relevant = props.fields.filter((f) => !f.provider || providers.includes(f.provider))
+  const ok =
+    !relevant.some((f) => f.risks?.includes('credential')) &&
+    (!relevant.some((f) => f.text) || (!!check && !check.failed && !check.hidden.size))
+  const checked = props.onChecked
+  useLayoutEffect(() => {
+    checked?.(ok)
+    return () => checked?.(false)
+  }, [checked, ok])
   if (!providers.length) return null
   const fields = reviewFields({ ...props, decision: check })
   const warnings = new Set(fields.filter((f) => f.warning).map((f) => f.title + ' · ' + f.warning))
   return (
     <section className="privacy-preview">
+      {props.decision === undefined && props.onChecked && !ok && (
+        <p className="error" role="status">
+          {check?.failed ? (
+            <>
+              {t('本机检查未完成，已暂停发送。', 'Local check incomplete. Sending paused.')}
+              <button type="button" className="text retry-privacy" onClick={check.retry}>
+                {t('重新检查', 'Retry check')}
+              </button>
+            </>
+          ) : check || !relevant.some((f) => f.text) ? (
+            t('检测到疑似凭据，请修改后重试。', 'Possible credential. Edit and try again.')
+          ) : (
+            t('正在本机检查…', 'Checking locally…')
+          )}
+        </p>
+      )}
       {warnings.size > 0 && (
         <div className="privacy-warning" role="status">
           {t(
@@ -126,7 +163,10 @@ export function PrivacyPreview(props: Props) {
                     <small>
                       {!check || check.failed
                         ? t('待本机检查，内容已隐藏。', 'Content hidden pending local checks.')
-                        : t('疑似含凭据，已隐藏此项。', 'Field hidden because it may contain a credential.')}
+                        : t(
+                            '疑似含凭据或代理标识，已隐藏此项。',
+                            'Possible credential or proxy identifier. Field hidden.',
+                          )}
                     </small>
                   ) : (
                     text && <pre dir="auto">{text}</pre>

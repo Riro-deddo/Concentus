@@ -1,4 +1,7 @@
-import { useState, type ReactNode } from 'react'
+import { usePrivacyRevision } from './privacySession'
+import { recordPrivacyEvent } from './privacyEvents'
+import { scanPrivacy } from '../shared/privacy-review.mjs'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { autoDescription, type autoPlan } from '../shared/auto-plan.mjs'
 import { exceedsLegacyCapacity } from '../shared/web-tasks.mjs'
 import {
@@ -24,6 +27,9 @@ import type { useBudgetPlan } from './useWorkspacePlan'
 
 type Props = {
   review: Spec
+  redacted?: boolean
+  scopeChanged?: boolean
+  applyCopy: (s: Spec) => void
   temporary?: boolean
   setReview: (s: Spec | null) => void
   missing: Step[]
@@ -50,6 +56,9 @@ type Props = {
 
 export default function RunReview({
   review,
+  redacted,
+  scopeChanged,
+  applyCopy,
   temporary,
   setReview,
   missing,
@@ -73,6 +82,9 @@ export default function RunReview({
   reviewNote,
   submit,
 }: Props) {
+  const stamp = usePrivacyRevision()
+  const [seen, markSeen] = useState({ stamp, clients })
+  const changed = !review.demo && (!stamp || seen.stamp !== stamp)
   const [consent, setConsent] = useState<Spec>()
   const leadMissing = !!review.team && !only.includes(review.steps[review.team.lead])
   const localPlan = review.team?.auto ? 1 : 0
@@ -87,7 +99,8 @@ export default function RunReview({
     calls.length,
     budgetPlan.plan?.budget.calls ?? Infinity,
   )
-  const confirmRecipients = !!review && (cascading(review) || (review.automatic && hasInputs(review)))
+  const confirmRecipients =
+    !!review && (scopeChanged || cascading(review) || (review.automatic && hasInputs(review)))
   const proposedPlan = review?.automatic ? plan : undefined
   const approvedBackup =
     allowCorrection &&
@@ -103,7 +116,42 @@ export default function RunReview({
   const texts = outboundFields({ spec: review, steps: recipients }).map((f) => f.text)
   const decision = useDecision(missing.length || review.demo ? [] : texts)
   const [editingCopy, setEditingCopy] = useState(false)
-  const [copied, setCopied] = useState<Spec>()
+  const freshCopy = useRef(false)
+  const passed =
+    decision &&
+    !decision.failed &&
+    !decision.hidden.size &&
+    !decision.identity.size &&
+    !decision.text.some((text) => scanPrivacy(text).length)
+  useEffect(() => {
+    if (redacted && passed && freshCopy.current && !changed) {
+      freshCopy.current = false
+      if (!temporary) recordPrivacyEvent('redacted')
+    }
+  }, [redacted, passed, temporary, changed])
+  const changes = [...new Set(recipients.map((s) => s.provider))].flatMap((id) => {
+    const before = seen.clients.find((c) => c.id === id)?.apiStatus
+    const after = clients.find((c) => c.id === id)?.apiStatus
+    if (!before || !after) return []
+    const name = display(recipients.find((s) => s.provider === id)!) + ' · '
+    const diff: string[] = []
+    if (before.accountLabel !== after.accountLabel) diff.push(name + t('账号已更换', 'Account changed'))
+    if (before.enabled !== after.enabled)
+      diff.push(
+        name +
+          (after.enabled
+            ? t('将使用自定义代理', 'Will use a custom proxy')
+            : t('将沿用当前网络', 'Will use the current network')),
+      )
+    else if (before.revision !== after.revision)
+      diff.push(
+        name +
+          (after.enabled
+            ? t('代理或限额已变化', 'Proxy or limits changed')
+            : t('连接设置已变化', 'Connection settings changed')),
+      )
+    return diff
+  })
   const manual = calls.filter((s) => isWeb(s.provider)).length
   const fixedManual = fixed.filter((s) => isWeb(s.provider)).length
   const manualCount = Math.min(manual, budget - fixed.length + fixedManual)
@@ -164,6 +212,51 @@ export default function RunReview({
         </>
       ) : (
         <>
+          {changed && (
+            <div className="privacy-decision" role="alert">
+              <b>
+                {t(
+                  '连接或网络设置已变化，原确认已失效。',
+                  'Connections or network settings changed. Previous approval expired.',
+                )}
+              </b>
+              {changes.map((line) => (
+                <small key={line}>{line}</small>
+              ))}
+              {!stamp ? (
+                <small>
+                  {t(
+                    '请刷新本机服务，重新确认连接。',
+                    'Refresh the local service and check your connections.',
+                  )}
+                </small>
+              ) : hasInputs(review) ? (
+                <button className="outline" onClick={() => setReview(null)}>
+                  {t('返回编辑并核对资料', 'Edit and review materials')}
+                </button>
+              ) : (
+                <button
+                  className="outline review-route-again"
+                  disabled={!stamp}
+                  onClick={() => {
+                    markSeen({ stamp, clients })
+                    setConsent(undefined)
+                    setAllowCorrection(false)
+                  }}
+                >
+                  {t('重新核对当前连接', 'Review current connections')}
+                </button>
+              )}
+            </div>
+          )}
+          {scopeChanged && (
+            <p role="status">
+              {t(
+                '任务已重新规划，接收模型或调用范围有变化。请核对下方名单和预算。',
+                'Replanned. Recipients or calls changed. Check the list and budget below.',
+              )}
+            </p>
+          )}
           {proposedPlan && (
             <p className="auto-plan">
               {t('自动 · ', 'Auto · ')}
@@ -219,18 +312,19 @@ export default function RunReview({
           )}
           {!review.demo && (
             <PrivacyDecision
+              key={stamp}
               review={review}
               decision={decision}
               temporary={temporary}
               onEditing={setEditingCopy}
               replace={(next) => {
-                setCopied(next)
-                setReview(next)
+                freshCopy.current = true
+                applyCopy(next)
                 setConsent(undefined)
               }}
             />
           )}
-          {copied === review && (
+          {redacted && passed && !changed && (
             <p role="status">{t('已改用副本，将按下方内容执行。', 'Using the reviewed copy below.')}</p>
           )}
           <ApiSummary
@@ -248,15 +342,17 @@ export default function RunReview({
                 checked={consent === review}
                 onChange={(e) => setConsent(e.target.checked ? review : undefined)}
               />
-              {review.automatic
-                ? t(
-                    '确认本次资料接收范围，允许回复在以下模型间流转：',
-                    'Confirm the material scope and allow replies to circulate among these models · ',
-                  ) + review.steps.map(display).join(t('、', ', '))
-                : t(
-                    '允许回复和交接内容在本组内流转。',
-                    'Allow answers and handoffs to circulate in this group.',
-                  )}
+              {scopeChanged
+                ? t('我已核对新的接收范围和调用预算。', 'I reviewed the new recipients and call budget.')
+                : review.automatic
+                  ? t(
+                      '确认本次资料接收范围，允许回复在以下模型间流转：',
+                      'Confirm the material scope and allow replies to circulate among these models · ',
+                    ) + review.steps.map(display).join(t('、', ', '))
+                  : t(
+                      '允许回复和交接内容在本组内流转。',
+                      'Allow answers and handoffs to circulate in this group.',
+                    )}
             </label>
           )}
           <TokenEstimate
@@ -507,6 +603,7 @@ export default function RunReview({
             <button
               className="primary"
               disabled={
+                changed ||
                 editingCopy ||
                 (!review.demo && (!decision || decision.failed || !!decision.hidden.size)) ||
                 budgetPlan.blocked ||

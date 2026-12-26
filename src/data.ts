@@ -252,6 +252,7 @@ export const sideBrowser = 'https://side-browser.concentus.invalid/'
 export type Provider = keyof typeof sources
 export type Client = {
   apiStatus?: {
+    accountLabel?: string
     enabled: boolean
     autoRefresh: boolean
     paused: boolean
@@ -382,6 +383,7 @@ export type Result = {
   trace?: import('../shared/review-trace.mjs').TraceEntry[]
   status: 'waiting' | 'running' | 'done' | 'error' | 'skipped' | 'stopped' | 'handoff'
   attempted?: boolean
+  privacyRemoved?: boolean
   duplicateOf?: number
   sequence?: number
   tasks?: string[]
@@ -658,6 +660,7 @@ export async function stream(
     routes: Record<string, string>
     part: number
   },
+  routeStamp?: string,
 ) {
   // An older server must reject the new route instead of silently running independent calls.
   const path = spec.limits
@@ -686,6 +689,7 @@ export async function stream(
           apiApproval: { ...approval, part: approval.part++ },
         }),
       ...(materialKey && (spec.sharedMaterial || spec.steps.some((s) => s.material)) && { materialKey }),
+      ...(routeStamp && !spec.demo && { routeStamp }),
       executionDetails: true,
       ...(!spec.demo && !spec.team && spec.mode !== 'relay' && { streamAnswers: true }),
       ...(spec.limits && { budgetStamp }),
@@ -732,6 +736,7 @@ function validResult(row: Result) {
     [
       row.attempted,
       row.carried,
+      row.privacyRemoved,
       row.compacted,
       row.exhausted,
       row.limitApplied,

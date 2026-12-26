@@ -226,6 +226,8 @@ export function createBoardService({
   const starting = new Set()
   const stampKey = randomUUID()
   const privateMessage = (text) => (clients.privacyRisk ?? sensitiveText)(text)
+  const identities = (board) =>
+    board.messages.filter((m) => clients.privacyIdentity?.(m.text)).map((m) => m.id)
   function noSecret(text, t) {
     if (typeof text === 'string' && privateMessage(text))
       throw new Notice(
@@ -388,7 +390,11 @@ export function createBoardService({
           noSecret(prompt, t)
           for (const message of source) {
             noSecret(message.text, t)
-            if (!s.reviewed.get(id)?.has(message.id) && scanPrivacy(message.text).length)
+            const reviewed = s.reviewed.get(id)?.get(message.id) ?? []
+            if (
+              scanPrivacy(message.text).some((risk) => !reviewed.includes(risk)) ||
+              (clients.privacyIdentity?.(message.text) && !reviewed.includes('identity'))
+            )
               throw new Notice(
                 t(
                   '发现新增敏感内容或接收范围变化。已暂停，未发送本条留言，请重新核对并启动。',
@@ -480,6 +486,7 @@ export function createBoardService({
   function present(project, board, s, owner) {
     // Older boards may predate credential checks or a newly connected account.
     const hidden = []
+    const identity = identities(board)
     for (const m of board.messages) {
       if (!privateMessage(m.text)) continue
       m.text = '••••••'
@@ -495,6 +502,7 @@ export function createBoardService({
     return {
       board,
       ...(hidden.length && { hidden: hidden.join(',') }),
+      ...(identity.length && { identity: identity.join(',') }),
       active,
       mine: active && owner === s.owner,
       connectionStamp: connectionStamp(project, board.members),
@@ -601,8 +609,17 @@ export function createBoardService({
         if (prior.messages.length >= 500) throw new Notice(full(t))
         if (once && !nextTurn(prior, null, 0))
           throw new Notice(t('暂无未读留言。', 'There are no unread messages.'))
-        const reviewed = queuedRisks(prior, once)
-        if (reviewed.size && body.reviewedQueue !== true)
+        const identity = identities(prior)
+        const reviewed = queuedRisks(prior, once, undefined, new Set(identity))
+        // A proxy can be changed without editing any messages. Only ask for
+        // fresh approval when the reviewed queue actually includes its ID.
+        const identityInQueue = [...reviewed.values()].some((messages) =>
+          [...messages.values()].some((risks) => risks.includes('identity')),
+        )
+        if (
+          (reviewed.size && body.reviewedQueue !== true) ||
+          (identityInQueue && body.identity !== identity.join(','))
+        )
           throw new Notice(
             t('请重新检查待发送留言和接收成员。', 'Review pending messages and recipients again.'),
           )

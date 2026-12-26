@@ -4,6 +4,8 @@ import { ArrowUpRight, ArrowRight, ClipboardPaste, Copy, Check } from 'lucide-re
 import { cloud, display, isWeb, sideBrowser, web, type Web, type Run } from './data'
 import { contentKey } from '../shared/live-policy.mjs'
 import { useQuoteTarget } from './BrowserQuote'
+import { WebNotice, redactedWebText, useWebReview } from './WebReview'
+import { recordPrivacyEvent } from './privacyEvents'
 
 const linkProps = { target: '_blank', rel: 'noopener noreferrer' }
 
@@ -181,8 +183,14 @@ export function WebReply({ drafts, setDraft, submit, provider, prompt, index, ru
     reply: true,
   })
   const details = useRef<HTMLDetailsElement>(null)
-  const [copied, setCopied] = useState(false)
-  const [note, setNote] = useState('')
+  const [replacement, setReplacement] = useState<{ source: string; text: string }>()
+  const taskText = replacement?.source === prompt ? replacement.text : prompt
+  const task = useWebReview(taskText)
+  const [editing, setEditing] = useState<{ source: typeof task.source; text: string }>()
+  const editor = editing?.source === task.source ? editing : undefined
+  const [notice, setNotice] = useState<{ source: typeof task.source; copied: boolean }>()
+  const copied = notice?.source === task.source && notice.copied
+  const canCopy = !editor && task.ready
   const [pasteError, setPasteError] = useState('')
   const [skip, confirmSkip] = useState(false)
   const limit = 1024 * 1024
@@ -199,24 +207,26 @@ export function WebReply({ drafts, setDraft, submit, provider, prompt, index, ru
       (row, i) =>
         i > 0 && i !== index && row.status === 'done' && !!row.output && contentKey(row.output) === key,
     )
-  const pastedTask = !!reply.trim() && reply.trim() === prompt.trim()
+  const pastedTask = !!reply.trim() && (reply.trim() === prompt.trim() || reply.trim() === taskText.trim())
   const last = run.team?.live && opinion && index > speakers ? run.results[index - speakers] : undefined
   const tooLarge = reply.length > limit / 4 && new TextEncoder().encode(reply).length > limit
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(prompt)
-      setCopied(true)
-      setNote(t('任务已复制。', 'Task copied.'))
-    } catch {
-      setCopied(false)
-      if (details.current) details.current.open = true
-      setNote(
-        t(
-          '浏览器未允许复制。请手动复制下方任务。',
-          'Clipboard access was blocked. Copy the task below manually.',
-        ),
-      )
-    }
+  const replyText = tooLarge || repeated || pastedTask ? '' : reply.trim()
+  const response = useWebReview(replyText, 180)
+  function copy(open: boolean) {
+    if (!canCopy) return
+    void task.useChecked(async (text, signal) => {
+      try {
+        await navigator.clipboard.writeText(text)
+      } catch {
+        if (signal.aborted) return
+        if (details.current) details.current.open = true
+        setNotice({ source: task.source, copied: false })
+        return
+      }
+      if (signal.aborted) return
+      setNotice({ source: task.source, copied: true })
+      if (open && !muse) window.open(url, '_blank', 'noopener,noreferrer')
+    })
   }
   async function paste() {
     setPasteError(
@@ -252,36 +262,93 @@ export function WebReply({ drafts, setDraft, submit, provider, prompt, index, ru
               )}
         </small>
       )}
+      <WebNotice check={task} />
       <div className="handoff-tools">
-        {muse ? (
-          <button className="primary" onClick={copy}>
-            {copied ? <Check /> : <Copy />}
-            {t('复制任务', 'Copy task')}
+        <button className="primary" disabled={!canCopy} onClick={() => copy(!muse)}>
+          {copied ? <Check /> : <Copy />}
+          {muse ? t('复制任务', 'Copy task') : t('复制任务并打开官网', 'Copy task and open website')}
+          {!muse && <ArrowUpRight />}
+        </button>
+        {!muse && (
+          <button className="text" disabled={!canCopy} onClick={() => copy(false)}>
+            {t('仅复制任务', 'Copy task only')}
           </button>
-        ) : (
-          <>
-            <a {...linkProps} href={url} className="primary" onClick={() => void copy()}>
-              {copied ? <Check /> : <Copy />}
-              {t('复制任务并打开官网', 'Copy task and open website')}
-              <ArrowUpRight />
-            </a>
-            <button className="text" onClick={copy}>
-              {t('仅复制任务', 'Copy task only')}
-            </button>
-          </>
+        )}
+        {task.review && task.review.state !== 'failed' && !editor && (
+          <button
+            type="button"
+            className="text"
+            disabled={task.busy}
+            onClick={() => {
+              if (task.review)
+                setEditing({ source: task.source, text: redactedWebText(taskText, task.review) })
+            }}
+          >
+            {t('编辑脱敏副本', 'Edit a redacted copy')}
+          </button>
         )}
       </div>
-      <small role="status">{note + instructions}</small>
-      <details ref={details}>
-        <summary>{t('查看本步任务', 'View this step’s task')}</summary>
-        <pre>{prompt}</pre>
-        {!muse && (
-          <a href={url} {...linkProps} className="text">
-            {t('打开官网', 'Open website')}
-            <ArrowUpRight />
-          </a>
-        )}
-      </details>
+      {editor && (
+        <div className="handoff-editor">
+          <small>
+            {t(
+              '疑似凭据或代理标识会清空整项，其他风险按行移除。请补全内容。副本仅用于本步复制，不会改写原任务或后续步骤。',
+              'Fields with possible credentials or proxy identifiers are cleared. Other flagged lines are removed. Complete this copy for this step only. The original task and later steps are unchanged.',
+            )}
+          </small>
+          <textarea
+            aria-label={t('本步脱敏副本', 'Redacted copy for this step')}
+            value={editor.text}
+            onChange={(e) => setEditing({ source: task.source, text: e.target.value })}
+          />
+          <div className="handoff-tools">
+            <button className="text" onClick={() => setEditing(undefined)}>
+              {t('取消', 'Cancel')}
+            </button>
+            <button
+              className="outline"
+              disabled={!editor.text.trim()}
+              onClick={() => {
+                setReplacement({ source: prompt, text: editor.text })
+                setEditing(undefined)
+                setNotice(undefined)
+                task.retry()
+                recordPrivacyEvent('redacted')
+              }}
+            >
+              {t('使用副本并重查', 'Use copy and recheck')}
+            </button>
+          </div>
+        </div>
+      )}
+      {!editor && task.review?.state === 'passed' && (
+        <>
+          <small role="status">
+            {notice?.source === task.source &&
+              (copied
+                ? t('任务已复制。', 'Task copied. ')
+                : t(
+                    '浏览器未允许复制。请手动复制下方任务。',
+                    'Clipboard access was blocked. Copy the task below manually. ',
+                  ))}
+            {instructions}
+          </small>
+          <details ref={details}>
+            <summary>
+              {replacement?.source === prompt
+                ? t('查看本步副本', 'View this step’s copy')
+                : t('查看本步任务', 'View this step’s task')}
+            </summary>
+            <pre>{taskText}</pre>
+            {!muse && canCopy && (
+              <a href={url} {...linkProps} className="text">
+                {t('打开官网', 'Open website')}
+                <ArrowUpRight />
+              </a>
+            )}
+          </details>
+        </>
+      )}
       <div className="reply-label">
         <label htmlFor={'reply-' + index}>
           {name} {t('的回复', 'reply')}
@@ -331,6 +398,7 @@ export function WebReply({ drafts, setDraft, submit, provider, prompt, index, ru
                 : pasteError}
         </small>
       )}
+      {!!replyText && <WebNotice check={response} reply />}
       {forward.note && <small className="handoff-next">{forward.note}</small>}
       {skip ? (
         <div className="skip-box">
@@ -354,8 +422,8 @@ export function WebReply({ drafts, setDraft, submit, provider, prompt, index, ru
           </button>
           <button
             className="primary"
-            disabled={!reply.trim() || tooLarge || repeated || pastedTask}
-            onClick={() => submit(index, reply.trim())}
+            disabled={!response.ready}
+            onClick={() => void response.useChecked((value) => submit(index, value))}
           >
             {forward.stopsOnSkip && !run.tokenLimit
               ? t('提交回复并继续', 'Submit and continue')

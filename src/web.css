@@ -152,7 +152,7 @@
   .outputs.parallel.web-trio article {
     padding: 1.1em;
   }
-  .web-trio.parallel .handoff-tools a {
+  .web-trio.parallel .handoff-tools .primary {
     flex-basis: 100%;
   }
 }

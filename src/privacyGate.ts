@@ -2,32 +2,37 @@ import { api } from './data'
 import { sensitiveText, scanPrivacy } from '../shared/privacy-review.mjs'
 import type { Spec, Run, Result } from './data'
 import { recordPrivacyEvent } from './privacyEvents'
+import { privacyRevision } from './privacySession'
 import { t } from './i18n'
 
 // Only the loopback service knows the session's credentials. Never cache these
 // decisions across drafts, connections or windows. No match values come back.
-export async function blockedFields(fields: string[], signal?: AbortSignal) {
-  const local = fields.map((text) => sensitiveText(text))
-  const pending = fields.flatMap((v, i) => (v && !local[i] ? [i] : []))
-  if (!pending.length) return local
-  // With no session values to compare, even the loopback service should not
-  // receive drafts, rejected answers or the user's unselected model pool.
+export async function inspectFields(fields: string[], signal?: AbortSignal) {
+  const blocked = fields.map((text) => sensitiveText(text))
+  const identity = fields.map(() => false)
+  const pending = fields.flatMap((value, i) => (value && !blocked[i] ? [i] : []))
+  if (!pending.length) return { blocked, identity }
   const probe = await api('privacy-check', { probe: true }, signal)
-  const { needed } = await probe.json()
-  if (needed === false) return local
-  if (needed !== true) throw Error('Invalid local privacy state')
+  const status = await probe.json()
+  if (typeof status.routeStamp !== 'string' || !/^[a-f0-9]{64}$/.test(status.routeStamp))
+    throw Error('Local check unavailable')
+  if (status.needed === false) return { blocked, identity }
+  if (status.needed !== true) throw Error('Invalid local privacy state')
   const res = await api('privacy-check', { fields: pending.map((i) => fields[i]) }, signal)
-  const { blocked } = await res.json()
-  if (
-    !Array.isArray(blocked) ||
-    blocked.length !== pending.length ||
-    blocked.some((v) => typeof v !== 'boolean')
-  )
-    throw Error('Invalid local privacy check')
-  pending.forEach((idx, i) => {
-    local[idx] = blocked[i]
+  const result = await res.json()
+  const valid = (flags: unknown): flags is boolean[] =>
+    Array.isArray(flags) && flags.length === pending.length && flags.every((v) => typeof v === 'boolean')
+  if (!valid(result.blocked) || !valid(result.identity) || status.routeStamp !== result.routeStamp)
+    throw Error('Invalid or outdated local privacy check')
+  pending.forEach((index, i) => {
+    blocked[index] = result.blocked[i]
+    identity[index] = result.identity[i]
   })
-  return local
+  return { blocked, identity }
+}
+
+export async function blockedFields(fields: string[], signal?: AbortSignal) {
+  return (await inspectFields(fields, signal)).blocked
 }
 
 export async function safeToStore(text: string) {
@@ -38,32 +43,75 @@ export async function safeToStore(text: string) {
   }
 }
 
-// Check completed replies once per changed row, keeping stream fragments and
-// private replies out of both the primary storage and the compatibility copy.
+// Never carry a partially redacted result forward. A task may repeat an answer
+// in assignments, a review trace, handoff notes or new metadata added later.
+// Reject the entire text-bearing row, retaining only validated accounting fields.
+function withheld(row: Result): Result {
+  const saved: Result = {
+    status: 'error',
+    privacyRemoved: true,
+    error: t('[隐私检查未通过，未保存原文]', '[Privacy check incomplete or sensitive. Original not saved.]'),
+  }
+  for (const key of [
+    'elapsedMs',
+    'inputTokens',
+    'outputTokens',
+    'effectiveTokenLimit',
+    'reportedUsd',
+    'estimatedUsd',
+  ] as const) {
+    const value = row[key]
+    if (typeof value === 'number' && Number.isFinite(value) && value >= 0) saved[key] = value
+  }
+  for (const key of ['attempted', 'carried', 'limitApplied'] as const)
+    if (typeof row[key] === 'boolean') saved[key] = row[key]
+  return saved
+}
+
 export function guardReplies() {
-  const checked = new Map<number, { source: Result; saved: Result }>()
+  const checked = new Map<number, { json?: string; saved: Result; revision: string }>()
   return async (snapshot: Run): Promise<Run> => {
-    const results = await Promise.all(
-      snapshot.results.map(async (row, index) => {
-        if (!row.output && !row.error) return row
-        const last = checked.get(index)
-        if (last && last.source.output === row.output && last.source.error === row.error)
-          return last.source === last.saved
-            ? row
-            : { ...row, output: last.saved.output, error: last.saved.error }
-        let saved = row
-        if (!(await safeToStore(JSON.stringify(row)))) {
-          const text = t(
-            '[隐私检查未通过，未保存原文]',
-            '[Privacy check incomplete or sensitive. Original not saved.]',
-          )
-          saved = { ...row, ...(row.output && { output: text }), ...(row.error && { error: text }) }
-          recordPrivacyEvent('notSaved')
-        }
-        checked.set(index, { source: row, saved })
-        return saved
-      }),
-    )
+    const revision = privacyRevision()
+    const results = snapshot.results.slice()
+    const pending: { index: number; json: string }[] = []
+    for (const [index, row] of snapshot.results.entries()) {
+      const last = checked.get(index)
+      // A withheld step stays withheld for this run, even after a session
+      // change. Never keep its original bytes in the decision cache.
+      if (row.privacyRemoved || last?.saved.privacyRemoved) {
+        results[index] = withheld(row)
+        continue
+      }
+      // Rows without text consist entirely of trusted state and accounting.
+      if (
+        !Object.entries(row).some(
+          ([k, v]) => k !== 'status' && (typeof v === 'string' || (v !== null && typeof v === 'object')),
+        )
+      )
+        continue
+      const json = JSON.stringify(row)
+      if (last?.json === json && last.revision === revision) results[index] = last.saved
+      else pending.push({ index, json })
+    }
+    for (const { index, json } of pending) {
+      const row = snapshot.results[index]
+      if (!(await safeToStore(json)) || revision !== privacyRevision()) {
+        results[index] = withheld(row)
+        recordPrivacyEvent('notSaved')
+      }
+      // Only this active task knows the exact result version checked above.
+      checked.set(index, {
+        json: results[index].privacyRemoved ? undefined : json,
+        saved: results[index],
+        revision,
+      })
+    }
+    if (revision !== privacyRevision())
+      for (const [index] of checked) {
+        if (!results[index]) continue
+        results[index] = withheld(results[index])
+        checked.set(index, { saved: results[index], revision })
+      }
     return { ...snapshot, results }
   }
 }
@@ -88,7 +136,7 @@ export function sanitizedCopy(spec: Spec, blocked: ReadonlySet<string>) {
   }
   const copy = {
     ...spec,
-    prompt: clean(spec.prompt),
+    prompt: blocked.has(spec.prompt) ? marker : clean(spec.thread?.question ?? spec.prompt),
     steps: spec.steps.map((s) => ({
       ...s,
       ...(s.material && { material: clean(s.material) }),

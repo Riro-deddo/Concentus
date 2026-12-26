@@ -35,6 +35,8 @@ export function finalAnswer(run, label) {
 // Every record keeps its own copy, so deleting or evicting an earlier task never
 // breaks a later one. Old turns are dropped first to protect browser storage.
 export function continueThread(run, label, t) {
+  // No prior draft, handoff or placeholder may stand in for a removed answer.
+  if (run.results.some((r) => r.privacyRemoved)) return
   const answerOptions =
     run.mode === 'parallel' && !run.team && !run.tokenLimit ? independentAnswers(run, label) : undefined
   const answer = answerOptions ? format(answerOptions) : finalAnswer(run, label)

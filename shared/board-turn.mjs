@@ -47,11 +47,12 @@ function select(self, messages) {
 
 // Board texts are immutable. Bind each visible risk to both its message ID
 // and actual recipient. Scan texts once, never create or retain 50,000 prompts.
-export function queuedRisks(state, once) {
+export function queuedRisks(state, once, hidden, identities) {
   const marked = new Map()
   for (const message of state.messages) {
     if (message.to === 'local') continue
-    const risks = scanPrivacy(message.text)
+    const risks = hidden?.has(message.id) ? ['credential'] : scanPrivacy(message.text)
+    if (identities?.has(message.id)) risks.push('identity')
     if (risks.length) marked.set(message.id, risks)
   }
   const result = new Map()

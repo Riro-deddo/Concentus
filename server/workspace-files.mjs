@@ -18,6 +18,8 @@ import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:p
 import { promisify } from 'node:util'
 import cloud from '../shared/cloud.json' with { type: 'json' }
 import { sensitiveText } from '../shared/privacy-review.mjs'
+import { exportKind } from '../shared/export-kind.mjs'
+export { exportKind }
 
 export class WorkspaceFileError extends Error {
   constructor(zh, en) {
@@ -245,40 +247,6 @@ async function read(root, path, onMode) {
     return text
   } finally {
     await handle.close()
-  }
-}
-
-// These are ordinary user-owned exports, not the application's live storage.
-// Keep them available for an explicit per-file decision. Never infer permission
-// from a bulk operation, a file extension or a prior run.
-export function exportKind(path, text) {
-  const name = path.split('/').at(-1)
-  if (
-    /^Concentus-\d{13}(?: ?\(\d+\))?\.md$/i.test(name) ||
-    (/^\s*# Concentus · [^\r\n]+/i.test(text) && /^## (执行记录|Execution log)\s*$/im.test(text))
-  )
-    return 'task'
-  const named =
-    /^Concentus-(history|isolated|diagnostics)(?:[-_ ]\d{4}-\d\d-\d\d)?(?: ?\(\d+\))?\.json$/i.exec(name)
-  if (named) return named[1].toLowerCase()
-  if (!text || !/^\s*\{/.test(text)) return
-  try {
-    const data = JSON.parse(text.trim())
-    if (['concentus-history-v1', 'concentus-history-v2'].includes(data.format)) return 'history'
-    if (Array.isArray(data.isolated) && Object.keys(data).length === 1) return 'isolated'
-    if (
-      data.schema === 1 &&
-      typeof data.version === 'string' &&
-      typeof data.platform === 'string' &&
-      Array.isArray(data.clients) &&
-      data.storage &&
-      typeof data.storage === 'object' &&
-      Object.hasOwn(data, 'scans') &&
-      Object.hasOwn(data, 'updates')
-    )
-      return 'diagnostics'
-  } catch {
-    // A code fragment or an ordinary text file need not be JSON.
   }
 }
 

@@ -23,6 +23,7 @@ import {
 import { locale, t } from './i18n'
 import { Logo, Modal } from './ui'
 import { useBoardFeed } from './boardFeed'
+import { BoardReview } from './BoardReview'
 import { BoardDialog, type BoardDialogState } from './BoardDialog'
 import {
   memberKey,
@@ -118,6 +119,7 @@ function ProjectBoard({ folder, choices, disabled, onUse, onDecision, draft, onB
   } = session
   const online = useConnections(choices, session)
   const [dialog, setDialog] = useState<BoardDialogState>()
+  const [review, setReview] = useState(false)
   const [proposed, setProposed] = useState<Address>()
   const [{ to, text, reply, receipt }, setDraft] = useState<Draft>(
     () => drafts.get(folder.projectKey) ?? empty,
@@ -454,6 +456,14 @@ function ProjectBoard({ folder, choices, disabled, onUse, onDecision, draft, onB
             {t('置顶', 'Pinned')} · {pins}
           </button>
           <button
+            className="text board-review-open"
+            aria-haspopup="dialog"
+            disabled={locked || !messages.length}
+            onClick={() => setReview(true)}
+          >
+            {t('复查留言', 'Review messages')}
+          </button>
+          <button
             className="icon board-clear"
             title={clear}
             aria-label={clear}
@@ -750,10 +760,24 @@ function ProjectBoard({ folder, choices, disabled, onUse, onDecision, draft, onB
           </div>
         </Modal>
       )}
+      {review && (
+        <BoardReview
+          messages={messages}
+          hidden={session.hidden}
+          locked={locked}
+          close={() => setReview(false)}
+          remove={(message) => {
+            setReview(false)
+            setDialog({ kind: 'delete', revision, message, reviewed: true })
+          }}
+        />
+      )}
       {dialog && (
         <BoardDialog
           suggested={task?.suggested}
           dialog={dialog}
+          hidden={session.hidden}
+          identity={session.identity}
           board={board}
           choices={choices}
           online={online}
