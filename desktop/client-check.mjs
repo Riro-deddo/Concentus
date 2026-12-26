@@ -142,7 +142,10 @@ async function check(app, bin, file) {
   await makeClient(bin, pending)
   // Offline mode hides account models. Disable external catalog fetches
   // while allowing local CLI model discovery for the fixture.
-  await writeFile(join(dataDir, 'catalog-v1.json'), JSON.stringify({ schema: 1, auto: false, icons: false }))
+  await writeFile(
+    join(dataDir, 'catalog-v1.json'),
+    JSON.stringify({ schema: 1, auto: false, accounts: true, icons: false }),
+  )
   const system = process.env.SystemRoot
   const child = spawn(process.execPath, [import.meta.filename, '--service', bin], {
     cwd: app,

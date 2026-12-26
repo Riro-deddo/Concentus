@@ -257,6 +257,27 @@ test('an older settings dialog cannot undo a second service pausing background s
   assert.equal(writer.discoverAccounts(), false)
 })
 
+test('account discovery needs explicit consent in an existing partial profile, even for CLI fixtures', async (t) => {
+  const dir = await directory(t)
+  for (const accounts of [undefined, false, true]) {
+    const file = join(dir, 'catalog-' + String(accounts) + '.json')
+    await writeFile(file, JSON.stringify({ schema: 1, auto: false, accounts, icons: false }))
+    for (let launch = 0; launch < 2; launch++) {
+      const iconCache = { load: async () => {}, cancel() {}, refresh: blocked, status: () => ({}) }
+      const library = createCatalog({ file, fetchImpl: blocked, iconCache })
+      try {
+        await library.start()
+        assert.equal(library.discoverAccounts(), accounts === true)
+        assert.equal(library.snapshot().auto, false)
+        assert.equal(library.snapshot().iconSync.enabled, false)
+        if (accounts === undefined) assert.equal(library.snapshot().policyBlocked, true)
+      } finally {
+        library.close()
+      }
+    }
+  }
+})
+
 test('legacy opt-outs survive migration, and damaged legacy files require an explicit review', async (t) => {
   const dir = await directory(t)
   const file = join(dir, 'catalog.json')
