@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, writeFile, realpath } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile, realpath, readFile } from 'node:fs/promises'
 import { once } from 'node:events'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -94,6 +94,60 @@ async function priced(t, options) {
   await f.action('post', { text: 'As a private note', to: remoteKey })
   return f
 }
+
+test('board totals survive new approvals and restart, and clear with the board', async (t) => {
+  const f = await priced(t)
+  const costs = [0.0008, 0.0009, undefined]
+  f.clients.invoke = async ({ onCost }) => {
+    const usd = costs.shift()
+    if (usd !== undefined) onCost(usd)
+    return '{"silent":true}'
+  }
+  for (let index = 0; index < 3; index++) {
+    if (index) await f.action('post', { text: 'Another message', to: remoteKey })
+    await f.action('start', { calls: 1, usd: 0.01 })
+    const { board } = await f.until((r) => !r.active)
+    assert.equal(board.run.calls, 1)
+    assert.equal(board.run.silent, 1)
+    assert.equal(board.totals.batches, index + 1)
+    assert.equal(board.totals.calls, index + 1)
+    assert.equal(board.totals.silent, index + 1)
+    if (index === 1) {
+      assert.equal(board.run.spent, 0.0009)
+      assert.equal(board.totals.spent, 0.0017)
+    }
+    f.restart()
+    assert.deepEqual((await f.request()).board.totals, board.totals)
+  }
+  assert.deepEqual((await f.request()).board.totals, {
+    calls: 3,
+    batches: 3,
+    spent: 0.0017,
+    reserved: 0.002,
+    unknown: 1,
+    silent: 3,
+  })
+  await f.action('clear')
+  assert.equal((await f.request()).board.totals, undefined)
+})
+
+test('legacy board totals start from the last known batch and report incomplete history', async (t) => {
+  const f = await priced(t)
+  await f.action('start', { calls: 1 })
+  await f.until((r) => !r.active)
+  const file = join(f.dataDir, 'project-boards', 'a'.repeat(64), 'board.json')
+  const legacy = JSON.parse(await readFile(file, 'utf8'))
+  delete legacy.previous
+  await writeFile(file, JSON.stringify(legacy))
+  f.restart()
+  assert.equal((await f.request()).board.totals.partial, true)
+  await f.action('post', { text: 'New approval', to: remoteKey })
+  await f.action('start', { calls: 1 })
+  const { board } = await f.until((r) => !r.active)
+  assert.equal(board.totals.calls, 2)
+  assert.equal(board.totals.partial, true)
+  assert.equal(board.totals.unknown, 2)
+})
 
 test('each member reviews later queued risks before an automatic board run', async (t) => {
   const { action, request, until, calls } = await setup(t)
@@ -444,6 +498,9 @@ test('a receipt following stop can settle that run only, with no late reply or c
   const next = await f.request()
   assert.equal(next.board.run.spent, 0)
   assert.equal(next.board.run.unknown, 1)
+  assert.equal(next.board.totals.spent, 0.0007)
+  assert.equal(next.board.totals.unknown, 1)
+  assert.equal(next.board.totals.calls, 2)
 })
 
 test('connection changes invalidate an open confirmation and a live grant without persisting identity', async (t) => {

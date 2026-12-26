@@ -532,15 +532,16 @@ export function createApp(
       }
     }
 
-    // Revoking all optional access is allowed even while a task or a manual
-    // refresh owns the service. Never release somebody else's task lock.
+    // Stopping a sync or revoking all optional access must work even while
+    // a task or manual refresh owns the service. Never release its lock.
     if (
       url === '/api/catalog' &&
-      body?.action === 'settings' &&
-      body.auto === false &&
-      body.accounts === false &&
-      body.icons === false &&
-      Object.keys(body).length === 4
+      (body?.action === 'stopSync' ||
+        (body?.action === 'settings' &&
+          body.auto === false &&
+          body.accounts === false &&
+          body.icons === false &&
+          Object.keys(body).length === 4))
     ) {
       try {
         return json(200, await library.action(body))

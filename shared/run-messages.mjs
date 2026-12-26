@@ -73,6 +73,10 @@ export const notices = {
   replyLimit: ['已达到每人回应上限。', 'All participants reached their reply limit.'],
   quiet: ['没有新的观点。', 'No new points.'],
   noChanges: ['本轮没有新增观点，提前进入检验。', 'This round added no new points. Proceeding to review.'],
+  differentQuotes: [
+    '首答引文不同，未单独交叉核查，交由终审核实。',
+    'Opening quotations differ. No separate cross-check was made. Verify them in the final review.',
+  ],
   matchingCitations: [
     '首行结论相同且各有可定位的引文，直接交由检验。这不代表事实已核实。',
     'Opening conclusions match and each has a traceable quotation. Proceeding to review. This does not establish accuracy.',

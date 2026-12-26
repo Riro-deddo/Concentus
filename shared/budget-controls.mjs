@@ -62,9 +62,9 @@ export function relayOutputLimit(requested, rate) {
 
 // Use the same potential routes for the client preview, server validation and
 // admission. A saved proposal can still have replies or be the final reviewer.
-export function budgetSteps({ steps, team, resume, resumeTeam, limits }) {
+export function budgetSteps({ steps, team, resume, resumeTeam, limits, language }) {
   if (!team || !resumeTeam) return steps.slice(resume?.length ?? 0)
-  const remaining = teamRemaining({ steps, team, limits }, resumeTeam)
+  const remaining = teamRemaining({ steps, team, limits, language }, resumeTeam)
   const eligible = new Set([team.reviewer])
   for (const index of remaining.slice(0, -1)) eligible.add((index - 1) % steps.length)
   return steps.filter((_, index) => eligible.has(index))

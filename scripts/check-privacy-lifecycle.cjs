@@ -16,7 +16,12 @@ async function check(browser, locale, width, proxy, scenario) {
     fetchImpl: async () => assert.fail('unexpected traffic'),
     transport: async (url, init, route) => {
       sent.push({ route: route?.host ?? 'direct', body: init.body })
-      const content = 'clean reply'
+      const content =
+        scenario === 'compare'
+          ? JSON.parse(init.body).model === 'deepseek-chat'
+            ? 'Alpha excerpt'
+            : 'Beta excerpt'
+          : 'clean reply'
       return Response.json({ choices: [{ message: { content }, finish_reason: 'stop' }] })
     },
   })
@@ -35,6 +40,15 @@ async function check(browser, locale, width, proxy, scenario) {
         autoRefresh: false,
       },
     })
+  if (scenario === 'compare') {
+    await clients.connect({ provider: 'moonshot', model: 'moonshot-v1-8k', apiKey: 'synthetic-test-other' })
+    for (const [provider, model] of [
+      ['deepseek', 'deepseek-chat'],
+      ['moonshot', 'moonshot-v1-8k'],
+    ])
+      await clients.invoke({ provider, model, prompt: 'Fixture', signal: AbortSignal.timeout(5000) })
+    sent.length = 0
+  }
   const desktopSecret = 'b'.repeat(64)
   const app = createApp(clients, undefined, { desktopSecret })
   const context = await browser.newContext({
@@ -75,7 +89,7 @@ async function check(browser, locale, width, proxy, scenario) {
     const l = (s) => page.locator(s)
     await l('.service .on').waitFor({ state: 'attached' })
     await l('.mode-switch button')
-      .filter({ hasText: zh ? '单模型' : 'Single' })
+      .filter({ hasText: scenario === 'compare' ? (zh ? '并行对比' : 'Compare') : zh ? '单模型' : 'Single' })
       .click()
     const input = l('.composer textarea')
 
@@ -117,7 +131,62 @@ async function check(browser, locale, width, proxy, scenario) {
       await l('.send-task').click()
       await l('dialog .confirm-actions button.primary:enabled').waitFor()
     }
-    if (scenario === 'undo') {
+    if (scenario === 'compare') {
+      assert.match(await page.title(), /Concentus/)
+      assert.equal(await l('vite-error-overlay').count(), 0)
+      await show('Compare the two meeting plans')
+      await confirm.click()
+      const follow = l('.follow-up textarea')
+      await follow.waitFor()
+      const more = async (prompt, shared) => {
+        await follow.fill(prompt)
+        await l('.follow-context > details > summary').click()
+        const scope = l('.context-scope select')
+        assert.equal(await scope.inputValue(), 'own')
+        if (shared) await scope.selectOption('shared')
+        await l('.follow-up .send-task').click()
+        await l('dialog .recipient-summary summary').click()
+        await l('dialog .privacy-preview summary').click()
+        await l('dialog .privacy-preview pre').first().waitFor()
+        if (shared) {
+          assert.ok(await confirm.isDisabled())
+          await l('dialog .material-consent input').check()
+        } else {
+          assert.equal(await l('dialog .material-consent').count(), 0)
+          assert.match(await l('dialog .privacy-preview').innerText(), /deepseek-chat/)
+          assert.match(await l('dialog .privacy-preview').innerText(), /moonshot-v1-8k/)
+        }
+        if (!zh) await page.setViewportSize({ width: 375, height: 785 })
+        assert.ok(await l('dialog[open]').evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+        if (shared) assert.ok(await l('dialog .material-consent input').evaluate((el) => el.clientWidth < 36))
+        if (process.env.CONCENTUS_REVIEW_SHOTS) {
+          await l('dialog .privacy-preview pre').last().scrollIntoViewIfNeeded()
+          await page.screenshot({
+            path: join(process.env.CONCENTUS_REVIEW_SHOTS, locale + '-' + prompt + '.png'),
+          })
+        }
+        await confirm.click()
+        await page.waitForFunction(
+          () =>
+            !document.querySelector('dialog[open]') &&
+            document.querySelector('.follow-up textarea')?.value === '',
+        )
+        await flush()
+      }
+      await more('separate', false)
+      await more('third', false)
+      await more('shared', true)
+      assert.equal(sent.length, 8)
+      for (const { body } of sent.slice(2, 6)) {
+        const first = JSON.parse(body).model === 'deepseek-chat'
+        assert.match(body, first ? /Alpha excerpt/ : /Beta excerpt/)
+        assert.doesNotMatch(body, first ? /Beta excerpt/ : /Alpha excerpt/)
+      }
+      for (const { body } of sent.slice(-2)) {
+        assert.match(body, /Alpha excerpt/)
+        assert.match(body, /Beta excerpt/)
+      }
+    } else if (scenario === 'undo') {
       const toggle = l('button.temporary-toggle')
       await toggle.click()
       const secret = 'unsaved-local-marker-35'
@@ -314,7 +383,7 @@ async function check(browser, locale, width, proxy, scenario) {
 ;(async () => {
   const browser = await chromium.launch({ channel: 'chrome' })
   try {
-    const cases = ['off', 'change', 'keep', 'undo', 'typing', 'key', 'copy', 'follow']
+    const cases = ['compare', 'off', 'change', 'keep', 'undo', 'typing', 'key', 'copy', 'follow']
     for (const scenario of cases)
       for (const locale of ['zh-CN', 'en-US']) {
         try {

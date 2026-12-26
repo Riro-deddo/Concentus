@@ -468,8 +468,8 @@ export default function LocalStoragePanel({ runs, changed, busy, protectedId }: 
                     ) +
                     action.ids.length +
                     t(
-                      ' 条？同步清理本机兼容副本和相关追问草稿。未完成任务、其他草稿和导出文件保留。其他对话仍可能包含上文。',
-                      ' records? This also cleans the local mirror and linked follow-up drafts. Open checkpoints, other drafts and exported files stay. Other conversations may retain earlier context.',
+                      ' 条？同步清理本机兼容副本和相关追问草稿。关联的新建任务草稿保留并解绑。未完成任务、其他草稿和导出文件保留。其他对话仍可能包含上文。',
+                      ' records? This also cleans the local mirror and linked follow-up drafts. Linked new task drafts are kept and detached. Open checkpoints, other drafts and exported files stay. Other conversations may retain earlier context.',
                     )
                   : t(
                       '永久删除隔离的记录？请先导出备份。',

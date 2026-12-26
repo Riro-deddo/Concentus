@@ -35,6 +35,8 @@ Coming from v0.22.0 or earlier? Install v0.23.0 or later manually once. The Wind
 
 Confirm to download the matching package in the background. The client verifies the signed release metadata, version, file size and SHA-256. It waits for tasks and outstanding edit approvals before restarting. Save any unsubmitted work first. You can cancel, snooze or skip a version. If the new app fails to start, the updater attempts to restore the previous version. Keep your profile directory to retain local history and presets.
 
+Temporary drafts and replies pause automatic restart. Choose to wait, export the answer first or discard temporary work and restart. Verify the file was saved. Handle unsent drafts separately.
+
 Starting with v0.26.0, interrupted or stalled downloads and temporary server errors trigger up to three automatic retries. The update panel shows progress and a countdown. If the server ignores range requests, the app downloads a fresh copy. Verification failures stop the update and clear the damaged file.
 
 - **After reopening**, check for updates and choose **Resume update**. The app recognizes partial downloads from the last seven days for the same version, platform and checksum. **Remind me later** keeps progress. **Cancel update** and **Skip version** clear it.
@@ -63,7 +65,9 @@ After you confirm a request, the composer stays at the bottom. You can start dra
 
 Single and Compare show partial replies from providers that support streaming. Scroll up to pause automatic scrolling and select the down arrow to return to the latest message. Usage, the execution log and export controls sit below the replies. In the sidebar, select the turn count to expand a thread of completed follow-ups and open or delete individual turns.
 
-Ask another question below a result. Keep the same participants or switch models and modes. Teams and relays use the final answer by default. For comparisons, open **Include answers** and select one or more responses. Each gets its own share of space. Preview the full text or excerpts before sharing them with a new provider.
+Ask another question below a result. Team and Relay use the final answer. Compare defaults to **Each model uses its own answers**. Open **Include answers** to select replies. Check the slot, provider, model and excerpts before sending. Unmatched participants receive only the current question and assigned materials. Ambiguous matches require a new selection. Older turns without clear authorship are omitted. Separate history and new material share a 12,000-character allowance.
+
+Choose **Share selected answers** or switch modes to share selected replies and quotations with all recipients. Review the context and confirm. **Only this one** selects a source, leaving the recipient list unchanged. Start a new task to exclude earlier content.
 
 A follow-up accepts 8,000 characters. The combined request fits within 12,000 characters, so older turns may be shortened or omitted. Each follow-up stores its own copy of earlier exchanges. Search matches the current question and results. Exports include context. Deleting the original entry leaves copies in later records.
 
@@ -344,6 +348,8 @@ In **Settings → Privacy center**, check a log in the current window for common
 
 **Pause background sync** works during tasks. It stops optional catalog, ratings, account list (including Open WebUI) and logo refreshes. In-flight requests can finish. Manual actions, active tasks, sign-in status checks, updates, websites and separate clients can still connect. Restore each permission in catalog sync settings. Review changed or unreadable permissions before saving again.
 
+Pause is available during the initial scan. Check allowed and effective settings for catalogs and ratings, account lists and logos. **Stop this catalog sync only** leaves future permissions unchanged.
+
 Browser installations share background permissions in `~/.concentus/browser-network-v1.json`. On the first upgrade, launch from the previous folder once to migrate existing choices. Other installation folders are never searched. Catalog data stays in the local cache.
 
 **Check the proxy exit**
@@ -377,6 +383,8 @@ Local checks include the benchmark key. Keep benchmark and model keys separate. 
 Enable **Temporary task** before typing. This conversation and its follow-ups skip local drafts, history and recovery. Undo restores the temporary setting. Switching existing content to regular storage requires confirmation. When regular drafts are enabled, Concentus checks after about 300 ms of idle time or sooner on navigation and orderly desktop shutdown. A failed check withholds the new draft. Sensitive replies lose their assignments, handoffs and review evidence together. Removed steps cannot be reused for recovery. Projects, boards, independent clients and providers have separate retention.
 
 In **Settings → Local storage → Local privacy review**, choose history, unfinished checkpoints, drafts, compatibility copies or isolated records. You can also select up to eight Concentus Markdown or JSON exports, up to 64 MiB each. The local report shows categories, dates, anonymous groups and counts. Preview the selection and linked conversations before deletion. Retry pending cleanup separately. Isolated records need separate handling. Delete exported files yourself. Quotes elsewhere, open editors and external copies remain.
+
+Use selection numbers to identify files, see progress, cancel or check skipped files. Preview reopened checkpoints and remaining capacity. Keep and detach edited drafts or remove them together. Recheck unverified cleanup by category. Select changed drafts again and resolve unlinked drafts before importing older backups.
 
 Open **Settings → Local storage** for cleanup results, storage details and event totals without message text. History expiry is off by default. Choose 7, 30, 90 or 365 days. Unfinished tasks, linked conversations still needed and draft context are protected. Restore access to pending legacy records and decide whether to merge. Restore permissions and check again if any locations remain unverified. Project snapshots expire separately after 30 days, including inactive temporary snapshots created by the app.
 

@@ -7,6 +7,7 @@ import './privacy-preview.css'
 
 export type PrivacyField = {
   label: string
+  recipient?: string
   text: string
   provider?: string
   risks?: PrivacyRisk[]
@@ -50,11 +51,12 @@ export function riskLabel(risk: PrivacyRisk) {
 function reviewFields({ providers, fields, decision }: Props) {
   return fields
     .filter((f) => (!f.provider || providers.includes(f.provider)) && (f.text || f.risks?.length))
-    .map(({ label, text, provider, risks }) => {
+    .map(({ label, text, provider, risks, recipient }) => {
       const found = new Set([...scanPrivacy(text), ...(risks ?? [])])
       if (decision?.hidden.has(text) && !decision.failed) found.add('credential')
       return {
         title: label + (provider ? ' · ' + providerName(provider) : ''),
+        recipient,
         text:
           !decision ||
           decision.identity.has(text) ||
@@ -155,9 +157,9 @@ export function PrivacyPreview(props: Props) {
               )}
             </small>
             <div className="privacy-fields">
-              {fields.map(({ title, text, warning }, index) => (
+              {fields.map(({ title, text, warning, recipient }, index) => (
                 <div key={index}>
-                  <b>{title}</b>
+                  <b>{recipient || title}</b>
                   {warning && <small className="privacy-warning">{warning}</small>}
                   {text === undefined ? (
                     <small>

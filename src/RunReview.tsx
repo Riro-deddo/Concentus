@@ -100,7 +100,11 @@ export default function RunReview({
     budgetPlan.plan?.budget.calls ?? Infinity,
   )
   const confirmRecipients =
-    !!review && (scopeChanged || cascading(review) || (review.automatic && hasInputs(review)))
+    !!review &&
+    (scopeChanged ||
+      !!review.thread?.sharedAnswers?.length ||
+      cascading(review) ||
+      (review.automatic && hasInputs(review)))
   const proposedPlan = review?.automatic ? plan : undefined
   const approvedBackup =
     allowCorrection &&
@@ -342,17 +346,24 @@ export default function RunReview({
                 checked={consent === review}
                 onChange={(e) => setConsent(e.target.checked ? review : undefined)}
               />
-              {scopeChanged
-                ? t('我已核对新的接收范围和调用预算。', 'I reviewed the new recipients and call budget.')
-                : review.automatic
+              <span>
+                {review.thread?.sharedAnswers?.length
                   ? t(
-                      '确认本次资料接收范围，允许回复在以下模型间流转：',
-                      'Confirm the material scope and allow replies to circulate among these models · ',
-                    ) + review.steps.map(display).join(t('、', ', '))
-                  : t(
-                      '允许回复和交接内容在本组内流转。',
-                      'Allow answers and handoffs to circulate in this group.',
-                    )}
+                      '我确认将引用的回答及其引文分享给本次所有接收模型。',
+                      'Share the selected answers and their quotations with every recipient in this run.',
+                    )
+                  : scopeChanged
+                    ? t('我已核对新的接收范围和调用预算。', 'I reviewed the new recipients and call budget.')
+                    : review.automatic
+                      ? t(
+                          '确认本次资料接收范围，允许回复在以下模型间流转：',
+                          'Confirm the material scope and allow replies to circulate among these models · ',
+                        ) + review.steps.map(display).join(t('、', ', '))
+                      : t(
+                          '允许回复和交接内容在本组内流转。',
+                          'Allow answers and handoffs to circulate in this group.',
+                        )}
+              </span>
             </label>
           )}
           <TokenEstimate

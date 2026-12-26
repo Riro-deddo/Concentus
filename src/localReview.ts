@@ -1,13 +1,23 @@
 import { historyKey, type Run } from './data'
 import { forgetDraftWrite } from './draftStorage'
-import { inspectRetained } from './retainedPrivacy'
+import { inspectRetained, inspectExportFile } from './retainedPrivacy'
+import {
+  composeKey,
+  draftKind,
+  draftParent,
+  draftPrefix,
+  followPrefix,
+  orphanDraftKeys,
+  detachedDraft,
+  type DraftKind,
+} from './cleanupDrafts'
 import { privacyRevision } from './privacySession'
 import {
   changeHistory,
   sameHistory,
   withRunLock,
   HistoryConflict,
-  orphanDraftKeys,
+  awaitingCleanup,
   readForPrivacy,
   unreadableHistory,
   unverifiedCopies,
@@ -17,8 +27,6 @@ import {
 import { removeTask, overflowsCheckpoints } from '../shared/task-checkpoint.mjs'
 import { exportKind } from '../shared/export-kind.mjs'
 
-const prefix = 'concentus:draft:v1:'
-const follow = prefix + 'follow:'
 export const areas = ['history', 'checkpoint', 'draft', 'mirror', 'isolated'] as const
 export type Area = (typeof areas)[number]
 export type Finding = {
@@ -30,6 +38,9 @@ export type Finding = {
   draftKey?: string
   orphan?: boolean
   fileKind?: ReturnType<typeof exportKind>
+  fileNumber?: number
+  skipped?: 'type' | 'read' | 'size'
+  draftKind?: DraftKind
   incomplete?: boolean
 }
 export type Review = {
@@ -39,6 +50,7 @@ export type Review = {
   revision: string
   mirror?: string | null
   skipped: number
+  retry?: { nonce?: string }
 }
 
 // Group only explicit, locally verifiable links. Similar wording is not
@@ -79,9 +91,12 @@ export async function scanReview(
   areas: Set<Area>,
   files: File[],
   signal: AbortSignal,
-  orphansOnly = false,
+  retry = false,
+  progress?: (index: number, bytes: number) => void,
 ) {
   const review: Review = { rows, revision: privacyRevision(), drafts: new Map(), report: [], skipped: 0 }
+  const receipt = retry ? awaitingCleanup() : undefined
+  if (retry) review.retry = { nonce: receipt?.nonce }
   const groups = conversations(rows)
   async function add(meta: Omit<Finding, 'risks'>, text: string) {
     signal.throwIfAborted()
@@ -113,16 +128,24 @@ export async function scanReview(
   }
   if (areas.has('draft')) {
     for (const key of Object.keys(localStorage)) {
-      if (!key.startsWith(prefix)) continue
-      const id = key.slice(prefix.length)
-      if (!(id === 'compose' || id.startsWith('follow:') || id.startsWith('workspace:'))) continue
-      const parent = id.startsWith('follow:') ? id.slice('follow:'.length) : undefined
-      const orphan = parent !== undefined && !groups.has(parent)
-      if (orphansOnly && !orphan) continue
+      const kind = draftKind(key)
+      if (!kind) continue
       const raw = localStorage.getItem(key)
       if (raw === null) continue
+      const parent = draftParent(key, raw)
+      const orphan = parent !== undefined && !groups.has(parent)
+      if (retry && !orphan && (awaitingLegacyHistory() || !receipt?.kinds.includes(kind))) continue
       review.drafts.set(key, raw)
-      await add({ area: 'draft', draftKey: key, orphan, group: parent ? groups.get(parent) : undefined }, raw)
+      await add(
+        {
+          area: 'draft',
+          draftKey: key,
+          draftKind: kind,
+          orphan,
+          group: parent ? groups.get(parent) : undefined,
+        },
+        raw,
+      )
     }
   }
   if (areas.has('mirror')) {
@@ -132,29 +155,38 @@ export async function scanReview(
   if (areas.has('isolated')) {
     for (const item of unreadableHistory()) await add({ area: 'isolated' }, JSON.stringify(item))
   }
-  for (const file of files) {
+  for (const [index, file] of files.entries()) {
     signal.throwIfAborted()
-    if (file.size > 64 * 1024 * 1024) {
-      review.skipped++
-      continue
-    }
+    const fileNumber = index + 1
+    progress?.(index, 0)
     try {
-      const text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer())
-      const fileKind = exportKind(file.name, text)
-      if (!fileKind) {
-        review.skipped++
-        continue
-      }
-      await add({ area: 'file', fileKind }, text)
+      const checked = await inspectExportFile(file, signal, (bytes) => progress?.(index, bytes))
+      if (checked.skipped) review.skipped++
+      review.report.push({ area: 'file', fileNumber, risks: [], ...checked })
     } catch {
       signal.throwIfAborted()
-      review.skipped++
+      review.report.push({ area: 'file', fileNumber, risks: [], incomplete: true })
     }
   }
+  signal.throwIfAborted()
   if (review.revision !== privacyRevision()) throw new HistoryConflict()
   return review
 }
 
+function modelRemoval(rows: Run[], ids: Set<string>) {
+  let kept = rows
+  for (const id of ids) kept = removeTask(kept, id)
+  const changedParents = kept.filter((r) =>
+    rows.some((original) => original.id === r.id && original.resumedBy && ids.has(original.resumedBy)),
+  )
+  return {
+    kept,
+    overflow: overflowsCheckpoints(rows, kept),
+    reopened: changedParents.filter((r) => r.interrupted && !r.resumedBy).length,
+    redirected: changedParents.filter((r) => r.resumedBy).length,
+    pending: kept.filter((r) => r.interrupted && !r.resumedBy).length,
+  }
+}
 export function prepareRemoval(review: Review, picks: Set<number>, linked: boolean, protectedId?: string) {
   const ids = new Set<string>()
   const drafts = new Map<string, string | null>()
@@ -170,8 +202,21 @@ export function prepareRemoval(review: Review, picks: Set<number>, linked: boole
   }
   for (const [id, group] of groups) if (selectedGroups.has(group)) ids.add(id)
   for (const id of ids) {
-    const key = follow + id
+    const key = followPrefix + id
     if (!drafts.has(key)) drafts.set(key, localStorage.getItem(key))
+  }
+  let detach =
+    !!review.retry &&
+    [...picks].some((i) => review.report[i].draftKey === composeKey && review.report[i].orphan)
+  if (!drafts.has(composeKey) && ids.size) {
+    const original = localStorage.getItem(composeKey)
+    const source = draftParent(composeKey, original)
+    if (source && ids.has(source)) {
+      if (review.drafts.has(composeKey) && review.drafts.get(composeKey) !== original)
+        throw new HistoryConflict()
+      drafts.set(composeKey, original)
+      detach = true
+    }
   }
   if (protectedId && ids.has(protectedId)) throw new HistoryConflict()
   const checkpoints = review.rows.filter((r) => ids.has(r.id) && r.interrupted && !r.resumedBy).length
@@ -180,12 +225,30 @@ export function prepareRemoval(review: Review, picks: Set<number>, linked: boole
   const legacy = awaitingLegacyHistory()
   if (legacy && (ids.size || !drafts.size || [...picks].some((i) => !review.report[i].orphan)))
     throw new HistoryConflict()
-  return { review, ids, drafts, checkpoints, protectedId, mirror, legacy }
+  const { overflow, reopened, redirected, pending } = modelRemoval(review.rows, ids)
+  const keep = review.retry ? [...review.drafts.keys()].filter((k) => !drafts.has(k)).length : 0
+  return {
+    review,
+    ids,
+    drafts,
+    mayDetach: detach,
+    detach,
+    checkpoints,
+    protectedId,
+    mirror,
+    legacy,
+    overflow,
+    reopened,
+    redirected,
+    pending,
+    keep,
+  }
 }
 export type Removal = ReturnType<typeof prepareRemoval>
 
 export async function executeRemoval(plan: Removal) {
   const { review, ids, drafts, mirror } = plan
+  if (plan.overflow) throw new HistoryConflict()
   return withRunLock(async () => {
     const check = () => {
       if (
@@ -195,6 +258,9 @@ export async function executeRemoval(plan: Removal) {
       )
         throw new HistoryConflict()
       for (const [key, raw] of drafts) if (localStorage.getItem(key) !== raw) throw new HistoryConflict()
+      if (review.retry)
+        for (const [key, raw] of review.drafts)
+          if (localStorage.getItem(key) !== raw) throw new HistoryConflict()
     }
     check()
     if (plan.legacy) {
@@ -210,9 +276,11 @@ export async function executeRemoval(plan: Removal) {
             failed++
             continue
           }
-          forgetDraftWrite(key.slice(prefix.length))
-          localStorage.removeItem(key)
-          if (localStorage.getItem(key) !== null) failed++
+          forgetDraftWrite(key.slice(draftPrefix.length))
+          const replacement = key === composeKey && plan.detach && raw ? detachedDraft(raw) : null
+          if (replacement === null) localStorage.removeItem(key)
+          else localStorage.setItem(key, replacement)
+          if (localStorage.getItem(key) !== replacement) failed++
         } catch {
           failed++
         }
@@ -229,15 +297,18 @@ export async function executeRemoval(plan: Removal) {
       (all) => {
         check()
         if (!sameHistory(review.rows, all)) throw new HistoryConflict()
-        let kept = all
-        for (const id of ids) kept = removeTask(kept, id)
-        if (overflowsCheckpoints(all, kept)) throw new HistoryConflict()
+        const { kept, overflow } = modelRemoval(all, ids)
+        if (overflow) throw new HistoryConflict()
         return kept
       },
       false,
       parents,
       'cleanup',
-      drafts,
+      {
+        drafts,
+        detach: plan.detach,
+        retry: review.retry && { nonce: review.retry.nonce, reviewed: review.drafts },
+      },
     )
     return { rows: next, failed: unverifiedCopies(next) ?? 1 }
   })

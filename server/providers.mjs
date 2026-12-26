@@ -206,9 +206,9 @@ async function inTempDir(action) {
   }
 }
 
-async function clientModels(id, command, chatgpt, allowed, activity) {
+async function clientModels(id, command, chatgpt, allowed, activity, manual) {
   if (id !== 'agy' && !(id === 'codex' && chatgpt)) return []
-  const entry = activity?.queue('list', id, 'client', 'background')
+  const entry = activity?.queue('list', id, 'client', manual ? 'manual' : 'background')
   const args =
     id === 'agy'
       ? ['--output-format', 'json', 'models']
@@ -245,7 +245,7 @@ async function clientModels(id, command, chatgpt, allowed, activity) {
   return []
 }
 
-async function probe(id, allowed, early, activity) {
+async function probe(id, allowed, early, activity, manual) {
   const { name, status } = clients[id]
   const { command, ...details } = await inspectClient(id)
   const info = { id, name, models: [], ...details }
@@ -264,7 +264,9 @@ async function probe(id, allowed, early, activity) {
             verifiedModels: [],
             detail: '已检测到客户端登录状态',
           })
-        const verifiedModels = allowed() ? await clientModels(id, command, chatgpt, allowed, activity) : []
+        const verifiedModels = allowed()
+          ? await clientModels(id, command, chatgpt, allowed, activity, manual)
+          : []
         return { ...info, status: 'ready', detail: '已检测到客户端登录状态', verifiedModels }
       }
       if (code === 1) return { ...info, status: 'login', detail: '请在「模型连接」中登录 ' + name }
@@ -443,9 +445,15 @@ export async function probeClients(
   retry = false,
   stillAllowed = () => true,
   activity,
+  manual = false,
 ) {
   const allowed = () => discoverModels && stillAllowed()
-  return scanClients(Object.keys(clients), (id, early) => probe(id, allowed, early, activity), report, retry)
+  return scanClients(
+    Object.keys(clients),
+    (id, early) => probe(id, allowed, early, activity, manual),
+    report,
+    retry,
+  )
 }
 
 export async function discover() {

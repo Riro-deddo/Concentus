@@ -8,6 +8,7 @@ import type { VerificationSummary, VerificationPlan } from './WorkspaceVerify'
 type Model = { provider: Provider; model: string }
 type Usage = { inputTokens?: number; outputTokens?: number }
 type Call = {
+  carried?: boolean
   phase: 'plan' | 'develop' | 'peer' | 'review' | 'single'
   index: number
   local?: boolean
@@ -31,6 +32,7 @@ export type WorkspaceResult = {
 }
 
 type Task = {
+  retryReview?: string
   approvedExports?: string[]
   requestId?: string
   context?: ContextOptions

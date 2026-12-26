@@ -332,6 +332,7 @@ export function ModelReports({ reports }: { reports: WorkspaceReport[] }) {
             <details key={r.phase + r.index} open={r.phase === 'plan'}>
               <summary>
                 {callLabel(r, r)}
+                {r.carried && t(' · 已沿用', ' · Reused')}
                 {stats(r)}
                 {!r.local &&
                   r.usage?.inputTokens != null &&

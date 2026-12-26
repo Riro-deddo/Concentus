@@ -1,6 +1,6 @@
 import type { Run, Step } from '../src/data'
 type T = (zh: string, en: string) => string
-export type AnswerOption = { id: number; label: string; text: string }
+export type AnswerOption = { id: number; label: string; text: string; provider?: string; model?: string }
 export type ThreadTurn = { question: string; answer: string; answerOptions?: AnswerOption[] }
 export const maxPrompt: number
 export const maxQuestion: number

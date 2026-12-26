@@ -12,6 +12,7 @@ import {
 
 export type WorkspaceExport = { path: string; kind: 'history' | 'isolated' | 'diagnostics' | 'task' }
 type Preview = {
+  retryReview?: { token: string; completed: number; budget: BudgetSummary }
   exports?: WorkspaceExport[]
   stamp: string
   context: ContextPlan

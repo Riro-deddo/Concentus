@@ -128,6 +128,21 @@
 .board-search {
   flex: 1 1 8em;
 }
+.board-usage,
+.board-totals {
+  display: grid;
+  gap: 0.16em;
+  overflow-wrap: anywhere;
+}
+.board-usage b {
+  font-size: 0.86em;
+  font-weight: 600;
+}
+.board-totals {
+  border-top: 1px solid var(--line);
+  margin-top: 0.4em;
+  padding-top: 0.55em;
+}
 .board-filter {
   position: relative;
   width: 2.25em;

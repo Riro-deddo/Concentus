@@ -46,8 +46,34 @@ function validAuthor(id) {
 function invalid() {
   throw Error('Invalid board')
 }
+
+// Fold an approval into the previous batches only when the next one starts.
+// While it is current, receipts can still settle after stop. No per-message
+// information, model identifiers, prices or spending limits enter this sum.
+function totals({ previous, run }) {
+  const base = previous ?? {
+    batches: 0,
+    calls: 0,
+    spent: 0,
+    reserved: 0,
+    unknown: 0,
+    silent: 0,
+    ...(run && { partial: true }), // Older versions kept the latest batch only.
+  }
+  if (!run) return base
+  return {
+    batches: base.batches + 1,
+    calls: base.calls + run.calls,
+    spent: base.spent + run.spent,
+    reserved: base.reserved + run.reserved,
+    unknown: base.unknown + run.unknown,
+    silent: base.silent + (run.silent ?? 0),
+    ...(base.partial && { partial: true }),
+  }
+}
+
 function validate(board, task = false) {
-  const { revision, seq, members, messages, read, run } = board
+  const { revision, seq, members, messages, read, run, previous } = board
   if (
     !integer(revision) ||
     !integer(seq) ||
@@ -80,6 +106,27 @@ function validate(board, task = false) {
     last = id
     if (requestId !== undefined) requests.add(requestId)
   }
+  if (
+    previous !== undefined &&
+    (!run ||
+      !previous ||
+      Array.isArray(previous) ||
+      Object.keys(previous).some(
+        (k) => !['batches', 'calls', 'spent', 'reserved', 'unknown', 'silent', 'partial'].includes(k),
+      ) ||
+      !integer(previous.batches) ||
+      previous.batches > revision ||
+      !integer(previous.calls) ||
+      previous.calls > previous.batches * 100 ||
+      !integer(previous.unknown) ||
+      previous.unknown > previous.calls ||
+      !integer(previous.silent) ||
+      previous.silent > previous.calls ||
+      !amount(previous.spent) ||
+      !amount(previous.reserved) ||
+      (previous.partial !== undefined && previous.partial !== true))
+  )
+    invalid()
   if (
     run !== undefined &&
     (!uuid(run.token) ||
@@ -121,6 +168,7 @@ function edit(board, body, t, task) {
   const ids = new Set(board.members.map(key))
   if (action === 'clear') {
     delete board.run
+    delete board.previous
     Object.assign(board, initial(), { revision: board.revision })
   } else if (action === 'members') {
     if (!validMembers(body.members)) invalid()
@@ -496,6 +544,14 @@ export function createBoardService({
     const active = !!s && live(s) && run?.token === s.token && run.status === 'active'
     if (run) {
       if (!active && run.status === 'active' && !inUse(run)) run.status = 'interrupted'
+      const sum = totals(board)
+      // Normalize floating-point display noise without rounding stored bills.
+      board.totals = {
+        ...sum,
+        spent: Number(sum.spent.toPrecision(15)),
+        reserved: Number(sum.reserved.toPrecision(15)),
+      }
+      delete board.previous
       delete run.token
       delete run.pid
     }
@@ -644,6 +700,7 @@ export function createBoardService({
         const token = randomUUID()
         const board = await store.change(project, revision, (b) => {
           checkStart()
+          b.previous = totals(b)
           b.run = {
             token,
             pid: process.pid,

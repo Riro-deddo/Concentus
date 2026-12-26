@@ -1,6 +1,20 @@
 import { decodeHistory, historyKey, type Run } from './data'
 import { mergeArchive } from '../shared/task-checkpoint.mjs'
 import { forgetDraftWrite } from './draftStorage'
+import {
+  composeKey,
+  draftPrefix,
+  followPrefix,
+  draftKind,
+  draftParent,
+  detachedDraft,
+  orphanDraftKeys,
+  readReceipt,
+  draftCounts,
+  type DraftKind,
+  type DraftPlan,
+  type Receipt,
+} from './cleanupDrafts'
 
 // A DOM storage read can see a new value before a second WebKit process can
 // recover it. Only publish a checkpoint after the database transaction commits.
@@ -8,18 +22,11 @@ import { forgetDraftWrite } from './draftStorage'
 const store = 'history'
 const key = 'current'
 const revisionKey = 'concentus:history:revision'
-// Cross-store deletion cannot be atomic. Store a random receipt only, never
-// raw prompts, original record identifiers, filenames or credentials.
+// Cross-store deletion cannot be atomic. Never persist prompts, source
+// record identifiers, filenames or credentials in a cleanup receipt.
 const cleanupKey = 'cleanup-pending:v1'
-const followPrefix = 'concentus:draft:v1:follow:'
-let pendingCleanup = false
+let pendingCleanup: Receipt | undefined
 export const awaitingCleanup = () => pendingCleanup
-export function orphanDraftKeys(rows: Run[]) {
-  const ids = new Set(rows.map((r) => r.id))
-  return Object.keys(localStorage).filter(
-    (k) => k.startsWith(followPrefix) && !ids.has(k.slice(followPrefix.length)),
-  )
-}
 let database: Promise<IDBDatabase> | undefined
 let committed: Run[] | undefined
 let isolated: unknown[] = []
@@ -391,15 +398,16 @@ function removeBody(table: IDBObjectStore, row: Entry) {
 
 // Called while holding the same run lock as a restore or cleanup. A late
 // acknowledgement from an old window cannot cancel a more recent receipt.
-function acknowledge(db: IDBDatabase, nonce: string) {
+function closeReceipt(db: IDBDatabase, nonce: string, remaining?: Receipt) {
   return new Promise<boolean>((resolve) => {
     const tx = db.transaction(store, 'readwrite', { durability: 'strict' })
     const table = tx.objectStore(store)
     const check = table.get(cleanupKey)
     let matched = false
     check.onsuccess = () => {
-      if (check.result === nonce) {
-        table.delete(cleanupKey)
+      if (readReceipt(check.result)?.nonce === nonce) {
+        if (remaining) table.put(remaining, cleanupKey)
+        else table.delete(cleanupKey)
         matched = true
       }
     }
@@ -443,7 +451,7 @@ async function transact(
   clearIsolated = false,
   need: Need = [],
   operation?: Operation,
-  approvedDrafts?: ReadonlyMap<string, string | null>,
+  approval?: DraftPlan,
 ): Promise<Run[]> {
   const db = await connect()
   return new Promise((resolve, reject) => {
@@ -460,7 +468,10 @@ async function transact(
     let pending = false
     let indexVerified = false
     let removedIds: string[] = []
-    let cleanupNonce = ''
+    let writtenReceipt: Receipt | undefined
+    let olderPending = false
+    const targets = new Map(approval?.drafts)
+    let detach = approval?.detach ?? false
     let recovered: ReturnType<typeof legacy> | undefined
     let legacyRows: Run[] | undefined
     let error: unknown
@@ -520,8 +531,12 @@ async function transact(
             // Old backups do not contain follow-up drafts. Never silently
             // attach an abandoned local draft just because its ID matches.
             const oldIds = new Set(before.map((r) => r.head.id))
+            const editing = draftParent(composeKey, localStorage.getItem(composeKey))
             for (const run of next)
-              if (!oldIds.has(run.id) && localStorage.getItem(followPrefix + run.id) !== null)
+              if (
+                !oldIds.has(run.id) &&
+                (editing === run.id || localStorage.getItem(followPrefix + run.id) !== null)
+              )
                 throw new HistoryConflict('orphan')
           }
           changed =
@@ -547,8 +562,37 @@ async function transact(
             )
             removedIds = [...old.keys()]
             if (operation === 'cleanup') {
-              cleanupNonce = crypto.randomUUID()
-              table.put(cleanupNonce, cleanupKey)
+              const prior = readReceipt(receipt.result)
+              const retry = approval?.retry
+              if (retry && retry.nonce !== prior?.nonce) throw new HistoryConflict()
+              // A new cleanup must not silently retire a pending receipt.
+              // Only a recheck of the previous categories may do so.
+              olderPending = !!prior && !retry
+              const affected = new Set<DraftKind>(prior?.kinds)
+              for (const id of removedIds) {
+                const key = followPrefix + id
+                if (!targets.has(key)) targets.set(key, localStorage.getItem(key))
+              }
+              if (removedIds.length && !targets.has(composeKey)) {
+                const raw = localStorage.getItem(composeKey)
+                const parent = draftParent(composeKey, raw)
+                if (parent && removedIds.includes(parent)) {
+                  if (approval) throw new HistoryConflict()
+                  detach = true
+                  targets.set(composeKey, raw)
+                }
+              }
+              for (const [name, raw] of targets) {
+                const kind = draftKind(name)
+                if (kind && raw !== null) affected.add(kind)
+              }
+              const counts = draftCounts([...targets].flatMap(([name, raw]) => (raw === null ? [] : [name])))
+              writtenReceipt = {
+                nonce: crypto.randomUUID(),
+                kinds: [...affected],
+                counts: { ...prior?.counts, ...counts },
+              }
+              table.put(writtenReceipt, cleanupKey)
               // Check the committed index and absence of retired body
               // chunks without loading another full copy of the archive.
               const check = table.get(indexKey)
@@ -671,7 +715,7 @@ async function transact(
       committed = total > mirrorLimit ? overview(next, need) : next
       isolated = rejected
       pendingLegacy = pending
-      pendingCleanup = !!receipt.result || !!cleanupNonce
+      pendingCleanup = writtenReceipt ?? readReceipt(receipt.result)
       if (!pending && (initialized || changed)) {
         const raw = total <= mirrorLimit && !next.some(isSummary) ? JSON.stringify(next) : null
         let uncertain = Number(!indexVerified)
@@ -688,29 +732,52 @@ async function transact(
         if (operation === 'cleanup' || removedIds.length) {
           // Include explicitly approved drafts in the same cleanup receipt.
           // A changed value belongs to the editor and must not be removed.
-          const targets = new Set(removedIds.map((id) => followPrefix + id))
-          for (const name of approvedDrafts?.keys() ?? []) targets.add(name)
-          for (const key of targets) {
+          if (!writtenReceipt) for (const id of removedIds) targets.set(followPrefix + id, null)
+          const failedDrafts = new Set<string>()
+          for (const [key, expected] of targets) {
             try {
               const existing = localStorage.getItem(key)
-              if (approvedDrafts && approvedDrafts.get(key) !== existing) {
-                uncertain++
+              if (writtenReceipt && expected !== existing) {
+                failedDrafts.add(key)
                 continue
               }
-              forgetDraftWrite(key.slice('concentus:draft:v1:'.length))
+              forgetDraftWrite(key.slice(draftPrefix.length))
               if (existing === null) continue
-              localStorage.removeItem(key)
-              if (localStorage.getItem(key) !== null) uncertain++
+              const replacement = detach && key === composeKey ? detachedDraft(existing) : null
+              if (replacement === null) localStorage.removeItem(key)
+              else localStorage.setItem(key, replacement)
+              if (localStorage.getItem(key) !== replacement) failedDrafts.add(key)
             } catch {
-              uncertain++
+              failedDrafts.add(key)
             }
           }
           if (operation === 'cleanup') {
             try {
-              uncertain += orphanDraftKeys(next).filter((k) => !targets.has(k)).length
-              if (!uncertain) {
-                pendingCleanup = !(await acknowledge(db, cleanupNonce))
-                if (pendingCleanup) uncertain++
+              for (const name of orphanDraftKeys(next)) failedDrafts.add(name)
+              if (olderPending) uncertain++
+              const retry = approval?.retry
+              if (retry) {
+                // A different window can create a draft between the IDB
+                // commit and the final check. It is never a reviewed item.
+                for (const name of Object.keys(localStorage)) {
+                  const kind = draftKind(name)
+                  if (
+                    kind &&
+                    writtenReceipt?.kinds.includes(kind) &&
+                    !targets.has(name) &&
+                    localStorage.getItem(name) !== retry.reviewed.get(name)
+                  )
+                    failedDrafts.add(name)
+                }
+              }
+              uncertain += failedDrafts.size
+              if (!olderPending && writtenReceipt) {
+                const counts = draftCounts(failedDrafts)
+                const remaining = uncertain
+                  ? { nonce: writtenReceipt.nonce, kinds: Object.keys(counts) as DraftKind[], counts }
+                  : undefined
+                if (await closeReceipt(db, writtenReceipt.nonce, remaining)) pendingCleanup = remaining
+                else uncertain++
               }
             } catch {
               uncertain++
@@ -749,9 +816,9 @@ export function changeHistory(
   clearIsolated = false,
   need: Need = [],
   operation?: Operation,
-  approvedDrafts?: ReadonlyMap<string, string | null>,
+  approval?: DraftPlan,
 ) {
-  const result = queue.then(() => transact(edit, clearIsolated, need, operation, approvedDrafts))
+  const result = queue.then(() => transact(edit, clearIsolated, need, operation, approval))
   queue = result.then(
     () => {
       if (edit && !operation) lastSaved = true

@@ -67,7 +67,7 @@ type Draft = Address & { text: string; receipt?: { requestId: string; revision: 
 const drafts = new Map<string, Draft>()
 const quote = (m: Message) => nameOf(m.from) + ' · ' + m.text.slice(0, 160)
 
-function RunInfo({ run }: { run: NonNullable<BoardState['run']> }) {
+function RunInfo({ run, totals }: { run: NonNullable<BoardState['run']>; totals?: BoardState['totals'] }) {
   const label = {
     active: t('讨论中', 'Running'),
     stopped: t('已停止', 'Stopped'),
@@ -78,6 +78,7 @@ function RunInfo({ run }: { run: NonNullable<BoardState['run']> }) {
   }[run.status]
   return (
     <div className="board-usage">
+      <b>{t('本批', 'This batch')}</b>
       <small>
         {label} · {run.calls} / {run.limit} {t('次调用', run.limit === 1 ? 'call' : 'calls')}
       </small>
@@ -91,6 +92,29 @@ function RunInfo({ run }: { run: NonNullable<BoardState['run']> }) {
         </small>
       )}
       {run.reason && <small className={run.status === 'error' ? 'error' : ''}>{run.reason}</small>}
+      {totals && (
+        <div className="board-totals">
+          <b>
+            {t('本板累计', 'Board total')} · {totals.batches}{' '}
+            {t('批', totals.batches === 1 ? 'batch' : 'batches')}
+          </b>
+          <small>
+            {totals.calls} {t('次调用', totals.calls === 1 ? 'call' : 'calls')}
+            {' · '}
+            {totals.silent} {t('次静默', 'silent')}
+          </small>
+          <small>{t('已回报费用 $', 'Reported cost $') + totals.spent}</small>
+          {!!totals.unknown && <small>{totals.unknown + t(' 次费用未知', ' with unknown cost')}</small>}
+          {!!totals.reserved && (
+            <small>{t('尚未结算，预留 $', 'Unsettled · reserved $') + totals.reserved}</small>
+          )}
+          {totals.partial && (
+            <small>
+              {t('仅含旧版最后一批及后续批次。', 'Includes only the last legacy batch and newer batches.')}
+            </small>
+          )}
+        </div>
+      )}
     </div>
   )
 }
@@ -393,7 +417,7 @@ function ProjectBoard({ folder, choices, disabled, onUse, onDecision, draft, onB
               </button>
             </>
           )}
-          {run && <RunInfo run={run} />}
+          {run && <RunInfo run={run} totals={board.totals} />}
         </div>
         <small>
           {active

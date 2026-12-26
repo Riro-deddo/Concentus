@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import test from 'node:test'
 import { discover, invoke, openLogin, probeClients } from '../server/providers.mjs'
+import { createNetworkActivity } from '../server/network-activity.mjs'
 import { loginTarget, spawnLogin, waitForLoginStart } from '../server/login-terminal.mjs'
 
 // Exercise real stdio, cancellation and process exit without invoking an account.
@@ -382,7 +383,18 @@ test('only signed-in clients with an account picker can add exact models, with n
     } else process.exitCode=1
   `,
   )
-  const rows = await probeClients()
+  const activity = createNetworkActivity()
+  const rows = await probeClients(true, undefined, true, () => true, activity, true)
+  assert.deepEqual(
+    activity
+      .snapshot()
+      .map((r) => r.destination)
+      .sort(),
+    ['agy', 'codex'],
+  )
+  assert.ok(
+    activity.snapshot().every((r) => r.initiator === 'manual' && r.purpose === 'list' && r.started === 1),
+  )
   assert.deepEqual(rows.find((c) => c.id === 'codex').verifiedModels, ['gpt-allowed'])
   assert.deepEqual(rows.find((c) => c.id === 'agy').verifiedModels, ['gemini-allowed'])
   assert.deepEqual(rows.find((c) => c.id === 'claude').verifiedModels, [])

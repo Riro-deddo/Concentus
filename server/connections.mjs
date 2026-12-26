@@ -79,7 +79,7 @@ export function createConnections({
   browserLogin,
   qwenLogin,
   webui = createWebUI({ activity }),
-  pangu = createPangu(),
+  pangu = createPangu({ activity }),
   fetchImpl = globalThis.fetch,
   quote,
   routerModels = () => [],
@@ -380,8 +380,8 @@ export function createConnections({
     native.probeClients &&
     native.probeOllama &&
     createModelWatch({
-      probeClients: (force, report) =>
-        native.probeClients(discoverAccounts(), report, force, discoverAccounts, activity),
+      probeClients: (force, report, manual = false) =>
+        native.probeClients(discoverAccounts(), report, force, discoverAccounts, activity, manual),
       probeOllama: native.probeOllama,
     })
   const accounts = new Map([
@@ -789,7 +789,7 @@ export function createConnections({
       await Promise.allSettled([
         closingLogin,
         closingBrowser,
-        ...Array.from(accounts.values(), (a) => a.disconnect()),
+        ...Array.from(accounts.values(), (a) => a.disconnect(false)),
       ])
     },
     async discover(force = false, manual = false, report, refreshAccounts) {
@@ -802,7 +802,7 @@ export function createConnections({
       // Register changes as soon as the local scan finishes. A slower account
       // query in another window cannot restore an earlier program or session.
       const observe = async () => {
-        const rows = await (watch ? watch.read(force, progress) : native.discover())
+        const rows = await (watch ? watch.read(force, progress, manual) : native.discover())
         if (number <= latestScan.number) return
         latestScan = { number, rows }
         observePrograms(rows)

@@ -26,6 +26,7 @@ import { autoPool, restoreFlow, snapshotFlow, type SavedFlow } from '../shared/s
 import { useFlowLibrary } from './Flows'
 import { privacyRevision, setPrivacyRevision, usePrivacyRevision } from './privacySession'
 import { continueThread, maxPrompt, maxQuestion, question, threadPrompt } from '../shared/conversation.mjs'
+import { separateAnswers } from '../shared/comparison-context.mjs'
 import { BrowserQuotes } from './BrowserQuote'
 import { chooseModelWithReason } from '../shared/policy.mjs'
 import { portableDraft } from '../shared/draft-cache.mjs'
@@ -148,6 +149,14 @@ const initial: Draft = {
 const narrow = () => window.matchMedia('(max-width: 850px)').matches
 
 type SavedComposer = { draft?: unknown; source?: string; context?: 'thread' | 'independent' }
+function hasContent(draft: Draft) {
+  return !!(
+    draft.prompt.trim() ||
+    draft.turns?.length ||
+    draft.materials?.length ||
+    draft.slots.some((s) => s.instruction?.trim())
+  )
+}
 function linkedSource(value?: SavedComposer) {
   // Older drafts saved a stale source even after Start separately.
   return value?.context === 'thread' && typeof value.source === 'string' ? value.source : undefined
@@ -277,6 +286,13 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   useEffect(() => {
     const kept = new Set(history.map((item) => item.id))
     for (const item of previousHistory.current) if (!kept.has(item.id)) forgetFollowUp(item.id)
+    const source = composeSource.current
+    if (source && !kept.has(source) && !transient.current.has(source)) {
+      composeSource.current = undefined
+      setDraft((old) => ({ ...old, turns: undefined, answerSelection: undefined, shareAnswers: undefined }))
+      setReview(null)
+      setUndo(undefined)
+    }
     previousHistory.current = history
   }, [history])
   const [entryPoint, setEntryPoint] = useState<import('./ChatStream').SendOrigin>()
@@ -1450,9 +1466,17 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         ),
       )
     }
-    const context = draft.turns?.length
-      ? threadPrompt(draft.prompt, draft.turns, t, draft.answerSelection)
-      : undefined
+    const separate =
+      !plan &&
+      !draft.demo &&
+      draft.mode === 'parallel' &&
+      draft.compare &&
+      !draft.shareAnswers &&
+      draft.turns?.at(-1)?.answerOptions?.length
+    const context =
+      !separate && draft.turns?.length
+        ? threadPrompt(draft.prompt, draft.turns, t, draft.answerSelection)
+        : undefined
     if (context?.error) return notify(context.error)
     if (context && plan && !draft.demo)
       notes.push(
@@ -1507,7 +1531,13 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       ...(plan && { automatic: true, routing: plan.level }),
       demo: draft.demo,
       prompt: context?.prompt ?? draft.prompt.trim(),
-      ...(context && { thread: { question: draft.prompt.trim(), turns: context.history } }),
+      ...(context && {
+        thread: {
+          question: draft.prompt.trim(),
+          turns: context.history,
+          ...(context.answers.length && { sharedAnswers: context.answers.map((a) => a.id) }),
+        },
+      }),
       steps: selected.map((s) => ({ ...s, instruction: '' })),
     }
     if (plan && spec.mode === 'parallel') {
@@ -1601,6 +1631,32 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       if (!spec.team && !spec.tokenLimit && spec.mode === 'relay')
         return notify(t('请使用新版接力。', 'Use a token-based relay.'))
       previewKey.current = materialKey
+    }
+    if (separate && draft.turns) {
+      if (!materialKey)
+        return notify(
+          t('请连接新版服务再使用独立上文。', 'Connect to the updated service to keep histories separate.'),
+        )
+      try {
+        const scoped = separateAnswers(draft.turns, draft.answerSelection, spec.steps, spec.sharedMaterial, t)
+        spec.steps = scoped.steps
+        spec.thread = {
+          question: spec.prompt,
+          turns: scoped.history,
+          isolated: true,
+          attachmentLengths: scoped.sizes,
+        }
+        if (scoped.shortened)
+          notes.unshift(
+            t(
+              '部分上文已节选，或因来源不明确而省略。请核对各模型的预览。',
+              'Some prior turns were shortened or omitted when authorship was unclear. Check each preview.',
+            ),
+          )
+        previewKey.current = materialKey
+      } catch (e) {
+        return notify((e as Error).message)
+      }
     }
     if (copy?.limits) spec.limits = copy.limits
     const scope = (s: Spec) =>
@@ -2166,13 +2222,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           temporary={temporary}
           toggleTemporary={() => {
             if (!temporary) releaseDraft('compose')
-            else if (
-              draft.prompt.trim() ||
-              draft.turns?.length ||
-              draft.materials?.length ||
-              draft.slots.some((s) => s.instruction.trim())
-            )
-              return setConfirmStorage(true)
+            else if (hasContent(draft)) return setConfirmStorage(true)
             else changingDraft()
             setTemporary(!temporary)
           }}
@@ -2546,6 +2596,14 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       checkHealth={() => refresh('manual')}
       loginPending={loginPending}
       unsaved={!!unsaved}
+      temporaryResult={result && transient.current.has(result.id) ? result : undefined}
+      temporaryDraft={
+        !!(
+          (temporary && hasContent(draft)) ||
+          (undo?.temporary && hasContent(undo.draft)) ||
+          [...followDrafts.current].some(([id, draft]) => transient.current.has(id) && hasContent(draft))
+        )
+      }
       manageStorage={() => setStorageOpen(true)}
       workspacePending={workspacePending}
       active={!!active}

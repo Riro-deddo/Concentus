@@ -14,10 +14,25 @@ async function check() {
   const file = join(root, 'src/login.mjs')
   const original = "import {ok} from './session.mjs'\nexport const ready = !ok"
   const calls = []
+  const deepCalls = []
+  let deep = false
   const app = createApp(
     {
-      discover: async () => [{ id: 'codex', status: 'ready', models: [], verifiedModels: [], detail: '' }],
+      discover: async () =>
+        ['codex', 'agy'].map((id) => ({ id, status: 'ready', models: [], verifiedModels: [], detail: '' })),
       invoke: async ({ prompt }) => {
+        if (deep) {
+          deepCalls.push(prompt)
+          if (deepCalls.length === 1)
+            return JSON.stringify({
+              tasks: [
+                { id: 1, task: 'Check' },
+                { id: 2, task: 'Verify' },
+              ],
+            })
+          if (deepCalls.length === 6) throw Error('Temporary outage')
+          return 'Synthetic contribution ' + deepCalls.length
+        }
         calls.push(prompt)
         return JSON.stringify({
           summary: 'Check the login result.',
@@ -147,7 +162,31 @@ async function check() {
       assert.equal(await el('.ws-files input:checked').count(), 2)
       await click('选择模型')
       await el('.ws-options label').filter({ hasText: 'Codex' }).locator('input').check()
+      await el('.ws-options label').filter({ hasText: 'Antigravity' }).locator('input').check()
       await click('完成')
+      await label('速度策略').selectOption('deep')
+      await label('执行权限').selectOption('read')
+      deep = true
+      await click('开始执行')
+      await click('仅重试终审 · 1 次')
+      assert.equal(deepCalls.length, 6)
+      await click('取消')
+      await click('仅重试终审 · 1 次')
+      assert.equal(deepCalls.length, 6)
+      await click('批准 1 次调用')
+      await el('.ws-reports').waitFor()
+      assert.equal(deepCalls.length, 7)
+      assert.equal(deepCalls[6], deepCalls[5])
+      assert.ok(deepCalls.every((prompt) => !prompt.includes('DECISION_DO_NOT_AUTO_SHARE')))
+      assert.match(await el('.ws-reports').textContent(), /已沿用/)
+      assert.equal(await readFile(file, 'utf8'), original)
+      console.log('PASS one explicitly approved retry reuses all five completed workspace steps')
+      deep = false
+      await click('选择模型')
+      await el('.ws-options label').filter({ hasText: 'Antigravity' }).locator('input').uncheck()
+      await click('完成')
+      await label('速度策略').selectOption('balanced')
+      await label('执行权限').selectOption('review')
       assert.equal(calls.length, 0)
       await click('开始执行')
       await click('在副本中验证')

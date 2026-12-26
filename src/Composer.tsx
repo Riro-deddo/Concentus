@@ -46,6 +46,7 @@ export type Draft = {
   tokenLimit?: number
   turns?: ThreadTurn[]
   answerSelection?: number[]
+  shareAnswers?: boolean
 }
 type Props = {
   openBoard: () => void
@@ -201,6 +202,10 @@ export function Composer({
       {options && context && (
         <FollowUpContext
           options={options}
+          separate={
+            mode === 'parallel' && !!draft.compare && !draft.auto && !demo ? !draft.shareAnswers : undefined
+          }
+          share={(shareAnswers) => patch({ shareAnswers })}
           selection={draft.answerSelection}
           context={context}
           change={(answerSelection) => patch({ answerSelection })}

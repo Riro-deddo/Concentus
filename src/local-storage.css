@@ -83,12 +83,39 @@
   overflow-y: auto;
   scrollbar-width: thin;
 }
-.review-findings label {
+.review-item {
   padding: 0.55em 0.65em;
   background: var(--soft);
   border-radius: var(--radius);
 }
-.review-findings label + label {
+.review-progress,
+.review-file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5em;
+}
+.review-file {
+  margin-top: 0.25em;
+  font-size: 0.93em;
+  overflow-wrap: anywhere;
+}
+.review-file bdi {
+  min-width: 0;
+}
+.review-progress progress {
+  min-width: 5em;
+  flex: 1;
+  accent-color: var(--blue);
+}
+.review-confirm label,
+.review-pending small {
+  margin-top: 0.55em;
+}
+.review-pending small {
+  display: block;
+}
+.review-item + .review-item {
   margin-top: 0.4em;
 }
 .review-findings small {

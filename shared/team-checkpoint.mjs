@@ -4,6 +4,9 @@ import { translator } from './language.mjs'
 import { notices } from './run-messages.mjs'
 
 export const maxTeamBytes = 2 * 1024 * 1024
+export function skippedAfterQuietRound(row) {
+  return row.status === 'skipped' && !row.attempted && notices.noChanges.includes(row.note)
+}
 export const autoScope = ['独立完成原始任务。', 'Complete the original task independently.']
 
 export function assignmentText(tasks) {

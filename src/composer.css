@@ -68,6 +68,17 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.follow-context .context-scope {
+  margin: 8px 0;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.context-scope select {
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
+  font: inherit;
+}
 .follow-context input[type='checkbox'] {
   flex: none;
   width: 16px;
@@ -181,9 +192,16 @@
   line-height: 1.6;
   margin: 0.7em 0;
 }
-.material-consent input {
+.dialog-inner .material-consent input[type='checkbox'] {
+  width: 1em;
+  min-width: 1em;
+  height: 1em;
+  margin: 0.3em 0 0;
   accent-color: var(--blue);
   flex: none;
+}
+.dialog-inner .material-consent {
+  overflow-wrap: anywhere;
 }
 @container (max-width: 590px) {
   .compose-tools .save-flow span {

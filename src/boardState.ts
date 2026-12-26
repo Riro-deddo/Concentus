@@ -18,6 +18,15 @@ export type BoardState = {
   members: Member[]
   messages: Message[]
   read: Record<string, number>
+  totals?: {
+    batches: number
+    calls: number
+    spent: number
+    reserved: number
+    unknown: number
+    silent: number
+    partial?: boolean
+  }
   run?: {
     calls: number
     limit: number

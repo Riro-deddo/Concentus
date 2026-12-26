@@ -148,6 +148,23 @@ test('Auto skips peers only for matching quoted inputs, never declaring facts es
   }
 })
 
+test('different quotations under a common heading reserve a focused check when possible', async () => {
+  for (const [a, b] of [
+    ['本周六预约观众上午九点开始入场。', '本周六预约观众下午两点开始入场。'],
+    ['The venue admits 45 guests.', 'The venue admits 54 guests.'],
+    ['Access to the garden is permitted.', 'Access to the garden is not permitted.'],
+  ])
+    for (const extra of [0, 1]) {
+      const input = { ...auto(2, extra), sharedMaterial: a + '\n' + b }
+      const { calls, results } = await run(input, ({ index }) =>
+        index > 2 ? pass : 'Opening information\nEvidence: “' + (index === 1 ? a : b) + '”',
+      )
+      assert.equal(calls.length, 3 + extra)
+      if (extra) assert.match(calls[2].prompt, /Counterexample check/)
+      else assert.match(results.at(-1).note, /quotations differ/i)
+    }
+})
+
 test('Auto protects a minority claim on one spare slot and always reserves the final call', async () => {
   for (const extra of [0, 1]) {
     const { calls, review } = await run(auto(4, extra), ({ index }) =>

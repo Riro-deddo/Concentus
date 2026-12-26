@@ -321,12 +321,12 @@ export function BoardDialog({
           <p>
             {suggested
               ? t(
-                  '清空本任务的留言、笔记、置顶、成员和讨论记录？不会删除任务结果。此操作无法撤销。',
-                  'Clear all task messages, notes, pins, members and discussion history? Task results are kept. This cannot be undone.',
+                  '清空本任务的留言、笔记、置顶、成员、讨论记录和累计用量？不会删除任务结果。此操作无法撤销。',
+                  'Clear all task messages, notes, pins, members, discussion history and usage totals? Task results are kept. This cannot be undone.',
                 )
               : t(
-                  '清空此项目的全部留言、置顶、成员和讨论记录？此操作无法撤销。',
-                  'Clear all messages, pins, members and discussion history for this project? This cannot be undone.',
+                  '清空此项目的全部留言、置顶、成员、讨论记录和累计用量？此操作无法撤销。',
+                  'Clear all messages, pins, members, discussion history and usage totals for this project? This cannot be undone.',
                 )}
           </p>
         )}

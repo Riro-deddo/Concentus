@@ -1,6 +1,7 @@
 import { ConnectionError } from './errors.mjs'
 import { apiAnswer } from './protocols.mjs'
 import { modelDenied, rateLimited } from './answer-stream.mjs'
+import { createNetworkActivity } from './network-activity.mjs'
 
 const region = 'cn-southwest-2'
 const iam = 'https://iam.cn-southwest-2.myhuaweicloud.com/v3/auth/tokens'
@@ -26,7 +27,7 @@ async function readJson(body) {
   }
 }
 
-export function createPangu({ fetchImpl = globalThis.fetch } = {}) {
+export function createPangu({ fetchImpl = globalThis.fetch, activity = createNetworkActivity() } = {}) {
   let session
   let pending
 
@@ -72,16 +73,20 @@ export function createPangu({ fetchImpl = globalThis.fetch } = {}) {
     const combined = AbortSignal.any([signal, deadline])
     try {
       combined.throwIfAborted()
-      const response = await fetchImpl(url, {
-        method: 'POST',
-        redirect: 'error',
-        signal: combined,
-        headers: {
-          'Content-Type': 'application/json',
-          ...(active && { 'X-Auth-Token': active.token }),
-        },
-        body: JSON.stringify(payload),
-      })
+      const send = () =>
+        fetchImpl(url, {
+          method: 'POST',
+          redirect: 'error',
+          signal: combined,
+          headers: {
+            'Content-Type': 'application/json',
+            ...(active && { 'X-Auth-Token': active.token }),
+          },
+          body: JSON.stringify(payload),
+        })
+      const response = login
+        ? await activity.run('login', 'pangu', 'independent', 'manual', send)
+        : await send()
       const { status, headers, body } = response
       if (response.redirected || status !== (login ? 201 : 200)) {
         await body?.cancel()

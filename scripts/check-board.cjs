@@ -215,6 +215,7 @@ async function check() {
       assert.ok(calls.every((c) => c.language === 'zh'))
       assert.equal(await el('.board-message').count(), 3)
       assert.match(await el('.board-usage').innerText(), /已读未发言/)
+      assert.match(await el('.board-totals').innerText(), /本板累计/)
       assert.match(await el('.board-byline').nth(1).innerText(), /@Ollama/)
       assert.match(await el('.board-byline').nth(2).innerText(), /@我/)
       await layout(desktop.width, 'desktop')
@@ -435,6 +436,8 @@ async function check() {
       assert.match(usage, /Reported cost \$0\.002/)
       assert.match(usage, /Unsettled · reserved \$0\.012048/)
       assert.match(usage, /Spending limit \$0\.1/)
+      assert.match(await el('.board-totals').innerText(), /Board total · 1 batch/)
+      assert.match(await el('.board-totals').innerText(), /1 with unknown cost/)
       assert.equal(calls.length, 8)
       // An in-flight confirmation can still be dismissed. Withdraw only
       // this window's start, without authorizing any subsequent messages.
@@ -451,6 +454,8 @@ async function check() {
       start.resume()
       await page.evaluate(() => window.dispatchEvent(new Event('focus')))
       await el('.board-usage').filter({ hasText: 'Stopped' }).waitFor()
+      assert.match(await el('.board-totals').innerText(), /Board total · 2 batches/)
+      assert.match(await el('.board-totals').innerText(), /Reported cost \$0\.002/)
       assert.equal(calls.length, 8)
       await layout(320)
       assert.deepEqual(errors, [])

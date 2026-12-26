@@ -343,6 +343,10 @@ export type Slot = Step & {
   budget?: number
 }
 export type Thread = {
+  // Local display information only. The service receives scoped text via step.material.
+  isolated?: boolean
+  attachmentLengths?: number[]
+  sharedAnswers?: number[]
   parentId?: string
   question: string
   turns: import('../shared/conversation.mjs').ThreadTurn[]

@@ -4,9 +4,9 @@
 
 Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://github.com/RS0077) · [简体中文](README.md) · [User guide](docs/guide.en.md) · [Release notes](https://github.com/Riro-deddo/Concentus/releases/latest)
 
-> **v0.33.10 · Recipients, local cleanup and network activity**<br>
-> Check who receives each part of a task. Review local copies before deleting them and see which background requests you can pause.<br>
-> [Release notes](docs/releases/v0.33.10.md) · [v0.33.9](docs/releases/v0.33.9.md) · [Evaluation](docs/quality.md)
+> **v0.33.11 · Separate follow-ups, cleanup review and sync permissions**<br>
+> Keep each model’s answers separate until you choose to share them. Recheck cleanup results and see which sync permissions are active.<br>
+> [Release notes](docs/releases/v0.33.11.md) · [v0.33.10](docs/releases/v0.33.10.md) · [Evaluation](docs/quality.md)
 
 ![Concentus task editor with model selection, lead and reviewer roles, discussion options and a call budget](docs/workbench-en.png)
 
@@ -96,6 +96,10 @@ The model library refreshes daily by default. When scores are available, the lea
 ## Where data goes
 
 **Review before sending**　Open **Recipients** and **Send preview** to check models, API session labels, routes, materials and prior context. A connection change requires fresh approval. Detected credentials pause delivery. Website handoffs include a check of the text to be copied. A redacted follow-up starts from the current question and materials. You decide whether to edit warnings such as paths, time zones and proxy identifiers.
+
+**Separate follow-ups**　Compare sends prior answers back to their original models by default. Open **Include answers** to choose replies. To let other models see those replies and quotations, select **Share selected answers** and review each recipient’s context and materials before confirming.
+
+**Cleanup and sync**　Preview reopened checkpoints, detach linked drafts and recheck pending categories. Privacy center shows which permissions are active. Stop a single catalog sync or pause automatic refreshes. Updates wait for your restart decision while temporary content is open.
 
 **Privacy center**　**Network activity** groups session counts by service, purpose and route. Pause optional background sync even during a task. In-flight operations can finish. Manual requests, separate apps and updates can still connect. All 20 model APIs support manual proxy checks. GeoJS sees the lookup’s exit IP. Split or rotating routes can use a different exit for model calls.
 

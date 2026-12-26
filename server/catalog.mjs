@@ -197,6 +197,9 @@ export function createCatalog({
     diskIssue = ''
   let modelsRefresh = async () => {}
   let controller = new AbortController()
+  let syncNumber = 0
+  let syncSource
+  const stoppedByUser = new Error('Catalog sync stopped')
   let conflicts = () => false
   const legacyPath = file && file + '.network.json'
   const permissionsPath = policyFile ?? legacyPath
@@ -226,16 +229,22 @@ export function createCatalog({
     return accessRevision
   }
   function networkSummary() {
+    const revision = networkRevision()
     return {
-      networkRevision: networkRevision(),
+      networkRevision: revision,
+      ...(!policyBlocked && {
+        saved: { auto: state.auto, accounts: state.accounts, icons: state.icons },
+      }),
       auto: state.auto && !offline,
       accounts: state.accounts && !offline,
       icons: state.icons && !offline && !!iconCache,
+      iconsAvailable: !!iconCache,
       localOnly: localIcons(),
       offline,
       policyBlocked,
       ratings: !!key,
       syncing: !!busy,
+      ...(busy && { syncNumber, syncSource, stopping: controller.signal.aborted }),
     }
   }
   const mayFetchIcons = () => !closed && !offline && checkPermissions() && state.icons && !localIcons()
@@ -473,13 +482,15 @@ export function createCatalog({
     state = { ...state, directory, analysis }
     retry = issues.length ? now() + hour : 0
     await save()
-    if (updated && mayFetchIcons() && (force || state.auto))
-      void iconCache?.refresh(directory.models, organizations, mayFetchIcons)
+    if (!signal.aborted && updated && mayFetchIcons() && (force || state.auto))
+      void iconCache?.refresh(directory.models, organizations, mayFetchIcons, force)
   }
   function refresh(force = false) {
     if (closed || offline || !checkPermissions()) return Promise.resolve()
     if (busy) return busy
     if (!force && (!state.auto || now() < due())) return Promise.resolve()
+    syncNumber++
+    syncSource = force ? 'manual' : 'background'
     busy = perform(force)
       .catch(() => {
         issues.push('同步未完成，稍后会重试。')
@@ -497,6 +508,22 @@ export function createCatalog({
     if (offline) fail('已禁用联网更新。')
     const allowed = checkPermissions()
     const { action, auto = state.auto, accounts = state.accounts, apiKey, icons = state.icons } = input ?? {}
+    if (action === 'stopSync') {
+      // Cancel only the observed job. A stale tab cannot stop a later refresh
+      // or replace the saved policy. Do not immediately requeue overdue work.
+      if (
+        Object.keys(input).length !== 3 ||
+        !busy ||
+        input.networkRevision !== accessRevision ||
+        input.syncNumber !== syncNumber
+      )
+        fail('本次目录同步已结束，请刷新状态。')
+      if (!controller.signal.aborted) {
+        controller.abort(stoppedByUser)
+        if (due() <= now()) retry = now() + hour
+      }
+      return networkSummary()
+    }
     if (
       !input ||
       !Object.hasOwn({ refresh: 1, settings: 1, key: 1, clearKey: 1 }, action) ||
@@ -515,8 +542,10 @@ export function createCatalog({
       fail('更新参数不正确。')
     if (action === 'refresh' && busy) {
       const approved = accessRevision
+      const { signal } = controller
       await busy
       if (!allowed || approved !== networkRevision()) fail('后台联网设置已更改，本次同步已停止。')
+      if (signal.reason === stoppedByUser) fail('本次目录同步已停止。')
       return snapshot()
     }
     const pause = action === 'settings' && !auto && !accounts && !icons
@@ -578,8 +607,11 @@ export function createCatalog({
       } else if (now() - lastManual < 30000) fail('刚刚检查过更新，请稍后再试。')
       lastManual = now()
       const approved = accessRevision
-      await refresh(true)
+      const current = refresh(true)
+      const { signal } = controller
+      await current
       if (approved !== networkRevision()) fail('后台联网设置已更改，本次同步已停止。')
+      if (signal.reason === stoppedByUser) fail('本次目录同步已停止。')
     }
     return snapshot()
   }

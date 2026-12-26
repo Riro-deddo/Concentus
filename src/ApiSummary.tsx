@@ -23,7 +23,10 @@ type Props = {
 export function outboundFields({ spec, steps, context }: Pick<Props, 'spec' | 'steps' | 'context'>) {
   const fields: PrivacyField[] = [
     {
-      label: spec.thread ? t('任务与对话上下文', 'Task and conversation') : t('任务正文', 'Task text'),
+      label:
+        spec.thread && !spec.thread.isolated
+          ? t('任务与对话上下文', 'Task and conversation')
+          : t('任务正文', 'Task text'),
       text: spec.prompt,
     },
   ]
@@ -32,10 +35,20 @@ export function outboundFields({ spec, steps, context }: Pick<Props, 'spec' | 's
     const { provider, material, instruction } = step
     const slot = spec.steps.indexOf(step)
     const number = ' #' + (slot < 0 ? i + 1 : slot + 1)
-    if (material)
-      fields.push({ label: t('定向资料', 'Directed material') + number, provider, text: material })
+    if (material) {
+      const history = spec.thread?.isolated && material.length > (spec.thread.attachmentLengths?.[slot] ?? 0)
+      const label =
+        (history ? t('本模型上文与资料', 'Own history and material') : t('定向资料', 'Directed material')) +
+        number
+      fields.push({ label, recipient: label + ' · ' + display(step), provider, text: material })
+    }
     if (spec.mode === 'relay' && !spec.tokenLimit && instruction)
-      fields.push({ label: t('步骤指令', 'Step instructions') + number, provider, text: instruction })
+      fields.push({
+        label: t('步骤指令', 'Step instructions') + number,
+        recipient: t('步骤指令', 'Step instructions') + number + ' · ' + display(step),
+        provider,
+        text: instruction,
+      })
   }
   return [...fields, ...(context ?? [])]
 }
@@ -57,30 +70,63 @@ export function ApiSummary(props: Props) {
             '仅在本地校验失败时，复核模型才会收到原题和可能追加的纠错提示。首答不会转发。',
             'Only if a local check fails can the reviewer receive the question and a possible correction hint. The first reply stays local.',
           )
-        : steps.length > 1
+        : spec.thread?.isolated
           ? t(
-              '每个参与者会收到任务与共享资料。独立对比不会转发其他模型的回答。',
-              'Each participant receives the task and shared material. Independent comparisons keep answers separate.',
+              '回答只发回原模型。未引用对应回答的模型只接收本次任务和分配的资料。',
+              'Answers return only to their authors. Unmatched models receive only this task and their assigned inputs.',
             )
-          : undefined
+          : spec.thread
+            ? t(
+                '所选历史问答及其中的引文会发给本次所有接收模型。',
+                'All recipients receive the included earlier turns and any quotations in them.',
+              )
+            : steps.length > 1
+              ? t(
+                  '每个参与者会收到任务与共享资料。本轮独立作答，追问时可另选分享范围。',
+                  'Each recipient gets the task and shared material. Answers stay separate this round. Choose the scope again on follow-up.',
+                )
+              : undefined
   return (
     <>
       <ConnectionDetails clients={clients} steps={steps} prior={prior} />
       <details className="recipient-summary" onToggle={(e) => setExpanded(e.currentTarget.open)}>
         <summary>
-          {t('接收范围', 'Recipients')} · {steps.length}
+          {t('接收范围', 'Recipients')} · {steps.length}{' '}
+          {t('个模型', steps.length === 1 ? 'model' : 'models')} · {new Set(providers).size}{' '}
+          {t('个连接', new Set(providers).size === 1 ? 'connection' : 'connections')}
         </summary>
         {expanded &&
           steps.map((step, i) => {
             const fallback = i >= spec.steps.length && !!spec.automatic
-            const directed = !!step.material
+            const slot = spec.steps.indexOf(step)
+            const number = slot < 0 ? i + 1 : slot + 1
+            const size = spec.thread?.isolated
+              ? (spec.thread.attachmentLengths?.[slot] ?? 0)
+              : (step.material?.length ?? 0)
+            const directed = !!size
+            const own = spec.thread?.isolated && (step.material?.length ?? 0) > size
+            const answers = own
+              ? spec.thread?.turns
+                  .at(-1)
+                  ?.answerOptions?.filter((a) => a.provider === step.provider && a.model === step.model)
+                  .map((a) => a.id)
+              : spec.thread?.sharedAnswers
             return (
               <div key={i}>
-                <b>{display(step)}</b>
+                <b>
+                  #{number} · {display(step)}
+                </b>
                 <small>
                   {[
+                    spec.team?.lead === slot && !spec.team.auto && t('主模型', 'Lead'),
+                    spec.team?.reviewer === slot && t('检验', 'Reviewer'),
+                    spec.mode === 'relay' && t('接力', 'Relay'),
                     fallback ? t('仅校验失败后复核', 'Fallback review only') : t('任务正文', 'Task'),
-                    spec.thread && t('对话上文', 'Previous turns'),
+                    own && t('仅本模型上文', 'Own history only'),
+                    !spec.thread?.isolated && spec.thread && t('对话上文', 'Previous turns'),
+                    Array.isArray(answers) &&
+                      answers.length > 0 &&
+                      t('引用回答 ', 'Answers ') + answers.map((id) => '#' + id).join(', '),
                     !fallback && spec.sharedMaterial && t('共享资料', 'Shared material'),
                     directed && t('定向资料', 'Directed material'),
                     !!props.context?.length && t('续跑上下文见预览', 'See preview for reused context'),

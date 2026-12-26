@@ -240,6 +240,209 @@ const assert = require('node:assert/strict')
       )
     }
     {
+      const { context, page } = await open('file-order')
+      await load(page)
+      await settings(page)
+      const review = page.locator('.local-review')
+      await review.locator('summary').click()
+      const chooser = page.waitForEvent('filechooser')
+      await button(review, '选择导出文件').click()
+      const span = 768 * 1024
+      const marker = '<!-- concentus-task:v1 -->\n'
+      await (
+        await chooser
+      ).setFiles([
+        { name: 'other.md', mimeType: 'text/markdown', buffer: Buffer.from('other') },
+        {
+          name: 'private-qa-review.md',
+          mimeType: 'text/markdown',
+          buffer: Buffer.from(
+            marker + ' '.repeat(span - marker.length - 4) + 'UTC+08:00\n' + 'z'.repeat(span * 2),
+          ),
+        },
+        { name: 'broken.md', mimeType: 'text/markdown', buffer: Buffer.from([255]) },
+      ])
+      let unblock
+      const waiting = new Promise((resolve) => {
+        unblock = resolve
+      })
+      await page.route(
+        '**/api/privacy-check',
+        async (route) => {
+          await waiting
+          return route.abort().catch(() => {})
+        },
+        { times: 1 },
+      )
+      const first = page.waitForRequest('**/api/privacy-check')
+      await button(review, '开始体检').click()
+      await first
+      await button(review, '取消体检').click()
+      unblock()
+      await review.getByText('已取消体检。').waitFor()
+      assert.equal(await review.locator('.review-findings').count(), 0)
+      let probes = 0
+      page.on('request', (req) => {
+        if (req.url().endsWith('/api/privacy-check') && req.postDataJSON().probe) probes++
+      })
+      await button(review, '开始体检').click()
+      await review
+        .locator('.review-count')
+        .filter({ hasText: /发现风险 1.*已检查 1.*跳过文件 2/ })
+        .waitFor()
+      const items = review.locator('.review-item')
+      assert.match(await items.nth(0).textContent(), /#1.*未识别/)
+      assert.match(await items.nth(1).textContent(), /#2.*时区/)
+      assert.match(await items.nth(2).textContent(), /#3.*UTF-8/)
+      assert.doesNotMatch(await review.textContent(), /private-qa-review/)
+      await button(items.nth(1), '查看文件名').click()
+      assert.match(await items.nth(1).innerText(), /private-qa-review/)
+      assert.equal(probes, 2)
+      await context.close()
+      console.log('PASS file order, skip reasons, local name reveal, cancellation and cross-slice markers')
+    }
+    {
+      const { context, page } = await open('pending-categories', [seeded])
+      await page.addInitScript(() => localStorage.setItem('concentus:keep-drafts:v1', 'yes'))
+      await load(page)
+      await settings(page)
+      const keys = ['compose', 'follow:qa', 'workspace:private-qa'].map((id) => 'concentus:draft:v1:' + id)
+      await page.evaluate((keys) => {
+        const raw = JSON.stringify({
+          expires: Date.now() + 86400000,
+          value: { prompt: 'draft text UTC+08:00' },
+        })
+        for (const key of keys) localStorage.setItem(key, raw)
+        const remove = Storage.prototype.removeItem
+        Storage.prototype.removeItem = function (key) {
+          if (keys.includes(key)) throw new DOMException('Denied', 'SecurityError')
+          return remove.call(this, key)
+        }
+      }, keys)
+      const review = page.locator('.local-review')
+      await review.locator('summary').click()
+      await review.locator('.review-scope').getByLabel('草稿').check()
+      await button(review, '开始体检').click()
+      const choices = review.locator('.review-findings input')
+      for (let i = 0; i < 3; i++) await choices.nth(i).check()
+      await button(review, '预览清理').click()
+      await button(review, '永久删除所选内容').click()
+      await page.locator('.review-pending').waitFor()
+      const receipt = await page.evaluate(
+        () =>
+          new Promise((resolve, reject) => {
+            const db = indexedDB.open('concentus-history')
+            db.onsuccess = () => {
+              const q = db.result.transaction('history').objectStore('history').get('cleanup-pending:v1')
+              q.onsuccess = () => {
+                resolve(q.result)
+                db.result.close()
+              }
+              q.onerror = () => reject(q.error)
+            }
+          }),
+      )
+      assert.deepEqual(receipt.kinds.sort(), ['compose', 'follow', 'workspace'])
+      assert.deepEqual(Object.keys(receipt).sort(), ['counts', 'kinds', 'nonce'])
+      assert.deepEqual(receipt.counts, { compose: 1, follow: 1, workspace: 1 })
+      assert.doesNotMatch(JSON.stringify(receipt), /draft text|private-qa/)
+      await load(page)
+      await settings(page)
+      await button(page, '复查未清理副本').click()
+      await choices.nth(2).waitFor()
+      assert.equal(await review.locator('.review-findings input:checked').count(), 0)
+      await button(review, '预览清理').click()
+      assert.ok(await button(review, '重新核验副本').isDisabled())
+      await button(review, '返回').click()
+      for (let i = 0; i < 3; i++) await choices.nth(i).check()
+      await button(review, '预览清理').click()
+      await page.evaluate(
+        (key) =>
+          localStorage.setItem(
+            key,
+            JSON.stringify({ expires: Date.now() + 86400000, value: { prompt: 'newer' } }),
+          ),
+        keys[0],
+      )
+      await button(review, '永久删除所选内容').click()
+      await review.getByText(/数据或连接已变化/).waitFor()
+      await button(page, '复查未清理副本').click()
+      const rows = review.locator('.review-findings label')
+      await rows
+        .filter({ hasText: /工作区草稿/ })
+        .locator('input')
+        .check()
+      await rows
+        .filter({ hasText: /追问草稿/ })
+        .locator('input')
+        .check()
+      await button(review, '预览清理').click()
+      assert.ok(await button(review, '永久删除所选内容').isDisabled())
+      await review.getByLabel(/保留未选中的 1 份/).check()
+      await button(review, '永久删除所选内容').click()
+      await review.getByText(/已保留未选草稿/).waitFor()
+      await page.locator('.review-pending').waitFor({ state: 'detached' })
+      const current = await page.evaluate((keys) => keys.map((k) => localStorage.getItem(k)), keys)
+      assert.match(current[0], /newer/)
+      assert.deepEqual(current.slice(1), [null, null])
+      await context.close()
+      console.log(
+        'PASS failed draft cleanup persists only categories and cannot acknowledge a stale or empty selection',
+      )
+    }
+    for (const remove of [false, true]) {
+      const row = {
+        ...seeded,
+        id: 'thread-01',
+        demo: false,
+        thread: { question: 'second', turns: [{ question: 'Earlier', answer: 'Old context' }] },
+      }
+      const { context, page } = await open('edit-and-clean-' + remove, [row])
+      await page.addInitScript(() => localStorage.setItem('concentus:keep-drafts:v1', 'yes'))
+      await load(page)
+      await page.locator('.history-entry > button:first-child').first().click()
+      await button(page, '重新编辑').click()
+      await page.locator('.composer textarea').fill('Saved follow-up')
+      await page.waitForFunction(() =>
+        localStorage.getItem('concentus:draft:v1:compose')?.includes('Saved follow-up'),
+      )
+      await settings(page)
+      const review = page.locator('.local-review')
+      await review.locator('summary').click()
+      await review.locator('.review-scope input').first().check()
+      await review.locator('.review-scope').getByLabel('草稿').check()
+      await button(review, '开始体检').click()
+      await review
+        .locator('.review-findings label')
+        .filter({ hasText: /对话 1.*新建任务草稿/ })
+        .waitFor()
+      await review.locator('.review-findings input').first().check()
+      await review.getByLabel(/包括整段/).check()
+      await button(review, '预览清理').click()
+      if (remove) await review.getByLabel(/同时删除关联的新建任务草稿/).check()
+      await button(review, '永久删除所选内容').click()
+      await review.getByText(/已核验本次操作/).waitFor()
+      const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('concentus:draft:v1:compose')))
+      if (remove) assert.equal(stored, null)
+      else {
+        assert.equal(stored.value.context, 'independent')
+        assert.equal(stored.value.source, undefined)
+        assert.equal(stored.value.draft.answerSelection, undefined)
+      }
+      await page.locator('.local-store input[type=file]').setInputFiles({
+        name: 'archive.json',
+        mimeType: 'application/json',
+        buffer: Buffer.from(JSON.stringify({ format: 'concentus-history-v1', runs: [row] })),
+      })
+      await button(page, '确认导入').click()
+      await page.locator('.local-store [role=status]').filter({ hasText: '新增 1' }).waitFor()
+      await load(page)
+      assert.equal(await page.getByRole('button', { name: /改为独立任务/ }).count(), 0)
+      assert.equal(await page.locator('.composer textarea').inputValue(), remove ? '' : 'Saved follow-up')
+      await context.close()
+      console.log('PASS edited follow-up is never relinked after import', remove ? 'deleted' : 'detached')
+    }
+    {
       const { context, page } = await open('storage-unavailable-at-send')
       await page.addInitScript(() => {
         const open = indexedDB.open.bind(indexedDB)
@@ -855,6 +1058,33 @@ const assert = require('node:assert/strict')
       await answerText.waitFor()
       await context.close()
       console.log('PASS removing a continuation keeps parent details and Markdown export intact')
+    }
+    {
+      const pending = Array.from({ length: 20 }, (_, i) => ({
+        ...parent,
+        id: 'pending' + i,
+        prompt: 'open' + i,
+        resumedBy: undefined,
+        time: Date.now() - 10000 - i,
+      }))
+      const { context, page } = await open('checkpoint-full', [child, parent, ...pending])
+      await load(page)
+      await settings(page)
+      const review = page.locator('.local-review')
+      await review.locator('summary').click()
+      await review.locator('.review-scope input').first().check()
+      await button(review, '开始体检').click()
+      await review.locator('.review-findings input').first().check()
+      await button(review, '预览清理').click()
+      await review.getByText(/重新开放断点 1.*清理后断点 21/).waitFor()
+      assert.ok(await button(review, '永久删除所选内容').isDisabled())
+      await button(review, '返回').click()
+      await review.getByLabel(/包括整段/).check()
+      await button(review, '预览清理').click()
+      assert.ok(await button(review, '永久删除所选内容').isEnabled())
+      assert.equal((await page.evaluate(stored)).length, 22)
+      await context.close()
+      console.log('PASS preview prevents reopening the 21st checkpoint without deleting anything')
     }
     {
       const { context, page } = await open('privacy-review-parent', [child, parent, large])

@@ -7,10 +7,10 @@ Connect multiple AI models on your computer. Compare answers, discuss a plan as 
 
 [下载 / Download](#download) · [中文手册](docs/guide.md) · [User guide](docs/guide.en.md) · [English only](README.en.md) · [发行说明 / Releases](https://github.com/Riro-deddo/Concentus/releases/latest)
 
-> **v0.33.10 · 接收范围、本地清理与联网活动 / Recipients, local cleanup and network activity**<br>
-> 发送前看清哪些模型会收到什么，清理前核对本机副本，随时查看和暂停可选后台同步。<br>
-> Check who receives each part of a task. Review local copies before deleting them and see which background requests you can pause.<br>
-> [更新说明 / Release notes](docs/releases/v0.33.10.md) · [v0.33.9](docs/releases/v0.33.9.md) · [质量评测 / Evaluation](docs/quality.md)
+> **v0.33.11 · 独立追问、清理复查与同步权限 / Separate follow-ups, cleanup review and sync permissions**<br>
+> 每个模型沿用自己的回答，按需共享。清理失败可以复查，联网权限可以逐项核对。<br>
+> Keep each model’s answers separate until you choose to share them. Recheck cleanup results and see which sync permissions are active.<br>
+> [更新说明 / Release notes](docs/releases/v0.33.11.md) · [v0.33.10](docs/releases/v0.33.10.md) · [质量评测 / Evaluation](docs/quality.md)
 
 ![和声工作台，可选择模型、分工与调用预算 / Concentus task editor with model selection, roles and a call budget](docs/workbench.png)
 
@@ -164,11 +164,19 @@ The catalog refreshes daily by default. When scores are available, the leaderboa
 
 **发送前核对**　展开「接收范围」和「发送预览」，核对每个模型、API 会话账号代号、线路、资料及上文。连接改变后需重新确认。检测到凭据会暂停发送，网页手动交接也会检查复制内容。追问的脱敏副本仅从本次问题和资料重新规划。路径、时区或代理标识等提醒仍需你决定是否修改。
 
+**独立追问**　并行对比默认各自沿用自己的回答。展开「引用回答」选择需要引用的答案。如要让其他模型看到这些回答和引文，选择「共享所选回答」，在发送前核对每个模型的上文和资料。
+
+**清理与同步**　清理前可查看重新开放的断点，关联草稿可以保留并解绑。失败后按类别复查。隐私检查中心分项显示联网授权和生效状态，可以停止本次目录同步，也可以暂停后续自动同步。临时内容未处理时，更新会等待你确认重启。
+
 **隐私检查中心**　「联网活动」按服务、用途和线路显示本次运行的计数，支持暂停可选后台同步。在途请求可能完成，手动操作、独立客户端和更新仍可联网。所有 20 个模型 API 均支持手动检测代理出口。GeoJS 会看到本次查询的出口 IP，分流或轮换代理的模型请求可能使用不同出口。
 
 **本地存储**　输入前开启「临时任务」，本轮和追问不保存对话草稿、历史和断点。撤销会一并恢复临时状态。打开「设置 → 本地存储 → 本地隐私体检」，勾选要检查的记录，预览后再删除。手选导出文件仅检查。历史自动清理默认关闭，可选 7、30、90 或 365 天。检查可能误报或漏检，服务商和独立客户端可能另有留存。
 
 **Review before sending**　Open **Recipients** and **Send preview** to check models, API session labels, routes, materials and prior context. A connection change requires fresh approval. Detected credentials pause delivery. Website handoffs include a check of the text to be copied. A redacted follow-up starts from the current question and materials. You decide whether to edit warnings such as paths, time zones and proxy identifiers.
+
+**Separate follow-ups**　Compare sends prior answers back to their original models by default. Open **Include answers** to choose replies. To let other models see those replies and quotations, select **Share selected answers** and review each recipient’s context and materials before confirming.
+
+**Cleanup and sync**　Preview reopened checkpoints, detach linked drafts and recheck pending categories. Privacy center shows which permissions are active. Stop a single catalog sync or pause automatic refreshes. Updates wait for your restart decision while temporary content is open.
 
 **Privacy center**　**Network activity** groups session counts by service, purpose and route. Pause optional background sync even during a task. In-flight operations can finish. Manual requests, separate apps and updates can still connect. All 20 model APIs support manual proxy checks. GeoJS sees the lookup’s exit IP. Split or rotating routes can use a different exit for model calls.
 

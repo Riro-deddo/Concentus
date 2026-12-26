@@ -5,6 +5,23 @@ import { checkAnswer, checkInstructions, checkMessage } from '../shared/answer-c
 const none = { checked: [], failed: [] }
 const fails = (prompt, text) => checkAnswer(prompt, text).failed
 
+test('partial requirements never score the entire reply or trigger correction', () => {
+  for (const prompt of [
+    '先返回一行摘要，再给出三个要点。',
+    '请用一行写标题。另起一段说明正文。',
+    '先输出 JSON，然后列出各字段的作用。',
+    'First return a one line summary, then give three bullet points.',
+    'Write a title in one line and provide an explanation below.',
+    'Return JSON, then explain the result.',
+    '不要返回一行摘要，直接分段说明。',
+    'Summarize “return a single line” in your own words.',
+  ]) {
+    assert.deepEqual(checkInstructions(prompt), [], prompt)
+    for (const output of ['Summary', 'Summary\n1. X\n2. Y\n3. Z'])
+      assert.deepEqual(checkAnswer(prompt, output), none)
+  }
+})
+
 test('only explicit reply constraints become routing hints', () => {
   for (const prompt of [
     'Compare two JSON parsers.',
@@ -65,12 +82,14 @@ test('questions and optional alternatives are not format directives', () => {
     'JSON only if possible',
     'Show me a method that can return JSON.',
     '请比较输出 JSON 的方案。',
-  ]) assert.deepEqual(checkInstructions(question), [], question)
+  ])
+    assert.deepEqual(checkInstructions(question), [], question)
   for (const instruction of [
     '请只输出 JSON 数据，不要解释。',
     'Please return valid JSON without Markdown fences.',
     '只返回 JSON。字段名称是什么？',
-  ]) assert.deepEqual(checkInstructions(instruction), ['json'], instruction)
+  ])
+    assert.deepEqual(checkInstructions(instruction), ['json'], instruction)
   for (const instruction of ['用一行解释 JSON', 'Reply in one line without a greeting.'])
     assert.deepEqual(checkInstructions(instruction), ['line'], instruction)
   assert.deepEqual(checkAnswer('Translate this: 2+2=5', '2+2=5'), none)

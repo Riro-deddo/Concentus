@@ -15,7 +15,7 @@ export function createModelWatch({ probeClients, probeOllama, now = Date.now }) 
     },
   ]
 
-  function refresh(source, time, force, report) {
+  function refresh(source, time, force, report, manual = false) {
     if (source.pending) return source.pending
     const age = time - source.started
     if (!force && age >= 0 && age < source.interval) return
@@ -23,8 +23,10 @@ export function createModelWatch({ probeClients, probeOllama, now = Date.now }) 
     // Measure from the start so slow checks don't cost an extra polling cycle.
     source.started = time
     source.rows = []
+    // A forced probe on window focus is still a background request.
+    const args = manual ? [force, report, true] : report ? [force, report] : [force]
     source.pending = Promise.resolve()
-      .then(() => !closed && (report ? source.probe(force, report) : source.probe(force)))
+      .then(() => !closed && source.probe(...args))
       .then((rows) => {
         if (closed || !Array.isArray(rows)) return
         source.rows = rows.filter(
@@ -46,13 +48,13 @@ export function createModelWatch({ probeClients, probeOllama, now = Date.now }) 
       // A scan that started before the OAuth callback can still be running.
       await sources[0].pending
       if (closed) return []
-      await refresh(sources[0], now(), true)
+      await refresh(sources[0], now(), true, undefined, true)
       return sources[0].rows
     },
-    async read(force = false, report) {
+    async read(force = false, report, manual = false) {
       if (closed) return []
       const time = now()
-      await Promise.all(sources.map((source) => refresh(source, time, force, report)))
+      await Promise.all(sources.map((source) => refresh(source, time, force, report, manual)))
       return structuredClone(sources.flatMap((source) => source.rows))
     },
     close() {

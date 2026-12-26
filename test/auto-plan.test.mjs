@@ -11,6 +11,23 @@ import { teamCheckpoint, teamRemaining } from '../shared/team-checkpoint.mjs'
 
 const selected = ['b', 'a', 'c', 'd']
 const plan = (prompt, materials) => autoPlan({ prompt, selected, materials })
+test('quoted material and declined collaboration do not escalate a simple task', () => {
+  for (const prompt of [
+    '请将“数据库迁移”翻译成英文',
+    '把数据库迁移翻译成英文',
+    '只输出“回滚”二字',
+    '帮我写一句周末活动文案，不需要分析或讨论',
+    'Only output “rollback”.',
+    'Write a short invitation. No need to analyze or discuss.',
+  ])
+    assert.equal(plan(prompt).maxCalls, 1, prompt)
+  for (const prompt of [
+    '请将“数据库迁移”翻译成英文，并分析数据库迁移的风险',
+    '不要翻译，分析生产环境回滚风险。',
+    'Compare rollback strategies for “Project A”.',
+  ])
+    assert.equal(plan(prompt).maxCalls, 7, prompt)
+})
 test('route on task intent in either language, without making a classifier call', () => {
   for (const prompt of [
     '请用英文翻译生产环境回滚方案',

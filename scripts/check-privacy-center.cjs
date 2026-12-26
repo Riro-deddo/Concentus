@@ -3,6 +3,98 @@ const { chromium } = require('playwright-core')
 const assert = require('node:assert/strict')
 const { once } = require('node:events')
 
+async function permissions(browser, locale) {
+  const { createApp } = await import('../server/http.mjs')
+  const { createConnections } = await import('../server/connections.mjs')
+  const { createCatalog } = await import('../server/catalog.mjs')
+  const zh = locale === 'zh-CN'
+  const discovery = Promise.withResolvers(),
+    started = Promise.withResolvers()
+  const errors = []
+  const library = createCatalog({
+    file: null,
+    localIcons: () => true,
+    iconCache: { status: () => ({}), cancel() {}, images: () => [] },
+    fetchImpl: async (_url, { signal }) => {
+      started.resolve(signal)
+      await once(signal, 'abort')
+      throw signal.reason
+    },
+  })
+  const clients = createConnections({
+    native: { discover: () => discovery.promise },
+    discoverAccounts: library.discoverAccounts,
+    fetchImpl: () => errors.push('unexpected request'),
+  })
+  const app = createApp(clients, library)
+  const page = await browser.newPage({
+    locale,
+    viewport: { width: 1280, height: 800 },
+    reducedMotion: 'reduce',
+  })
+  page.setDefaultTimeout(8000)
+  page.on('pageerror', (e) => errors.push(e.message))
+  try {
+    await library.action({ action: 'settings', auto: false, accounts: false, icons: true })
+    app.listen(0, '127.0.0.1')
+    await once(app, 'listening')
+    const origin = 'http://127.0.0.1:' + app.address().port + '/'
+    await page.route('**/*', (r) => (r.request().url().startsWith(origin) ? r.continue() : r.abort()))
+    await page.goto(origin)
+    const l = (s) => page.locator(s)
+    await l('aside .bottom > button').click()
+    await l('button.privacy-setting').click()
+    const panel = l('.network-pause')
+    await panel
+      .locator('[data-permission=icons]')
+      .filter({ hasText: zh ? /代理限制/ : /proxy policy/ })
+      .waitFor()
+    assert.equal(await panel.locator('[data-permission]').count(), 3)
+    assert.match(await panel.locator('strong').innerText(), zh ? /未生效/ : /inactive/)
+    assert.equal(await l('.service .on').count(), 0)
+    await l('.pause-all').click()
+    await panel
+      .locator('strong')
+      .filter({ hasText: zh ? /已暂停/ : /paused/ })
+      .waitFor()
+    assert.equal(library.networkSummary().icons, false)
+    discovery.resolve([])
+    await l('.service .on').waitFor({ state: 'attached' })
+    const run = library.action({ action: 'refresh' })
+    const stopped = assert.rejects(run, /本次目录同步已停止/)
+    const signal = await started.promise
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await panel
+      .locator('[data-permission=auto]')
+      .filter({ hasText: zh ? /用户操作/ : /User action/ })
+      .waitFor()
+    assert.match(await panel.locator('strong').innerText(), zh ? /已暂停/ : /paused/)
+    await page.setViewportSize({ width: 320, height: 720 })
+    assert.ok(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+    await l('.stop-sync').click()
+    await stopped
+    assert.ok(signal.aborted)
+    await l('.stop-sync').waitFor({ state: 'detached' })
+    assert.equal(library.networkSummary().auto, false)
+    await l('.explain-network').click()
+    assert.match(await l('.network-activity').innerText(), /Open WebUI/)
+    assert.deepEqual(errors, [])
+    console.log(
+      'PASS',
+      locale,
+      'early pause, effective permissions, manual sync cancellation and scope notes',
+    )
+  } finally {
+    discovery.resolve([])
+    library.close()
+    await page.close()
+    app.emit('shutdown')
+    app.closeAllConnections()
+    app.close()
+    await clients.clear()
+  }
+}
+
 async function verify(browser, locale) {
   const { createApp } = await import('../server/http.mjs')
   const { createConnections } = await import('../server/connections.mjs')
@@ -265,7 +357,10 @@ async function verify(browser, locale) {
 ;(async () => {
   const browser = await chromium.launch({ channel: 'chrome' })
   try {
-    for (const locale of ['zh-CN', 'en-US']) await verify(browser, locale)
+    for (const locale of ['zh-CN', 'en-US']) {
+      await permissions(browser, locale)
+      await verify(browser, locale)
+    }
   } finally {
     await browser.close()
   }

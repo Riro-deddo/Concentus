@@ -36,7 +36,25 @@ async function check() {
       return state
     },
   }
-  const app = createApp({ discover: async () => [] }, undefined, { desktopSecret, dataDir, updates })
+  let complete, began
+  const waiting = new Promise((resolve) => {
+    complete = resolve
+  })
+  const started = new Promise((resolve) => {
+    began = resolve
+  })
+  const app = createApp(
+    {
+      discover: async () => [{ id: 'codex', status: 'ready', models: [], verifiedModels: [], detail: '' }],
+      invoke: async () => {
+        began()
+        await waiting
+        return 'Temporary result only'
+      },
+    },
+    undefined,
+    { desktopSecret, dataDir, updates },
+  )
   const browser = await chromium.launch({ channel: 'chrome' })
   try {
     app.listen(0, '127.0.0.1')
@@ -191,6 +209,60 @@ async function check() {
     await button('刷新安装状态').click()
     assert.equal(requests.filter((x) => x.action === 'install').length, 1)
     assert.equal(await button('安装并重启').count(), 0)
+    await page.close()
+    requests.length = 0
+    state = { ...offer, received: 0 }
+    const fresh = await browser.newPage({ locale: 'zh-CN', reducedMotion: 'reduce', serviceWorkers: 'block' })
+    fresh.setDefaultTimeout(10000)
+    fresh.on('pageerror', (e) => errors.push(e.message))
+    await fresh.route('**/*', (route) =>
+      route.request().url().startsWith(url)
+        ? route.continue({ headers: { ...route.request().headers(), 'x-concentus-desktop': desktopSecret } })
+        : route.abort(),
+    )
+    await fresh.goto(url)
+    const l = (s) => fresh.locator(s)
+    await l('.service .on').waitFor({ state: 'attached' })
+    await l('.mode-switch button').filter({ hasText: '单模型' }).click()
+    await l('button.temporary-toggle').click()
+    await l('.composer textarea').fill('Temporary test')
+    await l('.update-notice').click()
+    await l('.update-panel')
+      .getByText(/临时内容只在当前窗口/)
+      .waitFor()
+    await fresh.keyboard.press('Escape')
+    await l('button.send-task').click()
+    await l('dialog[open] .confirm-actions button.primary').click()
+    await Promise.race([
+      started,
+      new Promise((_, reject) => setTimeout(() => reject(Error('No fixture call')), 8000).unref()),
+    ])
+    await l('.update-notice').click()
+    await l('.update-panel button.primary').click()
+    await l('.update-panel').getByRole('button', { name: '取消更新' }).waitFor()
+    state = ready
+    await l('.update-panel button.primary:disabled').waitFor()
+    complete()
+    await l('.update-panel .export-temporary').waitFor()
+    await fresh.clock.install()
+    await fresh.clock.fastForward(2000)
+    assert.deepEqual(requests, [{ action: 'download', version }])
+    const [download] = await Promise.all([fresh.waitForEvent('download'), l('.export-temporary').click()])
+    assert.equal(await download.failure(), null)
+    assert.match(await l('.discard-temporary').innerText(), /确认已保存/)
+    assert.equal(
+      await fresh.evaluate(() => JSON.parse(localStorage.getItem('concentus:history:v1') || '[]').length),
+      0,
+    )
+    await l('.discard-temporary').click()
+    await l('.update-panel').getByRole('status').filter({ hasText: '正在安装' }).waitFor()
+    assert.deepEqual(requests, [
+      { action: 'download', version },
+      { action: 'install', version },
+    ])
+    console.log(
+      'PASS temporary draft and reply pause restart until explicit approval, export remains user-initiated',
+    )
     assert.deepEqual(errors, [])
     console.log(
       'PASS desktop UI cleanup, skip confirmation, offline progress, reconnection and restart consent',

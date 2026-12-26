@@ -35,6 +35,15 @@ function record() {
   }
 }
 
+test('empty issue annotations are not presented as open disputes', () => {
+  const run = record()
+  run.results[1].output = 'Yes\n未决：无。\nOpen issue: n/a'
+  run.results[2].output = 'Yes\nOpen issue: None.\n未决：时间未知'
+  assert.deepEqual(
+    evidenceReport(run).stages.flatMap((stage) => stage.notes.map((item) => item.text)),
+    ['时间未知'],
+  )
+})
 for (const mode of ['initial', 'auto', 'resume', 'quiet', 'compact']) {
   test(mode + ' live evidence uses actual clipping after call limits and restored steps', async () => {
     const auto = mode === 'auto',

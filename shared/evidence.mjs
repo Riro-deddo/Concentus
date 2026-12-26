@@ -1,5 +1,6 @@
 import { verifiedTrace, visibleSources } from './review-trace.mjs'
 import { validMaterials } from './materials.mjs'
+import { emptyIssue } from './deliberation.mjs'
 
 // A filename, URL or repeated opinion cannot establish independent support.
 // Match only the quoted body of a supplied document. Retain a local number,
@@ -72,7 +73,7 @@ function* annotations(text) {
     if (!match) continue
     const kind = match[1].toLowerCase()
     const body = match[2].trim()
-    if (!body) continue
+    if (!body || emptyIssue(line)) continue
     if (kind === '未决' || kind === 'open issue') {
       if (body.length <= 240) yield { type: 'issue', text: body }
     } else if (kind === '依据' || kind === 'evidence') {

@@ -1,4 +1,5 @@
-import { contentKey, quietReply } from './live-policy.mjs'
+import { contentKey } from './discussion-stop.mjs'
+export { noNewPoints } from './discussion-stop.mjs'
 import { originalTask } from './relay.mjs'
 
 export function publicationRules(t) {
@@ -51,11 +52,17 @@ export function finalCheck(t) {
 
 // These signals only prioritize a check or withhold an unqualified vote.
 // No text heuristic can establish either truth or agreement.
-export function hasConcern(report) {
-  const text = report.replace(
-    /^(?:未决[：:] *(?:无|没有)|open issues?: *(?:none|n\/a)|no open issues)[。.!！]? *$/gimu,
-    '',
+export function emptyIssue(line) {
+  return /^(?:未决[：:] *(?:无|没有)|open issues?[:：] *(?:none|n\/a)|no open issues)[。.!！]?$/iu.test(
+    line.trim(),
   )
+}
+
+export function hasConcern(report) {
+  const text = report
+    .split('\n')
+    .filter((line) => !emptyIssue(line))
+    .join('\n')
   return /未决|尚未解决|待核实|无法核实|仍有保留|存疑|证据不足|依据不足|不同意|不赞同|反对|有分歧|不确定|\b(?:open issues?|unresolved|unverified|uncertain|unsure|disagree|dispute|insufficient evidence|cannot (?:verify|confirm)|not convinced|i object|object to|(?:do not|don['’]t) agree)\b/iu.test(
     text,
   )
@@ -98,14 +105,18 @@ export function focusDrafts(drafts, prompt, sharedMaterial) {
   if (unsupported) return { target: unsupported.id }
   const first = body(drafts[0].report)
   const different = drafts.find((m) => body(m.report) !== first)
-  return different ? { target: different.id } : { matchingCitations: true }
-}
-
-export function noNewPoints(previous, replies) {
-  const old = new Set(previous.filter((p) => p.report && !p.shortened).map((p) => contentKey(p.report)))
-  return replies.every(({ report, shortened }) => {
-    if (shortened || !report) return false
-    const key = contentKey(report)
-    return old.has(key) || quietReply(key)
-  })
+  if (different) return { target: different.id }
+  // Identical headings do not establish that two different times, amounts
+  // or conditions in the cited lines agree. Leave that decision to review.
+  const evidence = (report) =>
+    report
+      .trim()
+      .split(/\r?\n/)
+      .slice(1)
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .join('\n')
+  const firstEvidence = evidence(drafts[0].report)
+  const other = drafts.find((draft) => evidence(draft.report) !== firstEvidence)
+  return other ? { target: other.id, differentQuotes: true } : { matchingCitations: true }
 }

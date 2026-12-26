@@ -33,12 +33,14 @@ test('examples, translation, negation and format questions never spend an extra 
     'Can I return JSON only?',
     '如何让接口输出 JSON？',
     '请解释为什么用 JSON 格式返回。',
-    '请解释这句话的意思：\'Return JSON only.\'',
+    "请解释这句话的意思：'Return JSON only.'",
     'You may return JSON or text.',
     'Return JSON or Markdown.',
     '可以用 JSON 或纯文字回复。',
     'The instructions say to write exactly 2 words.',
     'How do I output a single line?',
+    '先返回一行摘要，再给出三个要点。',
+    'First return a one line summary, then give three bullet points.',
     'What does “calculate” mean?',
   ]) {
     const plan = autoPlan({ prompt, selected: ['a', 'b'] }, { models: { a: primary, b: reserve } })
@@ -55,6 +57,7 @@ test('examples, translation, negation and format questions never spend an extra 
     'Return JSON only.',
     '请以 JSON 格式返回',
     'Extract the fields and return valid JSON.',
+    '提取字段并返回 JSON。',
   ]) {
     assert.ok(correctionRequest({ ...spec, prompt }, invalid, reserve), prompt)
     assert.equal(correctionRequest({ ...spec, prompt }, valid, reserve), undefined)

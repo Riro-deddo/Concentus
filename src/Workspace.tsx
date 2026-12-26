@@ -281,6 +281,7 @@ export default function Workspace({
     limit: 12000 - (memory.shared ? memory.record.notes.length : 0),
   })
   const [progress, setProgress] = useState(workspaceProgress)
+  const [retryingReview, setRetryingReview] = useState(false)
   const [result, showResult] = useState<Result>()
   const [expiry, setExpiry] = useState<'soon' | 'expired'>()
   const [previousDiff, setPreviousDiff] = useState<Change[]>()
@@ -412,7 +413,7 @@ export default function Workspace({
   )
   const approved = preflight.plan
   const privacyRevision = usePrivacyRevision()
-  const privacyKey = JSON.stringify([approved?.stamp, privacyRevision])
+  const privacyKey = JSON.stringify([approved?.stamp, privacyRevision, approved?.retryReview?.token])
   const allowed = approved && approvedFiles?.stamp === privacyKey ? approvedFiles.paths : []
   const [checkedKey, setCheckedKey] = useState<string>()
   const onChecked = useCallback((ok: boolean) => setCheckedKey(ok ? privacyKey : undefined), [privacyKey])
@@ -1000,10 +1001,13 @@ export default function Workspace({
       if (changes.length) setQuery('')
     })
   }
-  function run() {
+  function run(onlyReview = false) {
     if (!folder || pending || !ready || overLimit || blocked) return
+    const retry = onlyReview ? approved.retryReview : undefined
+    if (onlyReview && (!retry || !team)) return
     const start = () =>
       void perform('run', async (signal) => {
+        setRetryingReview(!!retry)
         setRestoredFiles(undefined)
         const shared = memory.consume()
         const stats: TaskStats = {
@@ -1026,6 +1030,7 @@ export default function Workspace({
               requestId,
               id: folder.id,
               stamp: approved.stamp,
+              ...(retry && { retryReview: retry.token }),
               memory: shared,
               ...(allowed.length && { approvedExports: allowed }),
             },
@@ -1049,6 +1054,35 @@ export default function Workspace({
           await refresh(response.changes)
         }
       })
+    if (retry && team) {
+      const reviewer = memberName(steps[team.reviewer])
+      setConfirm({
+        title: t('仅重试终审？', 'Retry final review only?'),
+        message: t(
+          '仅向检验模型发送本次任务、已选资料和沿用的分工、贡献与互审意见。另行批准 1 次调用，之前的尝试仍可能计费。',
+          'Only the reviewer receives the task, selected inputs, assignments, contributions and peer feedback. Approve one additional call. Earlier attempts may still be billed.',
+        ),
+        details: [
+          reviewer,
+          ...(limits?.usd !== undefined
+            ? [t('本次最多预留 $', 'Maximum reservation $') + retry.budget.reservedUsd]
+            : []),
+          ...(mode === 'auto'
+            ? [t('允许自动写入，删除仍需确认。', 'Allow automatic writes. Deletions still require review.')]
+            : []),
+          folder.root,
+          ...approved.context.paths,
+          ...(memory.shared ? [t('本次共享项目记忆', 'Shared project memory'), memory.record.notes] : []),
+        ],
+        privacyKey,
+        label:
+          mode === 'auto'
+            ? t('允许写入并重试 1 次', 'Allow writes and retry once')
+            : t('批准 1 次调用', 'Approve one call'),
+        accept: start,
+      })
+      return
+    }
     if (mode !== 'auto') return start()
     setConfirm({
       title: t('允许自动写入？', 'Allow automatic writes?'),
@@ -1773,12 +1807,32 @@ export default function Workspace({
                 <button
                   className="primary"
                   disabled={locked || pending || !ready || !prompt.trim() || overLimit || blocked}
-                  onClick={run}
+                  onClick={() => run()}
                 >
                   <ArrowUp />
-                  {t('开始执行', 'Run task')}
+                  {approved?.retryReview ? t('全部重跑', 'Run all again') : t('开始执行', 'Run task')}
                 </button>
               </div>
+              {approved?.retryReview && team && (
+                <div className="ws-row" role="status">
+                  <small>
+                    {t(
+                      '可沿用 ' + approved.retryReview.completed + ' 步。仅在本机会话内保留 10 分钟。',
+                      'Reuse ' +
+                        approved.retryReview.completed +
+                        ' steps for up to 10 minutes in this local session.',
+                    )}{' '}
+                    {memberName(steps[team.reviewer])}
+                  </small>
+                  <button
+                    className="outline"
+                    disabled={locked || pending || !ready || blocked}
+                    onClick={() => run(true)}
+                  >
+                    {t('仅重试终审 · 1 次', 'Retry final review · 1 call')}
+                  </button>
+                </div>
+              )}
             </div>
             {ready && (
               <small>
@@ -1822,7 +1876,12 @@ export default function Workspace({
               </small>
             )}
             {operation === 'run' ? (
-              <ModelProgress steps={steps} progress={progress} calls={policy.calls} stop={stop} />
+              <ModelProgress
+                steps={steps}
+                progress={progress}
+                calls={retryingReview ? 1 : policy.calls}
+                stop={stop}
+              />
             ) : (
               operation && (
                 <div role="status" className="ws-row">

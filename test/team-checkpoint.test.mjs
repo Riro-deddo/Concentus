@@ -6,6 +6,8 @@ import { execute, validate } from '../server/engine.mjs'
 import { createApp } from '../server/http.mjs'
 import { assignmentText, maxTeamBytes, teamCheckpoint, teamRemaining } from '../shared/team-checkpoint.mjs'
 import { workflow } from '../shared/workflow.mjs'
+import { prepareTaskBudget } from '../server/task-budget.mjs'
+import { budgetSteps } from '../shared/budget-controls.mjs'
 
 function spec(team = {}, count = 2) {
   return {
@@ -56,6 +58,37 @@ async function resume(input, results, generate = (i) => 'reply ' + i) {
   assert.ok(Array.from(rows).every((r) => r && ['done', 'error', 'skipped'].includes(r.status)))
   return { rows, events, calls, charged, remaining, resumeTeam }
 }
+
+test('fixed independent early stop resumes at the reviewer with one call and one recipient', async () => {
+  const input = spec({ independent: true, rounds: 2 })
+  const rows = [
+    opening(input),
+    ...['Use A', 'Use B', '暂无补充', 'Nothing to add.'].map((output) => ({ status: 'done', output })),
+    { status: 'skipped' },
+    { status: 'skipped' },
+    { status: 'error' },
+  ]
+  const resumeTeam = teamCheckpoint(interrupted(input, rows))
+  const resumed = validate({ ...input, resumeTeam, limits: { calls: 1 } })
+  assert.deepEqual(teamRemaining(resumed, resumeTeam), [7])
+  assert.deepEqual(
+    budgetSteps(resumed).map((step) => step.model),
+    ['private-0'],
+  )
+  const charged = []
+  const invoke = async ({ model }) => {
+    charged.push(model)
+    return 'Review'
+  }
+  const budget = prepareTaskBudget(resumed, { invoke })
+  assert.equal(budget.preview.calls, 1)
+  await execute(resumed, { signal: AbortSignal.timeout(3000), invoke, budget, emit() {} })
+  assert.deepEqual(charged, ['private-0'])
+  const incomplete = { ...resumeTeam, rows: resumeTeam.rows.slice(0, 4) }
+  assert.deepEqual(teamRemaining(input, incomplete), [4, 5, 6, 7])
+  const newer = { ...resumeTeam, rows: [...resumeTeam.rows, { index: 5, output: 'New information' }] }
+  assert.deepEqual(teamRemaining(input, newer), [6, 7])
+})
 
 test('interrupted dispatch keeps only complete assignments and successful independent results', async () => {
   const input = spec()

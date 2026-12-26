@@ -9,6 +9,7 @@ import { createConnections } from '../server/connections.mjs'
 import { createApp } from '../server/http.mjs'
 import { createNetworkActivity } from '../server/network-activity.mjs'
 import { createWebUI } from '../server/openwebui.mjs'
+import { createPangu } from '../server/pangu.mjs'
 
 const pause = { action: 'settings', auto: false, accounts: false, icons: false }
 const native = { discover: async () => [] }
@@ -211,10 +212,96 @@ test('a paused profile blocks Open WebUI during discovery and window return but 
   await request('clients/refresh', { accounts: true })
   assert.deepEqual(calls, [['/api/models', true]])
   const result = await (await request('network-activity')).json()
-  assert.equal(result.rows.length, 1)
+  assert.equal(result.rows.length, 2)
   assert.equal(result.rows[0].started, 2)
   assert.equal(result.rows[0].initiator, 'manual')
+  assert.equal(result.rows[1].purpose, 'login')
+  await clients.disconnect('openwebui')
+  assert.deepEqual(
+    activity.snapshot().map((r) => r.purpose),
+    ['logout', 'list', 'login'],
+  )
   assert.doesNotMatch(JSON.stringify(result), /fixture|127\.0|\/api|example|email|credential/i)
+})
+
+test('direct sign-in records only a purpose counter even on failure', async () => {
+  const activity = createNetworkActivity()
+  const pangu = createPangu({
+    activity,
+    fetchImpl: async () => new Response(null, { status: 403 }),
+  })
+  const credentials = {
+    domain: 'fixture-domain',
+    username: 'fixture-name',
+    password: 'fixture-pass',
+    model: 'fixture-model',
+  }
+  await assert.rejects(pangu.connect({ ...credentials, password: '' }))
+  assert.deepEqual(activity.snapshot(), [])
+  await assert.rejects(pangu.connect(credentials))
+  assert.deepEqual(activity.snapshot(), [
+    {
+      purpose: 'login',
+      destination: 'pangu',
+      path: 'independent',
+      initiator: 'manual',
+      queued: 0,
+      inFlight: 0,
+      started: 1,
+      stopped: 0,
+    },
+  ])
+})
+
+test('forced foreground checks keep their initiator distinct from a user refresh', async (t) => {
+  const origins = []
+  const clients = createConnections({
+    fetchImpl: blocked,
+    native: {
+      probeClients: async (_enabled, _report, _force, _allowed, _monitor, manual) => {
+        origins.push(manual)
+        return []
+      },
+      probeOllama: async () => ({ id: 'ollama', status: 'missing', models: [] }),
+    },
+  })
+  t.after(() => clients.clear())
+  const request = await serve(t, clients)
+  await request('clients/refresh', { accounts: false })
+  await request('clients/refresh', { accounts: true })
+  assert.deepEqual(origins, [false, true])
+})
+
+test('stopping a single manual sync preserves permissions and can never cancel a later sync', async (t) => {
+  const started = Promise.withResolvers(),
+    release = Promise.withResolvers()
+  t.after(() => release.resolve())
+  const library = createCatalog({
+    file: null,
+    fetchImpl: async (_url, { signal }) => {
+      started.resolve(signal)
+      await release.promise
+      return new Response(null, { status: 503 })
+    },
+  })
+  const request = await serve(t, createConnections({ native, fetchImpl: blocked }), library)
+  await library.action({ ...pause, accounts: true })
+  const run = request('catalog', { action: 'refresh' })
+  const signal = await started.promise
+  const { policy } = await (await request('network-activity')).json()
+  assert.equal(policy.syncSource, 'manual')
+  const body = { action: 'stopSync', syncNumber: policy.syncNumber, networkRevision: policy.networkRevision }
+  assert.equal((await request('catalog', { ...body, syncNumber: policy.syncNumber - 1 })).status, 400)
+  assert.ok(!signal.aborted)
+  assert.equal((await request('catalog', body)).status, 200)
+  assert.equal(library.networkSummary().stopping, true)
+  assert.ok(signal.aborted)
+  assert.equal((await request('catalog', { ...pause, accounts: true })).status, 409)
+  release.resolve()
+  assert.equal((await run).status, 400)
+  assert.equal(library.networkSummary().accounts, true)
+  assert.equal(library.networkSummary().syncing, false)
+  assert.equal((await request('catalog', body)).status, 400)
 })
 
 test('client discovery observes revocation between an asynchronous status check and the model list', async (t) => {

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { t, locale } from './i18n'
 import type { Run } from './data'
+import { draftCounts, composeKey, type DraftKind } from './cleanupDrafts'
 import { awaitingCleanup, awaitingLegacyHistory, sameHistory } from './historyStore'
 import {
   areas,
@@ -30,6 +31,9 @@ export function LocalPrivacyReview({ runs, changed, disabled, protectedId }: Pro
   const [plan, setPlan] = useState<Removal>()
   const [message, notify] = useState('')
   const [busy, wait] = useState(false)
+  const [progress, showProgress] = useState<{ index: number; bytes: number }>()
+  const [keepRemainder, confirmKeep] = useState(false)
+  const [shownFile, reveal] = useState<number>()
   const [issue, error] = useState(false)
   const [, refresh] = useState(0)
   const task = useRef<AbortController | undefined>(undefined)
@@ -37,9 +41,13 @@ export function LocalPrivacyReview({ runs, changed, disabled, protectedId }: Pro
   const revision = usePrivacyRevision()
   const orphans = pendingDraftCount(runs)
   const legacy = awaitingLegacyHistory()
-  const pending = awaitingCleanup() || !!orphans
+  const receipt = awaitingCleanup()
+  const pending = !!receipt || !!orphans
   const locked = busy || disabled
   const reset = () => {
+    showProgress(undefined)
+    reveal(undefined)
+    confirmKeep(false)
     setReview(undefined)
     setPlan(undefined)
     select(new Set())
@@ -69,6 +77,22 @@ export function LocalPrivacyReview({ runs, changed, disabled, protectedId }: Pro
     mirror: t('兼容副本', 'Compatibility copy'),
     isolated: t('隔离记录', 'Isolated records'),
     file: t('导出文件', 'Export'),
+  }
+  const draftLabels = {
+    compose: t('新建任务草稿', 'New task draft'),
+    follow: t('追问草稿', 'Follow-up draft'),
+    workspace: t('工作区草稿', 'Workspace draft'),
+  }
+  const fileLabels = {
+    task: t('任务', 'Task'),
+    history: t('历史备份', 'History backup'),
+    diagnostics: t('诊断', 'Diagnostics'),
+    isolated: t('隔离记录', 'Isolated records'),
+  }
+  const skippedReasons = {
+    read: t('已跳过，读取失败或编码不是 UTF-8', 'Skipped · unreadable or invalid UTF-8'),
+    type: t('已跳过，未识别为本应用导出', 'Skipped · unrecognized export'),
+    size: t('已跳过，超过 64 MiB', 'Skipped · over 64 MiB'),
   }
   const reasons: Record<string, string> = {
     credential: t('疑似凭据', 'Possible credential'),
@@ -100,6 +124,9 @@ export function LocalPrivacyReview({ runs, changed, disabled, protectedId }: Pro
         retry ? [] : files,
         control.signal,
         retry,
+        (index, bytes) => {
+          if (!control.signal.aborted) showProgress({ index, bytes })
+        },
       )
       if (control.signal.aborted) return
       setReview(result)
@@ -107,16 +134,37 @@ export function LocalPrivacyReview({ runs, changed, disabled, protectedId }: Pro
       if (retry) {
         const chosen = new Set(result.report.flatMap((r, i) => (r.orphan ? [i] : [])))
         select(chosen)
-        setPlan(prepareRemoval(result, chosen, false, protectedId))
+        // Never preselect a regular draft. A failed cleanup may predate
+        // a replacement draft saved under exactly the same name.
+        if (chosen.size === result.drafts.size) setPlan(prepareRemoval(result, chosen, false, protectedId))
+        else
+          notify(
+            t(
+              '上次清理未核实。请重新选择需要删除的草稿，未选中的草稿会保留。',
+              'Previous cleanup unverified. Reselect drafts to remove. Unselected drafts will be kept.',
+            ),
+          )
       }
     } catch {
       if (!control.signal.aborted) failure()
     } finally {
-      wait(false)
+      if (task.current === control) {
+        task.current = undefined
+        showProgress(undefined)
+        wait(false)
+      }
     }
   }
   async function confirm() {
-    if (!plan || locked || stale || plan.protectedId !== protectedId) return
+    if (
+      !plan ||
+      locked ||
+      stale ||
+      plan.overflow ||
+      (plan.keep && !keepRemainder) ||
+      plan.protectedId !== protectedId
+    )
+      return
     wait(true)
     try {
       const { rows, failed } = await executeRemoval(plan)
@@ -126,8 +174,33 @@ export function LocalPrivacyReview({ runs, changed, disabled, protectedId }: Pro
       error(!!failed)
       notify(
         failed
-          ? t('仍有未核实的位置，请恢复权限再试。', 'Copies remain unverified. Restore access and retry.')
-          : t('已核验本次操作。', 'This operation was verified.'),
+          ? t(
+              '主存储已更新，仍待核对 ' + failed + ' 处。请复查未清理副本。',
+              'Primary storage updated. Locations pending review · ' + failed + '. Review pending copies.',
+            )
+          : (plan.keep
+              ? t(
+                  '已保留未选草稿，上次删除未获核实。',
+                  'Unselected drafts kept. Previous deletion not verified.',
+                )
+              : t('已核验本次操作。', 'This operation was verified.')) +
+              t(
+                '移除任务 ' +
+                  plan.ids.size +
+                  ' 条，删除草稿 ' +
+                  totalDrafts +
+                  ' 份，保留并解绑 ' +
+                  Number(plan.detach) +
+                  ' 份。',
+                ' Tasks removed · ' +
+                  plan.ids.size +
+                  ' · Drafts removed · ' +
+                  totalDrafts +
+                  ' · Kept and detached · ' +
+                  Number(plan.detach),
+              ) +
+              (byType ? ' ' + byType : '') +
+              (plan.reopened ? t(' 重新开放断点 ', ' Reopened checkpoints · ') + plan.reopened : ''),
       )
     } catch {
       failure()
@@ -156,8 +229,18 @@ export function LocalPrivacyReview({ runs, changed, disabled, protectedId }: Pro
   const failed = review?.report.filter((r) => r.incomplete).length ?? 0
   const count = review?.report.filter((r) => r.risks.length).length ?? 0
   const groups = new Set(review?.report.flatMap((r) => (r.group && r.risks.length ? [r.group] : []))).size
-  const totalDrafts = plan ? [...plan.drafts.values()].filter((v) => v !== null).length : 0
+  const totalDrafts = plan
+    ? [...plan.drafts.values()].filter((v) => v !== null).length - Number(plan.detach)
+    : 0
   const consent = plan?.ids.size || totalDrafts
+  const counts = draftCounts(
+    [...(plan?.drafts ?? [])].flatMap(([key, raw]) =>
+      raw === null || (key === composeKey && plan?.detach) ? [] : [key],
+    ),
+  )
+  const byType = (Object.keys(counts) as DraftKind[])
+    .map((kind) => draftLabels[kind] + ' × ' + counts[kind])
+    .join(' / ')
   return (
     <>
       {(pending || orphans === undefined) && (
@@ -170,6 +253,14 @@ export function LocalPrivacyReview({ runs, changed, disabled, protectedId }: Pro
                   'Cleanup needs review. Unlinked follow-up drafts · ',
                 ) + orphans}
           </p>
+          {!!receipt?.kinds.length && (
+            <small>
+              {t('待复核的草稿类别', 'Draft categories to review')} ·{' '}
+              {receipt.kinds
+                .map((kind) => draftLabels[kind] + (receipt.counts[kind] ? ' × ' + receipt.counts[kind] : ''))
+                .join(' / ')}
+            </small>
+          )}
           {pending && (
             <button
               className="outline"
@@ -202,7 +293,7 @@ export function LocalPrivacyReview({ runs, changed, disabled, protectedId }: Pro
             'Only selected data is checked. The local service compares current credentials. Nothing goes to models. Findings show categories and counts and clear on close.',
           )}
         </p>
-        {(!plan || stale) && (
+        {(!plan || stale) && !review?.retry && (
           <>
             <div className="review-scope">
               {areas.map((area) => (
@@ -253,6 +344,39 @@ export function LocalPrivacyReview({ runs, changed, disabled, protectedId }: Pro
             </div>
           </>
         )}
+        {busy && task.current && (
+          <div className="review-progress">
+            {progress && files[progress.index] && (
+              <>
+                <span>
+                  {t('读取文件 ', 'Reading file ')}
+                  {progress.index + 1} / {files.length}
+                </span>
+                <progress
+                  aria-label={t('文件读取进度', 'File reading progress')}
+                  max={Math.max(files[progress.index].size, 1)}
+                  value={progress.bytes}
+                />
+              </>
+            )}
+            <button
+              type="button"
+              className="outline"
+              onClick={() => {
+                task.current?.abort()
+                reset()
+                notify(t('已取消体检。', 'Review canceled.'))
+              }}
+            >
+              {t('取消体检', 'Cancel review')}
+            </button>
+          </div>
+        )}
+        {review?.retry && (!plan || stale) && (
+          <button type="button" className="text" disabled={locked} onClick={reset}>
+            {t('退出复查', 'Exit recheck')}
+          </button>
+        )}
         {stale && (
           <p role="alert" className="error">
             {changedNote}
@@ -269,7 +393,7 @@ export function LocalPrivacyReview({ runs, changed, disabled, protectedId }: Pro
               {t('发现风险 ', 'Flagged · ')}
               {count}
               {t(' 项，已检查 ', ' / Checked · ')}
-              {review.report.length - failed}
+              {review.report.length - failed - review.skipped}
               {t('，未完整检查 ', ' / Incomplete · ')}
               {failed}
               {t('，跳过文件 ', ' / Files skipped · ')}
@@ -287,28 +411,53 @@ export function LocalPrivacyReview({ runs, changed, disabled, protectedId }: Pro
             )}
             <div className="review-findings">
               {review.report.map((r, i) => (
-                <label key={i}>
-                  {(r.runId !== undefined || r.draftKey !== undefined) && (
-                    <input
-                      type="checkbox"
-                      checked={picked.has(i)}
-                      disabled={locked || (r.runId === protectedId && !!protectedId) || (legacy && !r.orphan)}
-                      onChange={() => select(toggle(picked, i))}
-                    />
+                <div key={i} className="review-item">
+                  <label>
+                    {(r.runId !== undefined || r.draftKey !== undefined) && (
+                      <input
+                        type="checkbox"
+                        checked={picked.has(i)}
+                        disabled={
+                          locked || (r.runId === protectedId && !!protectedId) || (legacy && !r.orphan)
+                        }
+                        onChange={() => select(toggle(picked, i))}
+                      />
+                    )}
+                    <span>
+                      {r.group ? t('对话 ', 'Conversation ') + r.group + ' · ' : ''}
+                      {r.orphan ? t('未关联追问', 'Unlinked follow-up') + ' · ' : ''}
+                      {r.draftKind ? draftLabels[r.draftKind] : labels[r.area]} #{r.fileNumber ?? i + 1}
+                      {r.fileKind && ' · ' + fileLabels[r.fileKind]}
+                      {r.time !== undefined && ' · ' + new Date(r.time).toLocaleDateString(locale())}
+                      <small>
+                        {r.skipped
+                          ? skippedReasons[r.skipped]
+                          : r.incomplete
+                            ? t('检查不完整', 'Incomplete')
+                            : r.risks.length
+                              ? r.risks.map((s) => reasons[s]).join(' · ')
+                              : t('未匹配', 'No match')}
+                      </small>
+                    </span>
+                  </label>
+                  {r.fileNumber && (
+                    <div className="review-file">
+                      <button
+                        type="button"
+                        className="text"
+                        aria-expanded={shownFile === r.fileNumber}
+                        onClick={() => reveal(shownFile === r.fileNumber ? undefined : r.fileNumber)}
+                      >
+                        {shownFile === r.fileNumber
+                          ? t('隐藏文件名', 'Hide file name')
+                          : t('查看文件名', 'Show file name')}
+                      </button>
+                      {shownFile === r.fileNumber && (
+                        <bdi>{files[r.fileNumber - 1]?.name.split(/[\\/]/).at(-1)}</bdi>
+                      )}
+                    </div>
                   )}
-                  <span>
-                    {r.group ? t('对话 ', 'Conversation ') + r.group + ' · ' : ''}
-                    {r.orphan ? t('未关联追问', 'Unlinked follow-up') : labels[r.area]} #{i + 1}
-                    {r.time !== undefined && ' · ' + new Date(r.time).toLocaleDateString(locale())}
-                    <small>
-                      {r.incomplete
-                        ? t('检查不完整', 'Incomplete')
-                        : r.risks.length
-                          ? r.risks.map((s) => reasons[s]).join(' · ')
-                          : t('未匹配', 'No match')}
-                    </small>
-                  </span>
-                </label>
+                </div>
               ))}
             </div>
             <p>
@@ -328,9 +477,10 @@ export function LocalPrivacyReview({ runs, changed, disabled, protectedId }: Pro
             )}
             <button
               className="outline preview-cleanup"
-              disabled={locked || !picked.size}
+              disabled={locked || (!picked.size && (!review.retry || legacy))}
               onClick={() => {
                 try {
+                  confirmKeep(false)
                   setPlan(prepareRemoval(review, picked, linked, protectedId))
                 } catch {
                   failure()
@@ -353,6 +503,55 @@ export function LocalPrivacyReview({ runs, changed, disabled, protectedId }: Pro
               {t(' 份。保留任务 ', ' / Tasks kept · ')}
               {runs.length - plan.ids.size}
             </p>
+            {byType && <p>{byType}</p>}
+            {(plan.reopened > 0 || plan.redirected > 0) && (
+              <p>
+                {t('重新开放断点 ', 'Reopened checkpoints · ')}
+                {plan.reopened}
+                {t('，调整续跑链接 ', ' / Redirected continuations · ')}
+                {plan.redirected}
+                {t('，清理后断点 ', ' / Open after cleanup · ')}
+                {plan.pending} / 20
+              </p>
+            )}
+            {plan.overflow && (
+              <p className="error" role="alert">
+                {t(
+                  '删除后会超过 20 条断点上限。请先清理其他未完成任务，或返回勾选整段续跑链。',
+                  'This would exceed 20 open checkpoints. Remove another open task or select the whole continuation chain.',
+                )}
+              </p>
+            )}
+            {plan.mayDetach && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={!plan.detach}
+                  disabled={locked}
+                  onChange={(e) => setPlan({ ...plan, detach: !e.target.checked })}
+                />
+                {t(
+                  '同时删除关联的新建任务草稿。默认保留草稿并解除与原对话的关联。',
+                  'Also delete the linked new task draft. By default it is kept and detached from the original conversation.',
+                )}
+              </label>
+            )}
+            {!!plan.keep && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={keepRemainder}
+                  disabled={locked}
+                  onChange={(e) => confirmKeep(e.target.checked)}
+                />
+                {t(
+                  '保留未选中的 ' + plan.keep + ' 份草稿并结束复查。上次删除仍未核实。',
+                  'Keep ' +
+                    plan.keep +
+                    ' unselected drafts and close the review. Previous deletion remains unverified.',
+                )}
+              </label>
+            )}
             <p>
               {plan.legacy
                 ? t(
@@ -369,13 +568,15 @@ export function LocalPrivacyReview({ runs, changed, disabled, protectedId }: Pro
                 {t('返回', 'Back')}
               </button>
               <button
-                disabled={locked}
+                disabled={locked || plan.overflow || (!!plan.keep && !keepRemainder)}
                 className={consent ? 'danger' : 'outline'}
                 onClick={() => void confirm()}
               >
                 {consent
                   ? t('永久删除所选内容', 'Delete selection permanently')
-                  : t('重新核验副本', 'Verify copies again')}
+                  : plan.detach
+                    ? t('保留并解绑', 'Keep and detach')
+                    : t('重新核验副本', 'Verify copies again')}
               </button>
             </div>
           </div>

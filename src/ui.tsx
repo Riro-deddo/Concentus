@@ -96,6 +96,8 @@ type ShellProps = {
   online: boolean | undefined
   active: boolean
   unsaved: boolean
+  temporaryResult?: Run
+  temporaryDraft: boolean
   loginPending: boolean
   manageStorage: () => void
   workspaceBusy: boolean
@@ -261,6 +263,7 @@ export function Shell(p: ShellProps) {
     p.workspacePending,
     p.loginPending,
     p.unsaved,
+    p.temporaryDraft || !!p.temporaryResult,
   )
   const [hideFlows, setHideFlows] = useState(false)
   const [hideRecent, setHideRecent] = useState(false)
@@ -517,7 +520,7 @@ export function Shell(p: ShellProps) {
       )}
       {p.desktopUpdates && updates.open && updates.status && (
         <Modal title={t('软件更新', 'Software update')} close={updates.close}>
-          <UpdatePanel {...updates} />
+          <UpdatePanel {...updates} temporaryResult={p.temporaryResult} />
         </Modal>
       )}
       <div className="body" inert={drawer}>

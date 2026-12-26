@@ -115,7 +115,7 @@ export function createIconCache({
       await rm(temp, { force: true }).catch(() => {})
     }
   }
-  function refresh(models, orgs = new Map(), permitted = () => true) {
+  function refresh(models, orgs = new Map(), permitted = () => true, manual = false) {
     if (!bundled || active) return active
     const needed = candidates(models, bundled)
     const staged = new Map([...records].filter(([key, item]) => needed.get(key) === item.owner))
@@ -126,7 +126,9 @@ export function createIconCache({
       .filter(([key]) => (staged.get(key)?.next ?? 0) <= started)
       .sort(([a], [b]) => (staged.get(a)?.next ?? 0) - (staged.get(b)?.next ?? 0))
       .slice(0, 12)
-    const jobs = queue.map(() => activity?.queue('icons', 'publishers', 'independent', 'background'))
+    const jobs = queue.map(() =>
+      activity?.queue('icons', 'publishers', 'independent', manual ? 'manual' : 'background'),
+    )
     if (!queue.length && staged.size === records.size) return
     controller = new AbortController()
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(60_000)])

@@ -347,6 +347,7 @@ export async function runModels(
   resources,
   timings = createTimings(),
   prepared = prepareWorkspace(body, files, timings),
+  { retained, beforeReview } = {},
 ) {
   const steps = participants(body, await clients.discover())
   const { team, language, speed } = body
@@ -419,7 +420,16 @@ export async function runModels(
     return { phase, index, ...step, summary: text, usage, ...stats, ...(notes?.length ? { notes } : {}) }
   }
 
-  if (!team) reports.push(await call('single', 0))
+  // The service, never the client, supplies approved in-memory contributions.
+  // Rebuild the final prompt against the newly validated snapshot and route.
+  async function review(context) {
+    beforeReview?.({ context, reports: reports.slice() })
+    reports.push(await call('review', team.reviewer, context))
+  }
+  if (retained) {
+    reports.push(...retained.reports.map((report) => ({ ...report, carried: true })))
+    await review(retained.context)
+  } else if (!team) reports.push(await call('single', 0))
   else {
     const order = speed ? route.order : steps.map((_, i) => i)
     let tasks, plan
@@ -495,7 +505,11 @@ export async function runModels(
         feedback: summary,
       }))
     }
-    reports.push(await call('review', team.reviewer, context))
+    await review(context)
   }
-  return { text: reports.at(-1).summary, reports, usage: totals(reports.filter((report) => !report.local)) }
+  return {
+    text: reports.at(-1).summary,
+    reports,
+    usage: totals(reports.filter((report) => !report.local && !report.carried)),
+  }
 }

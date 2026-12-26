@@ -5,12 +5,24 @@ import web from './web.json' with { type: 'json' }
 // Local, deterministic and deliberately conservative. Never inspect a private
 // attachment's contents or contact a model to decide who should see it.
 function difficulty(prompt) {
-  const text = prompt.trim()
+  // Classify the requested work, not literal output or a list of actions the
+  // user declined. Keep explicit analysis requests outside quotes intact.
+  const text = prompt
+    .trim()
+    .replace(/“[^“”]*”|‘[^‘’]*’|「[^「」]*」|"[^"\n]*"|'[^'\n]*'|\x60[^\x60\n]*\x60/g, ' ')
+    .replace(
+      /(?:不需要|无需|不必|不要|不用)(?:(?:分析|审查|审核|评估|验证|核实|比较|讨论|对比)(?:或|和|及|、)?)+/g,
+      '',
+    )
+    .replace(
+      /\b(?:no need to|do not|don't|without)\s+(?:analy[sz]e|analysis|review|compare|discuss|verify|discussion)(?:\s+(?:or|and)\s+(?:analy[sz]e|analysis|review|compare|discuss|verify|discussion))*\b/gi,
+      '',
+    )
   if (
-    /^(?:请|帮我|please\s+)*(?:用(?:英|中|日|法|德)文)?(?:翻译|译成|润色|改错|纠正错别字|改写|缩写|translate\b|proofread\b|rephrase\b|rewrite\b)/i.test(
+    /^(?:请|帮我|please\s+)*(?:用(?:英|中|日|法|德)文)?(?:(?:将|把)[^，。！？；\n]{0,500}(?:翻译|译成|译为)|翻译|译成|润色|改错|纠正错别字|改写|缩写|translate\b|proofread\b|rephrase\b|rewrite\b)/i.test(
       text,
     ) &&
-    !/(?:并且?|然后|同时|and\s+|then\s+)(?:请|再)?(?:分析|审查|评估|比较|验证|analy[sz]e|review|assess|compare|verify)/i.test(
+    !/(?:并且?|然后|同时|再|[，。！？；\n]|and\s+|then\s+)\s*(?:请|再)?(?:分析|审查|评估|比较|验证|analy[sz]e|review|assess|compare|verify)/i.test(
       text,
     )
   )

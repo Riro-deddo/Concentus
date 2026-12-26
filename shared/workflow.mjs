@@ -515,8 +515,17 @@ async function liveDiscussion(
   }
   const missing = speakers.filter((s) => !s.proposed).map((s) => s.id)
   const interrupted = speakers.filter((s) => s.proposed && s.failed).map((s) => s.id)
+  const drafts = messages.filter((m) => m.seenThrough === undefined)
+  const quotationNote =
+    team.auto &&
+    drafts.length === speakers.length &&
+    speakers.every((s) => s.turns === 1) &&
+    focusDrafts(drafts, prompt, sharedMaterial).differentQuotes
+      ? t(...notices.differentQuotes)
+      : ''
   const note = [
     summary,
+    quotationNote,
     missing.length
       ? t(
           '未收到第 ' + missing.join('、') + ' 位参与者的提案。',
@@ -532,6 +541,7 @@ async function liveDiscussion(
   const material = messages.length
     ? {
         messages,
+        ...(quotationNote && { check: quotationNote }),
         missing,
         interrupted,
         ...(summary && { unanimous: policy.unanimous, stop: summary }),

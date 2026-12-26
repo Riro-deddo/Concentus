@@ -190,8 +190,8 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
       <p>
         <b>{t('继续对话', 'Continue the conversation')}</b>{' '}
         {t(
-          '在结果下方展开「引用回答」，可单选或多选，并预览实际发送的节选。切换模型前请检查分享范围。追问单独保存，删除原记录后，后续记录和导出仍可能保留先前问答。',
-          'Open Include answers to select replies and preview the excerpts before switching models. Each follow-up has its own history entry. Later entries and exports can retain earlier turns after you delete the original.',
+          '在结果下方展开「引用回答」。独立对比默认各自引用，切换到共享时会要求确认。发送前请核对各模型的上文与资料。追问单独保存，删除原记录后，后续记录和导出仍可能保留先前问答。',
+          'Open Include answers. Compare keeps follow-ups separate by default. Sharing requires confirmation. Check each model’s history and material first. Later entries and exports can retain earlier turns after you delete the original.',
         )}
       </p>
       <p>

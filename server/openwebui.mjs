@@ -116,15 +116,20 @@ export function createWebUI({
     return token
   }
 
-  async function revoke(token) {
+  async function revoke(token, manual = false) {
     // Forgetting a local session must also work when the server has stopped.
-    if (token) await call(signOut, { token, timeout: 3000 }).catch(() => {})
+    if (token)
+      await activity
+        .run('logout', 'openwebui', 'device', manual ? 'manual' : 'background', () =>
+          call(signOut, { token, timeout: 3000 }),
+        )
+        .catch(() => {})
   }
 
-  async function disconnect() {
+  async function disconnect(manual = true) {
     pending?.abort()
     pending = undefined
-    await revoke(forget())
+    await revoke(forget(), manual)
   }
 
   function current() {
@@ -228,8 +233,11 @@ export function createWebUI({
     const { signal } = controller
     let token
     try {
-      await revoke(forget())
-      const login = await call(signIn, { payload: { email: email.trim(), password }, signal })
+      await revoke(forget(), true)
+      if (signal.aborted) throw new WebUIError('Open WebUI 登录已取消。')
+      const login = await activity.run('login', 'openwebui', 'device', 'manual', () =>
+        call(signIn, { payload: { email: email.trim(), password }, signal }),
+      )
       if (login?.mfa_required || login?.challenge || login?.challenge_id || login?.two_factor_required)
         throw new WebUIError('此账号需要双因素认证，暂不支持直接登录。')
       if (typeof login?.token !== 'string' || !/^[A-Za-z0-9._~+/=-]+$/.test(login.token))
@@ -253,7 +261,7 @@ export function createWebUI({
       if (signal.aborted) throw new WebUIError('Open WebUI 登录已取消。')
       activate(token, models, until, blocked)
     } catch (error) {
-      await revoke(token)
+      await revoke(token, true)
       if (error instanceof WebUIError) throw error
       throw new WebUIError('Open WebUI 登录失败，请检查本机服务。')
     } finally {

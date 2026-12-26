@@ -1,5 +1,6 @@
 import { t } from './i18n'
 import type { Run } from './data'
+import { skippedAfterQuietRound } from '../shared/team-checkpoint.mjs'
 
 export function completionLabel(run: Run) {
   if (run.resumedBy) return t('已续跑', 'Resumed')
@@ -17,7 +18,9 @@ export function completionLabel(run: Run) {
       : t('已完成检验', 'Review complete')
   }
   if (run.team?.rounds && final >= 0 && done < results.length)
-    return t('已检验 · 部分发言缺失', 'Reviewed · Some replies missing')
+    return run.team.independent && results.every((r) => r.status === 'done' || skippedAfterQuietRound(r))
+      ? t('已完成检验', 'Review complete')
+      : t('已检验 · 部分发言缺失', 'Reviewed · Some replies missing')
   if (run.team && final >= 0)
     return done === results.length
       ? t('已完成检验', 'Review complete')

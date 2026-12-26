@@ -1,10 +1,12 @@
 import { RadioTower } from 'lucide-react'
+import { useState } from 'react'
 import { cloud, type Cloud } from './data'
 import { t } from './i18n'
 
 export type NetworkSnapshot = {
   policy?: {
     networkRevision: string
+    saved?: Record<'auto' | 'accounts' | 'icons', boolean>
     auto: boolean
     accounts: boolean
     icons: boolean
@@ -12,6 +14,11 @@ export type NetworkSnapshot = {
     localOnly: boolean
     policyBlocked: boolean
     ratings: boolean
+    iconsAvailable?: boolean
+    syncing: boolean
+    stopping?: boolean
+    syncSource?: 'manual' | 'background'
+    syncNumber?: number
   }
   rows: {
     purpose: string
@@ -25,12 +32,89 @@ export type NetworkSnapshot = {
   }[]
 }
 
+const initiatorLabel = (value: string) =>
+  value === 'background'
+    ? t('后台', 'Background')
+    : value === 'manual'
+      ? t('用户操作', 'User action')
+      : value === 'update'
+        ? t('应用更新', 'App update')
+        : t('未知', 'Unknown')
+
+export function SyncPermissions({
+  snapshot,
+  localIcons,
+}: {
+  snapshot: NetworkSnapshot
+  localIcons: boolean
+}) {
+  const { policy, rows } = snapshot
+  if (!policy) return null
+  const groups = [
+    { id: 'auto', name: t('目录与评分', 'Catalog and scores'), purposes: ['catalog', 'ratings', 'backup'] },
+    { id: 'accounts', name: t('账号模型列表', 'Account models'), purposes: ['list'] },
+    { id: 'icons', name: t('厂商图标', 'Publisher logos'), purposes: ['icons'] },
+  ] as const
+  return (
+    <dl className="network-permissions">
+      {groups.map(({ id, name, purposes }) => {
+        const saved = policy.saved?.[id] ?? policy[id]
+        const allowed = policy.policyBlocked
+          ? t('待核对', 'Check settings')
+          : saved
+            ? t('已允许', 'Allowed')
+            : t('未允许', 'Off')
+        const reason = policy.offline
+          ? t('离线模式', 'Offline')
+          : policy.policyBlocked
+            ? t('设置待核对', 'Needs review')
+            : !saved
+              ? t('已暂停', 'Paused')
+              : id === 'icons' && localIcons
+                ? t('仅用缓存 · 代理限制', 'Cache only · proxy policy')
+                : id === 'icons' && policy.iconsAvailable === false
+                  ? t('服务不可用', 'Unavailable')
+                  : id === 'icons' && !policy.auto
+                    ? t('仅手动同步时', 'Manual sync only')
+                    : ''
+        const active = new Set(
+          rows
+            .filter((r) => (r.queued || r.inFlight) && purposes.some((p) => p === r.purpose))
+            .map((r) => initiatorLabel(r.initiator)),
+        )
+        if (id === 'auto' && policy.syncing && policy.syncSource)
+          active.add(initiatorLabel(policy.syncSource))
+        return (
+          <div key={id} data-permission={id}>
+            <dt>{name}</dt>
+            <dd>
+              <span>
+                {allowed} · {reason || t('自动同步生效', 'Auto-sync on')}
+              </span>
+              <small data-active={!!active.size}>
+                {active.size
+                  ? (id === 'auto' && policy.stopping ? t('正在停止', 'Stopping') : t('处理中', 'Active')) +
+                    ' · ' +
+                    [...active].join(t('、', ', '))
+                  : t('空闲', 'Idle')}
+              </small>
+            </dd>
+          </div>
+        )
+      })}
+    </dl>
+  )
+}
+
 export function NetworkActivity({ snapshot }: { snapshot?: NetworkSnapshot }) {
+  const [explain, setExplain] = useState(false)
   const rows = snapshot?.rows ?? []
   const count = (field: 'queued' | 'inFlight' | 'started') => rows.reduce((sum, r) => sum + r[field], 0)
   const purposes: Record<string, string> = {
     model: t('任务调用', 'Task'),
     list: t('查询模型', 'List models'),
+    login: t('登录', 'Sign in'),
+    logout: t('退出登录', 'Sign out'),
     test: t('测试连接', 'Test connection'),
     location: t('查询出口', 'Exit lookup'),
     catalog: t('公开目录', 'Public catalog'),
@@ -60,11 +144,6 @@ export function NetworkActivity({ snapshot }: { snapshot?: NetworkSnapshot }) {
     independent: t('独立联网', 'Separate connection'),
     device: t('本机服务', 'Local service'),
     client: t('独立客户端', 'Separate client'),
-  }
-  const causes: Record<string, string> = {
-    background: t('后台', 'Background'),
-    manual: t('用户操作', 'User action'),
-    update: t('应用更新', 'App update'),
   }
   const unknown = t('未知', 'Unknown')
   return (
@@ -102,7 +181,7 @@ export function NetworkActivity({ snapshot }: { snapshot?: NetworkSnapshot }) {
                     · {purposes[purpose] ?? unknown}
                   </b>
                   <small>
-                    {causes[initiator] ?? unknown} · {paths[path] ?? unknown}
+                    {initiatorLabel(initiator)} · {paths[path] ?? unknown}
                   </small>
                   <small>
                     {t('已发起 ', 'Started ')}
@@ -140,6 +219,22 @@ export function NetworkActivity({ snapshot }: { snapshot?: NetworkSnapshot }) {
             )}
           </small>
         </details>
+      )}
+      <button
+        type="button"
+        className="text explain-network"
+        aria-expanded={explain}
+        onClick={() => setExplain(!explain)}
+      >
+        {t('暂停后为何还有活动？', 'Why can activity continue after pausing?')}
+      </button>
+      {explain && (
+        <small>
+          {t(
+            '已发起是累计次数。手动操作、模型任务、会话到期退出和应用更新仍可联网，已发请求可能完成。这里只统计工作台可见的操作，包括直接发起的盘古登录和 Open WebUI 登录、退出。登录状态检查、网页和独立客户端的内部请求不在统计内。',
+            'Started counts earlier operations too. User actions, tasks, session expiry and app updates can still use the network. Sent requests may finish. Counts include direct Pangu sign-in and Open WebUI sign-in and sign-out. Sign-in status checks and internal traffic from websites or separate clients are outside this view.',
+          )}
+        </small>
       )}
     </section>
   )

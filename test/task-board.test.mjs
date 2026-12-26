@@ -90,6 +90,38 @@ test('task board model calls need separate approval and a closed board drops del
   assert.equal(final.board.run.calls, 1)
 })
 
+test('temporary board totals span approvals, exclude private text and stay in this service only', async (t) => {
+  const { request } = fixture(t, async () => '{"silent":true}')
+  const id = task()
+  let { board } = await request(id, 'members', 0, { members: [codex] })
+  for (let batch = 1; batch <= 2; batch++) {
+    const posted = await request(id, 'post', board.revision, { to: 'codex:', text: 'Fixture note' })
+    let state = await request(id, 'start', posted.board.revision, {
+      connectionStamp: posted.connectionStamp,
+      calls: 1,
+      once: true,
+    })
+    for (let n = 0; state.active && n < 100; n++) {
+      await wait(10)
+      state = await request(id)
+    }
+    assert.equal(state.active, false)
+    board = state.board
+    assert.equal(board.run.calls, 1)
+    assert.deepEqual(board.totals, {
+      calls: batch,
+      silent: batch,
+      unknown: batch,
+      batches: batch,
+      spent: 0,
+      reserved: 0,
+    })
+  }
+  assert.equal((await fixture(t).request(id)).board.totals, undefined)
+  assert.equal((await request(task())).board.totals, undefined)
+  assert.equal((await request(id, 'clear', board.revision)).board.totals, undefined)
+})
+
 test('the temporary board pool bounds memory without evicting a live approval', async (t) => {
   const { request } = fixture(t)
   const id = task()

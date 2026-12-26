@@ -77,9 +77,11 @@ export function useDesktopUpdates(
   pending: boolean,
   loginPending = false,
   unsaved = false,
+  temporary = false,
 ) {
   const [browserOpen, setBrowserOpen] = useState(false)
-  const blocked = pending || loginPending || unsaved || browserOpen
+  const otherBlock = pending || loginPending || unsaved || browserOpen
+  const blocked = otherBlock || temporary
   const [status, setStatus] = useState<Status>()
   const [reminder, setReminder] = useState<Reminder>()
   const [open, setOpen] = useState(false)
@@ -279,6 +281,24 @@ export function useDesktopUpdates(
 
   return {
     status,
+    temporary,
+    canDiscard: temporary && !otherBlock && !busy && !requesting && phase === 'ready' && status?.canInstall,
+    discardAndInstall() {
+      // A one-time explicit choice. Never queue consent for a future temporary result.
+      if (
+        !temporary ||
+        otherBlock ||
+        busy ||
+        requesting ||
+        clearing ||
+        phase !== 'ready' ||
+        !version ||
+        !status?.canInstall
+      )
+        return
+      approve(undefined)
+      void request('install', version)
+    },
     open,
     show,
     notice: enabled && status ? notification(status, queued, reminder) : '',

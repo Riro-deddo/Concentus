@@ -5,6 +5,8 @@ import cloud from '../shared/cloud.json' with { type: 'json' }
 const purposes = new Set([
   'model',
   'list',
+  'login',
+  'logout',
   'test',
   'location',
   'catalog',

@@ -14,7 +14,9 @@ const format = (answers) =>
 function independentAnswers(run, label) {
   return run.steps.flatMap((step, i) => {
     const { status, output } = run.results[i] ?? {}
-    return status === 'done' && output?.trim() ? [{ id: i + 1, label: label(step), text: output }] : []
+    return status === 'done' && output?.trim()
+      ? [{ id: i + 1, label: label(step), text: output, provider: step.provider, model: step.model }]
+      : []
   })
 }
 
@@ -121,6 +123,8 @@ export function threadPrompt(text, turns, t, selection) {
   let shortened = false
   const history = []
   let answers = []
+  const owner = (item) => JSON.stringify([item.provider, item.model])
+  let authors
   const invalid = (error) => ({ error, prompt: '', shortened: false, history: [], answers: [] })
   for (let i = turns.length - 1; i >= 0; i--) {
     const share = i === turns.length - 1 && i > 0 ? Math.floor(room * 0.7) : room
@@ -131,6 +135,7 @@ export function threadPrompt(text, turns, t, selection) {
       const selected = ids ? answerOptions.filter((a) => ids.has(a.id)) : answerOptions
       if (!selected.length || (ids && selected.length !== ids.size))
         return invalid(t('请至少选择一份可用回答。', 'Select at least one available answer.'))
+      authors = new Set(selected.filter((a) => a.provider && typeof a.model === 'string').map(owner))
       const result =
         comparisonTurn(question, selected, share, t) ?? comparisonTurn(question, selected, room, t)
       if (!result)
@@ -143,6 +148,21 @@ export function threadPrompt(text, turns, t, selection) {
       turn = result.turn
       answers = result.answers
       shortened = result.shortened
+    } else if (answerOptions) {
+      // Earlier isolated turns contain one excerpt per author. Do not turn
+      // another author's private thread into shared context on a mode switch.
+      const matches = answerOptions.filter((a) => authors?.has(owner(a)))
+      if (!matches.length || new Set(matches.map(owner)).size !== matches.length) {
+        shortened = true
+        continue
+      }
+      const previous = comparisonTurn(question, matches, share, t)
+      if (!previous) {
+        shortened = true
+        break
+      }
+      turn = previous.turn
+      shortened ||= previous.shortened || matches.length !== answerOptions.length
     } else if (cost(turn) > share) {
       shortened = true
       if (share < minimum) break

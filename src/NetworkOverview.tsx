@@ -1,6 +1,6 @@
 import { Network } from 'lucide-react'
 import { useState, useCallback, useEffect, useRef } from 'react'
-import { NetworkActivity, type NetworkSnapshot } from './NetworkActivity'
+import { NetworkActivity, SyncPermissions, type NetworkSnapshot } from './NetworkActivity'
 import { api, cloud, isCloud, type Client } from './data'
 import { t, systemText } from './i18n'
 import type { Catalog } from './catalog'
@@ -19,7 +19,7 @@ function route(status?: Client['apiStatus']) {
 }
 
 export function NetworkOverview({ clients, catalog, changeCatalog }: NetworkProps) {
-  const [pending, setPending] = useState(false)
+  const [pending, setPending] = useState<'pause' | 'stop'>()
   const [issue, setIssue] = useState('')
   const [snapshot, setSnapshot] = useState<NetworkSnapshot>()
   const [unavailable, setUnavailable] = useState(false)
@@ -80,13 +80,21 @@ export function NetworkOverview({ clients, catalog, changeCatalog }: NetworkProp
       ({ apiStatus }) =>
         apiStatus?.enabled || ['external', 'reviewing', 'corrupt'].includes(apiStatus?.reason || ''),
     )
-  const enabled = policy && (policy.auto || policy.accounts || policy.icons)
-  async function pause() {
+  const allowed = policy && (policy.auto || policy.accounts || policy.icons || policy.saved?.icons)
+  async function control(action: 'pause' | 'stop') {
     if (pending) return
-    setPending(true)
+    setPending(action)
     setIssue('')
     reading.current?.abort()
     try {
+      if (action === 'stop') {
+        await api('catalog', {
+          action: 'stopSync',
+          syncNumber: policy?.syncNumber,
+          networkRevision: policy?.networkRevision,
+        })
+        return
+      }
       const data: Catalog = await (
         await api('catalog', { action: 'settings', auto: false, accounts: false, icons: false })
       ).json()
@@ -97,7 +105,7 @@ export function NetworkOverview({ clients, catalog, changeCatalog }: NetworkProp
     } catch (e) {
       setIssue(systemText((e as Error).message))
     } finally {
-      setPending(false)
+      setPending(undefined)
       if (mounted.current) void read()
     }
   }
@@ -109,6 +117,69 @@ export function NetworkOverview({ clients, catalog, changeCatalog }: NetworkProp
           <Network />
           {t('网络连接总览', 'Network overview')}
         </h4>
+        <div className="network-pause">
+          <strong role="status">
+            {!policy
+              ? t('暂停状态待核对', 'Pause status unknown')
+              : policy.offline
+                ? t('离线模式', 'Offline mode')
+                : policy.auto || policy.accounts
+                  ? t('已开启自动同步', 'Automatic sync enabled')
+                  : allowed
+                    ? t('自动同步未生效', 'Automatic sync inactive')
+                    : t('自动同步已暂停', 'Automatic sync paused')}
+          </strong>
+          {snapshot && <SyncPermissions snapshot={snapshot} localIcons={localIcons} />}
+          {policy?.policyBlocked && (
+            <small role="alert">
+              {t(
+                '设置已更改或无法读取。请到同步设置中核对并保存。',
+                'Settings changed or could not be read. Review and save them in Sync settings.',
+              )}
+            </small>
+          )}
+          {unavailable && (
+            <small className="error" role="alert">
+              {t(
+                '无法核对当前状态，仍可尝试暂停。',
+                'Cannot verify current access. You can still request a pause.',
+              )}
+            </small>
+          )}
+          {policy?.syncing && policy.syncNumber !== undefined && (
+            <button
+              type="button"
+              className="outline stop-sync"
+              disabled={!!pending || policy.stopping}
+              onClick={() => void control('stop')}
+            >
+              {pending === 'stop' || policy.stopping
+                ? t('正在停止…', 'Stopping…')
+                : t('仅停止本次目录同步', 'Stop this catalog sync only')}
+            </button>
+          )}
+          {(allowed || !policy || policy?.policyBlocked) && !policy?.offline && (
+            <button
+              type="button"
+              className="outline pause-all"
+              disabled={!!pending}
+              onClick={() => void control('pause')}
+            >
+              {pending === 'pause' ? t('正在暂停…', 'Pausing…') : t('暂停后台同步', 'Pause background sync')}
+            </button>
+          )}
+          <small>
+            {t(
+              '暂停将关闭以上三项并中止当前目录同步。已发出的请求可能完成。手动操作、任务、登录检查和应用更新仍可联网。可在模型库的同步设置中逐项恢复。',
+              'Pause disables all three permissions and stops the current catalog sync. Sent requests may finish. User actions, tasks, sign-in checks and app updates can still connect. Restore individual options in the model library’s sync settings.',
+            )}
+          </small>
+          {issue && (
+            <small className="error" role="alert">
+              {issue}
+            </small>
+          )}
+        </div>
         <p>
           {t(
             '按已保存的配置列出网络路线。打开此处不会测试连接或查询 IP。',
@@ -117,7 +188,7 @@ export function NetworkOverview({ clients, catalog, changeCatalog }: NetworkProp
         </p>
         <details>
           <summary>
-            {t('模型调用与列表查询', 'Model calls and list queries')} · {routes.length}
+            {t('查看联网线路', 'View network routes')} · {routes.length} API
           </summary>
           <ul>
             {routes.map(({ id, name, apiStatus }) => (
@@ -133,95 +204,50 @@ export function NetworkOverview({ clients, catalog, changeCatalog }: NetworkProp
               'Each API uses its own settings. Scheduled list queries also require auto-refresh for that API.',
             )}
           </p>
-        </details>
-        <dl>
-          <dt>{t('公开模型目录', 'Public model catalog')}</dt>
-          <dd>
-            OpenRouter · {route(router?.apiStatus)}
-            {t(
-              '。目录获取失败时，GitHub 备用清单独立联网。',
-              '. GitHub uses a separate connection if the catalog fetch fails.',
-            )}
-          </dd>
-          <dt>{t('官方评分', 'Official ratings')}</dt>
-          <dd>
-            {!policy
-              ? t('状态待核对', 'Status unknown')
-              : !policy.ratings
-                ? t(
-                    '未连接 Artificial Analysis，公开评分随目录获取。',
-                    'Artificial Analysis is disconnected. Public scores come with the catalog.',
-                  )
-                : t('Artificial Analysis 使用独立连接。', 'Artificial Analysis connects separately.')}
-          </dd>
-          <dt>{t('厂商图标', 'Publisher logos')}</dt>
-          <dd>
-            {localIcons
-              ? t(
-                  '仅使用本机缓存。启用 API 代理时不自动获取图标。',
-                  'Local cache only. Logo fetching stops when an API proxy is enabled.',
-                )
-              : !policy
-                ? t('状态待核对', 'Status unknown')
-                : policy.icons
-                  ? t('允许独立联网补全图标。', 'Logo fetching can use a separate connection.')
-                  : t('未开启图标补全。', 'Logo fetching is off.')}
-          </dd>
-          <dt>{t('应用更新', 'App updates')}</dt>
-          <dd>{t('桌面版独立联网检查更新。', 'The desktop app checks for updates separately.')}</dd>
-          <dt>{t('网页与独立客户端', 'Websites and clients')}</dt>
-          <dd>
-            {t(
-              '网页、账号、客户端和本机服务的实际出口无法在此确认。',
-              'This panel cannot verify exits for websites, accounts, clients or local services.',
-            )}
-          </dd>
-        </dl>
-        {catalog && (
-          <div className="network-pause">
-            <strong role="status">
-              {!policy
-                ? t('暂停状态待核对', 'Pause status unknown')
-                : policy.offline
-                  ? t('离线模式', 'Offline mode')
-                  : enabled
-                    ? t('部分或全部自动同步已开启', 'Automatic sync enabled')
-                    : t('自动同步已暂停', 'Automatic sync paused')}
-            </strong>
-            <small>
+          <dl>
+            <dt>{t('公开模型目录', 'Public model catalog')}</dt>
+            <dd>
+              OpenRouter · {route(router?.apiStatus)}
               {t(
-                '暂停目录、评分、账号模型查询和图标补全的自动同步，并中止当前目录同步。已发出的请求可能完成。仍可手动操作，任务、登录状态检查和应用更新不受影响。可在模型库的同步设置中逐项开启。',
-                'Pauses automatic catalog, ratings, account model and logo refreshes and stops the current catalog sync. Requests already sent may complete. Manual actions remain available. Tasks, sign-in status checks and app updates continue. Re-enable individual options in Model library → Sync settings.',
+                '。目录获取失败时，GitHub 备用清单独立联网。',
+                '. GitHub uses a separate connection if the catalog fetch fails.',
               )}
-            </small>
-            {policy?.policyBlocked && (
-              <small role="alert">
-                {t(
-                  '设置已更改或无法读取。请到同步设置中核对并保存。',
-                  'Settings changed or could not be read. Review and save them in Sync settings.',
-                )}
-              </small>
-            )}
-            {unavailable && (
-              <small className="error" role="alert">
-                {t(
-                  '无法核对当前状态，仍可尝试暂停。',
-                  'Cannot verify current access. You can still request a pause.',
-                )}
-              </small>
-            )}
-            {(enabled || !policy) && !catalog.offline && (
-              <button type="button" className="outline" disabled={pending} onClick={() => void pause()}>
-                {pending ? t('正在暂停…', 'Pausing…') : t('暂停后台同步', 'Pause background sync')}
-              </button>
-            )}
-            {issue && (
-              <small className="error" role="alert">
-                {issue}
-              </small>
-            )}
-          </div>
-        )}
+            </dd>
+            <dt>{t('官方评分', 'Official ratings')}</dt>
+            <dd>
+              {!policy
+                ? t('状态待核对', 'Status unknown')
+                : !policy.ratings
+                  ? t(
+                      '未连接 Artificial Analysis，公开评分随目录获取。',
+                      'Artificial Analysis is disconnected. Public scores come with the catalog.',
+                    )
+                  : t('Artificial Analysis 使用独立连接。', 'Artificial Analysis connects separately.')}
+            </dd>
+            <dt>{t('厂商图标', 'Publisher logos')}</dt>
+            <dd>
+              {localIcons
+                ? t(
+                    '仅使用本机缓存。启用 API 代理时不自动获取图标。',
+                    'Local cache only. Logo fetching stops when an API proxy is enabled.',
+                  )
+                : !policy
+                  ? t('状态待核对', 'Status unknown')
+                  : policy.icons
+                    ? t('允许独立联网补全图标。', 'Logo fetching can use a separate connection.')
+                    : t('未开启图标补全。', 'Logo fetching is off.')}
+            </dd>
+            <dt>{t('应用更新', 'App updates')}</dt>
+            <dd>{t('桌面版独立联网检查更新。', 'The desktop app checks for updates separately.')}</dd>
+            <dt>{t('网页与独立客户端', 'Websites and clients')}</dt>
+            <dd>
+              {t(
+                '网页、账号、客户端和本机服务的实际出口无法在此确认。',
+                'This panel cannot verify exits for websites, accounts, clients or local services.',
+              )}
+            </dd>
+          </dl>
+        </details>
       </section>
       <NetworkActivity snapshot={snapshot} />
     </>

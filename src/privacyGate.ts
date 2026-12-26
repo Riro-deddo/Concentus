@@ -7,17 +7,28 @@ import { t } from './i18n'
 
 // Only the loopback service knows the session's credentials. Never cache these
 // decisions across drafts, connections or windows. No match values come back.
-export async function inspectFields(fields: string[], signal?: AbortSignal) {
+export async function probePrivacy(signal?: AbortSignal) {
+  const probe = await api('privacy-check', { probe: true }, signal)
+  const status = await probe.json()
+  if (
+    typeof status.routeStamp !== 'string' ||
+    !/^[a-f0-9]{64}$/.test(status.routeStamp) ||
+    typeof status.needed !== 'boolean'
+  )
+    throw Error('Local check unavailable')
+  return { routeStamp: status.routeStamp as string, needed: status.needed as boolean }
+}
+export async function inspectFields(
+  fields: string[],
+  signal?: AbortSignal,
+  fileState?: Awaited<ReturnType<typeof probePrivacy>>,
+) {
   const blocked = fields.map((text) => sensitiveText(text))
   const identity = fields.map(() => false)
   const pending = fields.flatMap((value, i) => (value && !blocked[i] ? [i] : []))
   if (!pending.length) return { blocked, identity }
-  const probe = await api('privacy-check', { probe: true }, signal)
-  const status = await probe.json()
-  if (typeof status.routeStamp !== 'string' || !/^[a-f0-9]{64}$/.test(status.routeStamp))
-    throw Error('Local check unavailable')
-  if (status.needed === false) return { blocked, identity }
-  if (status.needed !== true) throw Error('Invalid local privacy state')
+  const status = fileState ?? (await probePrivacy(signal))
+  if (!status.needed) return { blocked, identity }
   const res = await api('privacy-check', { fields: pending.map((i) => fields[i]) }, signal)
   const result = await res.json()
   const valid = (flags: unknown): flags is boolean[] =>
@@ -156,11 +167,22 @@ export function sanitizedCopy(spec: Spec, blocked: ReadonlySet<string>) {
   const copy = {
     ...spec,
     prompt: blocked.has(spec.prompt) ? marker : clean(spec.thread?.question ?? spec.prompt),
-    steps: spec.steps.map((s) => ({
-      ...s,
-      ...(s.material && { material: clean(s.material) }),
-      ...(s.instruction && { instruction: clean(s.instruction) }),
-    })),
+    steps: spec.steps.map((s, i) => {
+      const { material, ...step } = s
+      // The attachment precedes routed history. A new copy must never carry
+      // the appended conversation, even when that conversation looked safe.
+      const size = spec.thread?.attachmentLengths?.[i]
+      const input = spec.thread?.isolated
+        ? Number.isSafeInteger(size) && size! > 0
+          ? material?.slice(0, size)
+          : undefined
+        : material
+      return {
+        ...step,
+        ...(input && { material: material && blocked.has(material) ? marker : clean(input) }),
+        ...(s.instruction && { instruction: clean(s.instruction) }),
+      }
+    }),
   }
   if (spec.sharedMaterial) copy.sharedMaterial = clean(spec.sharedMaterial)
   // An edited prompt is a fresh source. No unredacted display copy of earlier

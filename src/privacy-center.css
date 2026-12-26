@@ -104,6 +104,34 @@ dialog:has(.privacy-center) {
   display: grid;
   gap: 0.5em;
 }
+.network-overview details dl {
+  margin-top: 1em;
+}
+.network-permissions > div {
+  display: grid;
+  grid-template-columns: minmax(0, 37%) minmax(0, 1fr);
+  gap: 0.5em;
+  padding-block: 0.58em;
+  border-top: 1px solid var(--line);
+}
+.network-permissions dt {
+  margin: 0;
+  font-weight: 500;
+}
+.network-permissions dd {
+  display: grid;
+  text-align: end;
+}
+.network-permissions small[data-active='true'] {
+  color: var(--blue);
+  font-weight: 600;
+}
+.explain-network {
+  justify-self: start;
+  white-space: normal;
+  font-size: 0.9em;
+  text-align: start;
+}
 .network-pause button {
   justify-self: start;
   max-width: 100%;

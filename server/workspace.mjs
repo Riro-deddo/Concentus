@@ -200,6 +200,10 @@ async function ask(clients, session, body, signal, emit, resources, timings, com
         )
     }
   }
+  const retry = body.retryReview !== undefined
+  if (retry && (body.action !== 'develop-v2' || typeof body.retryReview !== 'string')) invalid()
+  const retained = session.retryReview
+  const used = retry ? { ...retained?.used } : {}
   const budget = createTaskBudget({
     limits,
     steps,
@@ -207,7 +211,14 @@ async function ask(clients, session, body, signal, emit, resources, timings, com
     invoke: clients.invoke,
     quote: clients.quote,
     connectionRevision: clients.connectionRevision,
-    apiDispatch: createApiDispatch(clients, { language, steps }),
+    apiDispatch: createApiDispatch(clients, {
+      language,
+      steps,
+      used,
+      onReserve: (provider, total) => {
+        used[provider] = total
+      },
+    }),
   })
   if (planned) {
     // Bind the preview to this session and the exact data used for execution.
@@ -238,6 +249,12 @@ async function ask(clients, session, body, signal, emit, resources, timings, com
         ]),
       )
       .digest('hex')
+    // A retry is a separately approved round with exactly one reviewer call.
+    // Keep the original API counters and require identical files, credentials,
+    // context allocation, task, model ordering, modes, limits and price quotes.
+    const canRetry = retained && retained.stamp === stamp && retained.expires > Date.now()
+    if (retry && (!canRetry || body.retryReview !== retained.token))
+      fail('终审记录已失效，请重新核对任务。', 'Review retry expired. Check the task again.')
     if (preview) {
       // Never include snippets, matches or excluded files in the preview.
       const fileRisks = files.flatMap(({ path, content }) => {
@@ -249,6 +266,13 @@ async function ask(clients, session, body, signal, emit, resources, timings, com
         context: prepared.context,
         budget: estimate,
         stamp,
+        ...(canRetry && {
+          retryReview: {
+            token: retained.token,
+            completed: retained.payload.reports.length,
+            budget: budget.preflight([prepared.calls.at(-1)]),
+          },
+        }),
         ...(fileRisks.length && { fileRisks }),
         ...(exports.length && { exports }),
       }
@@ -260,6 +284,9 @@ async function ask(clients, session, body, signal, emit, resources, timings, com
       )
   }
   signal.throwIfAborted()
+  // Consume the old offer synchronously. A new failure needs a new approval.
+  session.retryReview = undefined
+  let checkpoint
   async function invoke(step) {
     if (privacyRisk(step.prompt)) privateText()
     if (!planned && !Object.hasOwn(cloud, step.provider)) {
@@ -279,6 +306,23 @@ async function ask(clients, session, body, signal, emit, resources, timings, com
       publish(budget.summary())
     }
   }
+  function rememberFailure(error) {
+    if (
+      checkpoint &&
+      !signal.aborted &&
+      !(error instanceof BudgetError) &&
+      !privacyRisk(JSON.stringify(checkpoint))
+    ) {
+      session.retryReview = {
+        payload: checkpoint,
+        stamp: body.stamp,
+        token: randomUUID(),
+        used,
+        expires: Date.now() + 10 * 60_000,
+      }
+    }
+    throw error
+  }
   const { text, usage, reports } = await runModels(
     { discover: () => clients.discover(), invoke, privacyRisk },
     body,
@@ -288,7 +332,13 @@ async function ask(clients, session, body, signal, emit, resources, timings, com
     resources,
     timings,
     prepared,
-  )
+    {
+      retained: retry ? retained.payload : undefined,
+      beforeReview: (data) => {
+        if (planned && speed === 'deep') checkpoint = data
+      },
+    },
+  ).catch(rememberFailure)
   signal.throwIfAborted()
   if ((await identity(session.root)) !== session.projectKey) expired()
   const accounting = planned ? { budget: budget.summary() } : {}
@@ -307,7 +357,7 @@ async function ask(clients, session, body, signal, emit, resources, timings, com
   const plan =
     mode === 'read'
       ? { summary: text.trim(), changes: [] }
-      : await proposal(session.root, files, text, context?.excluded)
+      : await proposal(session.root, files, text, context?.excluded).catch(rememberFailure)
   checkReview(plan, privacyRisk)
   // Do not expose raw reviewer JSON as a second copy of every edited file.
   reports.at(-1).summary = plan.summary
@@ -348,7 +398,10 @@ export function createWorkspace(clients, resources, dataDir, { canPark = !!dataD
   const timings = createTimings()
   function prune() {
     const now = Date.now()
-    for (const [id, item] of sessions) if (now - item.used >= lifetime) sessions.delete(id)
+    for (const [id, item] of sessions) {
+      if (now - item.used >= lifetime) sessions.delete(id)
+      if (item.retryReview?.expires <= now) item.retryReview = undefined
+    }
   }
   const cleanup = setInterval(prune, 60_000).unref()
   function pruneArchives() {

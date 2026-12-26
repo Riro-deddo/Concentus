@@ -177,6 +177,11 @@ function instructions(prompt) {
     .replace(/“[^“”]*”|‘[^‘’]*’|「[^「」]*」|"[^"]*"|'[^'\n]*'|\x60[^\x60\n]+\x60/g, ' ')
   let fenced = false
   let literal = false
+  // A rule on the first deliverable cannot grade a composite answer. Only
+  // abstain from format checks. Independent arithmetic is still checkable.
+  const moreOutput =
+    /(?:再|然后|另起|接着|随后|另外|并且?)\s*(?:请|再)?(?:列|给|写|说明|解释|分析|附|补充|输出|返回|提供|分段)|\b(?:then|and|also|followed by)\s+(?:please\s+)?(?:list|give|add|write|explain|summari[sz]e|describe|provide|return|output|append|show|[a-z]+ bullet points?)\b/i
+  let parts = false
   lines: for (const line of text.split(/\r\n?|\n/)) {
     if (/^\s*(?:~~~|\x60\x60\x60)/.test(line)) {
       fenced = !fenced
@@ -190,13 +195,30 @@ function instructions(prompt) {
         break lines
       }
       if (ambiguous.test(clause) || negated.test(clause.replace(/\bdo not exceed\b/gi, ''))) continue
+      // "Extract fields and return JSON" states the final format. "Return
+      // JSON, then explain" constrains only the first part of the response.
+      const at = clause.search(moreOutput)
+      if (
+        at !== -1 &&
+        (keys.has('json') ||
+          keys.has('line') ||
+          limits.length ||
+          /json\b|一行|单行|\bline\b/i.test(clause.slice(0, at)))
+      )
+        parts = true
       if (
         jsonOnly.test(clause) ||
         (jsonRequest.test(clause) &&
-          !/json\s*(?:schema|lines|l\b|示例|文件|解析|或|files?|parsers?|examples?)|代码块|code block/i.test(clause))
+          !/json\s*(?:schema|lines|l\b|示例|文件|解析|或|files?|parsers?|examples?)|代码块|code block/i.test(
+            clause,
+          ))
       )
         keys.add('json')
-      if (lineRequest.test(clause) && !/每|\b(?:each|per)\b/i.test(clause)) keys.add('line')
+      if (
+        lineRequest.test(clause) &&
+        !/每|摘要|标题|字段|首段|第一段|\b(?:each|per|summary|title|heading|paragraph|field)\b/i.test(clause)
+      )
+        keys.add('line')
       const limit = lengthLimit(clause)
       if (limit) limits.push(limit)
       if (/算式|计算(?!机|器)|列式|求和|\b(?:calculate|compute|arithmetic|equation)\b/i.test(clause))
@@ -204,6 +226,11 @@ function instructions(prompt) {
     }
   }
   if (limits.length === 1) keys.add('length')
+  if (parts) {
+    keys.delete('json')
+    keys.delete('line')
+    keys.delete('length')
+  }
   if (direct?.operations) keys.add('arithmetic')
   return { keys, limit: limits[0], direct, literal }
 }

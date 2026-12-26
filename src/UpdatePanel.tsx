@@ -1,4 +1,6 @@
 import { updateReceipt } from './updateReceipt'
+import { useState } from 'react'
+import type { Run } from './data'
 import { Download, RefreshCw } from 'lucide-react'
 import { downloadPercent, type UpdateControls } from './desktopUpdates'
 import { language, locale, t } from './i18n'
@@ -37,7 +39,25 @@ function failure(reason?: string) {
   }
 }
 
-export default function UpdatePanel(props: UpdateControls) {
+export default function UpdatePanel(props: UpdateControls & { temporaryResult?: Run }) {
+  const [exported, setExported] = useState<string>()
+  const [saving, setSaving] = useState(false)
+  const [issue, setIssue] = useState(false)
+  const result = props.temporaryResult
+  const savedResult = result && exported === result.id
+  async function exportBeforeRestart() {
+    if (!result || saving || props.busy) return
+    setIssue(false)
+    setSaving(true)
+    try {
+      await (await import('./executionReport')).exportRun(result)
+      setExported(result.id)
+    } catch {
+      setIssue(true)
+    } finally {
+      setSaving(false)
+    }
+  }
   const { status, requesting, pending, busy, queued, clearing, cancel, update, retry, later, skip, close } =
     props
   if (!status) return null
@@ -96,12 +116,20 @@ export default function UpdatePanel(props: UpdateControls) {
               '请先在工作区暂存、应用或放弃修改，再手动安装。下载可继续。',
               'Save, apply or discard the pending review before installing manually. The download can continue.',
             )
-          : busy || error === 'busy'
-            ? t('当前任务结束后，客户端会自动重启。', 'The app will restart after the current task finishes.')
-            : t(
-                '更新完成后将自动重启，请先保存草稿。',
-                'The app will restart automatically. Save any drafts first.',
+          : props.temporary
+            ? t(
+                '临时内容只在当前窗口中。可先下载，之后由你决定是否重启。重启将丢弃所有临时回答和草稿。',
+                'Temporary content exists only in this window. Download now and choose when to restart. Restarting discards all temporary replies and drafts.',
               )
+            : busy || error === 'busy'
+              ? t(
+                  '当前任务结束后，客户端会自动重启。',
+                  'The app will restart after the current task finishes.',
+                )
+              : t(
+                  '更新完成后将自动重启，请先保存草稿。',
+                  'The app will restart automatically. Save any drafts first.',
+                )
 
   return (
     <div className="update-panel">
@@ -119,6 +147,19 @@ export default function UpdatePanel(props: UpdateControls) {
         </div>
       </div>
       {status.lastUpdate && !checking && !downloading && <p>{updateReceipt(status.lastUpdate)}</p>}
+      {props.canDiscard && savedResult && (
+        <p role="status">
+          {t(
+            '已请求导出当前回答，请确认文件保存成功。草稿未导出。',
+            'Export requested. Check that the file was saved. Drafts are not included.',
+          )}
+        </p>
+      )}
+      {props.canDiscard && issue && (
+        <p role="alert" className="error">
+          {t('未能导出，自动重启仍暂停。', 'Export failed. Automatic restart remains paused.')}
+        </p>
+      )}
       {verifying && (
         <div>
           <p>
@@ -256,7 +297,31 @@ export default function UpdatePanel(props: UpdateControls) {
               </button>
             </>
           ) : offer && status.canInstall ? (
-            downloading || queued ? (
+            props.canDiscard ? (
+              <>
+                <button className="outline" onClick={close}>
+                  {t('稍后', 'Later')}
+                </button>
+                {result && (
+                  <button
+                    className="outline export-temporary"
+                    disabled={saving}
+                    onClick={() => void exportBeforeRestart()}
+                  >
+                    {savedResult ? t('再次导出', 'Export again') : t('先导出回答', 'Export answer first')}
+                  </button>
+                )}
+                <button
+                  className="danger discard-temporary"
+                  disabled={saving}
+                  onClick={props.discardAndInstall}
+                >
+                  {savedResult
+                    ? t('确认已保存，安装并重启', 'Saved, install and restart')
+                    : t('放弃临时内容并重启', 'Discard and restart')}
+                </button>
+              </>
+            ) : downloading || queued ? (
               <>
                 <button className="left" disabled={!!requesting} onClick={cancel}>
                   {t('取消更新', 'Cancel update')}
