@@ -2,6 +2,7 @@ import { routingContext } from './modelProfiles'
 import { autoPlan, pickLead } from '../shared/auto-plan.mjs'
 import { language, systemText, t, useLanguage } from './i18n'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { fetchClients, startScan } from './clientRefresh'
 import { carriedResults } from '../shared/relay-checkpoint.mjs'
@@ -1543,10 +1544,10 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       if (!choice || document.querySelector('dialog[open]')) return
       switch (choice.action) {
         case 'chat':
-          nav(result ? lastChat.current : 'compose')
-          requestAnimationFrame(() =>
-            document.querySelector<HTMLTextAreaElement>('.composer textarea')?.focus(),
-          )
+          // A native event can arrive just before paint. Mount the target
+          // before focusing it so the first keystroke reaches the draft.
+          flushSync(() => nav(result ? lastChat.current : 'compose'))
+          document.querySelector<HTMLTextAreaElement>('.composer textarea')?.focus()
           break
         case 'search':
           nav('history')
@@ -1558,13 +1559,17 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           break
         case 'matches':
         case 'file':
-          if (
-            typeof choice.value !== 'string' ||
-            typeof choice.revision !== 'string' ||
-            !locateFile.current?.(choice.value, choice.revision, choice.action === 'matches')
-          )
-            notify(t('项目或文件列表已切换，请重新搜索。', 'Project or file list changed. Search again.'))
-          else nav('workspace')
+          // Commit the filter and unhide the workspace together before its
+          // pending scroll and focus callback runs.
+          flushSync(() => {
+            if (
+              typeof choice.value !== 'string' ||
+              typeof choice.revision !== 'string' ||
+              !locateFile.current?.(choice.value, choice.revision, choice.action === 'matches')
+            )
+              notify(t('项目或文件列表已切换，请重新搜索。', 'Project or file list changed. Search again.'))
+            else nav('workspace')
+          })
           break
       }
     }

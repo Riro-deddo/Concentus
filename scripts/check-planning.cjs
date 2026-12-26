@@ -117,6 +117,17 @@ async function check() {
           (detail) => window.dispatchEvent(new CustomEvent('concentus:home', { detail })),
           { action, value, revision },
         )
+      // The very next keystroke after a native chat shortcut belongs in the
+      // existing draft, even when a frame is queued before React commits.
+      const returnToChat = async () => {
+        const focused = await page.evaluate(() => {
+          window.dispatchEvent(new CustomEvent('concentus:home', { detail: { action: 'chat' } }))
+          return document.activeElement?.matches('.composer textarea')
+        })
+        assert.equal(focused, true, 'Chat focus was deferred past the shortcut')
+        await l('.composer textarea:focus').waitFor()
+        assert.equal(await label('任务描述').inputValue(), '保留此草稿')
+      }
       assert.equal(await page.evaluate(() => window.concentusHomeFiles), undefined)
       await label('任务描述').fill('保留此草稿')
       await home('workspace')
@@ -134,9 +145,7 @@ async function check() {
       assert.equal(await label('筛选文件').inputValue(), '')
       assert.equal(await label('选择 sum.mjs').isChecked(), false)
       await label('工作区任务').fill('保留项目草稿')
-      await home('chat')
-      await l('.composer textarea:focus').waitFor()
-      assert.equal(await label('任务描述').inputValue(), '保留此草稿')
+      await returnToChat()
       await home('search')
       await l('.task-history').waitFor()
       const list = await page.evaluate(() => window.concentusHomeFiles())
@@ -153,8 +162,7 @@ async function check() {
       await home('matches', 'sum mjs', list.revision)
       await l('.ws-search input:focus').waitFor()
       assert.equal(await l('.ws-file').count(), 2)
-      await home('chat')
-      await l('.composer textarea:focus').waitFor()
+      await returnToChat()
       await home('file', 'sum.mjs', previous.revision)
       await l('.toast').filter({ hasText: '重新搜索' }).waitFor()
       assert.equal(await label('任务描述').inputValue(), '保留此草稿')
