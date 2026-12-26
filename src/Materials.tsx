@@ -13,7 +13,7 @@ import {
   Plus,
   X,
 } from 'lucide-react'
-import { allocateMaterials } from '../shared/materials.mjs'
+import { allocateMaterials, materialName } from '../shared/materials.mjs'
 import { question } from '../shared/conversation.mjs'
 import { display, exportStage, type Run, type Slot } from './data'
 import { changeHistory, isSummary, readHistory, sameRun } from './historyStore'
@@ -252,7 +252,7 @@ export default function Materials({
           const { extractAttachment } = await import('./extractAttachment')
           if (!alive.current) return
           const value = await extractAttachment(file)
-          good.push(localMaterial(file.name, value, image ? 'ocr' : 'file'))
+          good.push(localMaterial(materialName(file.name), value, image ? 'ocr' : 'file'))
         } catch (e) {
           failed.push(file.name + ' · ' + (e as Error).message)
         }
@@ -481,12 +481,12 @@ export default function Materials({
             <small>
               {project
                 ? t(
-                    '仅将以下文字插入项目任务草稿，确认执行时会发给项目参与模型。',
-                    'Insert text into the project prompt. It will be shared with the project team if you confirm the task.',
+                    '标题和节选将插入项目任务草稿，确认后发给参与模型。文件标题只含文件名，不附加目录。',
+                    'The project team will receive the titles and excerpts after confirmation. File titles omit folders.',
                   )
                 : t(
-                    '核对节选，选择收件人。未选择的内容仅在本页暂存。',
-                    'Review excerpts and pick recipients. Unassigned material stays in this tab.',
+                    '核对标题和节选，再选择收件人。文件标题不含目录。未分配的内容仅在本页暂存。',
+                    'Review titles and excerpts before choosing recipients. File titles omit folders. Unassigned material stays in this tab.',
                   )}
             </small>
             {pending.map((m) => (

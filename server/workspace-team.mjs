@@ -57,7 +57,7 @@ function instructions({ prompt, mode, language, speed, memory }, files, phase, c
   if (phase === 'plan') {
     if (context.memberScopes)
       lines.push(
-        'Respect memberScopes. Each member only sees the listed source files. Match each assignment to its role and scope. Do not quote source contents in assignments.',
+        'Match assignments to the roles and file counts in memberScopes. Other members may see different files. Do not quote source contents or invent file names in assignments.',
       )
     lines.push(
       read
@@ -250,7 +250,7 @@ export function prepareWorkspace(body, files, timings = createTimings()) {
   if (team && mode === 'smart' && !policy.localPlan)
     plan.memberScopes = members.map((m) => ({
       id: m.index + 1,
-      paths: m.workPaths,
+      fileCount: m.workPaths.length,
       role: route.tasks[m.index],
     }))
   const calls = []
@@ -260,8 +260,7 @@ export function prepareWorkspace(body, files, timings = createTimings()) {
     // Count static instructions, task, memory, files and known roles. Future
     // generated plans and peer responses are unknown at preview time.
     const prompt = instructions(body, scope(included, selected), phase, data)
-    // Selected file names and plan scopes already came from the validated
-    // public list. Only check free-form data, not those metadata fields.
+    // The plan only supplies roles derived from the task and file counts.
     if (phase !== 'plan' && data) check?.(JSON.stringify(data))
     const inputTokens = Math.ceil(Buffer.byteLength(prompt) / 2)
     calls.push({ phase, index, provider: m.provider, model: m.model, paths: selected, inputTokens })

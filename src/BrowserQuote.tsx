@@ -7,7 +7,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react'
-import { browserSelection, type Selection } from '../shared/browser-quote.mjs'
+import type { Selection } from '../shared/browser-quote.mjs'
 import { t } from './i18n'
 import { onDemand } from './onDemand'
 
@@ -51,9 +51,10 @@ export function BrowserQuotes({
   const [preview, show] = useState<Preview>()
   useEffect(() => {
     if (!desktop) return
-    function receive(event: Event) {
-      const selected = browserSelection((event as CustomEvent).detail)
-      if (!selected) return
+    let revision = 0
+    async function receive(event: Event) {
+      const current = ++revision
+      const { host, text } = (event as CustomEvent).detail ?? {}
       if (document.querySelector('dialog[open]'))
         return notify(
           t('请先关闭当前对话框，再引用网页。', 'Close the current dialog before quoting a page.'),
@@ -68,10 +69,23 @@ export function BrowserQuotes({
             'Open a task, follow-up, website reply or workspace editor first.',
           ),
         )
-      show({ ...selected, choices })
+      // Load source classification only when quoting. Keep the original targets
+      // so a focus change while loading cannot transfer text to another editor.
+      try {
+        const { browserSelection } = await import('../shared/browser-quote.mjs')
+        const selected = browserSelection({ host, text })
+        if (selected && current === revision && !document.querySelector('dialog[open]'))
+          show({ ...selected, choices })
+      } catch {
+        if (current === revision)
+          notify(t('无法加载引用工具，请重试。', 'Could not load the quote tool. Try again.'))
+      }
     }
     window.addEventListener('concentus:quote', receive)
-    return () => window.removeEventListener('concentus:quote', receive)
+    return () => {
+      revision++
+      window.removeEventListener('concentus:quote', receive)
+    }
   }, [desktop, fields, notify])
   return (
     <Inbox.Provider value={desktop ? fields : null}>

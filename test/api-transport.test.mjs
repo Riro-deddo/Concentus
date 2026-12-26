@@ -7,6 +7,7 @@ import net from 'node:net'
 import test from 'node:test'
 import tls from 'node:tls'
 import { apiFetch, testApiTransport } from '../server/api-transport.mjs'
+import { createConnections } from '../server/connections.mjs'
 import cloud from '../shared/cloud.json' with { type: 'json' }
 import { endpoints } from '../server/discovery.mjs'
 import { requestParts } from '../server/protocols.mjs'
@@ -155,6 +156,58 @@ for (const plain of [true, false]) {
     },
   )
 }
+
+test('the real API adapter sends only approved text through a loopback tunnel and stops accidental secrets before dialing', async (t) => {
+  const { route, requests, tunnels } = await fixture(t, {
+    respond(res) {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ stop_reason: 'end_turn', content: [{ type: 'text', text: 'ok' }] }))
+    },
+  })
+  const clients = createConnections({
+    native: { discover: async () => [] },
+    fetchImpl: () => assert.fail('unexpected direct call'),
+  })
+  t.after(() => clients.clear())
+  const provider = 'anthropic'
+  const apiKey = 'fake-provider-123456'
+  const step = {
+    provider,
+    model: 'example-model',
+    prompt: 'Only this message.',
+    workingDirectory: 'sample-workspace',
+    hostname: 'test-host',
+    ip: '192.0.2.10',
+    cookie: 'cookie-marker',
+    env: 'env-marker',
+  }
+  await clients.connect({ provider, apiKey })
+  await clients.configureApi(provider, {
+    action: 'save',
+    revision: clients.apiSettings(provider).settings.revision,
+    settings: { ...route, enabled: true, autoRefresh: false },
+  })
+  for (const value of [apiKey, route.password, 'DB_PASSWORD=throwaway-123456789']) {
+    await assert.rejects(clients.invoke({ ...step, prompt: 'Review: ' + value }), { code: 'sensitive' })
+  }
+  assert.equal(tunnels.length, 0)
+  assert.equal(await clients.invoke(step), 'ok')
+  assert.equal(tunnels.length, 1)
+  assert.equal(requests.length, 1)
+  const received = requests[0]
+  assert.equal(received.headers['x-api-key'], apiKey)
+  assert.deepEqual(JSON.parse(received.body), {
+    model: step.model,
+    messages: [{ role: 'user', content: step.prompt }],
+    max_tokens: 8192,
+    stream: false,
+  })
+  assert.doesNotMatch(
+    JSON.stringify(received),
+    /test-host|sample-workspace|192\.0\.2\.10|cookie-marker|env-marker|proxy-password|proxy-user|proxy-authorization|forwarded|real-ip/i,
+  )
+  assert.doesNotMatch(JSON.stringify(tunnels), /fake-provider|Only this message|cookie-marker|test-host/)
+})
 
 test('sender address and forwarding metadata are rejected before any connection', async (t) => {
   const { route, tunnels } = await fixture(t)

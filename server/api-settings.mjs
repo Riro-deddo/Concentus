@@ -4,9 +4,11 @@ import { isIP } from 'node:net'
 import { dirname } from 'node:path'
 import { translateSystem } from '../shared/language.mjs'
 import { ConnectionError } from './errors.mjs'
+import { containsPassword } from './api-privacy.mjs'
 
 const errors = {
   invalid: '模型 API 设置无效。',
+  sensitive: '已在本机拦截，未发送此请求。请移除正文、附件或上下文中的密钥、密码或其他凭据。',
   directTest: '请先保存关闭代理的设置，再测试当前网络。',
   host: '请只填写代理主机名或 IP 地址。',
   port: '端口必须是 1 至 65535 的整数。',
@@ -35,7 +37,11 @@ const errors = {
   interrupted: '模型 API 请求已中断，可能已计费。请核对已收到的内容再重试。',
 }
 export function apiError(code, language) {
-  return Object.assign(new ConnectionError(translateSystem(errors[code] ?? errors.invalid, language)), {
+  const message =
+    code === 'sensitive' && language === 'en'
+      ? 'Blocked locally. This request was not sent. Remove credentials from the task, attachments or context.'
+      : translateSystem(errors[code] ?? errors.invalid, language)
+  return Object.assign(new ConnectionError(message), {
     code,
     ...(/^api\d{3}$/.test(code) && { status: Number(code.slice(3)) }),
   })
@@ -176,7 +182,7 @@ function validSecret(input) {
 }
 const includesKey = (key, ...fields) => !!key && fields.some((field) => field?.includes(key))
 
-export function createApiSettings({ file, offline, invalidate, key, testTransport }) {
+export function createApiSettings({ file, offline, invalidate, key, containsApiKey, testTransport }) {
   let { settings, paused, corrupt, refusal, retryAt = 0 } = load(file)
   let revision = randomUUID(),
     credentials
@@ -229,10 +235,10 @@ export function createApiSettings({ file, offline, invalidate, key, testTranspor
         validSecret(username) && !!username.trim() && !username.includes(':') && validSecret(password),
         'credentials',
       )
-      check(!includesKey(key(), username, password), 'credentials')
+      check(!containsApiKey(username) && !containsApiKey(password), 'credentials')
       Object.assign(proxy, { username, password })
     }
-    check(!includesKey(key()?.toLowerCase(), host), 'host')
+    check(!containsApiKey(host, true), 'host')
     return proxy
   }
   function begin(signal) {
@@ -338,13 +344,16 @@ export function createApiSettings({ file, offline, invalidate, key, testTranspor
     status,
     snapshot,
     refuse,
-    changeKey(next) {
-      if (
-        next &&
-        (includesKey(next, credentials?.username, credentials?.password) ||
-          includesKey(next.toLowerCase(), settings.host))
+    containsSecret(text) {
+      return containsPassword(text, credentials?.password)
+    },
+    conflictsWithKey(next) {
+      return (
+        includesKey(next, credentials?.username, credentials?.password) ||
+        includesKey(next.toLowerCase(), settings.host)
       )
-        throw apiError('credentials')
+    },
+    changeKey(next) {
       if (next !== key() || (!next && credentials)) {
         revoke('route')
         // A replacement key must not clear a provider's wait period.

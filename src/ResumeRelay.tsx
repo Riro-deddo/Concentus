@@ -3,7 +3,8 @@ import { ApiSummary } from './ApiSummary'
 import { useState } from 'react'
 import { Play } from 'lucide-react'
 import { joinedRelay, validateResume, type CheckpointPart } from '../shared/relay-checkpoint.mjs'
-import { maxContext } from '../shared/discussion-context.mjs'
+import { excerpt, maxContext } from '../shared/discussion-context.mjs'
+import { translator } from '../shared/language.mjs'
 import { display, isWeb, routeAvailable, type Client, type Run, type Spec, type Step } from './data'
 import { locale, systemText, t } from './i18n'
 import { Modal } from './ui'
@@ -107,7 +108,18 @@ function ResumeDialog({
   }
   return (
     <Modal title={t('继续接力', 'Resume relay')} close={close}>
-      {!demo && <ApiSummary clients={clients} steps={next} prior={source.apiCalls} />}
+      {!demo && (
+        <ApiSummary
+          clients={clients}
+          steps={next}
+          prior={source.apiCalls}
+          spec={source}
+          context={[
+            excerpt(content, maxContext, translator(source.language)),
+            ...parts.flatMap(({ handoff }) => (handoff ? [handoff.progress, handoff.next] : [])),
+          ]}
+        />
+      )}
       <MaterialSummary
         spec={{ mode: 'relay', prompt, steps: next, demo, sharedMaterial: source.sharedMaterial }}
       />

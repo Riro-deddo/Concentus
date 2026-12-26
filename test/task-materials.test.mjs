@@ -73,6 +73,27 @@ test('attachment extraction stays local unless assigned and never follows reorde
   assert.match(items.direct[1], /quote.md/)
   assert.throws(() => allocateMaterials([file], ['one']))
 })
+test('attachment headers keep just the base name while preserving the selected content', () => {
+  const text = 'User-provided text /sample/path'
+  for (const name of [
+    'C:\\Users\\sample\\report.txt',
+    '\\\\server\\share\\report.txt',
+    '/Users/sample/report.txt',
+    'folder/nested\\report.txt',
+    'C:report.txt',
+    'report.txt',
+  ]) {
+    const { direct, sharedMaterial } = allocateMaterials(
+      [
+        { name, text, to: '*' },
+        { name, text, to: 'one' },
+      ],
+      ['one'],
+    )
+    assert.equal(sharedMaterial, '[report.txt]\n' + text)
+    assert.equal(direct[0], sharedMaterial)
+  }
+})
 test('independent recipients and retries never receive another step’s material', async () => {
   const calls = await collect(source)
   assert.equal(calls.length, 2)

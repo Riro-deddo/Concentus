@@ -196,7 +196,7 @@ export function createTaskBudget(spec) {
         ),
       )
     check(calls + 1, reserved + reserve)
-    const outputLimit = apiDispatch ? apiDispatch.reserve(step.provider, planned) : planned
+    const outputLimit = apiDispatch ? apiDispatch.reserve(step.provider, planned, step) : planned
     // Synchronous admission before the first await. Keep reservations even
     // on timeout or cancellation: the provider may have accepted the request.
     calls++

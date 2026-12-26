@@ -1,4 +1,5 @@
 export const materialLimit: number
+export function materialName(name: string): string
 export function validMaterials(input: { sharedMaterial?: string; steps: { material?: string }[] }): boolean
 export function allocateMaterials(
   files: { name: string; text: string; to: string }[] | undefined,

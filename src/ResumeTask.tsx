@@ -6,7 +6,7 @@ import { Play } from 'lucide-react'
 import { teamCheckpoint, teamRemaining } from '../shared/team-checkpoint.mjs'
 import { comparisonPlan } from '../shared/task-checkpoint.mjs'
 import { relayParts } from '../shared/relay-checkpoint.mjs'
-import { display, isWeb, routeAvailable, runRows, type Client, type Run, type Spec } from './data'
+import { display, isCloud, isWeb, routeAvailable, runRows, type Client, type Run, type Spec } from './data'
 import { ResumeRelay } from './ResumeRelay'
 import { Modal } from './ui'
 import { t } from './i18n'
@@ -17,6 +17,31 @@ type Props = {
   native: boolean
   teamSupported: boolean
   execute: (spec: Spec) => void
+}
+
+// Independent comparison answers are never resent. A team retry may need only
+// one assignment or independent draft, without the rest of the transcript.
+function apiContext(spec: Spec, indices: number[]) {
+  const { team, resumeTeam, steps } = spec
+  if (!team || !resumeTeam) return
+  const all = runRows(spec)
+  const pending = indices.filter((i) => isCloud(all[i].provider))
+  if (!pending.length) return
+  const count = steps.length
+  if (pending.includes(all.length - 1)) return resumeTeam.rows.map((row) => row.output)
+  const exchanges = pending.filter((i) => i > count)
+  if (team.blind) {
+    return resumeTeam.rows
+      .filter(({ index }) =>
+        index === 0
+          ? !team.independent || exchanges.length > 0
+          : index <= count && exchanges.some((i) => i - count !== index),
+      )
+      .map((row) => row.output)
+  }
+  if (exchanges.length) return resumeTeam.rows.map((row) => row.output)
+  if (team.independent && team.rounds) return
+  return pending.flatMap((i) => resumeTeam.tasks?.[i - 1] ?? [])
 }
 
 // Use only the original fixed routes. Recovering a task never applies a newer
@@ -58,7 +83,12 @@ export function ResumeTask(props: Props) {
             <div className="resume-preview">
               <pre>{correction.prompt}</pre>
             </div>
-            <ApiSummary clients={clients} steps={correction.steps} prior={source.apiCalls} />
+            <ApiSummary
+              clients={clients}
+              steps={correction.steps}
+              spec={correction}
+              prior={source.apiCalls}
+            />
             {!available && (
               <p className="error">{t('请先检查复核模型的连接。', 'Check the reviewer connection first.')}</p>
             )}
@@ -289,8 +319,23 @@ export function ResumeTask(props: Props) {
               </p>
             )
           )}
-          <MaterialSummary spec={spec} />
-          {!demo && <ApiSummary clients={clients} steps={unique} prior={source.apiCalls} />}
+          <MaterialSummary
+            spec={{
+              ...spec,
+              steps: steps.map((s, i) =>
+                routes.includes(source.steps[i]) ? s : { ...s, material: undefined },
+              ),
+            }}
+          />
+          {!demo && (
+            <ApiSummary
+              clients={clients}
+              steps={[...new Set(routes)]}
+              spec={spec}
+              context={apiContext(spec, indices)}
+              prior={source.apiCalls}
+            />
+          )}
           <div className="actions">
             <button className="outline" onClick={close}>
               {t('取消', 'Cancel')}

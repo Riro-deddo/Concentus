@@ -7,10 +7,10 @@ Connect multiple AI models on your computer. Compare answers, discuss a plan as 
 
 [下载 / Download](#download) · [中文手册](docs/guide.md) · [User guide](docs/guide.en.md) · [English only](README.en.md) · [发行说明 / Releases](https://github.com/Riro-deddo/Concentus/releases/latest)
 
-> **v0.33.6 · 按 API 设置代理与用量上限 / Per-API proxies and usage limits**<br>
-> 20 个 API 都可单独配置 HTTP 或 HTTPS 代理。先测试连接，无需发送 API Key 或任务，再按需限制每个任务的调用次数和单次输出量。<br>
-> Each of the 20 APIs can use a different HTTP or HTTPS proxy. Test the connection without sending an API key or a task, then set call and output limits for that API.<br>
-> [更新说明 / Release notes](docs/releases/v0.33.6.md) · [v0.33.5](docs/releases/v0.33.5.md) · [质量评测 / Evaluation](docs/quality.md)
+> **v0.33.7 · 发送前的隐私检查 / Privacy checks before sending**<br>
+> 对话确认时提醒你检查本机路径和局域网地址。每次调用模型 API 前，如果在待发内容中检测到疑似凭据，Concentus 会在本机拦下该次请求。无需开启代理。<br>
+> Chat confirmations flag possible local paths and network addresses. Before each model API call, Concentus blocks the request locally if it detects possible credentials in the outgoing content. This works with or without a proxy.<br>
+> [更新说明 / Release notes](docs/releases/v0.33.7.md) · [v0.33.6](docs/releases/v0.33.6.md) · [质量评测 / Evaluation](docs/quality.md)
 
 ![和声工作台，可选择模型、分工与调用预算 / Concentus task editor with model selection, roles and a call budget](docs/workbench.png)
 
@@ -125,8 +125,8 @@ Open the browser at the top right of the desktop app or click **+** in the tab s
 
 ![从网页选取读书会文案并核对引用 / Review selected text from a book club website in the desktop browser](docs/browser-preview.png)
 
-1. 在右侧选中网页正文，点 **引用**。核对选段和域名，加一句「请把邀请改得更适合第一次来的读者」。<br>
-   Select text and choose **Quote selection**. Check the excerpt and domain. Add a comment such as “Rewrite this invitation for first-time visitors.”
+1. 在右侧选中网页正文，点 **引用**。核对选段和显示的来源，加一句「请把邀请改得更适合第一次来的读者」。<br>
+   Select text and choose **Quote selection**. Check the excerpt and any source shown. Add a comment such as “Rewrite this invitation for first-time visitors.”
 2. 点 **加入草稿**，把选段和批注放进新任务、追问或工作区。发送前可以继续编辑。<br>
    Choose **Add to draft** to insert the excerpt and comment into a new task, follow-up or workspace prompt. Edit before sending.
 3. 在 **工作区** 打开项目，查看文件推荐理由并选择共享范围。审阅差异后再决定是否应用修改。项目记忆按文件夹分开保存，只有勾选 **本次共享项目记忆** 才会随该次任务发送。<br>
@@ -154,7 +154,7 @@ On Windows x64 and Mac, Concentus can download and verify pinned official comman
 
 桌面侧栏使用独立的登录资料，连接页和任务页共用。网页回填只加入选中文字，保留 JSON 等格式。贴错任务原文或重复提交实时讨论中已有的观点时，界面会提醒你。
 
-The desktop browser shares its own sign-in profile across connections and tasks. Quoting inserts only selected text, preserving formats such as JSON. The app warns if you paste the task itself or repeat a contribution in a live discussion.
+The desktop browser shares its own sign-in profile across connections and tasks. Web replies receive only the selected text, preserving formats such as JSON. The app warns if you paste the task itself or repeat a contribution in a live discussion.
 
 模型库默认每日同步。有评分时，智能榜按 Artificial Analysis 综合智能指数展示前 30 名。使用权限以实际连接为准。[模型库与智能榜](docs/guide.md#模型库与智能榜) · [接入账号](docs/guide.md#接入账号)
 
@@ -162,12 +162,17 @@ The catalog refreshes daily by default. When scores are available, the leaderboa
 
 ## 数据留在哪里 · Where data goes
 
+**API 发送前检查**　路径和地址提醒不会改写正文。检测到疑似凭据时，只拦截当前 API 请求。请移除敏感内容再试，另行清理本机草稿和历史。检查可能漏报或误报，范围不含账号登录、网页、客户端和 Ollama。[检查范围与处理方法](docs/guide.md#api-发送前检查)
+
+**API privacy checks**　Path and address warnings leave your text intact. A credential match blocks only the current API call. Remove sensitive content before retrying and clear any local drafts and history separately. Checks can miss secrets or flag examples. They do not cover account connections, websites, local clients or Ollama. [Scope and next steps](docs/guide.en.md#api-privacy-checks)
+
 | 项目 / Data | 保存和共享方式 / Storage and sharing |
 | --- | --- |
 | 任务记录 / History | 历史、常用组合和项目笔记以明文保存在本机。最近记录和未完成断点各保留最多 20 条，受可用空间限制。删除原记录后，后续追问中的上下文副本需单独清理。<br>History, presets and project notes are stored locally in plain text. History holds up to 20 recent entries and 20 open checkpoints, subject to available space. Delete follow-ups separately to remove their copies of earlier context. |
 | 草稿 / Drafts | 「设置 → 本机保存草稿」默认关闭。开启后，任务、追问和工作区输入连同文件选段和网页引用以明文保留 7 天。桌面端待审修改需单独确认暂存，恢复后仍须确认写入。<br>**Settings → Save drafts on this device** is off by default. When enabled, prompts and excerpts stay in plain text for seven days. Saving a pending review on desktop and applying it later each require confirmation. |
 | 项目快照 / Snapshots | 仅保存受影响的文件。快照和密钥存放在本机应用数据目录，同一系统账号可读取。每个项目最多保留近 30 天内的 20 批，可手动删除。请另行备份完整项目。<br>Snapshots cover only affected files. The same OS account can access them and their key in local app data. Each project keeps up to 20 batches for 30 days. Delete them manually as needed and back up the full project separately. |
-| 登录信息 / Credentials | API Key 和代理凭据只保存在本机服务内存中。保存的代理地址、端口和用量上限会写入本机。浏览器管理网页登录状态。引用时只提取选中文字，不附加地址栏路径和查询参数。<br>The local service holds API keys and proxy credentials in memory. Saved proxy addresses, ports and limits stay on this device. Your browser manages website sessions. Quotes include the selected text and omit the address bar path and query parameters. |
+| 登录信息 / Credentials | 连接设置中的 API Key 和代理凭据只保存在本机服务内存中。保存的代理地址、端口和用量上限会写入本机。浏览器管理网页登录状态。<br>The local service keeps configured API keys and proxy credentials in memory only. Saved proxy addresses, ports and limits stay on this device. Your browser manages website sessions. |
+| 附件和引用 / Attachments and quotes | 附件标签只保留文件名。网页引用省去地址栏路径、查询参数、IP 和常见内网主机名。请自行检查文件名和选段里的个人信息。<br>Attachment labels keep just the file name. Web quotes omit the address bar path, query, IP addresses and common intranet names from the source label. Check the file name and selected text for personal details. |
 | 云端调用 / Cloud requests | 服务商会收到任务和相关上下文。协作、接力和追问可能把一个模型的输出交给另一个模型。发送前请检查文件、选段和参与者。<br>Providers receive the task and relevant context. Teams, relays and follow-ups may pass one model’s output to another. Review files, excerpts and participants before sending. |
 
 ## 源码运行与桌面构建 · Build from source

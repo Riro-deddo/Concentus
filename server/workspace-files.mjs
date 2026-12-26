@@ -16,6 +16,7 @@ import {
 import { homedir, tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
+import cloud from '../shared/cloud.json' with { type: 'json' }
 
 export class WorkspaceFileError extends Error {
   constructor(zh, en) {
@@ -73,10 +74,31 @@ function allowedPart(name) {
   )
 }
 
+// The desktop launcher passes its profile before desktop.mjs removes the
+// environment variable. Remember the location even on redirected Windows
+// profiles. Match complete components, never a generic Data or updates folder.
+const canonical = (path) => path.replaceAll('\\', '/').normalize('NFC').toLowerCase()
+const profile = process.env.CONCENTUS_DESKTOP_DATA
+const desktop = profile && isAbsolute(profile) ? canonical(nativePath(resolve(profile))) : ''
+const updater = desktop.endsWith('/concentus/data') ? desktop.replace(/data$/, 'updater') : ''
+const profilePath =
+  /(?:^|\/)(?:appdata\/local\/concentus\/(?:data|updater)|library\/application support\/concentus\/data)(?:\/|$)/
+
+function privateStorage(path) {
+  const key = canonical(path)
+  if (desktop && (key === desktop || key.startsWith(desktop + '/'))) return true
+  if (updater && (key === updater || key.startsWith(updater + '/'))) return true
+  if (profilePath.test(key)) return true
+  // These files may also occur in a copied profile outside its original root.
+  if (/(?:^|\/)project-boards\/[a-f0-9]{64}\/board\.json$/.test(key)) return true
+  const api = /(?:^|\/)api-network\/([^/]+)\.json$/.exec(key)
+  return !!api && Object.hasOwn(cloud, api[1])
+}
+
 function allowedPath(path) {
   if (typeof path !== 'string' || path.length > 240 || !path.isWellFormed()) return false
   const parts = path.split('/')
-  return parts.every(allowedPart) && textName.test(parts.at(-1))
+  return parts.every(allowedPart) && textName.test(parts.at(-1)) && !privateStorage(path)
 }
 
 export function validatePaths(paths) {
@@ -105,6 +127,7 @@ function nativePath(path) {
 }
 
 function restricted(root) {
+  if (privateStorage(root)) return true
   const parts = root.slice(parse(root).root.length).split(sep)
   if (!parts[0] || parts.some((part) => part.startsWith('.') || privateName.test(part))) return true
   if (skipped.test(parts.at(-1))) return true
@@ -198,8 +221,9 @@ async function checkHandle(file, stat, current) {
 }
 
 async function read(root, path, onMode) {
-  if (!(await parents(root, path))) return null
   const file = join(root, path)
+  if (privateStorage(file)) invalid()
+  if (!(await parents(root, path))) return null
   const stat = await entry(file)
   if (!stat) return null
   if (!stat.isFile() || stat.nlink !== 1n) invalid()
@@ -250,8 +274,9 @@ export async function openFolder(absolutePath, inspect, signal) {
         if (!allowedPart(item.name) || item.isSymbolicLink()) continue
         const path = dir ? dir + '/' + item.name : item.name
         if (path.length > 240) continue
-        if (item.isDirectory()) dirs.push(path)
-        else if (item.isFile() && allowedPath(path)) {
+        if (item.isDirectory()) {
+          if (!privateStorage(join(root, path))) dirs.push(path)
+        } else if (item.isFile() && allowedPath(path)) {
           let content
           try {
             content = await read(root, path)

@@ -1,6 +1,6 @@
 {
   "name": "concentus",
-  "version": "0.33.6",
+  "version": "0.33.7",
   "private": true,
   "description": "Run tasks across AI clients and model APIs from your computer, independently, in parallel or as a relay.",
   "type": "module",
@@ -20,7 +20,7 @@
     "desktop:windows": "npm run build && powershell.exe -NoProfile -File desktop/windows/build.ps1",
     "desktop:macos": "npm run build && bash desktop/macos/build.sh",
     "start": "node server/index.mjs --open",
-    "test": "node --test && node scripts/check-answers.mjs && node scripts/check-loading.mjs"
+    "test": "node --test && node scripts/check-answers.mjs && node scripts/check-api-privacy.mjs && node scripts/check-loading.mjs"
   },
   "dependencies": {
     "@lobehub/icons-static-svg": "1.107.0",

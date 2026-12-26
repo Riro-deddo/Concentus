@@ -49,9 +49,10 @@ export function createApiDispatch(clients, { steps, language, used = {}, onReser
         return requested
       }
     },
-    reserve(provider, requested) {
+    reserve(provider, requested, step) {
       if (!Object.hasOwn(cloud, provider)) return requested
       const { calls, outputTokens } = limits(provider)
+      if (step) clients.checkApiPayload?.({ model: step.model, prompt: step.prompt, language })
       const route = routes.get(provider)
       if (!Number.isSafeInteger(route.calls) || route.calls < 0 || route.calls >= (calls ?? Infinity))
         throw new BudgetError(

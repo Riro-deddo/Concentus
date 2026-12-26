@@ -12,13 +12,24 @@ export function validMaterials(input) {
   return true
 }
 
+export function materialName(name) {
+  return (
+    name
+      .split(/[\\/]/)
+      .at(-1)
+      .replace(/^[a-z]:/i, '')
+      .replace(/[\r\n\[\]]/g, ' ')
+      .slice(0, 128) || 'file'
+  )
+}
+
 export function allocateMaterials(files, selected) {
   const direct = new Array(selected.length)
   let sharedMaterial
   for (const { name, text, to } of files ?? []) {
     if (!to) continue
     if (!text.trim()) throw Error('empty')
-    const item = '[' + name.replace(/[\r\n\[\]]/g, ' ').slice(0, 128) + ']\n' + text.trim()
+    const item = '[' + materialName(name) + ']\n' + text.trim()
     if (to === '*') sharedMaterial = sharedMaterial ? sharedMaterial + '\n\n' + item : item
     else {
       const index = selected.indexOf(to)

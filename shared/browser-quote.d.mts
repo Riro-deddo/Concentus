@@ -1,4 +1,5 @@
 export const maxSelection: number
+export function quoteText(text: string): string
 export type Selection = { host: string; text: string }
 export function browserSelection(detail: unknown): Selection | undefined
 export function appendSelection(

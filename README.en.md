@@ -4,9 +4,9 @@
 
 Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://github.com/RS0077) · [简体中文](README.md) · [User guide](docs/guide.en.md) · [Release notes](https://github.com/Riro-deddo/Concentus/releases/latest)
 
-> **v0.33.6 · Per-API proxies and usage limits**<br>
-> Each of the 20 APIs can use a different HTTP or HTTPS proxy. Test the connection without sending an API key or a task, then set call and output limits for that API.<br>
-> [Release notes](docs/releases/v0.33.6.md) · [v0.33.5](docs/releases/v0.33.5.md) · [Evaluation](docs/quality.md)
+> **v0.33.7 · Privacy checks before sending**<br>
+> Chat confirmations flag possible local paths and network addresses. Before each model API call, Concentus blocks the request locally if it detects possible credentials in the outgoing content. This works with or without a proxy.<br>
+> [Release notes](docs/releases/v0.33.7.md) · [v0.33.6](docs/releases/v0.33.6.md) · [Evaluation](docs/quality.md)
 
 ![Concentus task editor with model selection, lead and reviewer roles, discussion options and a call budget](docs/workbench-en.png)
 
@@ -70,7 +70,7 @@ Open the browser at the top right of the desktop app or click **+** in the tab s
 
 ![Windows example in Chinese. Selected text from a book club website appears in the quotation editor beside the page](docs/browser-preview.png)
 
-1. Select text on the right and choose **Quote selection**. Review the text and hostname. Add a comment such as “Rewrite this invitation for first-time visitors.”
+1. Select text on the right and choose **Quote selection**. Review the text and any source shown. Add a comment such as “Rewrite this invitation for first-time visitors.”
 2. Choose **Add to draft** to append it to a task, follow-up or workspace prompt. Edit it before sending.
 3. In **Workspace**, open a project and choose which files to share. Review the proposed changes before applying them. Project notes stay separate by folder. Select **Share project memory for this task** to include them in a single run.
 
@@ -95,11 +95,14 @@ The model library refreshes daily by default. When scores are available, the lea
 
 ## Where data goes
 
+**API privacy checks**　Path and address warnings leave your text intact. A credential match blocks only the current API call. Remove sensitive content before retrying and clear any local drafts and history separately. Checks can miss secrets or flag examples. They do not cover account connections, websites, local clients or Ollama. [Scope and next steps](docs/guide.en.md#api-privacy-checks)
+
 Workspace snapshots contain only the affected files. Snapshots and the key are in local app data, accessible to the same OS account. Each project retains up to 20 batches for 30 days. You can delete them manually. Keep a separate full project backup.
 
 - History, presets and project notes are stored locally in plain text. History holds up to 20 recent entries plus 20 open checkpoints, subject to available storage. A follow-up contains a copy of previous turns. Delete related entries separately if you want to remove those copies.
 - **Settings → Save drafts on this device** is off by default. When enabled, task, follow-up and workspace prompts stay in plain text for seven days, including inserted text and browser excerpts. Saving a pending review in the desktop app requires separate consent. Applying it still requires confirmation.
-- The local service holds API keys and proxy credentials in memory. Saved proxy addresses, ports and limits stay on this device. Your browser manages website sessions. Quotes include the selected text and omit the address bar path and query parameters.
+- The local service keeps configured API keys and proxy credentials in memory only. Saved proxy addresses, ports and limits stay on this device. Your browser manages website sessions.
+- Attachment labels keep just the file name. Web quotes omit the address bar path, query, IP addresses and common intranet names from the source label. Check the file name and selected text for personal details.
 - Cloud models receive the task and relevant context. Teams, relays and follow-ups may share one model’s output with another. Review the files, excerpts and recipients before sending.
 
 ## Build from source

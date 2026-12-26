@@ -163,7 +163,7 @@ jobs:
           cd "$RUNNER_TEMP/check/Concentus"
           test -s dist/index.html
           test -s start.cmd
-          node --test test/api-*.test.mjs
+          node --test test/api-*.test.mjs test/browser-quote.test.mjs test/task-materials.test.mjs
           node --test test/board*.test.mjs
           node --test test/workspace*.test.mjs test/*budget*.test.mjs test/cli-verified.test.mjs test/review-trace.test.mjs test/history-retention.test.mjs test/history-archive.test.mjs test/release-health.test.mjs test/client-diagnostics.test.mjs test/client-refresh.test.mjs test/client-setup.test.mjs test/team-checkpoint.test.mjs
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -173,7 +173,7 @@ jobs:
       - name: Check the browser ZIP with the minimum supported Node runtime
         run: |
           cd "$RUNNER_TEMP/check/Concentus"
-          node --test test/api-*.test.mjs
+          node --test test/api-*.test.mjs test/browser-quote.test.mjs test/task-materials.test.mjs test/workspace-private-data.test.mjs
           node --test test/auto-plan.test.mjs test/answer-checks.test.mjs test/answer-review.test.mjs test/model-performance.test.mjs test/deliberation.test.mjs test/review-evidence.test.mjs test/team-quality.test.mjs
           node --test test/workspace-{context,preview,terminal,verify}.test.mjs test/*budget*.test.mjs test/client-setup.test.mjs test/update-resume.test.mjs test/desktop-updates.test.mjs
           node --test test/board*.test.mjs

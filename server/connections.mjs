@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { createApiSettings, apiError, transportError } from './api-settings.mjs'
 import { apiFetch, testApiTransport } from './api-transport.mjs'
+import { sensitiveText } from './api-privacy.mjs'
 import catalog from '../shared/cloud.json' with { type: 'json' }
 import routes from '../shared/routes.json' with { type: 'json' }
 import { canDiscover, refreshAccount } from './discovery.mjs'
@@ -89,6 +90,23 @@ export function createConnections({
   testTransport = testApiTransport,
 } = {}) {
   const sessions = new Map()
+  function containsApiKey(text, host = false) {
+    for (const { key } of sessions.values()) {
+      if (text.includes(host ? key.toLowerCase() : key)) return true
+    }
+    return false
+  }
+  function containsKnownSecret(text) {
+    if (containsApiKey(text)) return true
+    for (const network of networks.values()) if (network.containsSecret(text)) return true
+    return false
+  }
+  // Check actual output, including late additions from relay, review and board
+  // turns. Keep the authentication headers separate from the text to be sent.
+  function checkApiPayload({ model, prompt, language }) {
+    if (sensitiveText(prompt, containsKnownSecret) || sensitiveText(model, containsKnownSecret))
+      throw apiError('sensitive', language)
+  }
   // Opaque generations bind approvals to a particular in-memory connection.
   // A discovery refresh or temporary transport outage is not a new account.
   const revisions = new Map()
@@ -101,6 +119,7 @@ export function createConnections({
         offline,
         testTransport: (proxy, signal) => testTransport(proxy, signal, id),
         key: () => sessions.get(id)?.key,
+        containsApiKey,
         invalidate(kind) {
           const session = sessions.get(id)
           if (kind === 'route') {
@@ -436,6 +455,9 @@ export function createConnections({
     const selected = model ?? catalog[provider].models[0]
     if (typeof selected !== 'string' || !validModel.test(selected) || selected.includes(apiKey.trim()))
       throw new ConnectionError('请指定有效的模型 ID 或接入点 ID。')
+    if (containsKnownSecret(selected)) throw apiError('credentials')
+    for (const network of networks.values())
+      if (network.conflictsWithKey(apiKey.trim())) throw apiError('credentials')
     if (sessions.get(provider)?.key === apiKey.trim()) {
       sessions.get(provider).model = selected
       return info(provider)
@@ -480,6 +502,7 @@ export function createConnections({
     if (!session) throw Error('请先到「模型连接」配置 API Key。')
     const network = networks.get(provider)
     const route = network.begin(signal)
+    checkApiPayload(step)
     let response
     try {
       const { headers, body } = requestParts(
@@ -579,6 +602,7 @@ export function createConnections({
   }
   return {
     connectionRevision,
+    checkApiPayload,
     // The public catalog shares a host with a model API. It follows the same
     // route even before sign-in, with no model key, task data or billing state.
     async fetchDirectory(url, init) {

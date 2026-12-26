@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Globe } from 'lucide-react'
-import { appendSelection, browserSelection, maxSelection } from '../shared/browser-quote.mjs'
+import { appendSelection, quoteText, maxSelection } from '../shared/browser-quote.mjs'
 import { t } from './i18n'
 import { Modal } from './ui'
 import { available, type Fields, type Preview } from './BrowserQuote'
@@ -20,9 +20,9 @@ export default function QuoteDialog({
   const [comment, annotate] = useState('')
   const [stale, changed] = useState(false)
   const to = preview.choices[index]
-  const selection = browserSelection({ host: preview.host, text })
+  const selection = { host: preview.host, text: quoteText(text) }
   const next =
-    to && selection
+    to && selection.text
       ? appendSelection(to.previous, selection, !!to.reply, comment, t('网页摘录', 'Web excerpt'))
       : ''
   const over =
@@ -52,7 +52,7 @@ export default function QuoteDialog({
         <div className="quote-origin">
           <Globe />
           <b className="quote-host" dir="ltr">
-            {preview.host}
+            {preview.host || t('已隐藏来源地址', 'Source address hidden')}
           </b>
           <small>
             {text.length} / {maxSelection}
@@ -106,10 +106,15 @@ export default function QuoteDialog({
                 '仅追加选中文字。核对回复后，再手动提交。',
                 'Only the text is appended. Review the reply before submitting.',
               )
-            : t(
-                '选段和来源域名会加入草稿，确认发送前请检查敏感信息。',
-                'The excerpt and hostname will go into your draft. Check for sensitive details before sending.',
-              )}
+            : !preview.host
+              ? t(
+                  '不会附加来源地址。选段中的地址或其他敏感信息仍会保留，请在发送前核对。',
+                  'The source address is omitted. Review the excerpt for addresses and other sensitive details before sending.',
+                )
+              : t(
+                  '选段和来源域名会加入草稿，确认发送前请检查敏感信息。',
+                  'The excerpt and hostname will go into your draft. Check for sensitive details before sending.',
+                )}
         </small>
         {(over || stale) && (
           <small role="alert" className="error">

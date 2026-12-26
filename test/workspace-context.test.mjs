@@ -94,6 +94,24 @@ test('each speed uses previewed files and only the confirmed model calls', async
   }
 })
 
+test('the smart planner never receives other members’ private path metadata', async () => {
+  const path = 'customer-private-name/spec.ts'
+  const input = [...files, { path, content: 'non-shared sample' }]
+  const body = {
+    ...base,
+    speed: 'deep',
+    prompt: 'Review this implementation',
+    paths: input.map((f) => f.path),
+    context: { mode: 'smart', assignments: { [path]: [1] } },
+  }
+  const service = harness(body, input)
+  await service.execute()
+  const plan = service.calls.find((c) => c.phase === 'plan')
+  assert.ok(!plan.paths.includes(path))
+  assert.doesNotMatch(plan.prompt, /customer-private-name|non-shared sample/)
+  assert.ok(service.calls.find((c) => c.phase === 'develop' && c.index === 1).paths.includes(path))
+})
+
 test('user overrides take priority over inferred roles and dependencies across all phases', async () => {
   const body = {
     ...base,
