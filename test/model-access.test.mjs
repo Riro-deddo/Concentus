@@ -23,7 +23,7 @@ test('presets, login and public catalogs do not grant model permissions; only ex
           : new Response(null, { status }),
   })
   assert.deepEqual((await c.connect(credentials)).verifiedModels, [])
-  await c.refreshModels()
+  await c.refreshModels('deepseek')
   assert.deepEqual((await info(c)).accountModels, ['public-only'])
   assert.deepEqual((await info(c)).verifiedModels, [])
   await c.invoke(call)
@@ -35,6 +35,11 @@ test('presets, login and public catalogs do not grant model permissions; only ex
   await assert.rejects(c.invoke(call))
   assert.deepEqual((await info(c)).verifiedModels, [])
   status = 200
+  assert.equal((await info(c)).apiStatus.paused, true)
+  await c.configureApi('deepseek', {
+    action: 'resume',
+    revision: c.apiSettings('deepseek').settings.revision,
+  })
   await c.invoke(call)
   await c.connect({ ...credentials, apiKey: 'new-access-key' })
   assert.deepEqual((await info(c)).verifiedModels, [])
@@ -72,7 +77,8 @@ test('a truncated live proposal fails once without removing an authorized model 
   assert.deepEqual((await info(c)).verifiedModels, [call.model])
 })
 
-test('an interrupted stream or a bad prompt neither grants nor revokes model access', async () => {
+test('an interrupted stream or a bad prompt neither grants nor revokes model access', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'] })
   let response
   const c = createConnections({ native, fetchImpl: async () => response })
   await c.connect(credentials)
@@ -90,6 +96,7 @@ test('an interrupted stream or a bad prompt neither grants nor revokes model acc
       Response.json({ choices: [{ finish_reason: 'content_filter' }] }),
     ]) {
       await assert.rejects(c.invoke(stream))
+      t.mock.timers.tick(61000)
       assert.deepEqual((await info(c)).verifiedModels, confirmed ? [call.model] : [])
     }
   }
@@ -135,11 +142,11 @@ test('revoked account lists and key replacement invalidate prior model confirmat
           : Response.json({ data: [{ id: call.model }] }),
   })
   await c.connect(credentials)
-  await c.refreshModels()
+  await c.refreshModels('deepseek')
   await c.invoke(call)
   denied = true
   t.mock.timers.tick(30000)
-  await c.refreshModels(undefined, true)
+  await c.refreshModels('deepseek', true)
   assert.deepEqual((await info(c)).verifiedModels, [])
   assert.equal((await info(c)).status, 'configured')
 })
@@ -165,7 +172,7 @@ test('OpenRouter user list grants only the exact route, a subsequent denial take
         : failed,
   })
   await c.connect({ provider: 'openrouter', apiKey: 'test-router-key' })
-  await c.refreshModels()
+  await c.refreshModels('openrouter')
   const visible = async () => (await info(c, 'openrouter')).verifiedModels
   assert.deepEqual(await visible(), ['test/allowed'])
   enabled = false
@@ -200,6 +207,11 @@ test('watch returns only a revision, manual refresh bypasses cache, changes cann
     },
   })
   await clients.connect(credentials)
+  await clients.configureApi('deepseek', {
+    action: 'save',
+    revision: clients.apiSettings('deepseek').settings.revision,
+    settings: { enabled: false, autoRefresh: true },
+  })
   const app = createApp(clients, {
     discoverAccounts: () => accounts,
     snapshot: () => ({ items: [] }),

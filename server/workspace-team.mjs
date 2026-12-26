@@ -9,6 +9,7 @@ import { allocateContext, contextKey, localMember } from '../shared/context-plan
 import { BudgetError } from '../shared/budget-controls.mjs'
 import { validatePaths, WorkspaceFileError } from './workspace-files.mjs'
 import { reportUsage } from './usage.mjs'
+import { apiNotice } from './api-dispatch.mjs'
 
 function fail(zh, en) {
   throw new WorkspaceFileError(zh, en)
@@ -376,6 +377,8 @@ export async function runModels(
     } catch (error) {
       deadline.throwIfAborted()
       if (error instanceof BudgetError) throw error
+      const notice = apiNotice(error, language)
+      if (notice) fail(notice + '文件未写入。', notice + ' Nothing was written.')
       const name = step.provider + (step.model ? ' / ' + step.model : '')
       fail(
         name + ' 执行失败。请检查连接、账号权限、文本长度和额度，文件未写入。',

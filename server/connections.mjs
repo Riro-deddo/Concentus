@@ -1,4 +1,7 @@
 import { randomUUID } from 'node:crypto'
+import { join } from 'node:path'
+import { createApiSettings, apiError, transportError } from './api-settings.mjs'
+import { apiFetch, testApiTransport } from './api-transport.mjs'
 import catalog from '../shared/cloud.json' with { type: 'json' }
 import routes from '../shared/routes.json' with { type: 'json' }
 import { canDiscover, refreshAccount } from './discovery.mjs'
@@ -79,12 +82,93 @@ export function createConnections({
   routerModels = () => [],
   retiredRouterModels = () => [],
   discoverAccounts = () => true,
+  networkDir,
+  cancelIconSync,
+  offline = false,
+  transport = apiFetch,
+  testTransport = testApiTransport,
 } = {}) {
   const sessions = new Map()
   // Opaque generations bind approvals to a particular in-memory connection.
   // A discovery refresh or temporary transport outage is not a new account.
   const revisions = new Map()
   const changed = (id) => revisions.set(id, randomUUID())
+  const networks = new Map(
+    Object.keys(catalog).map((id) => [
+      id,
+      createApiSettings({
+        file: networkDir && join(networkDir, id + '.json'),
+        offline,
+        testTransport: (proxy, signal) => testTransport(proxy, signal, id),
+        key: () => sessions.get(id)?.key,
+        invalidate(kind) {
+          const session = sessions.get(id)
+          if (kind === 'route') {
+            changed(id)
+            if (networks.get(id).status().enabled) cancelIconSync?.()
+          }
+          if (!session) return
+          session.controller?.abort()
+          // Late discovery must never write into the new connection, even if
+          // fetch ignores cancellation or has already started parsing a page.
+          const { controller, refreshing, lastCheck, discoveryError, discoveryCode, ...retained } = session
+          sessions.set(id, retained)
+        },
+      }),
+    ]),
+  )
+  function apiStatus(id) {
+    const status = networks.get(id).status()
+    return {
+      apiStatus: status,
+      ...(status.reason && status.reason !== 'cooldown' && { apiBlocked: true }),
+      ...(status.retryAt && { retryAfter: status.retryAt }),
+    }
+  }
+  async function networkRequest(id, url, init, session, route) {
+    const network = networks.get(id)
+    const { proxy, signal } = route ?? network.begin(init.signal)
+    signal.throwIfAborted()
+    let response
+    try {
+      response = await transport(url, { ...init, signal }, proxy, fetchImpl, id)
+    } catch (error) {
+      signal.throwIfAborted()
+      throw transportError(error, proxy)
+    }
+    if (signal.aborted || sessions.get(id) !== session) {
+      await response.body?.cancel().catch(() => {})
+      throw apiError('stale')
+    }
+    const status = response.status
+    if (status === 400 || (status === 429 && !response.headers.get('retry-after'))) {
+      const data = await readJson(response).catch(() => null)
+      signal.throwIfAborted()
+      if (sessions.get(id) !== session) throw apiError('stale')
+      const err = data?.error
+      const billing =
+        /credit balance|(?:spend(?:ing)?|cost|billing|usage) (?:cap|limit)|insufficient_quota|billing_error|余额不足|费用超限/i
+      if (
+        [err?.code, err?.type, err?.message].some((value) => typeof value === 'string' && billing.test(value))
+      )
+        network.refuse('spending')
+      if (status === 429 || rateLimited(data)) network.refuse('api429', response.headers.get('retry-after'))
+      return Response.json(data, { status })
+    }
+    if ((status >= 300 && status < 400) || [401, 402, 403, 429].includes(status)) {
+      void response.body?.cancel().catch(() => {})
+      if (status < 400) throw apiError('redirect')
+      if (status === 401) forget(id)
+      if (status === 403 && init.method === 'GET') {
+        session.confirmed.clear()
+        session.verified = false
+        delete session.accountModels
+        delete session.discoveredAt
+      }
+      network.refuse('api' + status, response.headers.get('retry-after'))
+    }
+    return response
+  }
   let subscriptionModel
   function connectionRevision(id) {
     // A read-only subscription check can replace the default recipient even
@@ -282,6 +366,7 @@ export function createConnections({
       ...(session?.denied.size && { deniedModels: [...session.denied] }),
       ...(session?.limited.size && { limitedModels: [...session.limited.keys()] }),
       canDiscover: canDiscover(id),
+      ...apiStatus(id),
       ...(session?.accountModels && {
         accountModels: [...session.accountModels],
         discoveredAt: session.discoveredAt,
@@ -296,17 +381,34 @@ export function createConnections({
   async function refreshModels(provider, force = false) {
     if (provider !== undefined && !canDiscover(provider))
       throw new ConnectionError('此来源不支持查询模型列表。')
-    const ids = provider ? [provider] : [...sessions.keys()].filter(canDiscover)
+    const ids = provider
+      ? [provider]
+      : [...sessions.keys()].filter(
+          (id) =>
+            canDiscover(id) &&
+            discoverAccounts() &&
+            networks.get(id).status().autoRefresh &&
+            !networks.get(id).status().reason,
+        )
     await Promise.all(
       ids.map((id) => {
         const session = sessions.get(id)
-        if (session) return refreshAccount(id, session, fetchImpl, force)
+        if (session && !networks.get(id).status().reason)
+          return refreshAccount(
+            id,
+            session,
+            (url, init) => {
+              if (!provider && !discoverAccounts()) throw apiError('stale')
+              return networkRequest(id, url, init, session)
+            },
+            force,
+          )
       }),
     )
     return ids.map(info)
   }
   function forget(provider) {
-    changed(provider)
+    networks.get(provider).changeKey(undefined)
     sessions.get(provider)?.controller?.abort()
     sessions.delete(provider)
   }
@@ -334,7 +436,11 @@ export function createConnections({
     const selected = model ?? catalog[provider].models[0]
     if (typeof selected !== 'string' || !validModel.test(selected) || selected.includes(apiKey.trim()))
       throw new ConnectionError('请指定有效的模型 ID 或接入点 ID。')
-    forget(provider)
+    if (sessions.get(provider)?.key === apiKey.trim()) {
+      sessions.get(provider).model = selected
+      return info(provider)
+    }
+    networks.get(provider).changeKey(apiKey.trim())
     sessions.set(provider, {
       key: apiKey.trim(),
       model: selected,
@@ -372,6 +478,8 @@ export function createConnections({
     if (!Object.hasOwn(catalog, provider)) return invokeNative(step)
     const session = sessions.get(provider)
     if (!session) throw Error('请先到「模型连接」配置 API Key。')
+    const network = networks.get(provider)
+    const route = network.begin(signal)
     let response
     try {
       const { headers, body } = requestParts(
@@ -387,18 +495,38 @@ export function createConnections({
           require_parameters: true,
           ...(step.maxPrice && { allow_fallbacks: false, max_price: step.maxPrice }),
         }
-      response = await fetchImpl(catalog[provider].endpoint, {
-        method: 'POST',
-        redirect: 'error',
-        signal,
-        headers,
-        body: JSON.stringify(body),
-      })
-    } catch {
+      const max = network.status().maxOutput
+      if (max) {
+        const field =
+          provider === 'openai'
+            ? 'max_output_tokens'
+            : provider === 'bedrock'
+              ? 'max_completion_tokens'
+              : 'max_tokens'
+        body[field] = Math.min(body[field] ?? max, max)
+        if (provider === 'openrouter') body.provider = { ...body.provider, require_parameters: true }
+      }
+      response = await networkRequest(
+        provider,
+        catalog[provider].endpoint,
+        {
+          method: 'POST',
+          redirect: 'error',
+          signal,
+          headers,
+          body: JSON.stringify(body),
+        },
+        session,
+        route,
+      )
+    } catch (error) {
       signal?.throwIfAborted()
-      throw Error('无法连接到模型服务，请检查网络。')
+      if (error?.code === 'api403' && typeof model === 'string') {
+        session.confirmed.delete(model)
+        if (validModel.test(model) && !model.includes(session.key)) session.denied.add(model)
+      }
+      throw transportError(error, route.proxy)
     }
-    if (response.status === 401 && sessions.get(provider) === session) forget(provider)
     let answer
     try {
       const report =
@@ -413,17 +541,31 @@ export function createConnections({
                 step.onCost(cost)
             }
           : undefined
-      answer = await readAnswer(response, session.key, provider, tokenLimit, onDelta, signal, onUsage, report)
+      answer = await readAnswer(
+        response,
+        session.key,
+        provider,
+        tokenLimit,
+        onDelta,
+        route.signal,
+        onUsage,
+        report,
+      )
+      route.signal.throwIfAborted()
     } catch (error) {
       signal?.throwIfAborted()
+      if (route.signal.aborted) throw apiError('interrupted')
       // A cutoff, a filtered answer or a broken stream says nothing about model access.
       const safeId = typeof model === 'string' && validModel.test(model) && !model.includes(session.key)
-      if (safeId && error.status === 429) session.limited.set(model, Date.now() + 60000)
-      else if (safeId && error.modelDenied) {
+      if (safeId && error.status === 429) {
+        session.limited.set(model, Date.now() + 60000)
+        network.refuse('api429', response.headers.get('retry-after'))
+      } else if (safeId && error.modelDenied) {
         session.confirmed.delete(model)
         session.limited.delete(model)
         session.denied.add(model)
       }
+      if (error.message?.includes('中断')) throw apiError('interrupted')
       throw error
     }
     if (tokenLimit && !answer.text.trim()) return answer
@@ -437,6 +579,41 @@ export function createConnections({
   }
   return {
     connectionRevision,
+    // The public catalog shares a host with a model API. It follows the same
+    // route even before sign-in, with no model key, task data or billing state.
+    async fetchDirectory(url, init) {
+      const { proxy, signal } = networks.get('openrouter').begin(init.signal)
+      signal.throwIfAborted()
+      return transport(url, { ...init, signal }, proxy, fetchImpl, 'openrouter')
+    },
+    localIcons() {
+      for (const network of networks.values()) {
+        const state = network.status()
+        if (state.enabled || state.reason === 'corrupt') return true
+      }
+      return false
+    },
+    apiLimits(id, language) {
+      if (!networks.has(id)) return
+      if (!sessions.has(id)) throw apiError('missing', language)
+      return networks.get(id).limits(language)
+    },
+    apiSettings(id) {
+      if (networks.has(id)) return { settings: networks.get(id).snapshot(), client: info(id) }
+    },
+    async configureApi(id, body, busy = false) {
+      const network = networks.get(id)
+      if (!network || (!canDiscover(id) && (body?.action === 'query' || body?.settings?.autoRefresh)))
+        throw apiError('invalid')
+      await network.action(body, busy, async () => {
+        const session = sessions.get(id)
+        if (!session) throw apiError('missing')
+        await refreshModels(id, true)
+        if (session.discoveryCode) throw apiError(session.discoveryCode)
+        if (session.discoveryError) throw apiError('query')
+      })
+      return { settings: network.snapshot(), client: info(id) }
+    },
     supportsScanProgress: true,
     loginPending: () => !!(browserLogin?.busy?.() || qwenLogin?.busy?.()),
     async clientChanged(id) {
@@ -479,6 +656,7 @@ export function createConnections({
       programs.clear()
       latestScan = { number: ++scanNumber, rows: [] }
       for (const id of sessions.keys()) forget(id)
+      for (const network of networks.values()) network.close()
       await Promise.allSettled([
         closingLogin,
         closingBrowser,

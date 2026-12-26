@@ -1,9 +1,10 @@
 import { validModel } from './engine.mjs'
 import { parseRouter } from './feeds.mjs'
+import { ConnectionError } from './errors.mjs'
 
 // Every endpoint is on the same origin as the provider's inference service.
 // Never follow a next-page URL from a response, only the two opaque cursors below.
-const endpoints = {
+export const endpoints = {
   deepseek: 'https://api.deepseek.com/models',
   moonshot: 'https://api.moonshot.cn/v1/models',
   doubao: 'https://ark.cn-beijing.volces.com/api/v3/models',
@@ -152,14 +153,17 @@ export async function refreshAccount(provider, session, fetchImpl, force) {
       session.accountModels = ids
       session.discoveredAt = new Date().toISOString()
       delete session.discoveryError
+      delete session.discoveryCode
     })
     .catch((error) => {
       if (error?.denied) {
         session.confirmed?.clear()
         session.verified = false
       }
+      const networkError = error instanceof ConnectionError
+      session.discoveryCode = networkError ? error.code : undefined
       session.discoveryError =
-        error instanceof DiscoveryError
+        error instanceof DiscoveryError || networkError
           ? error.message
           : signal.aborted
             ? '模型列表查询超时。'

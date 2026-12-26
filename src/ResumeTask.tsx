@@ -1,4 +1,6 @@
 import { MaterialSummary } from './MaterialSummary'
+import { ApiSummary } from './ApiSummary'
+import { correctionRequest } from '../shared/answer-review.mjs'
 import { useState } from 'react'
 import { Play } from 'lucide-react'
 import { teamCheckpoint, teamRemaining } from '../shared/team-checkpoint.mjs'
@@ -23,6 +25,63 @@ export function ResumeTask(props: Props) {
   const [open, setOpen] = useState(false)
   const { source, clients, execute, teamSupported, native } = props
   if (source.resumedBy || source.results.some((r) => r.final && r.status === 'done')) return null
+  if (
+    source.apiTaskId &&
+    source.mode === 'single' &&
+    source.automatic &&
+    source.steps.length === 2 &&
+    source.results[1]?.status !== 'done' &&
+    source.results[0]?.status === 'done'
+  ) {
+    const reviewer = source.steps[1]
+    const correction = correctionRequest({ ...source, steps: [source.steps[0]] }, source.results[0], reviewer)
+    if (!correction) return null
+    const client = clients.find((c) => c.id === reviewer.provider)
+    const available = routeAvailable(reviewer, client, true)
+    const close = () => setOpen(false)
+    return (
+      <section className="resume-relay resume-task">
+        <span>{t('首答已保留，复核未完成。', 'First answer saved. Review incomplete.')}</span>
+        <button type="button" onClick={() => setOpen(true)}>
+          <Play />
+          {t('仅重试复核', 'Retry review only')}
+        </button>
+        {open && (
+          <Modal title={t('仅重试复核', 'Retry review only')} close={close}>
+            <p>
+              {display(reviewer)} ·{' '}
+              {t(
+                '只发送下方文字，不转发首答。之前的请求可能已计费。',
+                'Only the text below will be sent. Your first answer stays local. Prior calls may have incurred charges.',
+              )}
+            </p>
+            <div className="resume-preview">
+              <pre>{correction.prompt}</pre>
+            </div>
+            <ApiSummary clients={clients} steps={correction.steps} prior={source.apiCalls} />
+            {!available && (
+              <p className="error">{t('请先检查复核模型的连接。', 'Check the reviewer connection first.')}</p>
+            )}
+            <div className="actions">
+              <button className="outline" onClick={close}>
+                {t('取消', 'Cancel')}
+              </button>
+              <button
+                className="primary"
+                disabled={!available}
+                onClick={() => {
+                  close()
+                  execute(correction)
+                }}
+              >
+                {t('确认重试', 'Confirm retry')}
+              </button>
+            </div>
+          </Modal>
+        )}
+      </section>
+    )
+  }
   const parts = source.tokenLimit && relayParts(source)
   if (parts && parts.length) return <ResumeRelay {...props} parts={parts} />
   if (!source.interrupted || typeof source.demo !== 'boolean') return null
@@ -231,6 +290,7 @@ export function ResumeTask(props: Props) {
             )
           )}
           <MaterialSummary spec={spec} />
+          {!demo && <ApiSummary clients={clients} steps={unique} prior={source.apiCalls} />}
           <div className="actions">
             <button className="outline" onClick={close}>
               {t('取消', 'Cancel')}

@@ -30,6 +30,7 @@ export type Catalog = {
   keyType: 'env' | 'session' | null
   syncing: boolean
   iconSync?: {
+    localOnly?: boolean
     enabled: boolean
     active: boolean
     revision: string

@@ -28,7 +28,7 @@ import webui from '@lobehub/icons-static-svg/icons/openwebui.svg'
 import huawei from '@lobehub/icons-static-svg/icons/huaweicloud-color.svg'
 import catalog from '../shared/cloud.json'
 import board from '../shared/routes.json'
-import { clientsByProvider, modelAccess } from '../shared/policy.mjs'
+import { clientsByProvider, modelAccess, apiUnavailable } from '../shared/policy.mjs'
 export { clientsByProvider }
 import sites from '../shared/web.json'
 
@@ -251,6 +251,18 @@ export const sources = {
 export const sideBrowser = 'https://side-browser.concentus.invalid/'
 export type Provider = keyof typeof sources
 export type Client = {
+  apiStatus?: {
+    enabled: boolean
+    autoRefresh: boolean
+    paused: boolean
+    retryAt: number
+    reason?: string
+    maxCalls?: number
+    maxOutput?: number
+    revision: string
+  }
+  apiBlocked?: boolean
+  retryAfter?: number
   probeAttempts?: number
   probeMs?: number
   probeReason?: 'unknown' | 'timeout' | 'unavailable'
@@ -361,6 +373,7 @@ export type Spec = {
   tokenLimit?: number
 }
 export type Result = {
+  apiCalls?: Record<string, number>
   elapsedMs?: number
   reportedUsd?: number
   estimatedUsd?: number
@@ -392,6 +405,8 @@ export type Result = {
   final?: boolean
 }
 export type Run = Spec & {
+  apiTaskId?: string
+  apiCalls?: Record<string, number>
   correctionChecks?: import('../shared/answer-checks.mjs').AnswerCheck[]
   selection?: {
     rank?: number
@@ -576,7 +591,7 @@ export function reconcileSlots(slots: Slot[], selected: string[], clients: Clien
 }
 
 export function routeAvailable(s: Step, c?: Client, manualRetry = false) {
-  if (!c || !available(c)) return false
+  if (!c || !available(c) || apiUnavailable(c, s.model)) return false
   if (c.qwenLogin === 'connected' && s.model && c.verifiedModels?.includes(s.model) !== true) return false
   const access = modelAccess(c, s.model)
   if (access === 'retired') return false
@@ -618,8 +633,12 @@ export async function api(path: string, body?: object, signal?: AbortSignal) {
     signal,
   })
   if (!response.ok) {
-    const message = systemText((await response.json()).error || t('请求失败', 'Request failed'))
-    throw Object.assign(Error(message), { status: response.status })
+    const data = await response.json()
+    const message = systemText(data.error || t('请求失败', 'Request failed'))
+    throw Object.assign(Error(message), {
+      status: response.status,
+      ...(path.startsWith('network/') && { code: data.code, settings: data.settings, client: data.client }),
+    })
   }
   return response
 }
@@ -631,6 +650,13 @@ export async function stream(
   handoff?: (index: number, prompt: string) => Promise<string | null>,
   budgetStamp?: string,
   materialKey?: string,
+  approval?: {
+    taskId: string
+    attemptId: string
+    prior: Record<string, number>
+    routes: Record<string, string>
+    part: number
+  },
 ) {
   // An older server must reject the new route instead of silently running independent calls.
   const path = spec.limits
@@ -654,6 +680,10 @@ export async function stream(
     spec.team?.independent ? 'independent/' + path : path,
     {
       ...spec,
+      ...(approval &&
+        spec.steps.some((s) => isCloud(s.provider)) && {
+          apiApproval: { ...approval, part: approval.part++ },
+        }),
       ...(materialKey && (spec.sharedMaterial || spec.steps.some((s) => s.material)) && { materialKey }),
       executionDetails: true,
       ...(!spec.demo && !spec.team && spec.mode !== 'relay' && { streamAnswers: true }),
@@ -744,6 +774,19 @@ export function decodeHistory(value: unknown) {
     if (
       typeof r?.id === 'string' &&
       r.id.length &&
+      (r.apiTaskId === undefined ||
+        (typeof r.apiTaskId === 'string' && /^[0-9a-f-]{36}$/.test(r.apiTaskId))) &&
+      (r.apiCalls === undefined ||
+        (!!r.apiCalls &&
+          typeof r.apiCalls === 'object' &&
+          !Array.isArray(r.apiCalls) &&
+          Object.entries(r.apiCalls).every(
+            ([id, count]) =>
+              Object.hasOwn(cloud, id) &&
+              typeof count === 'number' &&
+              Number.isSafeInteger(count) &&
+              count >= 0,
+          ))) &&
       !seen.has(r.id) &&
       (r.resumedBy === undefined || typeof r.resumedBy === 'string') &&
       typeof r.prompt === 'string' &&

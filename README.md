@@ -7,10 +7,10 @@ Connect multiple AI models on your computer. Compare answers, discuss a plan as 
 
 [下载 / Download](#download) · [中文手册](docs/guide.md) · [User guide](docs/guide.en.md) · [English only](README.en.md) · [发行说明 / Releases](https://github.com/Riro-deddo/Concentus/releases/latest)
 
-> **v0.33.5 · 看懂每一次调用 / Understand each model call**<br>
-> 展开回答中的「执行记录」，查看自动选模依据、每次复核或接力的原因，以及哪些调用在发送前被拦截。<br>
-> Expand **Execution log** below an answer to see how Auto chose models, why a review or relay ran, and which requests were blocked before dispatch.<br>
-> [更新说明 / Release notes](docs/releases/v0.33.5.md) · [v0.33.4](docs/releases/v0.33.4.md) · [质量评测 / Evaluation](docs/quality.md)
+> **v0.33.6 · 按 API 设置代理与用量上限 / Per-API proxies and usage limits**<br>
+> 20 个 API 都可单独配置 HTTP 或 HTTPS 代理。先测试连接，无需发送 API Key 或任务，再按需限制每个任务的调用次数和单次输出量。<br>
+> Each of the 20 APIs can use a different HTTP or HTTPS proxy. Test the connection without sending an API key or a task, then set call and output limits for that API.<br>
+> [更新说明 / Release notes](docs/releases/v0.33.6.md) · [v0.33.5](docs/releases/v0.33.5.md) · [质量评测 / Evaluation](docs/quality.md)
 
 ![和声工作台，可选择模型、分工与调用预算 / Concentus task editor with model selection, roles and a call budget](docs/workbench.png)
 
@@ -144,6 +144,10 @@ With the browser focused, use `Ctrl` on Windows or `⌘` on Mac with `L`, `T`, `
 | API | 配置厂商或 OpenRouter 的 API Key 后可自动调用。聊天订阅和 API 额度可能分开计费。<br>Use a provider or OpenRouter API key for automatic calls. Chat subscriptions and API usage may be billed separately. |
 | 账号登录 / Accounts | 支持本机 Open WebUI 和华为云盘古 IAM。其他网站的密码只在对应官网输入。<br>Sign in to local Open WebUI or Huawei Cloud Pangu IAM. Enter other website passwords only on the provider’s site. |
 
+**按 API 设置代理**　在「我的模型 → API」找到实际接收请求的服务商，打开「高级设置」。例如，通过 OpenRouter 调用 Claude，就配置 OpenRouter。启用并保存后，模型调用与账号模型查询都走该代理。代理故障时请求停止，不会自动直连。服务商通常看到代理出口 IP，仍可通过密钥识别账号。[代理范围、凭据与调用上限](docs/guide.md#每个-api-独立设置代理)
+
+**Per-API proxies**　Open **My models → API → Advanced settings** for the service handling the request. For example, if you use Claude through OpenRouter, configure OpenRouter. A saved proxy handles model calls and account model lists. If the proxy fails, Concentus stops the request without trying a direct connection. Providers usually see the proxy’s exit IP and can still identify your account. [Scope, credentials and limits](docs/guide.en.md#per-api-proxies)
+
 Windows x64 和 Mac 可直接安装缺少的命令行组件。Concentus 下载并校验指定版本的官方包，仅安装到当前用户的 `~/.concentus/clients`。Ollama 无需登录，Windows 下载约 1.81 GB。安装后启动本机服务，模型另行下载。
 
 On Windows x64 and Mac, Concentus can download and verify pinned official command-line packages. It installs them under `~/.concentus/clients` for your user account only. Ollama needs no sign-in. The Windows download is about 1.81 GB. Start the local service after installation and download models separately.
@@ -163,7 +167,7 @@ The catalog refreshes daily by default. When scores are available, the leaderboa
 | 任务记录 / History | 历史、常用组合和项目笔记以明文保存在本机。最近记录和未完成断点各保留最多 20 条，受可用空间限制。删除原记录后，后续追问中的上下文副本需单独清理。<br>History, presets and project notes are stored locally in plain text. History holds up to 20 recent entries and 20 open checkpoints, subject to available space. Delete follow-ups separately to remove their copies of earlier context. |
 | 草稿 / Drafts | 「设置 → 本机保存草稿」默认关闭。开启后，任务、追问和工作区输入连同文件选段和网页引用以明文保留 7 天。桌面端待审修改需单独确认暂存，恢复后仍须确认写入。<br>**Settings → Save drafts on this device** is off by default. When enabled, prompts and excerpts stay in plain text for seven days. Saving a pending review on desktop and applying it later each require confirmation. |
 | 项目快照 / Snapshots | 仅保存受影响的文件。快照和密钥存放在本机应用数据目录，同一系统账号可读取。每个项目最多保留近 30 天内的 20 批，可手动删除。请另行备份完整项目。<br>Snapshots cover only affected files. The same OS account can access them and their key in local app data. Each project keeps up to 20 batches for 30 days. Delete them manually as needed and back up the full project separately. |
-| 登录信息 / Credentials | 本机服务在内存中保管 API Key。浏览器管理网页登录状态。引用时只提取选中文字，不附加地址栏路径和查询参数。<br>The local service keeps API keys in memory. The browser manages website sessions. Quotes include the selected text and omit the address bar path and query parameters. |
+| 登录信息 / Credentials | API Key 和代理凭据只保存在本机服务内存中。保存的代理地址、端口和用量上限会写入本机。浏览器管理网页登录状态。引用时只提取选中文字，不附加地址栏路径和查询参数。<br>The local service holds API keys and proxy credentials in memory. Saved proxy addresses, ports and limits stay on this device. Your browser manages website sessions. Quotes include the selected text and omit the address bar path and query parameters. |
 | 云端调用 / Cloud requests | 服务商会收到任务和相关上下文。协作、接力和追问可能把一个模型的输出交给另一个模型。发送前请检查文件、选段和参与者。<br>Providers receive the task and relevant context. Teams, relays and follow-ups may pass one model’s output to another. Review files, excerpts and participants before sending. |
 
 ## 源码运行与桌面构建 · Build from source

@@ -86,7 +86,8 @@ test('cloud keys are checked only on use, sent to fixed origins and removed on d
     assert.equal(call.url, url)
     assert.equal(call.method, 'POST')
     assert.equal(call.redirect, 'error')
-    assert.equal(call.signal, signal)
+    assert.ok(call.signal instanceof AbortSignal)
+    assert.equal(call.signal.aborted, false)
     const auth =
       provider === 'anthropic'
         ? { 'x-api-key': key.apiKey, 'anthropic-version': '2026-10-21' }
@@ -101,7 +102,13 @@ test('cloud keys are checked only on use, sent to fixed origins and removed on d
     assert.deepEqual(JSON.parse(call.body), { model, ...input, stream: false })
     assert.equal((await service.info(provider)).status, 'ready')
     assert.doesNotMatch(JSON.stringify(await service.discover()), /test-secret/)
-    assert.deepEqual(await service.disconnect(provider), before)
+    const disconnected = await service.disconnect(provider)
+    assert.equal(call.signal.aborted, true)
+    assert.notEqual(disconnected.apiStatus.revision, before.apiStatus.revision)
+    assert.deepEqual(disconnected, {
+      ...before,
+      apiStatus: { ...before.apiStatus, revision: disconnected.apiStatus.revision },
+    })
     await assert.rejects(service.invoke({ provider, model, prompt }), /API Key/)
     assert.equal(service.calls.length, 0)
   }
@@ -289,7 +296,7 @@ test('a delayed 401 from a replaced key does not revoke its replacement', async 
   const first = service.invoke(task)
   await service.connect(credentials('qwen'))
   pending.resolve(new Response(null, { status: 401 }))
-  await assert.rejects(first, /API Key/)
+  await assert.rejects(first, /连接已变化/)
   assert.equal((await service.info('qwen')).status, 'configured')
   assert.equal(await service.invoke(task), 'ok')
   assert.equal(service.calls[1].headers.Authorization, 'Bearer test-secret-qwen')
@@ -353,7 +360,8 @@ test('a relay caps each API request and hands off only explicitly length-limited
   }
 })
 
-test('relay distinguishes token exhaustion from errors, filtering, secrets and a completed turn', async () => {
+test('relay distinguishes token exhaustion from errors, filtering, secrets and a completed turn', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'] })
   const ask = { ...task, tokenLimit: 512 }
   const key = credentials(ask.provider)
   const responses = [
@@ -387,6 +395,7 @@ test('relay distinguishes token exhaustion from errors, filtering, secrets and a
   assert.deepEqual(await service.invoke(ask), { text: '', limited: true, limitApplied: true })
   assert.deepEqual(await service.invoke(ask), { text: '', limited: true, limitApplied: false })
   for (const reason of [/文本/, /拒绝/, /拒绝/, /未完成/, /未完成/, /频繁/, /模型 ID/]) {
+    t.mock.timers.tick(61000)
     await assert.rejects(service.invoke(ask), (error) => {
       assert.match(error.message, reason)
       assert.doesNotMatch(error.message, /test-secret|restricted|blocked/)

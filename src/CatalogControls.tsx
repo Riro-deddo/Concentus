@@ -153,11 +153,13 @@ export function CatalogControls({
                     />
                     {t('自动补全厂商图标', 'Fetch provider logos')}
                     <span className="icon-count">
-                      {catalog.iconSync.active
-                        ? t('获取中…', 'Loading…')
-                        : catalog.iconSync.cached
-                          ? t('已缓存 ' + catalog.iconSync.cached, catalog.iconSync.cached + ' cached')
-                          : ''}
+                      {catalog.iconSync.localOnly
+                        ? t('代理保护中，仅用本地图标', 'Using local logos while proxy protection is active')
+                        : catalog.iconSync.active
+                          ? t('获取中…', 'Loading…')
+                          : catalog.iconSync.cached
+                            ? t('已缓存 ' + catalog.iconSync.cached, catalog.iconSync.cached + ' cached')
+                            : ''}
                     </span>
                   </label>
                   <small>
@@ -165,7 +167,8 @@ export function CatalogControls({
                       '新厂商优先从官网取图，缓存在本机，失败后自动重试。',
                       'Prefer logos from official websites. Save them locally and retry failed downloads automatically. ',
                     )}
-                    {catalog.iconSync.pending > 0 &&
+                    {!catalog.iconSync.localOnly &&
+                      catalog.iconSync.pending > 0 &&
                       !catalog.iconSync.active &&
                       t(
                         '待补全 ' + catalog.iconSync.pending + ' 家。',
@@ -186,8 +189,8 @@ export function CatalogControls({
               </label>
               <small>
                 {t(
-                  '通过官方客户端或已连接的 API 查询模型列表。只在本机内存保留结果，不发送测试任务。',
-                  'Request model lists from official clients and connected APIs. Results stay in local memory. No test tasks are sent.',
+                  '查询官方客户端和已在高级设置中开启自动刷新的 API。列表只保存在本机内存中，不发送测试任务。',
+                  'Query official clients and APIs with auto-refresh enabled in Advanced settings. Lists stay in local memory. No test tasks are sent.',
                 )}
               </small>
             </form>

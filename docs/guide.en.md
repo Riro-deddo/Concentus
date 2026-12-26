@@ -186,7 +186,7 @@ Once you request verification, reopening the same saved proposal still requires 
 
 **Available models** include signed-in Codex, Antigravity and Claude Code clients, local chat-capable Ollama models and verified API or account connections. A verified Qwen Code subscription model is ready for Workspace. With Gemini CLI or an existing Qwen Code API configuration, first complete a task with that model in the current session. If DeepSeek, Kimi or Doubao is missing, try a non-sensitive prompt in **New task**. After switching accounts, verify access again in **My models → Clients**. Manual web handoffs cannot participate in automated development.
 
-Ollama capability results are cached by model version. Embedding-only models are excluded. If an older server cannot confirm support, select the model manually in All models. Automatic selection skips denied or retired routes and lowers priority for 60 seconds after a supported API reports a rate limit. Network errors do not revoke access. Check the model, provider and selection reason before sending. A manual retry may incur charges.
+Ollama capability results are cached by model version. Embedding-only models are excluded. If an older server cannot confirm support, select the model manually in All models. Automatic selection skips denied or retired routes. Rate-limited API connections remain unavailable until their waiting period ends. Network errors do not revoke access. Check the model, provider and selection reason before sending. A manual retry may incur charges.
 
 ### Workspace speed options (v0.21.0)
 
@@ -315,6 +315,24 @@ In **My models → Clients**, inspect detected CLI sources and versions. If a sy
 - **Accounts** supports local Open WebUI and Huawei Cloud Pangu IAM sign-in. Do not enter passwords for unrelated services.
 
 The model library updates daily by default. Rankings use available Artificial Analysis scores from OpenRouter or a personal scoring key. Coverage varies. You can disable online updates in the sync settings. Model visibility does not guarantee access, a successful call or sufficient quota.
+
+### Per-API proxies
+
+Open **My models → API → Advanced settings** for the provider that handles your requests. All 20 API connections have independent settings. For example, use Claude API for a direct Anthropic connection and OpenRouter for Claude through OpenRouter. Models on one connection share its network and limits.
+
+1. **Configure**. The current network is the default. Enable **Use custom proxy** to enter an HTTP or HTTPS proxy hostname or IP and a separate port from 1 to 65535. Do not paste a full URL. Optional username and password authentication requires HTTPS and separate credentials.
+2. **Test connection** checks the TLS handshake using the form as shown. Turn on **Use custom proxy** before testing a proxy. The proxy may receive proxy credentials. No API key, prompt or attachment goes to the provider. A successful handshake does not verify access, quota or service availability. If the saved proxy is active, switching it off in the form alone does not permit a direct test.
+3. **Save** stores settings locally. Saving a key does not query the account. Run tasks directly or choose **List models** on the 14 connections that support it. Scheduled refresh requires both per-connection opt-in and **Discover account models** in sync settings. All list pages and streamed or ordinary replies use the saved route.
+4. **Limit usage** by setting a call limit per task and an output token limit per request. If the task budget also sets a limit, the stricter limit applies. Reviews, relays and resumed calls count toward the same task. Probes and model lists do not. Workspace runs and board sessions count per approval. Interrupted calls may incur charges.
+5. **Pause** attempts to cancel pending work. Resuming never resends a task. Check proxy credentials on a 407. A provider 401 clears the local API key. Billing or permission errors require manual review and resumption. A 429 respects Retry-After even if you switch proxies.
+
+**Who can see my IP?** Once you enable and save a proxy, Concentus sends it a `CONNECT` request. The proxy resolves the model API hostname. Concentus checks the provider’s TLS certificate inside the tunnel and sends no client IP headers such as `Forwarded`, `X-Forwarded-For` or `X-Real-IP`. An unreachable proxy, missing credentials, failed certificate check or unreadable configuration stops the request without direct fallback.
+
+The provider usually sees the proxy’s exit IP. If you share a public IP with the proxy, the address may stay the same. The provider can still identify your account by its API key. The proxy sees where you connect from, the destination and connection times. It may also read traffic if your device trusts its inspection certificate. Use only authorized, trusted proxies. A proxy cannot guarantee anonymity.
+
+**What about other traffic?** The OpenRouter public catalog follows the OpenRouter API proxy setting. If any API has a proxy enabled or invalid network settings, the app stops downloading publisher icons and uses built-in or cached icons and initials. The GitHub catalog mirror, separate Artificial Analysis scoring API, local clients, websites, account sign-ins and app updates use their own network settings and may see your public IP.
+
+**How do I turn it off?** Disabling a proxy and saving keeps the address and port. **Clear proxy** removes them. Both actions remove proxy credentials and turn off scheduled model list refresh for this connection. They preserve the API key and history. Saved addresses, ports and limits stay on this device. API keys and proxy credentials stay in service memory and expire on disconnect or restart.
 
 ### Local clients
 

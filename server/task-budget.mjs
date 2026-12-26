@@ -8,6 +8,7 @@ import {
 } from '../shared/budget-controls.mjs'
 import { translator } from '../shared/language.mjs'
 import { teamRemaining } from '../shared/team-checkpoint.mjs'
+import { createApiDispatch } from './api-dispatch.mjs'
 
 export { BudgetError }
 
@@ -59,7 +60,7 @@ export function createTaskBudget(spec) {
       .update(JSON.stringify([[...offers], [...revisions]]))
       .digest('hex')
   }
-  function price(step, planning = false) {
+  function price(step, planning = false, apiDispatch = spec.apiDispatch) {
     if (!step || !allowed.has(JSON.stringify([step.provider, step.model])))
       throw new BudgetError(
         t('模型与预算计划不符，请重新确认。', 'The model changed. Confirm the budget again.'),
@@ -74,9 +75,11 @@ export function createTaskBudget(spec) {
           'No verified text rate for ' + step.model + '. Refresh the catalog or choose a supported model.',
         ),
       )
-    let limit = perCall
+    let limit = strict && !Number.isFinite(perCall) ? 4096 : perCall
+    if (apiDispatch)
+      limit = apiDispatch.outputLimit(step.provider, Number.isFinite(limit) ? limit : undefined) ?? Infinity
     if (strict || (Number.isFinite(limit) && rate?.model === step.model))
-      limit = relayOutputLimit(Number.isFinite(limit) ? limit : 4096, rate)
+      limit = relayOutputLimit(limit, rate)
     if (step.provider === 'openrouter') {
       const offer = JSON.stringify([
         rate?.model,
@@ -169,14 +172,14 @@ export function createTaskBudget(spec) {
     }
   }
 
-  async function run(step, onReserved, onBilled) {
+  async function run(step, onReserved, onBilled, apiDispatch = spec.apiDispatch) {
     step.signal?.throwIfAborted()
     if (revisions.get(step.provider) !== spec.connectionRevision?.(step.provider))
       throw new BudgetError(
         t('模型连接已变更，请重新确认。', 'The connection changed. Review the plan again.'),
       )
-    const { rate, strict, reserve, local: isLocal, outputLimit } = price(step)
-    if (tokenLimit && step.tokenLimit !== undefined && step.tokenLimit !== outputLimit)
+    const { rate, strict, reserve, local: isLocal, outputLimit: planned } = price(step, false, apiDispatch)
+    if (tokenLimit && step.tokenLimit !== undefined && step.tokenLimit !== planned)
       throw new BudgetError(
         t(
           '模型输出上限已改变，请重新确认接力预算。',
@@ -193,6 +196,7 @@ export function createTaskBudget(spec) {
         ),
       )
     check(calls + 1, reserved + reserve)
+    const outputLimit = apiDispatch ? apiDispatch.reserve(step.provider, planned) : planned
     // Synchronous admission before the first await. Keep reservations even
     // on timeout or cancellation: the provider may have accepted the request.
     calls++
@@ -256,7 +260,7 @@ export function createTaskBudget(spec) {
   return { preflight, invoke: run, summary, fingerprint }
 }
 
-export function prepareTaskBudget(spec, clients) {
+export function prepareTaskBudget(spec, clients, apiDispatch) {
   if (spec.limits === undefined) return
   const { steps, team, resumeTeam, resume } = spec
   const budget = createTaskBudget({
@@ -264,6 +268,9 @@ export function prepareTaskBudget(spec, clients) {
     invoke: clients.invoke,
     quote: clients.quote,
     connectionRevision: clients.connectionRevision,
+    apiDispatch:
+      apiDispatch ??
+      (clients.apiLimits ? createApiDispatch(clients, { language: spec.language, steps }) : undefined),
   })
   function approval(preview) {
     const stamp = createHash('sha256')

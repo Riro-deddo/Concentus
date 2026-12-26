@@ -138,6 +138,21 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
+.api-route {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3em 1em;
+}
+form .api-route {
+  justify-content: space-between;
+}
+.api-route .api-advanced {
+  font-size: 0.86em;
+}
+.api-route small {
+  margin: 0;
+}
 .default-model {
   font:
     0.84em/1.55 'Cascadia Mono',

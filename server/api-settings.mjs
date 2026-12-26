@@ -1,0 +1,359 @@
+import { randomUUID } from 'node:crypto'
+import { lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { isIP } from 'node:net'
+import { dirname } from 'node:path'
+import { translateSystem } from '../shared/language.mjs'
+import { ConnectionError } from './errors.mjs'
+
+const errors = {
+  invalid: '模型 API 设置无效。',
+  directTest: '请先保存关闭代理的设置，再测试当前网络。',
+  host: '请只填写代理主机名或 IP 地址。',
+  port: '端口必须是 1 至 65535 的整数。',
+  auth: '只有 HTTPS 代理可以使用身份验证。',
+  credentials: '请为当前 HTTPS 代理重新输入独立的用户名和密码。',
+  missing: '请先配置 API Key。',
+  stale: '模型 API 连接已变化，请刷新后重新确认。',
+  busy: '任务正在运行，请先暂停此 API 再修改设置。已发出的请求可能产生费用。',
+  paused: '模型 API 已暂停。请在高级设置中恢复后重新确认任务。',
+  cooldown: '模型 API 仍在等待期内，请在高级设置查看剩余时间。',
+  corrupt: '无法读取模型 API 网络设置。请修复设置或手动关闭代理。',
+  proxy: '无法连接到你配置的代理。任务已保留，请检查设置或关闭代理后重新发送。',
+  proxyAuth: '代理认证失败，请核对代理用户名和密码。',
+  proxyCert: '无法验证代理证书，任务未提交。',
+  targetCert: '无法验证模型 API 证书，任务未提交。',
+  redirect: '模型 API 返回了重定向，已停止请求。',
+  network: '无法连接到模型 API。请先核对请求状态，再决定是否重试。',
+  api401: 'API Key 验证失败，已移除本机密钥。',
+  api402: '请核对 API 账单和账户额度，再手动恢复连接。',
+  api403: '模型 API 拒绝了请求。请核对权限，再手动恢复连接。',
+  api429: '请求过于频繁，模型 API 已限流。等待期结束后请手动重试。',
+  spending: '模型 API 费用达到上限，请核对预算后手动恢复连接。',
+  query: '未能查询模型列表。',
+  save: '无法保存模型 API 网络设置，原配置仍然生效。',
+  offline: '离线模式下无法连接模型 API。',
+  interrupted: '模型 API 请求已中断，可能已计费。请核对已收到的内容再重试。',
+}
+export function apiError(code, language) {
+  return Object.assign(new ConnectionError(translateSystem(errors[code] ?? errors.invalid, language)), {
+    code,
+    ...(/^api\d{3}$/.test(code) && { status: Number(code.slice(3)) }),
+  })
+}
+const transportCodes = {
+  API_TARGET: 'invalid',
+  API_REDIRECT: 'redirect',
+  PROXY_CONFIG: 'invalid',
+  PROXY_AUTH: 'proxyAuth',
+  PROXY_TLS: 'proxyCert',
+  PROXY_UNAVAILABLE: 'proxy',
+  API_TLS: 'targetCert',
+  API_UNAVAILABLE: 'network',
+  API_INTERRUPTED: 'interrupted',
+}
+export function transportError(error, proxy) {
+  if (error instanceof ConnectionError && Object.hasOwn(errors, error.code)) return error
+  return apiError(
+    Object.hasOwn(transportCodes, error?.code) ? transportCodes[error.code] : proxy ? 'proxy' : 'network',
+  )
+}
+
+const defaults = { enabled: false, type: 'http', host: '', port: 8080, auth: false, autoRefresh: false }
+const keys = [...Object.keys(defaults), 'maxCalls', 'maxOutput']
+const record = (value, fields) =>
+  value &&
+  typeof value === 'object' &&
+  !Array.isArray(value) &&
+  Object.keys(value).every((k) => fields.includes(k))
+const check = (ok, code = 'invalid') => {
+  if (!ok) throw apiError(code)
+}
+const integer = (v, end) => Number.isSafeInteger(v) && v > 0 && v <= end
+function address(raw) {
+  check(typeof raw === 'string' && raw.length <= 255, 'host')
+  const host = raw.trim()
+  if (host.startsWith('[') && host.endsWith(']') && isIP(host.slice(1, -1)) === 6 && !host.includes('%'))
+    return host.slice(1, -1).toLowerCase()
+  if (isIP(host) && !host.includes('%')) return host.toLowerCase()
+  check(
+    host.length <= 253 &&
+      !/^[0-9.]+$/.test(host) &&
+      host.split('.').every((part) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(part)),
+    'host',
+  )
+  return host.toLowerCase()
+}
+function parse(input, saved, disk = false) {
+  check(record(input, disk ? keys : [...keys, 'username', 'password']))
+  check(typeof input.enabled === 'boolean' && typeof input.autoRefresh === 'boolean')
+  const settings = { ...defaults, autoRefresh: input.autoRefresh }
+  for (const [field, end] of [
+    ['maxCalls', 10000],
+    ['maxOutput', 65536],
+  ]) {
+    if (input[field] !== undefined) {
+      check(integer(input[field], end))
+      settings[field] = input[field]
+    }
+  }
+  if (input.enabled || disk) {
+    check(['http', 'https'].includes(input.type))
+    check(integer(input.port, 65535), 'port')
+    check(
+      typeof input.auth === 'boolean' && (!input.auth || (input.enabled && input.type === 'https')),
+      'auth',
+    )
+    const host = !input.enabled && input.host === '' ? '' : address(input.host)
+    Object.assign(settings, {
+      enabled: input.enabled,
+      type: input.type,
+      host,
+      port: input.port,
+      auth: input.auth,
+    })
+  } else {
+    // A disabled form may have incomplete edits. Remember only the last saved address.
+    Object.assign(settings, { type: saved.type, host: saved.host, port: saved.port })
+  }
+  return settings
+}
+function load(file) {
+  if (file) {
+    try {
+      const stat = lstatSync(file)
+      check(stat.isFile() && stat.size <= 4096)
+      const data = JSON.parse(readFileSync(file, 'utf8'))
+      check(
+        record(data, ['version', 'settings', 'paused', 'retryAt', 'refusal']) &&
+          data.version === 1 &&
+          typeof data.paused === 'boolean',
+      )
+      check(data.retryAt === undefined || (Number.isSafeInteger(data.retryAt) && data.retryAt >= 0))
+      check(
+        data.refusal === undefined ||
+          (data.paused && ['api402', 'api403', 'spending'].includes(data.refusal)),
+      )
+      return {
+        settings: parse(data.settings, defaults, true),
+        paused: data.paused,
+        corrupt: false,
+        retryAt: data.retryAt,
+        refusal: data.refusal,
+      }
+    } catch (error) {
+      if (error.code !== 'ENOENT') return { settings: defaults, paused: false, corrupt: true }
+    }
+  }
+  return { settings: defaults, paused: false, corrupt: false }
+}
+function persist(file, settings, paused, retryAt, refusal) {
+  if (!file) return
+  const tmp = file + '.' + randomUUID() + '.tmp'
+  try {
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
+    writeFileSync(
+      tmp,
+      JSON.stringify({ version: 1, settings, paused, refusal, ...(retryAt > Date.now() && { retryAt }) }),
+      { flag: 'wx', mode: 0o600, flush: true },
+    )
+    renameSync(tmp, file)
+  } catch {
+    try {
+      unlinkSync(tmp)
+    } catch {
+      /* No temporary file. */
+    }
+    throw apiError('save')
+  }
+}
+const sameRoute = (a, b) =>
+  a.enabled === b.enabled &&
+  (!a.enabled || (a.type === b.type && a.host === b.host && a.port === b.port && a.auth === b.auth))
+function validSecret(input) {
+  return (
+    typeof input === 'string' && input.length > 0 && input.length <= 1024 && !/[\x00-\x1f\x7f]/.test(input)
+  )
+}
+const includesKey = (key, ...fields) => !!key && fields.some((field) => field?.includes(key))
+
+export function createApiSettings({ file, offline, invalidate, key, testTransport }) {
+  let { settings, paused, corrupt, refusal, retryAt = 0 } = load(file)
+  let revision = randomUUID(),
+    credentials
+  let epoch = new AbortController()
+  function revoke(kind) {
+    revision = randomUUID()
+    const old = epoch
+    if (kind === 'route') epoch = new AbortController()
+    invalidate(kind)
+    if (kind === 'route') old.abort(apiError('stale'))
+  }
+  function reason() {
+    if (offline) return 'offline'
+    if (corrupt) return 'corrupt'
+    if (refusal) return refusal
+    if (Date.now() < retryAt) return 'cooldown'
+    if (paused) return 'paused'
+    if (settings.auth && !credentials) return 'credentials'
+  }
+  function status() {
+    const { enabled, maxCalls, maxOutput, autoRefresh } = settings
+    return {
+      enabled,
+      autoRefresh,
+      maxCalls,
+      maxOutput,
+      paused,
+      revision,
+      retryAt: retryAt > Date.now() ? retryAt : 0,
+      reason: reason(),
+    }
+  }
+  function snapshot() {
+    return { ...settings, ...status(), corrupt, hasCredentials: !!credentials }
+  }
+  function limits(language) {
+    const blocked = reason()
+    if (blocked) throw apiError(blocked, language)
+    return { calls: settings.maxCalls, outputTokens: settings.maxOutput }
+  }
+  function proxyFor(next, input) {
+    if (!next.enabled) return null
+    const { type, host, port, auth } = next
+    const proxy = { type, host, port, auth }
+    if (auth) {
+      let { username, password } = input
+      if (!username && !password && sameRoute(settings, next) && credentials)
+        ({ username, password } = credentials)
+      check(
+        validSecret(username) && !!username.trim() && !username.includes(':') && validSecret(password),
+        'credentials',
+      )
+      check(!includesKey(key(), username, password), 'credentials')
+      Object.assign(proxy, { username, password })
+    }
+    check(!includesKey(key()?.toLowerCase(), host), 'host')
+    return proxy
+  }
+  function begin(signal) {
+    limits()
+    return {
+      proxy: proxyFor(settings, {}),
+      signal: signal ? AbortSignal.any([signal, epoch.signal]) : epoch.signal,
+    }
+  }
+  function refuse(code, wait) {
+    if (code === 'api429') {
+      const raw = wait?.trim()
+      const seconds = raw && /^\d+(?:\.\d+)?$/.test(raw)
+      const until = seconds ? Date.now() + Math.ceil(Number(raw) * 1000) : Date.parse(raw)
+      retryAt = Math.max(
+        retryAt,
+        Number.isSafeInteger(until) && until >= Date.now() ? until : Date.now() + 60_000,
+      )
+    } else if (['api402', 'api403', 'spending'].includes(code)) {
+      refusal = code
+      paused = true
+    }
+    // Never persist a key, a raw response, or a request body. A read-only
+    // profile must still honor the provider's refusal for this session.
+    if (!corrupt && (paused || retryAt > Date.now())) {
+      try {
+        persist(file, settings, paused, retryAt, refusal)
+      } catch {
+        /* Keep the in-memory block. */
+      }
+    }
+    throw apiError(code)
+  }
+  async function action(body, busy, query) {
+    check(record(body, ['action', 'settings', 'revision']))
+    const { action, settings: input } = body
+    check(['save', 'test', 'clear', 'query', 'pause', 'resume'].includes(action))
+    check(body.revision === revision, 'stale')
+    if (action === 'query') {
+      limits()
+      check(key(), 'missing')
+      await query()
+      check(body.revision === revision, 'stale')
+      return
+    }
+    if (action === 'test') {
+      check(!offline, 'offline')
+      check(!corrupt || input?.enabled, 'corrupt')
+      check(!settings.enabled || input?.enabled === true, 'directTest')
+      const draft = parse(
+        { ...input, autoRefresh: false, maxCalls: undefined, maxOutput: undefined },
+        settings,
+      )
+      const proxy = proxyFor(draft, input)
+      try {
+        await testTransport(proxy, AbortSignal.any([AbortSignal.timeout(12_000), epoch.signal]))
+      } catch (error) {
+        throw transportError(error, proxy)
+      }
+      check(body.revision === revision, 'stale')
+      return
+    }
+    if (action === 'pause' || action === 'resume') {
+      const stop = action === 'pause'
+      if (paused === stop) return
+      check(!corrupt || stop, 'corrupt')
+      if (!stop) {
+        check(Date.now() >= retryAt, 'cooldown')
+        persist(file, settings, false)
+        refusal = undefined
+      }
+      paused = stop
+      revoke('route')
+      // Even a disk failure must not prevent a user from stopping in-flight work.
+      if (stop && !corrupt) persist(file, settings, true, retryAt, refusal)
+      return
+    }
+    check(!busy || paused, 'busy')
+    check(!corrupt || action === 'clear' || input?.enabled, 'corrupt')
+    const next = action === 'clear' ? { ...settings, ...defaults } : parse(input, settings)
+    // Consent to background requests over a proxy never authorizes direct requests.
+    if (settings.enabled && !next.enabled) next.autoRefresh = false
+    const proxy = proxyFor(next, input)
+    const nextAuth = proxy?.auth ? { username: proxy.username, password: proxy.password } : undefined
+    const changed =
+      corrupt ||
+      !sameRoute(next, settings) ||
+      nextAuth?.username !== credentials?.username ||
+      nextAuth?.password !== credentials?.password
+    const limitsChanged = settings.maxCalls !== next.maxCalls || settings.maxOutput !== next.maxOutput
+    const discoveryChanged = settings.autoRefresh !== next.autoRefresh
+    const erasedAddress = action === 'clear' && !!settings.host
+    persist(file, next, paused, retryAt, refusal)
+    settings = next
+    credentials = nextAuth
+    corrupt = false
+    if (changed || limitsChanged || discoveryChanged || erasedAddress) revoke(changed ? 'route' : 'policy')
+  }
+  return {
+    limits,
+    begin,
+    action,
+    status,
+    snapshot,
+    refuse,
+    changeKey(next) {
+      if (
+        next &&
+        (includesKey(next, credentials?.username, credentials?.password) ||
+          includesKey(next.toLowerCase(), settings.host))
+      )
+        throw apiError('credentials')
+      if (next !== key() || (!next && credentials)) {
+        revoke('route')
+        // A replacement key must not clear a provider's wait period.
+        if (!next) credentials = undefined
+      }
+    },
+    close() {
+      credentials = undefined
+      epoch.abort()
+    },
+  }
+}

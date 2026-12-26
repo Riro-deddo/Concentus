@@ -3,6 +3,7 @@ import type { Item } from '../src/catalog'
 
 export const clientsByProvider: Partial<Record<Provider, Provider[]>>
 export function confirmedModels(client: Client): string[]
+export function apiUnavailable(client: Client | undefined, model?: string): boolean
 export function chooseModel(slot: Slot, items: Item[], clients: Client[], today?: string): Step
 export function chooseModelWithReason(
   slot: Slot,

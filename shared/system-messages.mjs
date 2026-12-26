@@ -1,6 +1,35 @@
 // Translate app-owned messages at the display boundary so older local services
 // and stored error records remain compatible. Do not translate model output.
 export const englishMessages = {
+  '模型 API 设置无效。': 'Invalid API settings.',
+  '请为当前 HTTPS 代理重新输入独立的用户名和密码。': 'Enter separate credentials for this HTTPS proxy again.',
+  '请先配置 API Key。': 'Set up an API key first.',
+  '模型 API 连接已变化，请刷新后重新确认。': 'The API connection changed. Refresh and confirm again.',
+  '模型 API 已暂停。请在高级设置中恢复后重新确认任务。':
+    'API paused. Resume in Advanced settings and confirm again.',
+  '模型 API 仍在等待期内，请在高级设置查看剩余时间。':
+    'Rate limited. Check the wait time in Advanced settings.',
+  '无法读取模型 API 网络设置。请修复设置或手动关闭代理。':
+    'Unreadable API settings. Repair or clear the proxy.',
+  '无法连接到你配置的代理。任务已保留，请检查设置或关闭代理后重新发送。':
+    'Proxy unavailable. Your work is saved. Check settings or disable the proxy before resending.',
+  '代理认证失败，请核对代理用户名和密码。': 'Proxy authentication failed. Check your credentials.',
+  '无法验证代理证书，任务未提交。': 'Proxy certificate verification failed. Task not sent.',
+  '无法验证模型 API 证书，任务未提交。': 'Provider certificate verification failed. Task not sent.',
+  '模型 API 返回了重定向，已停止请求。': 'Blocked a redirect from the provider.',
+  '无法连接到模型 API。请先核对请求状态，再决定是否重试。':
+    'API unavailable. Check your last request before retrying.',
+  'API Key 验证失败，已移除本机密钥。': 'API key rejected and removed locally.',
+  '请核对 API 账单和账户额度，再手动恢复连接。': 'Check billing and credits before resuming.',
+  '模型 API 拒绝了请求。请核对权限，再手动恢复连接。': 'Request denied. Check permissions before resuming.',
+  '请求过于频繁，模型 API 已限流。等待期结束后请手动重试。':
+    'Rate limited. Retry manually after the cooldown.',
+  '模型 API 费用达到上限，请核对预算后手动恢复连接。':
+    'Spending limit reached. Review your budget before resuming.',
+  '未能查询模型列表。': 'Unable to list models.',
+  '离线模式下无法连接模型 API。': 'Model APIs are offline.',
+  '模型 API 请求已中断，可能已计费。请核对已收到的内容再重试。':
+    'API response interrupted. Review the partial answer before retrying. Charges may apply.',
   '请指定待恢复的接力。': 'Select an unfinished relay to resume.',
   '接力存档无效或过大，请从历史记录导出正文。':
     'This checkpoint is invalid or too large. Export the text from History.',

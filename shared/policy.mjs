@@ -112,6 +112,12 @@ export function modelAccess(client, model) {
   return 'unknown'
 }
 
+export function apiUnavailable(client) {
+  if (!client || !Object.hasOwn(cloud, client.id)) return false
+  const retryAt = client.retryAfter ?? client.apiStatus?.retryAt
+  return !!(client.apiBlocked || client.apiStatus?.paused || Date.now() < retryAt)
+}
+
 export function chooseModel(slot, items, clients, today) {
   return chooseModelWithReason(slot, items, clients, 'zh', today).step
 }
@@ -129,6 +135,22 @@ export function chooseModelWithReason(
   const { policy = 'fixed', instruction, budget } = slot
   if (policy === 'fixed') {
     const client = accounts.get(slot.provider)
+    if (apiUnavailable(client)) {
+      const name = cloud[client.id].name
+      if (client.apiStatus?.reason === 'credentials')
+        throw Error(
+          t(
+            name + ' API 需要代理凭据。请在高级设置中重新输入。',
+            name + ' API needs proxy credentials. Re-enter them in Advanced settings.',
+          ),
+        )
+      throw Error(
+        t(
+          name + ' API 暂不可用。请在高级设置中检查连接和等待时间。',
+          name + ' API is unavailable. Check the connection and wait time in Advanced settings.',
+        ),
+      )
+    }
     const reason =
       modelAccess(client, slot.model) === 'denied'
         ? t(
@@ -158,7 +180,7 @@ export function chooseModelWithReason(
   const eligible = choices.filter((candidate) => {
     const { item, provider, model } = candidate
     const client = accounts.get(provider)
-    if (client?.qwenBlocked) return false
+    if (client?.qwenBlocked || apiUnavailable(client)) return false
     if (sessionCli(client)) {
       if (!confirmedModels(client).includes(model)) return false
     } else if (

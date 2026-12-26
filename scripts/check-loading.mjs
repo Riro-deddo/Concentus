@@ -26,6 +26,7 @@ const initialBytes = initial.reduce((n, chunk) => n + Buffer.byteLength(chunk.co
 assert.ok(initialBytes < 450_000, `Initial JS is ${initialBytes} bytes including dependencies`)
 const views = [
   'Connections',
+  'ApiSettings',
   'Guide',
   'History',
   'FlowEditor',

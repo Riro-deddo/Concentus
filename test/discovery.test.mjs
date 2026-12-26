@@ -21,6 +21,16 @@ const paths = {
 }
 const key = (provider) => 'test-secret-' + provider
 const credentials = (provider) => ({ provider, apiKey: key(provider) })
+async function enableRefresh(service, id) {
+  const {
+    settings: { revision },
+  } = service.apiSettings(id)
+  await service.configureApi(id, {
+    revision,
+    action: 'save',
+    settings: { enabled: false, autoRefresh: true },
+  })
+}
 const page = (...ids) => Response.json({ data: ids.map((id) => ({ id })) })
 const routerRow = (id) => ({
   id,
@@ -79,6 +89,8 @@ test('discovery is opt-in, queries only supported configured services and authen
   ]) {
     await assert.rejects(service.refreshModels(id), /不支持/)
   }
+  assert.deepEqual(await service.refreshModels(), [])
+  for (const id of Object.keys(paths)) await enableRefresh(service, id)
   const clients = await service.refreshModels()
   assert.equal(clients.length, Object.keys(paths).length)
   assert.equal(service.calls.length, clients.length)
@@ -192,6 +204,7 @@ test('deduplicates discovery, throttles manual and scheduled refresh and recover
   let answer = () => page('one')
   const service = mock(() => answer())
   await service.connect(credentials('deepseek'))
+  await enableRefresh(service, 'deepseek')
   const [[first]] = await Promise.all([
     service.refreshModels(),
     service.refreshModels('deepseek'),
@@ -202,9 +215,9 @@ test('deduplicates discovery, throttles manual and scheduled refresh and recover
   await service.refreshModels('deepseek', true)
   assert.equal(service.calls.length, 1)
   t.mock.timers.tick(1)
-  answer = () => new Response(key('deepseek'), { status: 401 })
+  answer = () => new Response(key('deepseek'), { status: 503 })
   const [failed] = await service.refreshModels(undefined, true)
-  assert.match(failed.discoveryError, /权限/)
+  assert.match(failed.discoveryError, /服务商/)
   assert.equal(failed.status, 'configured')
   assert.deepEqual(failed.accountModels, ['one'])
   assert.equal(failed.discoveredAt, first.discoveredAt)
@@ -230,7 +243,7 @@ test('rejects malformed lists, oversized responses, repeated cursors and upstrea
   let answer = () => page('safe')
   const service = mock(() => answer())
   await service.connect(credentials('anthropic'))
-  const [first] = await service.refreshModels()
+  const [first] = await service.refreshModels('anthropic')
   const secret = key('anthropic')
   for (const response of [
     () => new Response('x'.repeat(4 * 1024 * 1024 + 1)),
@@ -246,7 +259,7 @@ test('rejects malformed lists, oversized responses, repeated cursors and upstrea
     () => Response.json({ data: Array(4001).fill({ id: 'too-many' }) }),
   ]) {
     answer = response
-    t.mock.timers.tick(30000)
+    t.mock.timers.tick(61000)
     const [client] = await service.refreshModels('anthropic', true)
     assert.ok(client.discoveryError)
     assert.equal(client.discoveredAt, first.discoveredAt)
@@ -277,7 +290,7 @@ test('public router catalog changes independently of the visible account models 
   let ids = ['new/route-1']
   const service = mock(() => Response.json({ data: [routerRow('user/route')] }), { routerModels: () => ids })
   await service.connect({ ...credentials('openrouter'), model: 'pinned/default' })
-  const [first] = await service.refreshModels()
+  const [first] = await service.refreshModels('openrouter')
   assert.ok(first.models.includes('new/route-1'))
   assert.equal(first.models[0], 'pinned/default')
   assert.deepEqual(first.accountModels, ['user/route'])

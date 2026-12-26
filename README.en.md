@@ -4,9 +4,9 @@
 
 Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://github.com/RS0077) · [简体中文](README.md) · [User guide](docs/guide.en.md) · [Release notes](https://github.com/Riro-deddo/Concentus/releases/latest)
 
-> **v0.33.5 · Understand each model call**<br>
-> Expand **Execution log** below an answer to see how Auto chose models, why a review or relay ran, and which requests were blocked before dispatch.<br>
-> [Release notes](docs/releases/v0.33.5.md) · [v0.33.4](docs/releases/v0.33.4.md) · [Evaluation](docs/quality.md)
+> **v0.33.6 · Per-API proxies and usage limits**<br>
+> Each of the 20 APIs can use a different HTTP or HTTPS proxy. Test the connection without sending an API key or a task, then set call and output limits for that API.<br>
+> [Release notes](docs/releases/v0.33.6.md) · [v0.33.5](docs/releases/v0.33.5.md) · [Evaluation](docs/quality.md)
 
 ![Concentus task editor with model selection, lead and reviewer roles, discussion options and a call budget](docs/workbench-en.png)
 
@@ -85,6 +85,8 @@ With focus in the browser, use `Ctrl` on Windows or `⌘` on Mac with `L`, `T`, 
 | API | A provider or OpenRouter API key for automatic calls. Chat subscriptions and API usage may be billed separately |
 | Accounts | A local Open WebUI account or Huawei Cloud Pangu IAM. Enter other website passwords only on the provider’s site |
 
+**Per-API proxies**　Open **My models → API → Advanced settings** for the service handling the request. For example, if you use Claude through OpenRouter, configure OpenRouter. A saved proxy handles model calls and account model lists. If the proxy fails, Concentus stops the request without trying a direct connection. Providers usually see the proxy’s exit IP and can still identify your account. [Scope, credentials and limits](docs/guide.en.md#per-api-proxies)
+
 On Windows x64 and Mac, you can install missing command-line tools directly. Concentus downloads and verifies a pinned official package and installs it under `~/.concentus/clients` for your user account only. Ollama needs no sign-in. The Windows download is about 1.81 GB and starts a local service after installation. Download models separately.
 
 The desktop browser has its own sign-in profile. Connections and task handoffs use the same profile. Web replies receive only the selected text to preserve formats such as JSON. The app warns when you paste the task itself or repeat a published contribution in a budgeted live discussion.
@@ -97,7 +99,7 @@ Workspace snapshots contain only the affected files. Snapshots and the key are i
 
 - History, presets and project notes are stored locally in plain text. History holds up to 20 recent entries plus 20 open checkpoints, subject to available storage. A follow-up contains a copy of previous turns. Delete related entries separately if you want to remove those copies.
 - **Settings → Save drafts on this device** is off by default. When enabled, task, follow-up and workspace prompts stay in plain text for seven days, including inserted text and browser excerpts. Saving a pending review in the desktop app requires separate consent. Applying it still requires confirmation.
-- The local service keeps API keys in memory. Your browser manages website sessions. Quoting takes the selected text on request and leaves out the address bar path and query parameters.
+- The local service holds API keys and proxy credentials in memory. Saved proxy addresses, ports and limits stay on this device. Your browser manages website sessions. Quotes include the selected text and omit the address bar path and query parameters.
 - Cloud models receive the task and relevant context. Teams, relays and follow-ups may share one model’s output with another. Review the files, excerpts and recipients before sending.
 
 ## Build from source

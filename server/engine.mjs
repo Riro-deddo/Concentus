@@ -191,7 +191,8 @@ export async function execute(
   {
     invoke,
     quote,
-    budget = prepareTaskBudget(spec, { invoke, quote }),
+    apiDispatch,
+    budget = prepareTaskBudget(spec, { invoke, quote }, apiDispatch),
     executionDetails = false,
     streamAnswers = false,
     signal,
@@ -240,8 +241,13 @@ export async function execute(
   // Measure admitted calls only. A queue wait or restored checkpoint must
   // never look like another invocation. Uncapped tasks can still report cost.
   const details = new Map()
+  const guarded = !!apiDispatch && !spec.demo && spec.steps.some((s) => Object.hasOwn(catalog, s.provider))
+  const apiRows = new Map()
+  const fragments = new Map()
+  const failedApis = new Set()
   const meter =
-    budget ?? (executionDetails && !spec.demo ? createTaskBudget({ ...spec, invoke, quote }) : undefined)
+    budget ??
+    ((executionDetails || guarded) && !spec.demo ? createTaskBudget({ ...spec, invoke, quote }) : undefined)
   function publishAccounting(index) {
     const detail = details.get(index)
     if (!detail || signal.aborted) return
@@ -257,6 +263,16 @@ export async function execute(
     })
   }
   function dispatch(index, step) {
+    if (guarded && Object.hasOwn(catalog, step.provider)) {
+      if (apiRows.has(index) || failedApis.has(step.provider))
+        throw new BudgetError(
+          t(
+            '此 API 的步骤已暂停，请核对后重试。',
+            'This API is paused for this task. Review before retrying.',
+          ),
+        )
+      apiRows.set(index, step.provider)
+    }
     checkMaterials?.()
     if (!meter) {
       admit(index)
@@ -273,9 +289,24 @@ export async function execute(
         Object.assign(details.get(index), charge)
         if (charge.reportedUsd !== undefined) publishAccounting(index)
       },
+      apiDispatch,
     )
   }
   function emit(event) {
+    if (apiRows.has(event.index)) {
+      // Store only the text that passed the stream's key and protocol filters.
+      // An interrupted answer is useful locally but must not enter a review.
+      if (event.delta !== undefined)
+        fragments.set(event.index, (fragments.get(event.index) ?? '') + event.delta)
+      if (event.status !== 'running') {
+        if (event.status === 'error') {
+          failedApis.add(apiRows.get(event.index))
+          const output = fragments.get(event.index)
+          if (output && !event.output) event = { ...event, output }
+        }
+        fragments.delete(event.index)
+      }
+    }
     if (executionDetails && event.status !== 'running' && !event.carried && !spec.demo) {
       const timing = details.get(event.index)
       if (timing) {
@@ -289,7 +320,7 @@ export async function execute(
         details.delete(event.index)
       }
     }
-    if (!spec.demo && (budget || checkMaterials) && event.delta === undefined) {
+    if (!spec.demo && (budget || checkMaterials || guarded) && event.delta === undefined) {
       if (event.status === 'running') {
         starts.set(event.index, event)
         return
@@ -335,10 +366,18 @@ export async function execute(
         if (planned) return planned
         const step = spec.steps[index]
         const rate = !spec.demo && step.provider === 'openrouter' ? quote?.(step.model) : undefined
-        return relayOutputLimit(spec.tokenLimit, rate?.model === step.model ? rate : undefined)
+        const limit = guarded ? apiDispatch.outputLimit(step.provider, spec.tokenLimit) : spec.tokenLimit
+        return relayOutputLimit(limit, rate?.model === step.model ? rate : undefined)
       },
       async call({ index, stepIndex, prompt, tokenLimit, replyTo, onDelta }) {
         signal.throwIfAborted()
+        if (failedApis.size && spec.team && index > spec.steps.length)
+          throw new BudgetError(
+            t(
+              '有 API 步骤未完成，后续协作已暂停。请核对后再继续。',
+              'An API step did not finish. Further collaboration is paused until you review it.',
+            ),
+          )
         const { provider, model } = spec.steps[stepIndex]
         if (spec.demo) return sample(spec, index, signal, replyTo, recoveryPass)
         prompt = materialPrompt(spec, stepIndex, prompt)

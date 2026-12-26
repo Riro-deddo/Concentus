@@ -9,6 +9,7 @@ import { ConnectionError } from './errors.mjs'
 import { loginTarget } from './login-terminal.mjs'
 import { createWorkspace } from './workspace.mjs'
 import { createBoardService } from './board.mjs'
+import { apiAttempts } from './api-attempts.mjs'
 
 const types = {
   html: 'text/html; charset=utf-8',
@@ -103,6 +104,7 @@ export function createApp(
   if (updates && !desktopKey) throw Error('Updates require an authenticated desktop session.')
   const session = webKit ? Buffer.from(randomBytes(32).toString('hex')) : null
   const attempts = new Map()
+  const prepareAttempt = apiAttempts(clients)
   const pending = new Map()
   const workspace = createWorkspace(clients, resources, dataDir, { canPark: !!desktopKey })
   let busy = false,
@@ -271,6 +273,9 @@ export function createApp(
       return json(200, { desktop: true, status: 'ok' })
     if (library && method === 'GET' && url === '/api/publisher-icons') return json(200, library.images())
     if (library && method === 'GET' && url === '/api/catalog') return json(200, library.snapshot())
+    const networkId = /^\/api\/network\/([a-z0-9]+)$/.exec(url)?.[1]
+    const network = networkId && clients.apiSettings?.(networkId)
+    if (method === 'GET' && network) return json(200, network)
     if (updates && method === 'GET' && url === '/api/updates') return json(200, updates.snapshot())
     if (method === 'GET' && (url === '/api/clients' || url === '/api/watch')) {
       if (url === '/api/clients') return clientList(false, false)
@@ -295,6 +300,7 @@ export function createApp(
         ...(setup ? ['/api/clients/setup'] : []),
         '/api/connect',
         '/api/disconnect',
+        ...(network ? [url] : []),
         ...(library ? ['/api/catalog'] : []),
         ...(updates ? ['/api/updates'] : []),
       ].includes(url)
@@ -303,7 +309,7 @@ export function createApp(
     if (headers.origin !== 'http://' + host || headers['content-type']?.split(';')[0] !== 'application/json')
       return json(403, { error: '来源或内容类型不正确。' })
 
-    let body, spec, budget, checkMaterials
+    let body, spec, budget, checkMaterials, attempt
     try {
       body = await readBody(req, url)
       if (
@@ -316,6 +322,7 @@ export function createApp(
         return json(409, { error: '客户端正在安装或切换，请稍后再试。' })
       if (taskPaths.includes(url)) {
         spec = validate(body)
+        if (url !== '/api/budget-preview') attempt = prepareAttempt(spec, body.apiApproval)
         if (independent && !spec.team?.independent) throw Error('请选择独立首答。')
         if (
           url !== '/api/budget-preview' &&
@@ -338,7 +345,7 @@ export function createApp(
               : '请通过任务预算专用接口运行。',
           )
         if (spec.limits) {
-          budget = prepareTaskBudget(spec, clients)
+          budget = prepareTaskBudget(spec, clients, attempt?.dispatch)
           if (url === '/api/budget-preview') return json(200, { budget: budget.preview, stamp: budget.stamp })
           // Legacy call-count-only clients have no price or per-step quote.
           // Never allow an unstamped monetary approval to silently change.
@@ -378,6 +385,19 @@ export function createApp(
         return json(200, reason && status.error === 'busy' ? { ...status, error: reason } : status)
       } catch {
         return json(400, { error: 'Invalid update request.' })
+      }
+    }
+    if (network) {
+      try {
+        return json(200, await clients.configureApi(networkId, body, busy || updates?.installing()))
+      } catch (error) {
+        const safe = error instanceof ConnectionError
+        const code = safe ? error.code : 'invalid'
+        return json(['busy', 'stale'].includes(code) ? 409 : 400, {
+          code,
+          error: safe ? error.message : '模型 API 设置无效。',
+          ...clients.apiSettings(networkId),
+        })
       }
     }
     if (updates?.installing()) return json(409, { error: 'Concentus is restarting.' })
@@ -516,9 +536,15 @@ export function createApp(
       }
     }
     busy = true
+    attempt?.commit?.()
     const controller = new AbortController()
     const cancel = () => controller.abort()
-    const emit = (event) => res.write(JSON.stringify(event) + '\n')
+    const emit = (event) =>
+      res.write(
+        JSON.stringify(
+          attempt?.used && event.delta === undefined ? { ...event, apiCalls: attempt.used } : event,
+        ) + '\n',
+      )
     // Only the browser that received this one-use ticket may complete a manual step.
     const manual = async (index, webPrompt) => {
       const { signal } = controller
@@ -541,6 +567,7 @@ export function createApp(
     res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8' })
     try {
       await execute(spec, {
+        apiDispatch: attempt?.dispatch,
         checkMaterials,
         recoveryPass:
           desktopKey && process.env.CONCENTUS_OFFLINE === '1'

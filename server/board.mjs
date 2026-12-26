@@ -4,6 +4,7 @@ import { validWorkspaceStep, workspaceChoices } from '../shared/workspace-models
 import { createBoardStore } from './board-store.mjs'
 import { createBoardInvoker } from './board-invoke.mjs'
 import { BudgetError } from './task-budget.mjs'
+import { apiNotice } from './api-dispatch.mjs'
 
 const key = ({ provider, model }) => provider + ':' + model
 const initial = () => ({ revision: 0, seq: 0, members: [], messages: [], read: {} })
@@ -446,10 +447,11 @@ export function createBoardService({
           error instanceof BudgetError ? 'budget' : error instanceof Notice ? 'stopped' : 'error',
           error instanceof BudgetError || error instanceof Notice
             ? error.message
-            : t(
-                '回复未完成，未读留言已保留。请检查连接和用量后再启动。',
-                'No reply was saved. Check the connection and usage before restarting.',
-              ),
+            : (apiNotice(error, language) ??
+                t(
+                  '回复未完成，未读留言已保留。请检查连接和用量后再启动。',
+                  'No reply was saved. Check the connection and usage before restarting.',
+                )),
         ).catch(() => {})
     } finally {
       releaseLock?.()

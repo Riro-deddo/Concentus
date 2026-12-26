@@ -1,0 +1,160 @@
+dialog:has(.api-settings) {
+  width: min(590px, 94%);
+}
+.api-settings {
+  margin-top: 1.15em;
+}
+.api-settings small {
+  font-size: 0.84em;
+  overflow-wrap: anywhere;
+}
+.api-current,
+.api-test,
+.api-run-pause {
+  display: flex;
+  align-items: center;
+  gap: 0.4em 1em;
+  flex-wrap: wrap;
+}
+.api-run-pause {
+  justify-content: space-between;
+  margin: 0.75em 0;
+  font-size: 0.94em;
+}
+.api-run-pause .error {
+  flex-basis: 100%;
+}
+.api-current {
+  padding: 0.84em 1em;
+  background: var(--tint);
+  border-radius: 12px;
+  margin-bottom: 0.7em;
+}
+.api-current > div {
+  min-width: 0;
+  flex: 1 1 12em;
+}
+.api-current strong {
+  font-size: 0.94em;
+  font-weight: 600;
+}
+.api-current .outline {
+  font-size: 0.85em;
+  padding-inline: 0.75em;
+}
+.api-settings fieldset {
+  border: 0;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0.35em 0 1em;
+}
+.api-settings fieldset + fieldset {
+  border-top: 1px solid var(--line);
+  padding-top: 0.65em;
+}
+.api-settings .api-switch {
+  margin: 0;
+}
+.api-settings .api-switch button {
+  text-align: start;
+  padding: 0.52em 0;
+  font-weight: 550;
+}
+.api-settings fieldset :is(button, input, select) {
+  scroll-margin-block: 1em 7em;
+}
+.api-settings .api-switch i {
+  flex: none;
+}
+.api-host,
+.api-login {
+  display: grid;
+  gap: 0.65em;
+  grid-template-columns: 7.5em minmax(0, 1fr) 5.75em;
+  margin: 0.4em 0 0.7em;
+}
+.api-login {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.api-settings label {
+  margin: 0;
+  font-weight: 500;
+  color: var(--sub);
+  font-size: 0.88em;
+}
+.api-settings :is(input, select) {
+  padding: 0.52em 0.65em;
+  min-width: 0;
+  min-height: 2.8em;
+  color: var(--ink);
+}
+.api-login small {
+  grid-column: 1 / -1;
+}
+.api-test {
+  margin-top: 0.64em;
+}
+.api-test .text {
+  font-size: 0.88em;
+  min-height: 2em;
+}
+.api-test small {
+  flex: 1 1 13em;
+}
+.api-settings .api-cap {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.8em;
+  margin: 0.3em 0 0.7em;
+}
+.api-cap input {
+  max-width: 6em;
+  margin: 0;
+}
+.api-footer {
+  position: sticky;
+  bottom: 0;
+  padding-block: 0.95em;
+  background: var(--surface);
+  margin-bottom: -0.95em;
+  box-shadow:
+    8px 0 var(--surface),
+    -8px 0 var(--surface);
+  border-top: 1px solid var(--line);
+}
+.api-footer .actions {
+  flex-wrap: wrap;
+  margin: 0;
+}
+.api-footer small {
+  margin-bottom: 0.8em;
+}
+.api-footer .api-success {
+  color: var(--good);
+}
+@media (max-width: 520px) {
+  .api-host {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .api-host label:nth-child(2) {
+    grid-column: 1 / -1;
+  }
+  .api-host label:last-child {
+    grid-row: 1;
+    grid-column: 2;
+  }
+  .api-footer button {
+    font-size: 0.85em;
+  }
+}
+@media (max-width: 380px) {
+  .api-login {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-height: 400px) {
+  .api-footer {
+    position: static;
+  }
+}

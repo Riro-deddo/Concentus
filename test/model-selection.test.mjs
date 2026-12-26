@@ -63,12 +63,17 @@ test('a denied route stays out of ranking until a successful manual call, 429 co
   })
   t.after(() => clients.clear())
   await clients.connect({ provider, apiKey: 'example-local-key' })
-  await clients.refreshModels()
+  await clients.refreshModels(provider)
   const read = async () => (await clients.discover()).find((c) => c.id === provider)
   const select = async () => choose(smart, items, [await read()]).model
   assert.equal(await select(), high)
   failure = new Response(null, { status: 403 })
   await assert.rejects(clients.invoke(request))
+  await assert.rejects(select)
+  await clients.configureApi(provider, {
+    action: 'resume',
+    revision: clients.apiSettings(provider).settings.revision,
+  })
   assert.equal(await select(), low)
   const denied = await read()
   assert.equal(choose({ ...fixed, policy: 'value', budget: 5 }, items, [denied]).model, low)
@@ -89,8 +94,10 @@ test('a denied route stays out of ranking until a successful manual call, 429 co
     failure = limit
     await assert.rejects(clients.invoke({ ...request, onDelta() {} }))
     assert.ok((await read()).verifiedModels.includes(high))
-    assert.equal(await select(), low)
-    assert.equal(choose(smart, [items[1]], [await read()]).model, high)
+    await assert.rejects(select)
+    const cooling = await read()
+    assert.throws(() => choose(smart, [items[1]], [cooling]))
+    assert.throws(() => choose(fixed, items, [cooling]))
     t.mock.timers.tick(61000)
     assert.equal(await select(), high)
   }
@@ -153,7 +160,7 @@ test('expired OpenRouter routes are excluded even from the account list, while d
   })
   t.after(() => clients.clear())
   await clients.connect({ provider, apiKey: 'example-local-key' })
-  await clients.refreshModels()
+  await clients.refreshModels(provider)
   const account = (await clients.discover()).find((c) => c.id === provider)
   assert.equal(policy.modelAccess(account, items[1].router), 'retired')
   assert.equal(

@@ -1,8 +1,68 @@
 import { locale, t, systemText } from './i18n'
 import { useState, type FormEvent } from 'react'
-import { ArrowUpRight, Check, KeyRound, LockKeyhole, Plus, ShieldCheck } from 'lucide-react'
+import {
+  ArrowUpRight,
+  Check,
+  KeyRound,
+  LockKeyhole,
+  Plus,
+  ShieldCheck,
+  SlidersHorizontal,
+} from 'lucide-react'
 import { api, available, cloud, isCloud, sources, statuses, type Client, type Provider } from './data'
 import { Logo, Modal } from './ui'
+import { onDemand } from './onDemand'
+import { apiUnavailable } from '../shared/policy.mjs'
+
+const ApiSettings = onDemand(() => import('./ApiSettings').then((m) => m.default))
+function advancedLabel(id: Provider) {
+  return (
+    (id === 'anthropic' ? 'Claude API' : sources[id].name + ' API') + t(' · 高级设置', ' · Advanced settings')
+  )
+}
+function connectionLabel(s: NonNullable<Client['apiStatus']>) {
+  if (s.reason === 'corrupt') return t('设置需修复', 'Repair required')
+  if (s.reason === 'credentials') return t('需填写代理凭据', 'Proxy sign-in required')
+  if (s.paused) return t('已暂停', 'Paused')
+  if (s.retryAt > Date.now()) return t('限流中', 'Rate limited')
+  if (s.reason === 'offline') return t('离线', 'Offline')
+  return s.enabled ? t('自定义代理', 'Custom proxy') : t('沿用当前网络', 'Current network')
+}
+function AdvancedButton({ id, open }: { id: Provider; open: () => void }) {
+  return (
+    <button
+      type="button"
+      className="text api-advanced"
+      onClick={open}
+      aria-haspopup="dialog"
+      title={advancedLabel(id)}
+    >
+      <SlidersHorizontal />
+      {t('高级设置', 'Advanced settings')}
+    </button>
+  )
+}
+function ApiDialog({
+  client,
+  update,
+  close,
+}: {
+  client: Client
+  update: (client: Client) => void
+  close: () => void
+}) {
+  const [writing, setWriting] = useState(false)
+  return (
+    <Modal
+      title={advancedLabel(client.id)}
+      close={() => {
+        if (!writing) close()
+      }}
+    >
+      <ApiSettings key={client.id} client={client} onUpdate={update} close={close} onWriting={setWriting} />
+    </Modal>
+  )
+}
 
 type Props = {
   showClients: () => void
@@ -25,7 +85,7 @@ function platformLabels() {
     minimax: t('MiniMax 中国站', 'MiniMax China'),
     stepfun: t('阶跃星辰开放平台', 'StepFun Platform'),
     ling: t('蚂蚁集团', 'Ant Group'),
-    anthropic: 'Claude Console',
+    anthropic: 'Anthropic',
     openai: 'OpenAI Platform',
     google: 'Google AI Studio',
     meta: 'Meta Model API',
@@ -47,6 +107,7 @@ export function AuthForm({
   const { id, models } = client
   const source = sources[id]
   const service = isCloud(id) ? cloud[id] : null
+  const [advanced, setAdvanced] = useState(false)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const [model, setModel] = useState(models[0] || '')
@@ -65,16 +126,15 @@ export function AuthForm({
       update(data.client)
       notify(
         service
-          ? (data.client.discoveryError && systemText(data.client.discoveryError)) ||
-              (data.client.accountModels
-                ? t(
-                    `已读取 ${data.client.accountModels.length} 个目录条目。「我的模型」只列出已确认权限的型号。`,
-                    `Loaded ${data.client.accountModels.length} catalog ${data.client.accountModels.length === 1 ? 'entry' : 'entries'}. Only verified models appear in My models.`,
-                  )
-                : t(
-                    '密钥已配置，调用权限以执行结果为准。',
-                    'API key added. Access will be checked when you run a task.',
-                  ))
+          ? client.canDiscover
+            ? t(
+                '密钥已保存在本机服务内存。可直接发送任务，或在高级设置中查询模型。',
+                'Key saved in local memory. Start a task or list models in Advanced settings.',
+              )
+            : t(
+                '密钥已配置，调用权限以执行结果为准。',
+                'API key added. Access will be checked when you run a task.',
+              )
           : t('已登录 ', 'Signed in to ') + source.name,
       )
       close()
@@ -91,15 +151,22 @@ export function AuthForm({
       close={() => {
         if (!pending) close()
       }}
-      title={(service ? t('配置 ', 'Set up ') : t('登录 ', 'Sign in to ')) + source.name}
+      title={
+        (service ? t('配置 ', 'Set up ') : t('登录 ', 'Sign in to ')) +
+        (id === 'anthropic' ? 'Claude API' : source.name)
+      }
     >
+      {advanced && <ApiDialog client={client} update={update} close={() => setAdvanced(false)} />}
       <form autoComplete="off" onSubmit={submit}>
         {service ? (
           <>
             <p>{source.hint}</p>
-            <a className="text" href={source.url} target="_blank" rel="noreferrer">
-              {t('到官网登录并获取 API Key', 'Get an API key')} <ArrowUpRight />
-            </a>
+            <div className="api-route">
+              <a className="text" href={source.url} target="_blank" rel="noreferrer">
+                {t('到官网登录并获取 API Key', 'Get an API key')} <ArrowUpRight />
+              </a>
+              <AdvancedButton id={id} open={() => setAdvanced(true)} />
+            </div>
             <label>
               API Key
               <input
@@ -146,11 +213,7 @@ export function AuthForm({
                 '密钥仅保留在本机服务内存。',
                 'Never enter your website password. The key stays in local server memory. ',
               )}
-              {client.canDiscover &&
-                t(
-                  '开启账号发现时，连接后会向服务商查询模型清单。',
-                  'When discovery is enabled, Concentus requests a model list from the provider after connecting. ',
-                )}
+              {t('保存不会向服务商发送请求。', 'Saving sends no requests to the provider. ')}
               {t('任务发送至 ', 'Tasks go to ')}
               {new URL(service.endpoint).hostname}
               {t('，调用可能计费。', '. Charges may apply.')}
@@ -244,7 +307,7 @@ export function AuthForm({
             {pending
               ? t('正在连接…', 'Connecting…')
               : service
-                ? t('使用密钥', 'Use key')
+                ? t('保存密钥', 'Save key')
                 : t('登录并连接', 'Sign in')}
           </button>
         </div>
@@ -254,6 +317,8 @@ export function AuthForm({
 }
 
 export function Accounts(p: Props) {
+  const [advancedId, setAdvancedId] = useState<Provider>()
+  const advanced = p.clients.find((c) => c.id === advancedId)
   const [editing, edit] = useState<Client | null>(null)
   const [busy, setBusy] = useState(false)
   async function disconnect(id: Provider) {
@@ -296,12 +361,13 @@ export function Accounts(p: Props) {
           const { id, status, models } = client
           const source = sources[id]
           const connected = available(client)
+          const blocked = apiUnavailable(client)
           return (
             <article key={id}>
               <div className="name">
                 <Logo id={id} />
                 <div className="grow">
-                  <h3>{source.name}</h3>
+                  <h3>{id === 'anthropic' ? 'Claude API' : source.name}</h3>
                   <small>
                     {isCloud(id)
                       ? platforms[id]
@@ -332,6 +398,12 @@ export function Accounts(p: Props) {
                     {models[0]}
                   </div>
                 )}
+                {isCloud(id) && (
+                  <div className="api-route">
+                    <AdvancedButton id={id} open={() => setAdvancedId(id)} />
+                    {client.apiStatus && <small>{connectionLabel(client.apiStatus)}</small>}
+                  </div>
+                )}
                 {client.accountModels && (
                   <small className="discovery-meta">
                     {t(
@@ -355,7 +427,16 @@ export function Accounts(p: Props) {
                     <ArrowUpRight />
                   </a>
                 )}
-                {connected ? (
+                {connected && blocked ? (
+                  <button
+                    className="outline"
+                    disabled={busy}
+                    onClick={() => setAdvancedId(id)}
+                    aria-haspopup="dialog"
+                  >
+                    {t('检查连接', 'Check connection')}
+                  </button>
+                ) : connected ? (
                   <button className="outline" disabled={busy} onClick={() => p.use(id)}>
                     <Plus />
                     {t('选用', 'Use')}
@@ -383,6 +464,7 @@ export function Accounts(p: Props) {
               'Passwords are only used for sign-in. Sign in again when your session expires.',
             )}
       </small>
+      {advanced && <ApiDialog client={advanced} update={p.update} close={() => setAdvancedId(undefined)} />}
       {editing && (
         <AuthForm
           client={editing}

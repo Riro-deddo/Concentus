@@ -42,6 +42,9 @@ for file in "$assets"/{ocrCore.js,ocrText.js,pdfText.js,chi_sim.traineddata,eng.
   [[ -s "$file" ]] || { echo "Missing attachment reader: $(basename "$file")" >&2; exit 1; }
 done
 echo 'Offline attachment readers and language assets present in the installed Mac client.'
+for file in "$assets"/ApiSettings-*.js; do
+  [[ -s "$file" ]] || { echo "Missing API settings UI"; exit 1; }
+done
 cmp public/mark.svg "$app/Contents/Resources/app/dist/mark.svg"
 [[ $(plutil -extract CFBundleIconFile raw "$app/Contents/Info.plist") == Concentus.icns ]]
 iconutil -c iconset "$app/Contents/Resources/Concentus.icns" -o "$stage/installed.iconset"
@@ -51,12 +54,12 @@ version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.pli
 
 if [[ -n ${GITHUB_OUTPUT:-} ]]; then printf 'app=%s\n' "$app" >> "$GITHUB_OUTPUT"; fi
 
-# Run workspace, draft and updater tests against installed modules with the bundled runtime.
-# Keep fixtures outside the signed app. All model transports are stubbed.
+# Run API, workspace, draft and updater tests with the bundled runtime.
+# Keep fixtures outside the signed app. API tests use loopback or in-memory fixtures.
 resources="$app/Contents/Resources/app"
 mkdir "$stage/test" "$stage/scripts"
 cp scripts/update-feed.mjs "$stage/scripts/"
-cp test/board*.test.mjs test/workspace*.test.mjs test/*budget*.test.mjs test/cli-verified.test.mjs test/update-resume.test.mjs \
+cp test/api-*.test.mjs test/board*.test.mjs test/workspace*.test.mjs test/*budget*.test.mjs test/cli-verified.test.mjs test/update-resume.test.mjs \
   test/draft-cache.test.mjs test/desktop-updates.test.mjs test/review-trace.test.mjs \
   test/history-retention.test.mjs test/history-archive.test.mjs test/release-health.test.mjs test/client-diagnostics.test.mjs test/client-refresh.test.mjs test/client-setup.test.mjs \
   test/team-checkpoint.test.mjs test/relay-checkpoint.test.mjs "$stage/test/"

@@ -2,6 +2,7 @@ import { excerpt } from '../shared/discussion-context.mjs'
 import { translator } from '../shared/language.mjs'
 import { validWorkspaceStep } from '../shared/workspace-models.mjs'
 import { BudgetError, createTaskBudget } from './task-budget.mjs'
+import { createApiDispatch } from './api-dispatch.mjs'
 
 const key = ({ provider, model }) => provider + ':' + model
 const maxText = 4000
@@ -186,11 +187,14 @@ export function createBoardInvoker({ members, language, calls, usd, clients }) {
   const cap = usd === undefined ? Infinity : nano(usd)
   const routes = new Map()
   const charges = []
+  // Fresh per-turn budgets share the same API counters for this approval.
+  const apiDispatch = createApiDispatch(clients, { language, steps: members })
   function prepare(step) {
     const budget = createTaskBudget({
       steps: [step],
       language,
       limits,
+      apiDispatch,
       invoke: (request) => clients.invoke(request),
       quote: (model) => clients.quote?.(model),
     })

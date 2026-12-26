@@ -172,9 +172,43 @@ test('the entire team is checked before dispatch, including after revocation or 
   calls.length = 0
   await develop(localLead, 400)
   assert.deepEqual(calls, [])
+  const { paused, revision } = clients.apiSettings(cloud.provider).settings
+  assert.equal(paused, true)
+  await assert.rejects(clients.invoke({ ...cloud, prompt: 'Still blocked' }))
+  assert.deepEqual(calls, [])
+  await clients.configureApi(cloud.provider, { action: 'resume', revision })
+  assert.deepEqual(calls, [])
   await verify()
   await clients.disconnect(cloud.provider)
   await develop(localLead, 400)
+  assert.deepEqual(calls, [])
+  assert.equal(await read(), before)
+})
+
+test('enabling a proxy invalidates workspace previews and rejects unstamped older requests', async (t) => {
+  const { clients, calls, verify, workspace, read } = await setup(t)
+  await verify()
+  const request = { steps: [cloud], paths: [path], mode: 'read', prompt: 'Inspect code' }
+  const context = { mode: 'all' }
+  const { stamp } = await workspace('preview', { ...request, context })
+  await clients.configureApi(cloud.provider, {
+    action: 'save',
+    revision: clients.apiSettings(cloud.provider).settings.revision,
+    settings: {
+      enabled: true,
+      type: 'http',
+      host: '127.0.0.1',
+      port: 1,
+      auth: false,
+      autoRefresh: false,
+    },
+  })
+  const old = await workspace('develop-v2', { ...request, context, stamp }, 400)
+  assert.match(old.error, /changed/)
+  const legacy = await workspace('develop', request, 400)
+  assert.match(legacy.error, /approve/)
+  const fresh = await workspace('preview', { ...request, context })
+  assert.notEqual(fresh.stamp, stamp)
   assert.deepEqual(calls, [])
   assert.equal(await read(), before)
 })

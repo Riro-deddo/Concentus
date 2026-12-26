@@ -1,13 +1,27 @@
 import { rankModels, type RoutingContext } from '../shared/model-performance.mjs'
 import type { autoPlan } from '../shared/auto-plan.mjs'
 import type { Draft } from './Composer'
-import type { Run } from './data'
+import { type Client, type Run, type Step } from './data'
 import { readProfiles, profileKey } from './modelProfiles'
 import { learnTask } from '../shared/answer-review.mjs'
 
 export { checkAnswer } from '../shared/answer-checks.mjs'
 export { correctionRequest } from '../shared/answer-review.mjs'
 export { runMixed } from '../shared/web-tasks.mjs'
+
+// Never send the connection inventory. A provider receives only the payload
+// constructed by the adapter. These IDs stay between the UI and local service.
+export function apiApproval(task: Run, clients: Client[], source?: Run, backup?: Step) {
+  if (task.demo) return
+  const recipients = new Set(task.steps.map((step) => step.provider))
+  if (backup) recipients.add(backup.provider)
+  const routes: Record<string, string> = {}
+  for (const client of clients)
+    if (client.apiStatus && recipients.has(client.id)) routes[client.id] = client.apiStatus.revision
+  if (!Object.keys(routes).length) return
+  const taskId = source?.apiTaskId ?? (source && /^[0-9a-f-]{36}$/.test(source.id) ? source.id : task.id)
+  return { taskId, attemptId: task.id, prior: source?.apiCalls ?? {}, routes, part: 0 }
+}
 
 // Capture what was known when the user approved the task. Never rerank
 // a history entry using newer samples, or send these details to a provider.

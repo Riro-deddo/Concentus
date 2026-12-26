@@ -82,5 +82,6 @@ jobs:
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-model-limits.cjs
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-planning.cjs
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-client-refresh.cjs
+          NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-api-settings.cjs
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-health.cjs
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-updates.cjs

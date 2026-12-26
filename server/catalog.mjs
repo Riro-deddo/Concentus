@@ -167,6 +167,8 @@ function localState(file, now) {
 
 export function createCatalog({
   fetchImpl = globalThis.fetch,
+  routerFetch = fetchImpl,
+  localIcons = () => false,
   now = Date.now,
   file = fileURLToPath(new URL('../.concentus/catalog-v1.json', import.meta.url)),
   key = '',
@@ -227,7 +229,9 @@ export function createCatalog({
       ratingsAt: useAA?.at ?? d?.ratingsAt ?? null,
       version: useAA?.version ?? null,
       issues: [...issues, diskIssue].filter(Boolean),
-      ...(iconCache && { iconSync: { enabled: state.icons && !offline, ...iconCache.status() } }),
+      ...(iconCache && {
+        iconSync: { enabled: state.icons && !offline, localOnly: localIcons(), ...iconCache.status() },
+      }),
       items: assemble(d, useAA, new Date(now()).toISOString().slice(0, 10)),
     }
   }
@@ -237,7 +241,7 @@ export function createCatalog({
     const time = now()
     const at = new Date(time).toISOString()
     try {
-      const publicFeed = await jsonRequest(fetchImpl, routerURL, signal)
+      const publicFeed = await jsonRequest(routerFetch, routerURL, signal)
       const models = parseRouter(publicFeed)
       const next = nextDirectory(old, models, 'openrouter', at, time)
       const rates = new Map()
@@ -344,7 +348,7 @@ export function createCatalog({
     state = { ...state, directory, analysis }
     retry = issues.length ? now() + hour : 0
     await save()
-    if (updated && !closed && state.icons && (force || state.auto))
+    if (updated && !closed && state.icons && !localIcons() && (force || state.auto))
       void iconCache?.refresh(directory.models, organizations)
   }
   function refresh(force = false) {
@@ -388,7 +392,7 @@ export function createCatalog({
       state = { ...state, auto, accounts, icons }
       if (!auto || !icons) iconCache?.cancel()
       await save()
-      if (startIcons && !closed && state.directory?.source === 'openrouter' && now() < due())
+      if (startIcons && !closed && !localIcons() && state.directory?.source === 'openrouter' && now() < due())
         void iconCache?.refresh(state.directory.models, organizations)
       if (startAccounts) await modelsRefresh().catch(() => {})
       if (auto) void refresh()
@@ -448,7 +452,8 @@ export function createCatalog({
         .filter((m) => !m.expires || m.expires > new Date(now()).toISOString().slice(0, 10))
         .map((m) => m.id) ?? [],
     async afterConnect(client) {
-      if (client.canDiscover && state.accounts && !offline && !closed) {
+      // A network-aware connection only lists models on explicit request or its own schedule.
+      if (!client.apiStatus && client.canDiscover && state.accounts && !offline && !closed) {
         const list = await modelsRefresh(client.id).catch(() => [])
         return list?.[0] ?? client
       }
@@ -466,7 +471,13 @@ export function createCatalog({
       }
       if (iconCache) await iconCache.load()
       if (closed || offline) return
-      if (state.icons && state.auto && state.directory?.source === 'openrouter' && now() < due())
+      if (
+        state.icons &&
+        state.auto &&
+        !localIcons() &&
+        state.directory?.source === 'openrouter' &&
+        now() < due()
+      )
         void iconCache?.refresh(state.directory.models)
       void refresh()
       interval = setInterval(() => {

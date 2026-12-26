@@ -229,9 +229,13 @@ test('sync settings require the local origin, reject all custom endpoints, and c
   assert.equal((await json(await connect())).client.accountModels, undefined)
   assert.equal(urls.length, 0)
   assert.equal((await json(await update(settings))).accounts, true)
-  const { client } = await json(await connect())
+  assert.equal((await json(await connect())).client.accountModels, undefined)
+  assert.equal(urls.length, 0)
+  const path = '/api/network/deepseek'
+  const revision = clients.apiSettings('deepseek').settings.revision
+  const { client } = await json(await post({ action: 'query', revision }, {}, path))
   assert.deepEqual(client.accountModels, ['new-model'])
-  assert.deepEqual(urls, ['https://api.deepseek.com/models', 'https://api.deepseek.com/models'])
+  assert.deepEqual(urls, ['https://api.deepseek.com/models'])
   assert.doesNotMatch(JSON.stringify([library.snapshot(), client]), /local-example-key/)
 })
 

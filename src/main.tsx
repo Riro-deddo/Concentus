@@ -98,6 +98,7 @@ const RunReview = onDemand(
     </Modal>
   ),
 )
+const ApiRunPause = onDemand(() => import('./ApiSettings').then((m) => m.ApiRunPause))
 const FollowUp = onDemand(() => import('./FollowUp').then((m) => m.FollowUp))
 const BudgetControls = onDemand(() => import('./BudgetControls').then((m) => m.BudgetControls))
 const BudgetReport = onDemand(() => import('./BudgetControls').then((m) => m.BudgetReport))
@@ -1018,6 +1019,11 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       )
       return
     }
+    const approval = execution.apiApproval(task, clients, source, backup)
+    if (approval) {
+      task.apiTaskId = approval.taskId
+      task.apiCalls = approval.prior
+    }
     try {
       await prepareHistory()
     } catch {
@@ -1109,6 +1115,11 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     }
     function update(index: number, result: Result) {
       if (controller.current !== cancel || cancel.signal.aborted || !task.results[index]) return
+      if (result.apiCalls) {
+        const { apiCalls, ...row } = result
+        task = { ...task, apiCalls }
+        result = row
+      }
       if (result.budget) {
         const { budget, ...row } = result
         task = { ...task, budget }
@@ -1169,7 +1180,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         comparison ? comparisonRequest(spec, comparison.remaining) : request,
         cancel.signal,
         (index, row) => update(originalIndex(index), row),
-        (s, signal, update, reply) => stream(s, signal, update, reply, approvedStamp, materialKey),
+        (s, signal, update, reply) => stream(s, signal, update, reply, approvedStamp, materialKey, approval),
         (index, prompt) => handoff(originalIndex(index), prompt),
         spec.team?.blind
           ? supportsBlind
@@ -1193,7 +1204,15 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
             t('无法保存复核记录，未发起额外调用。', 'Could not save the review. No extra call was made.'),
           )
         cancel.signal.throwIfAborted()
-        await stream(correction, cancel.signal, (_, row) => update(1, row))
+        await stream(
+          correction,
+          cancel.signal,
+          (_, row) => update(1, row),
+          undefined,
+          undefined,
+          undefined,
+          approval,
+        )
       }
     } catch (e) {
       const error = cancel.signal.aborted ? t('已手动停止。', 'Stopped manually.') : (e as Error).message
@@ -1204,6 +1223,8 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
             ? {
                 ...r,
                 status: cancel.signal.aborted ? 'stopped' : 'error',
+                ...(task.results[i].output &&
+                  isCloud(runRows(task)[i].provider) && { output: task.results[i].output }),
                 error,
               }
             : r,
@@ -1503,6 +1524,13 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       return !routeAvailable(s, c, true)
     }) || []
   const result = active || current
+  function acceptClient(c: Client) {
+    ++scan.current
+    scanning.current = false
+    manualScan.current = false
+    setLoading(false)
+    setClients((list) => list.map((item) => (item.id === c.id ? c : item)))
+  }
   // New-tab shortcuts only move focus. In particular, never call newTask()
   // here because it can replace the draft that the user just left.
   const lastChat = useRef<'compose' | 'results'>('compose')
@@ -2035,13 +2063,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           target={target}
           watching={watching}
           rescan={() => void refresh('manual')}
-          update={(c) => {
-            ++scan.current
-            scanning.current = false
-            manualScan.current = false
-            setLoading(false)
-            setClients((list) => list.map((item) => (item.id === c.id ? c : item)))
-          }}
+          update={acceptClient}
           refresh={refresh}
           use={useClient}
           useRanked={useRanked}
@@ -2085,27 +2107,34 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           edit={() => edit(result)}
           saveFlow={() => library.saveFlow(draftFromRun(result))}
           followUp={
-            <FollowUp
-              turns={nextTurns}
-              stop={active ? () => controller.current?.abort() : undefined}
-              key={'follow-' + result.id + '-' + followRefresh}
-              openBoard={showBoard}
-              openProject={(pick) => project(pick)}
-              remember={(draft) => {
-                draftChanged()
-                const { turns: _history, ...pending } = draft
-                followDrafts.current.set(result.id, pending)
-                if (rememberDrafts) saveFollowUp(result.id, pending)
-              }}
-              initial={() => followUpDraft(result, nextTurns ?? [])}
-              clients={clients}
-              start={start}
-              saveFlow={(next) => library.saveFlow(next)}
-              connect={connect}
-              busy={!!active || workspaceBusy}
-              notify={notify}
-              outdated={!!online && !supportsWorkflows}
-            />
+            <>
+              {active &&
+                !active.demo &&
+                clients
+                  .filter((c) => c.apiStatus && active.steps.some((step) => step.provider === c.id))
+                  .map((c) => <ApiRunPause key={c.id} client={c} onUpdate={acceptClient} />)}
+              <FollowUp
+                turns={nextTurns}
+                stop={active ? () => controller.current?.abort() : undefined}
+                key={'follow-' + result.id + '-' + followRefresh}
+                openBoard={showBoard}
+                openProject={(pick) => project(pick)}
+                remember={(draft) => {
+                  draftChanged()
+                  const { turns: _history, ...pending } = draft
+                  followDrafts.current.set(result.id, pending)
+                  if (rememberDrafts) saveFollowUp(result.id, pending)
+                }}
+                initial={() => followUpDraft(result, nextTurns ?? [])}
+                clients={clients}
+                start={start}
+                saveFlow={(next) => library.saveFlow(next)}
+                connect={connect}
+                busy={!!active || workspaceBusy}
+                notify={notify}
+                outdated={!!online && !supportsWorkflows}
+              />
+            </>
           }
         />
       )}

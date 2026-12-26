@@ -17,6 +17,7 @@ import { Modal } from './ui'
 import { BudgetControls, RelayLimitPreview } from './BudgetControls'
 import { TokenEstimate } from './TokenEstimate'
 import { MaterialSummary } from './MaterialSummary'
+import { ApiSummary } from './ApiSummary'
 import { cascading, hasInputs } from './materialDraft'
 import type { useBudgetPlan } from './useWorkspacePlan'
 
@@ -201,6 +202,12 @@ export default function RunReview({
             </label>
           )}
           <MaterialSummary spec={review} />
+          <ApiSummary
+            clients={clients}
+            steps={recipients}
+            prompt={review.prompt}
+            edit={() => setReview(null)}
+          />
           {confirmRecipients && (
             <label className="material-consent">
               <input

@@ -17,6 +17,8 @@ import { createTimings } from './workspace-routing.mjs'
 import { validModel } from '../shared/model-id.mjs'
 import { prepareWorkspace, runModels, workspacePaths } from './workspace-team.mjs'
 import { createTaskBudget, BudgetError } from './task-budget.mjs'
+import { createApiDispatch } from './api-dispatch.mjs'
+import cloud from '../shared/cloud.json' with { type: 'json' }
 import { checkVerification, verificationSummary, verifyWorkspace } from './workspace-verify.mjs'
 import { runTerminal } from './workspace-terminal.mjs'
 import { suggestFiles } from './workspace-suggestions.mjs'
@@ -139,6 +141,19 @@ async function ask(clients, session, body, signal, emit, resources, timings, com
   const prepared = prepareWorkspace(body, snapshots, timings)
   const files = snapshots.filter((f) => prepared.context.paths.includes(f.path))
   const { language, limits, steps, speed, team, memory, context } = body
+  // Legacy requests have no approval stamp. Do not let an old window
+  // silently send project files using a newly configured network route.
+  if (!planned && clients.apiSettings) {
+    for (const { provider } of steps) {
+      if (!Object.hasOwn(cloud, provider)) continue
+      const settings = clients.apiSettings(provider)?.settings
+      if (settings?.enabled || settings?.maxCalls || settings?.maxOutput)
+        fail(
+          '此 API 已启用高级设置。请刷新工作区并重新确认文件分配。',
+          'This API uses advanced settings. Refresh the workspace and approve the file selection again.',
+        )
+    }
+  }
   const budget = createTaskBudget({
     limits,
     steps,
@@ -146,6 +161,7 @@ async function ask(clients, session, body, signal, emit, resources, timings, com
     invoke: clients.invoke,
     quote: clients.quote,
     connectionRevision: clients.connectionRevision,
+    apiDispatch: createApiDispatch(clients, { language, steps }),
   })
   if (planned) {
     // Bind the preview to this session and the exact data used for execution.
@@ -183,9 +199,9 @@ async function ask(clients, session, body, signal, emit, resources, timings, com
   }
   signal.throwIfAborted()
   async function invoke(step) {
-    if (!planned) return clients.invoke(step)
+    if (!planned && !Object.hasOwn(cloud, step.provider)) return clients.invoke(step)
     const publish = (snapshot) => {
-      if (!signal.aborted) emit?.({ budget: snapshot })
+      if (planned && !signal.aborted) emit?.({ budget: snapshot })
     }
     try {
       return await budget.invoke(step, publish)

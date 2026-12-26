@@ -289,8 +289,8 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
       <p>
         <b>API</b>{' '}
         {t(
-          '到服务商官网获取 API Key，确认模型 ID。密钥仅保留在本机服务内存中，首次执行成功后显示「已连接」。更换密钥前先断开连接。关闭网页不会停止服务。',
-          'Get an API key from the provider and check the model ID. The local service keeps the key in memory and marks the connection as active after the first successful call. Disconnect before changing keys. Closing the page does not stop the service.',
+          '填写服务商的 API Key 和模型 ID。密钥仅保留在本机服务内存中，更换前先断开连接。每家 API 的「高级设置」可单独配置代理、暂停连接、限制调用和输出。测试连接不发送密钥或任务。代理和模型列表自动刷新默认关闭。',
+          'Enter the provider API key and model ID. Keys stay in service memory. Disconnect before changing keys. Open Advanced settings for a provider to configure a proxy, pause calls or set usage limits. Testing sends no API key or task. Proxies and model list refresh are off by default.',
         )}
       </p>
       <p>

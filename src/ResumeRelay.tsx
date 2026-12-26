@@ -1,4 +1,5 @@
 import { MaterialSummary } from './MaterialSummary'
+import { ApiSummary } from './ApiSummary'
 import { useState } from 'react'
 import { Play } from 'lucide-react'
 import { joinedRelay, validateResume, type CheckpointPart } from '../shared/relay-checkpoint.mjs'
@@ -106,6 +107,7 @@ function ResumeDialog({
   }
   return (
     <Modal title={t('继续接力', 'Resume relay')} close={close}>
+      {!demo && <ApiSummary clients={clients} steps={next} prior={source.apiCalls} />}
       <MaterialSummary
         spec={{ mode: 'relay', prompt, steps: next, demo, sharedMaterial: source.sharedMaterial }}
       />

@@ -9,6 +9,7 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { createBoardService } from '../server/board.mjs'
 import { createConnections } from '../server/connections.mjs'
 import { createApp } from '../server/http.mjs'
+import { apiError } from '../server/api-settings.mjs'
 
 const a = { provider: 'codex', model: '' },
   b = { provider: 'ollama', model: 'qwen:7b' }
@@ -92,6 +93,22 @@ async function priced(t, options) {
   await f.action('post', { text: 'As a private note', to: remoteKey })
   return f
 }
+
+test('a proxy failure retains only a local notice and leaves the triggering message unread', async (t) => {
+  const f = await priced(t)
+  f.clients.invoke = async () => {
+    const error = apiError('proxyAuth')
+    error.message = 'Private proxy address and password'
+    throw error
+  }
+  await f.action('start', { calls: 2 })
+  const { board } = await f.until((r) => !r.active)
+  assert.equal(board.run.status, 'error')
+  assert.equal(board.run.reason, apiError('proxyAuth', 'en').message)
+  assert.equal(board.run.calls, 1)
+  assert.equal(board.read[remoteKey] ?? 0, 0)
+  assert.doesNotMatch(JSON.stringify(board), /Private proxy/)
+})
 
 test('replaying a post recovers the original receipt without duplicating or changing its audience', async (t) => {
   const f = await setup(t)
