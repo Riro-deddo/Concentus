@@ -36,6 +36,41 @@ function record() {
   }
 }
 
+test('a disputed quote nested inside the opposite position cannot steal its attribution', () => {
+  for (const [positive, negative] of [
+    ['建议周五发布新版。', '不建议周五发布新版。'],
+    ['recommend a Friday launch.', 'do not recommend a Friday launch.'],
+    ['12 orders', '112 orders'],
+  ]) {
+    for (const [a, b] of [[positive, negative], [negative, positive]]) {
+      for (const [quote, counter] of [[a, b], [b, a]]) {
+        const run = record()
+        run.results[1].output = a
+        run.results[2].output = b
+        const trace = verifiedTrace([{ kind: 'dispute', quote, counter, reason }], run.results, true, true, run)
+        run.results.at(-1).trace = trace
+        const [item] = evidenceReport(run).items
+        assert.deepEqual(item.origins, [quote === a ? 1 : 2])
+        assert.equal(item.index, item.origins[0])
+        assert.deepEqual(item.counterOrigins, [quote === a ? 2 : 1])
+        assert.equal(item.counter, counter)
+      }
+    }
+  }
+})
+
+test('a single source discussing both positions keeps the text but cannot establish two authors', () => {
+  const run = record()
+  run.results[1].output = before + '\n' + counter
+  run.results[2].output = after
+  run.results[3].output = after
+  run.results.at(-1).trace = [{ kind: 'dispute', quote: before, counter, index: 1, reason }]
+  const [item] = evidenceReport(run).items
+  assert.equal(item.counter, counter)
+  assert.deepEqual(item.counterOrigins, [])
+  assert.equal(item.uncertainAttribution, true)
+})
+
 test('empty issue annotations are not presented as open disputes', () => {
   const run = record()
   run.results[1].output = 'Yes\n未决：无。\nOpen issue: n/a\n未决 ：暂无\nOpen issue: No unresolved questions.'

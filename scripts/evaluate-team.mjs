@@ -194,7 +194,7 @@ async function tokenCounter() {
 
 async function replay(item, strategy, countTokens, baseline) {
   const auto = strategy === 'auto'
-  const prompt = item.question + (item.supplied ? '\n' + item.source : '')
+  const prompt = item.question + (item.supplied ? '\nMaterial: ' + item.source : '')
   const selected = ['fixture-1', 'fixture-2', 'fixture-3']
   const plan = auto ? autoPlan({ prompt, selected }) : null
   const models = strategy === 'single' ? selected.slice(0, 1) : (plan?.selected ?? selected)
@@ -304,7 +304,7 @@ async function replay(item, strategy, countTokens, baseline) {
       ? null
       : calls.reduce((n, c) => n + countTokens(c[key], { disallowedSpecial: new Set() }), 0)
   const matches =
-    item.documents && team.independent && !single
+    (item.documents || item.supplied) && team.independent && !single
       ? evidenceReport({ ...spec, results: events })?.sources
       : undefined
   const cited = item.documents && new Set(item.documents.filter((doc) => result.output.includes(cite(doc))))

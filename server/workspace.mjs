@@ -522,11 +522,17 @@ export function createWorkspace(clients, resources, dataDir, { canPark = !!dataD
       const folder = await listFolder(body.path, signal)
       const projectKey = await identity(folder.root)
       signal.throwIfAborted()
+      if (body.requireProject !== undefined && body.requireProject !== projectKey)
+        fail('目录已变化，请先处理未保存的项目记忆。', 'Folder changed. Resolve unsaved project notes first.')
       // Opening a separate window may also carry an id. Retire the previous
       // session only on an explicit switch, after the new folder was read.
       if (body.replace === true) {
         const previous = sessions.get(body.id)
         if (previous?.pending && previous.pending.token !== token) stale()
+        if (body.keepIfSame === true && previous && !previous.pending && previous.projectKey === projectKey) {
+          previous.used = Date.now()
+          return { id: body.id, projectKey, ...folder, ...features }
+        }
         sessions.delete(body.id)
       }
       if (sessions.size >= 8) {

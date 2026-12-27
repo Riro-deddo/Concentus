@@ -6,7 +6,7 @@ import {
   draftPrefix,
   followPrefix,
   draftKind,
-  draftParent,
+  composerParents,
   detachedDraft,
   orphanDraftKeys,
   readReceipt,
@@ -531,11 +531,11 @@ async function transact(
             // Old backups do not contain follow-up drafts. Never silently
             // attach an abandoned local draft just because its ID matches.
             const oldIds = new Set(before.map((r) => r.head.id))
-            const editing = draftParent(composeKey, localStorage.getItem(composeKey))
+            const editing = new Set(composerParents().values())
             for (const run of next)
               if (
                 !oldIds.has(run.id) &&
-                (editing === run.id || localStorage.getItem(followPrefix + run.id) !== null)
+                (editing.has(run.id) || localStorage.getItem(followPrefix + run.id) !== null)
               )
                 throw new HistoryConflict('orphan')
           }
@@ -573,13 +573,12 @@ async function transact(
                 const key = followPrefix + id
                 if (!targets.has(key)) targets.set(key, localStorage.getItem(key))
               }
-              if (removedIds.length && !targets.has(composeKey)) {
-                const raw = localStorage.getItem(composeKey)
-                const parent = draftParent(composeKey, raw)
-                if (parent && removedIds.includes(parent)) {
+              if (removedIds.length) {
+                for (const [key, parent] of composerParents()) {
+                  if (targets.has(key) || !removedIds.includes(parent)) continue
                   if (approval) throw new HistoryConflict()
-                  detach = true
-                  targets.set(composeKey, raw)
+                  if (key === composeKey) detach = true
+                  targets.set(key, localStorage.getItem(key))
                 }
               }
               for (const [name, raw] of targets) {
@@ -732,7 +731,11 @@ async function transact(
         if (operation === 'cleanup' || removedIds.length) {
           // Include explicitly approved drafts in the same cleanup receipt.
           // A changed value belongs to the editor and must not be removed.
-          if (!writtenReceipt) for (const id of removedIds) targets.set(followPrefix + id, null)
+          if (!writtenReceipt) {
+            for (const id of removedIds) targets.set(followPrefix + id, null)
+            for (const [key, parent] of composerParents())
+              if (key !== composeKey && removedIds.includes(parent)) targets.set(key, null)
+          }
           const failedDrafts = new Set<string>()
           for (const [key, expected] of targets) {
             try {

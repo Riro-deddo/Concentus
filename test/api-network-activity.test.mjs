@@ -8,6 +8,7 @@ import { createCatalog } from '../server/catalog.mjs'
 import { createConnections } from '../server/connections.mjs'
 import { createApp } from '../server/http.mjs'
 import { createNetworkActivity, syncReceipts } from '../server/network-activity.mjs'
+import { refreshAccount } from '../server/discovery.mjs'
 import { createWebUI } from '../server/openwebui.mjs'
 import { createPangu } from '../server/pangu.mjs'
 
@@ -15,6 +16,36 @@ const pause = { action: 'settings', auto: false, accounts: false, icons: false }
 const native = { discover: async () => [] }
 const blocked = () => assert.fail('Unexpected network access')
 const headers = { 'x-local-client': '1', 'content-type': 'application/json' }
+
+test('API list receipts separate HTTP completion, validated application and rejection without keeping payloads', async () => {
+  const monitor = createNetworkActivity()
+  const session = { key: 'local-example' }
+  const refresh = (data, status = 200) => {
+    delete session.lastCheck
+    return refreshAccount(
+      'deepseek',
+      session,
+      () => monitor.run('list', 'deepseek', 'current', 'manual', async () => Response.json(data, { status })),
+      true,
+      monitor,
+    )
+  }
+  await refresh({ data: [{ id: 'example-model' }] })
+  const success = syncReceipts([monitor]).accounts
+  assert.equal(success.application, 'applied')
+  assert.ok(success.appliedAt > 0 && success.appliedAt % 60000 === 0)
+  await refresh({ error: 'invalid-list-marker' })
+  const second = syncReceipts([monitor]).accounts
+  assert.equal(second.failed, false)
+  assert.equal(second.application, 'invalid')
+  assert.equal(second.appliedAt, success.appliedAt)
+  assert.deepEqual(session.accountModels, ['example-model'])
+  await refresh({}, 503)
+  assert.equal(syncReceipts([monitor]).accounts.application, 'unavailable')
+  assert.equal(syncReceipts([monitor]).accounts.failed, true)
+  monitor.accountResult('arbitrary')
+  assert.doesNotMatch(JSON.stringify(syncReceipts([monitor])), /example|invalid-list-marker|arbitrary/)
+})
 async function directory(t) {
   const dir = await mkdtemp(join(tmpdir(), 'concentus-activity-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
@@ -121,7 +152,13 @@ test('latest sync event origins merge across monitors without exposing identifie
   await b.run('list', 'codex', 'client', 'background', async () => new Response('', { status: 503 }))
   a.queue('list', 'agy', 'client', 'manual').cancel()
   const expected = {
-    accounts: { queued: 'manual', started: 'background', canceled: 'manual', finished: 'background', failed: true },
+    accounts: {
+      queued: 'manual',
+      started: 'background',
+      canceled: 'manual',
+      finished: 'background',
+      failed: true,
+    },
   }
   assert.deepEqual(syncReceipts([a, b]), expected)
   assert.deepEqual(syncReceipts([b, a]), expected)
@@ -278,7 +315,11 @@ test('receipt distinguishes dispatched, unsuccessful and canceled events without
   const args = ['list', 'codex', 'client']
   await activity.run(...args, 'manual', () => Promise.resolve('ok'))
   await activity.run(...args, 'background', () => new Response('', { status: 503 }))
-  await assert.rejects(activity.run(...args, 'background', async () => { throw Error('fixture') }))
+  await assert.rejects(
+    activity.run(...args, 'background', async () => {
+      throw Error('fixture')
+    }),
+  )
   activity.queue(...args, 'manual').cancel()
   const [latest, manual] = activity.snapshot()
   assert.equal(latest.initiator, 'background')
@@ -332,7 +373,9 @@ test('card checks probe only the selected CLI and do not refresh account lists o
         calls.push([only, manual, allowed])
         if (fail) throw Error('Client unavailable')
         return (only ? [only] : ['codex', 'agy', 'qwencli']).map((id) => ({
-          id, status: only ? 'ready' : 'installed', models: [],
+          id,
+          status: only ? 'ready' : 'installed',
+          models: [],
           ...(id === 'codex' && { canDiscover: true }),
         }))
       },
@@ -347,7 +390,13 @@ test('card checks probe only the selected CLI and do not refresh account lists o
   // An isolated scan before the first full snapshot must not log out Qwen.
   const early = await (await request('clients/refresh', { client: 'codex' })).json()
   assert.deepEqual(calls.splice(0), [['codex', true, true]])
-  assert.equal(Object.hasOwn(early.clients.find((c) => c.id === 'codex'), 'canDiscover'), false)
+  assert.equal(
+    Object.hasOwn(
+      early.clients.find((c) => c.id === 'codex'),
+      'canDiscover',
+    ),
+    false,
+  )
   const eligible = async () => (await (await request('network-activity')).json()).policy.eligibleAccounts
   assert.equal(await eligible(), 1)
   const policy = async () => (await (await request('network-activity')).json()).policy
@@ -376,7 +425,10 @@ test('card checks probe only the selected CLI and do not refresh account lists o
   const second = await read('qwencli')
   assert.equal(second.find((c) => c.id === 'codex').status, 'ready')
   assert.deepEqual(calls.filter(Array.isArray), [['qwencli', true, true]])
-  assert.deepEqual(calls.splice(0).filter((v) => typeof v === 'string'), ['qwen-check'])
+  assert.deepEqual(
+    calls.splice(0).filter((v) => typeof v === 'string'),
+    ['qwen-check'],
+  )
   await clients.discover(true, false, undefined, undefined, 'qwencli')
   assert.deepEqual(calls.splice(0), [['qwencli', true, true]], 'busy tasks can defer revalidation only')
   fail = true
@@ -401,7 +453,9 @@ test('card checks probe only the selected CLI and do not refresh account lists o
 test('permission totals count only eligible connected lists and reading never initiates discovery', async (t) => {
   const library = createCatalog({ file: null, fetchImpl: blocked })
   const clients = createConnections({
-    native, fetchImpl: blocked, discoverAccounts: library.discoverAccounts,
+    native,
+    fetchImpl: blocked,
+    discoverAccounts: library.discoverAccounts,
   })
   t.after(() => clients.clear())
   const request = await serve(t, clients, library)

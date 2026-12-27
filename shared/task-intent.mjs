@@ -14,8 +14,20 @@ export function taskIntent(prompt) {
     )
     .trim()
   const transformation =
-    /^(?:请|麻烦|帮忙|帮我|只需?|仅需?|仅仅|please\s+|only\s+|just\s+|could you\s+|help me\s+){0,5}(?:用(?:英|中|日|法|德)文)?(?:(?:将|把)[^，。！？；\n]{0,500}(?:翻译|译成|译为)|翻译|译成|译为|润色|改错|纠正错别字|改写|缩写|translate\b|proofread\b|rephrase\b|rewrite\b)/i
+    /^(?:(?:请[你您]?|烦请|麻烦[你您]?|可否|能否|能不能|可以|帮忙|帮我|只需?|仅需?|仅仅|先|please\b|only\b|just\b|(?:can|could|would) you\b|help me\b)\s*){0,6}(?:用(?:英|中|日|法|德)文)?(?:(?:将|把)[^，。！？；\n]{0,500}(?:翻译|译成|译为)|翻译|译成|译为|润色|改错|纠正错别字|改写|缩写|translate\b|proofread\b|rephrase\b|rewrite\b)/i
+  if (!transformation.test(text)) return { text, writing: false }
+  // Quoted payloads were removed above. After an unquoted source delimiter
+  // a pasted sentence is data, unless a new line explicitly resumes the task.
+  const boundary = text.search(/[:：]/)
+  let request = text
+  if (boundary >= 0) {
+    const [, ...lines] = text.slice(boundary + 1).trimStart().split('\n')
+    const additions = lines.filter((line) =>
+      /^\s*(?:此外|另外|另请|随后|接着|然后|next\b|then\b|in addition\b)/i.test(line),
+    )
+    request = [text.slice(0, boundary), ...additions].join('\n')
+  }
   const additionalWork =
-    /(?:并且?|然后|同时|再|另请|[，。！？；\n]|[.;,!?]\s+|\b(?:and|then|also)\s+)\s*(?:请|再|please\s+)?(?:分析|审[查核阅]|评估|比较|对比|核实|验证|讨论|(?:指出|识别|列出|找出)[^，。；\n]{0,80}(?:风险|问题|隐患)|analy[sz]e\b|review\b|assess\b|evaluate\b|compare\b|verify\b|discuss\b|(?:identify|list|flag|point out)\b[^.;!?\n]{0,80}\b(?:risks?|issues?|problems?)\b)/i
-  return { text, writing: transformation.test(text) && !additionalWork.test(text.split(/[:：]/, 1)[0]) }
+    /(?:并且?|然后|随后|接着|同时|再|另请|[，。！？；\n]|[.;,!?]\s+|\b(?:and|then|next|also|afterwards?)\s+)\s*(?:(?:请[你您]?|帮忙|帮我|再|please\b)\s*){0,3}(?:分析|审[查核阅]|评估|比较|对比|核实|验证|讨论|(?:指出|识别|列出|找出|给出)[^，。；\n]{0,80}(?:风险|问题|隐患)|analy[sz]e\b|review\b|assess\b|evaluate\b|compare\b|verify\b|discuss\b|(?:identify|list|flag|point out)\b[^.;!?\n]{0,80}\b(?:risks?|issues?|problems?)\b)/i
+  return { text, writing: !additionalWork.test(request) }
 }

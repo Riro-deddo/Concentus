@@ -36,10 +36,13 @@ export function validate(input) {
   } else if (!prompt || prompt.length > 12000) throw Error('请输入 1 到 12000 个字符。')
   if (!['single', 'parallel', 'relay'].includes(mode) || typeof demo !== 'boolean')
     throw Error('执行模式无效。')
-  if (!Array.isArray(steps) || (mode === 'single' ? steps.length !== 1 : steps.length < 2))
+  // A user-approved reachable prefix may contain only the first relay leg.
+  const prefix = mode === 'relay' && input.tokenLimit && input.relayPrefix === true
+  const minimum = prefix ? 1 : 2
+  if (!Array.isArray(steps) || (mode === 'single' ? steps.length !== 1 : steps.length < minimum))
     throw Error(mode === 'single' ? '请选择一个模型。' : '请至少选择 2 个模型。')
   const { team, tokenLimit } = input
-  const options = {}
+  const options = prefix ? { relayPrefix: true } : {}
   if (language !== undefined) {
     if (language !== 'en' && language !== 'zh') throw Error('请选择中文或英文。')
     options.language = language
@@ -242,11 +245,15 @@ export async function execute(
   // A rejected step must not look like an invocation, even briefly or to
   // clients which did not request detailed timing and billing records.
   const starts = new Map()
-  function admit(index, summary) {
+  function admit(index, summary, effectiveTokenLimit) {
     const start = starts.get(index)
     if (start) {
       starts.delete(index)
-      send(budget ? { ...start, budget: summary } : start)
+      send({
+        ...start,
+        ...(budget && { budget: summary }),
+        ...(executionDetails && effectiveTokenLimit && { effectiveTokenLimit }),
+      })
     }
   }
   // Measure admitted calls only. A queue wait or restored checkpoint must
@@ -291,9 +298,13 @@ export async function execute(
     }
     return meter.invoke(
       step,
-      (summary) => {
-        if (executionDetails) details.set(index, { start: performance.now() })
-        admit(index, summary)
+      (summary, effectiveTokenLimit) => {
+        if (executionDetails)
+          details.set(index, {
+            start: performance.now(),
+            ...(effectiveTokenLimit && { effectiveTokenLimit }),
+          })
+        admit(index, summary, effectiveTokenLimit)
       },
       (charge) => {
         if (!details.has(index)) return

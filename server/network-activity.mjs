@@ -43,8 +43,8 @@ const syncGroup = new Map([
 const receipts = new WeakMap()
 let order = 0
 
-// Merge catalog and account monitors by event order, not the order in which
-// HTTP reads them. Never expose the internal order, IDs, times or payloads.
+// Merge by event order. Only the most recent successful application minute
+// (account lists as a group) is shown, without a per-account activity log.
 export function syncReceipts(monitors) {
   const result = {}
   const latest = new Map()
@@ -53,7 +53,9 @@ export function syncReceipts(monitors) {
       if ((latest.get(key) ?? 0) >= item.order) continue
       latest.set(key, item.order)
       const category = (result[item.group] ??= {})
-      category[item.phase] = item.initiator
+      if (item.phase === 'application') category.application = item.outcome
+      else if (item.phase === 'appliedAt') category.appliedAt = item.minute
+      else category[item.phase] = item.initiator
       if (item.phase === 'finished') category.failed = item.failed
     }
   }
@@ -132,7 +134,26 @@ export function createNetworkActivity() {
     const entry = queue(purpose, destination, path, initiator)
     return entry ? entry.run(operation) : operation()
   }
-  const monitor = { queue, run, snapshot: () => [...rows.values()].reverse().map((row) => ({ ...row })) }
+  // A complete list may span several HTTP responses. Count the logical
+  // application once, after parsing all pages and checking cancellation.
+  function accountResult(outcome) {
+    if (!['applied', 'invalid', 'unavailable'].includes(outcome)) return
+    const group = 'accounts'
+    events.set('accounts/application', { order: ++order, group, phase: 'application', outcome })
+    if (outcome === 'applied')
+      events.set('accounts/appliedAt', {
+        order: ++order,
+        group,
+        phase: 'appliedAt',
+        minute: Math.floor(Date.now() / 60000) * 60000,
+      })
+  }
+  const monitor = {
+    queue,
+    run,
+    accountResult,
+    snapshot: () => [...rows.values()].reverse().map((row) => ({ ...row })),
+  }
   receipts.set(monitor, events)
   return monitor
 }

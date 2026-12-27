@@ -75,11 +75,52 @@ test('arithmetic credit for direct questions requires a result tied to the reque
   const sample = (output) => learnTask([], { ...problem, results: [{ ...valid, output }] })[0]
   for (const answer of ['2 + 3 = 5', '1 + 1 = 2\n3 + 4 = 7', 'The intermediate step is 8 + 1 = 9'])
     assert.equal(sample(answer).passed, 0, answer)
-  for (const answer of ['4', '(2 + 2) = 4', '答案：2×2＝4。', 'Result: 2 + 2 = 4.'])
+  for (const answer of ['4', '(2 + 2) = 4', '答案：2＋2＝4。', 'Result: 2 + 2 = 4.'])
     assert.equal(sample(answer).passed, 1, answer)
+  assert.equal(sample('答案：2×2＝4。').checks, 0)
+  const [ambiguous] = learnTask([], {
+    ...problem,
+    prompt: 'Help with 2+2? Use one line.',
+    results: [{ ...valid, output: '3+4=7' }],
+  })
+  assert.equal(ambiguous.checks, 0)
   assert.equal(sample('1 + 1 = 2\n3 + 4 = 7').checks, 0)
   for (const output of ['5', '2+2=5'])
     assert.ok(correctionRequest(problem, { ...valid, output }, reserve))
+})
+
+test('politeness cannot award credit for unrelated equations or a matching presentation alone', () => {
+  for (const prompt of [
+    '请帮忙计算 2+2。只用一行回答。',
+    '帮我计算一下 2+2。只写结果。',
+    '请问 ２＋２ 等于多少？用一行回答。',
+    'Please calculate 2+2.',
+    'Could you please calculate 2+2? Return only one line.',
+  ]) {
+    const sample = (output) => learnTask([], { ...spec, prompt, results: [{ ...valid, output }] })[0]
+    for (const answer of ['2+3=5', '2×2=4', '1+3=4']) assert.equal(sample(answer).checks, 0, prompt)
+    assert.equal(sample('4').passed, 1, prompt)
+    assert.equal(sample('5').passed, 0, prompt)
+    assert.equal(sample('5').checks, 1, prompt)
+  }
+})
+
+test('optional formats across clauses never spend a conditional review on valid alternatives', () => {
+  for (const prompt of [
+    '请输出 JSON，也可以用 Markdown。',
+    '请输出 JSON；也可以用 Markdown。',
+    '请输出 JSON。Markdown 也可以。',
+    '只输出 JSON，其他格式均可。',
+    'Return JSON. Markdown is also fine.',
+    'Return JSON. You may also use plain text.',
+    'Return valid JSON if you can.',
+  ]) {
+    const input = { ...spec, prompt }
+    const plan = autoPlan({ prompt, selected: ['a', 'b'] }, { models: { a: primary, b: reserve } })
+    assert.equal(plan.backup, undefined, prompt)
+    assert.equal(correctionRequest(input, invalid, reserve), undefined, prompt)
+    assert.equal(learnTask([], { ...input, results: [invalid] })[0].checks, 0, prompt)
+  }
 })
 
 test('a failed deterministic check can request exactly one new, independent answer', () => {

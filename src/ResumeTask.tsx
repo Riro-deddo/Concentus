@@ -2,11 +2,13 @@ import { usePrivacyRevision } from './privacySession'
 import { MaterialSummary } from './MaterialSummary'
 import { ApiSummary } from './ApiSummary'
 import { correctionRequest } from '../shared/answer-review.mjs'
+import { reviewDecision } from '../shared/conversation.mjs'
 import { useState } from 'react'
 import { Play } from 'lucide-react'
 import { teamCheckpoint, teamRemaining } from '../shared/team-checkpoint.mjs'
 import { maskCredentials, teamSources } from '../shared/privacy-review.mjs'
-import { comparisonPlan } from '../shared/task-checkpoint.mjs'
+import { comparisonPlan, comparisonRequest } from '../shared/task-checkpoint.mjs'
+import { planConnections, resumeBlock } from './ConnectionBudget'
 import { relayParts } from '../shared/relay-checkpoint.mjs'
 import {
   display,
@@ -71,13 +73,15 @@ export function ResumeTask(props: Props) {
         )}
       </p>
     )
-  if (source.resumedBy || source.results.some((r) => r.final && r.status === 'done')) return null
+  const failedReview = reviewDecision(source) === 'pending'
+  if (source.resumedBy || (!failedReview && source.results.some((r) => r.final && r.status === 'done')))
+    return null
   if (
     (source.apiTaskId || !source.steps.some(({ provider }) => isCloud(provider))) &&
     source.mode === 'single' &&
     source.automatic &&
     source.steps.length === 2 &&
-    source.results[1]?.status !== 'done' &&
+    (failedReview || source.results[1]?.status !== 'done') &&
     source.results[0]?.status === 'done'
   ) {
     const reviewer = source.steps[1]
@@ -85,10 +89,18 @@ export function ResumeTask(props: Props) {
     if (!correction) return null
     const client = clients.find((c) => c.id === reviewer.provider)
     const available = routeAvailable(reviewer, client, true)
+    const block = resumeBlock(planConnections(correction, clients, source.apiCalls))
     const close = () => setOpen(false)
     return (
       <section className="resume-relay resume-task">
-        <span>{t('首答已保留，复核未完成。', 'First answer saved. Review incomplete.')}</span>
+        <span>
+          {failedReview
+            ? t(
+                '重试只向原复核模型发送一次请求，可能产生费用。',
+                'Retry makes one request to the original reviewer and may incur charges.',
+              )
+            : t('首答已保留，复核未完成。', 'First answer saved. Review incomplete.')}
+        </span>
         <button type="button" onClick={launch}>
           <Play />
           {t('仅重试复核', 'Retry review only')}
@@ -115,6 +127,11 @@ export function ResumeTask(props: Props) {
               spec={correction}
               prior={source.apiCalls}
             />
+            {block && (
+              <p className="error" role="alert">
+                {block}
+              </p>
+            )}
             {!available && (
               <p className="error">{t('请先检查复核模型的连接。', 'Check the reviewer connection first.')}</p>
             )}
@@ -124,7 +141,7 @@ export function ResumeTask(props: Props) {
               </button>
               <button
                 className="primary"
-                disabled={!available || changed || !checked}
+                disabled={!available || changed || !checked || !!block}
                 onClick={() => {
                   close()
                   execute(correction)
@@ -156,7 +173,10 @@ export function ResumeTask(props: Props) {
     language,
     demo,
     tokenLimit,
+    relayPrefix: source.relayPrefix,
     sharedMaterial: source.sharedMaterial,
+    materialCounts: source.materialCounts,
+    thread: source.thread,
     ...(team && source.materialEnds && { materialEnds: source.materialEnds }),
     automatic: source.automatic,
     routing: source.routing,
@@ -232,8 +252,16 @@ export function ResumeTask(props: Props) {
     setOpen(false)
     setShowSaved(false)
   }
-  const pending = steps.filter((_, i) => routes.includes(source.steps[i]))
-  const automatic = Math.min(limit, routes.filter((s) => !isWeb(s.provider)).length)
+  const pendingSteps = steps.filter((_, i) => routes.includes(source.steps[i]))
+  const reservation = planConnections(
+    comparison?.remaining.length ? comparisonRequest(spec, comparison.remaining) : spec,
+    clients,
+    source.apiCalls,
+  )
+  const block = resumeBlock(reservation)
+  const automatic = block
+    ? 0
+    : Math.min(limit, reservation.maximum, routes.filter((s) => !isWeb(s.provider)).length)
   return (
     <section className="resume-relay resume-task">
       <span>
@@ -355,18 +383,23 @@ export function ResumeTask(props: Props) {
             )
           )}
           {demo ? (
-            <MaterialSummary spec={{ ...spec, steps: pending }} />
+            <MaterialSummary spec={{ ...spec, steps: pendingSteps }} />
           ) : (
             <>
               {warning}
               <ApiSummary
                 onChecked={setChecked}
                 clients={clients}
-                steps={pending}
-                spec={{ ...spec, thread: source.thread }}
+                steps={pendingSteps}
+                spec={spec}
                 context={resumeContext(spec, indices)}
                 prior={source.apiCalls}
               />
+              {block && (
+                <p className="error" role="alert">
+                  {block}
+                </p>
+              )}
             </>
           )}
           <div className="actions">
@@ -376,7 +409,7 @@ export function ResumeTask(props: Props) {
             <button
               className="primary resume-confirm"
               disabled={
-                (!demo && (changed || !checked)) ||
+                (!demo && (changed || !checked || !!block)) ||
                 !!incompatible ||
                 (!!missing.length && !canAdjust) ||
                 !(limit > 0)

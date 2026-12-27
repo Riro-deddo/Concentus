@@ -21,6 +21,37 @@
 .update-panel .update-error {
   color: var(--red);
 }
+.restart-review ul {
+  padding: 0;
+  list-style: none;
+  margin: 0.8rem 0 0;
+}
+.restart-review li {
+  border-top: 1px solid var(--line);
+  padding-block: 0.7rem;
+  font-size: 0.9rem;
+}
+.restart-review fieldset {
+  border: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  margin: 0.6rem 0 0;
+  padding: 0;
+}
+.restart-review fieldset > *,
+.restart-review select {
+  min-width: 0;
+  max-width: 100%;
+}
+.restart-review small {
+  display: block;
+  margin-top: 0.5em;
+  line-height: 1.5;
+  color: var(--muted);
+}
 .update-meta:not(:empty) {
   margin-top: 0.7em;
   font-size: 0.82em;

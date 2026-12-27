@@ -34,6 +34,7 @@ async function check(browser, scenario, english) {
         calls.push({ provider, model, prompt })
         onUsage?.({ inputTokens: 100, outputTokens: 20 })
         if (scenario === 'retry' && calls.length === 2) throw Error('review failed')
+        if (scenario === 'rejected' && calls.length === 2) return 'second-draft-marker'
         if (calls.length === (scenario === 'retry' ? 4 : 3)) return title
         return calls.length === 1 && !firstValid ? invalid : valid
       },
@@ -101,6 +102,39 @@ async function check(browser, scenario, english) {
     assert.equal(calls.length, 0)
     await button(t('确认执行', 'Confirm run')).click()
     const exchange = l('.chat-latest')
+    if (scenario === 'rejected') {
+      const warning = exchange.locator('.review-disposition')
+      await warning.waitFor()
+      const accept = button(t('仍采用复核稿', 'Accept review anyway'))
+      const scope = exchange.locator('.tools .export-scope')
+      await scope.selectOption('answer')
+      assert.ok(await exchange.locator('.tools .export-scope + button').isDisabled())
+      await button(t('仅重试复核', 'Retry review only')).click()
+      await button(t('取消', 'Cancel')).click()
+      assert.equal(calls.length, 2)
+      await accept.click()
+      await warning.filter({ hasText: t(/已由你采用/, /Accepted by you/) }).waitFor()
+      assert.equal(await page.evaluate(() => window.concentusFlushHistory()), true)
+      await page.reload()
+      await l('.service .on').waitFor({ state: 'attached' })
+      await l('.history-entry > button:first-child').first().click()
+      await warning.filter({ hasText: t(/已由你采用/, /Accepted by you/) }).waitFor()
+      await scope.selectOption('answer')
+      assert.ok(await exchange.locator('.tools .export-scope + button').isEnabled())
+      assert.equal(calls.length, 2)
+      await l('.follow-up textarea').fill(follow)
+      await l('.follow-up .send-task').click()
+      await button(t('确认执行', 'Confirm run')).click()
+      await exchange.locator('.turn-response').filter({ hasText: title }).waitFor()
+      assert.equal(calls.length, 3)
+      assert.deepEqual(JSON.parse(calls[2].prompt.split('\n').at(-1)), {
+        history: [{ question: prompt, answer: 'second-draft-marker' }],
+      })
+      assert.ok(!requests.some((data) => data.includes('"acceptedReview"')))
+      assert.deepEqual(errors, [])
+      console.log('PASS review adoption', t('zh', 'en'))
+      return
+    }
     if (scenario === 'long') {
       await exchange.locator('.turn-response').filter({ hasText: valid }).waitFor()
       assert.equal(calls.length, 2)
@@ -278,6 +312,8 @@ async function main() {
   try {
     await check(browser, 'approved', false)
     await check(browser, 'approved', true)
+    await check(browser, 'rejected', false)
+    await check(browser, 'rejected', true)
     await check(browser, 'retry', false)
     await check(browser, 'retry', true)
     await check(browser, 'long', false)

@@ -2,7 +2,7 @@ import { createServer } from 'node:http'
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { execute, validate } from './engine.mjs'
-import { prepareTaskBudget } from './task-budget.mjs'
+import { createTaskBudget, prepareTaskBudget } from './task-budget.mjs'
 import { maxTeamBytes } from '../shared/team-checkpoint.mjs'
 import { createConnections } from './connections.mjs'
 import { syncReceipts } from './network-activity.mjs'
@@ -136,7 +136,9 @@ export function createApp(
     if (!busy && !manual && !updates?.installing()) clients.retryLogin?.()
     const read = async () => {
       const refresh =
-        !only && manual && library?.discoverAccounts?.() ? () => clients.refreshModels(undefined, true) : undefined
+        !only && manual && library?.discoverAccounts?.()
+          ? () => clients.refreshModels(undefined, true)
+          : undefined
       if (refresh && !clients.supportsScanProgress) await refresh()
       return clients.discover(
         force,
@@ -164,9 +166,16 @@ export function createApp(
     const stable = list.map(({ probeMs, probeAttempts, previousProbe, ...row }) => row)
     const failedClients = clients.scanFailures?.() ?? []
     const revision = createHash('sha256')
-      .update(JSON.stringify([stable, failedClients, library?.networkRevision?.(), clients.privacyRevision?.()]))
+      .update(
+        JSON.stringify([stable, failedClients, library?.networkRevision?.(), clients.privacyRevision?.()]),
+      )
       .digest('hex')
-    return { clients: list, revision, scanTimes: clients.scanTimes?.(), ...(failedClients.length && { failedClients }) }
+    return {
+      clients: list,
+      revision,
+      scanTimes: clients.scanTimes?.(),
+      ...(failedClients.length && { failedClients }),
+    }
   }
   // A draft must not silently follow a new connection or a restarted service.
   // This proof only travels with a confirmed request, never with saved history.
@@ -241,7 +250,9 @@ export function createApp(
       }
       if (stream) res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8' })
       try {
-        const data = state(await snapshot(force, manual, stream ? (client) => send({ client }) : undefined, only))
+        const data = state(
+          await snapshot(force, manual, stream ? (client) => send({ client }) : undefined, only),
+        )
         if (!stream) return json(200, data)
         send(data)
       } catch {
@@ -324,6 +335,7 @@ export function createApp(
       ![
         ...taskPaths,
         '/api/reply',
+        '/api/connection-plan',
         '/api/privacy-check',
         '/api/workspace',
         ...(boards ? ['/api/board'] : []),
@@ -346,6 +358,35 @@ export function createApp(
     let body, spec, budget, checkMaterials, attempt
     try {
       body = await readBody(req, url)
+      if (url === '/api/connection-plan') {
+        // Only route metadata is needed here. No prompt, saved replies or materials.
+        const { steps, language, limits, tokenLimit, apiApproval } = body
+        const routeSpec = validate({
+          mode: tokenLimit ? 'relay' : steps?.length === 1 ? 'single' : 'parallel',
+          prompt: 'preview',
+          relayPrefix: !!tokenLimit,
+          steps,
+          language,
+          limits,
+          tokenLimit,
+        })
+        if (apiApproval) {
+          // Dry-run the same ledger used at admission, including usage from
+          // other windows. Never consume an attempt or modify its counters.
+          const prior = prepareAttempt(routeSpec, apiApproval)
+          prior?.dispatch.preflight(routeSpec.steps, prior.used)
+          return json(200, { ready: true })
+        }
+        const preview = createTaskBudget({
+          ...routeSpec,
+          // Validation folds a task output cap into the relay request. Keep
+          // the original amount here so the UI names the right limiting rule.
+          tokenLimit,
+          quote: clients.quote,
+          apiDispatch: createApiDispatch(clients, routeSpec),
+        })
+        return json(200, { policies: preview.policies() })
+      }
       // This authenticated loopback endpoint returns decisions only. A missing
       // service implementation in fixture apps still enforces the public rules.
       if (url === '/api/privacy-check') {

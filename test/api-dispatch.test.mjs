@@ -273,25 +273,39 @@ test('supplemental output ceilings never raise a user limit or the direct defaul
 test('relay prompts, budget preview, and provider use the same ceiling and retain previous usage', async () => {
   const { run, totals, requests, clients } = fixture({ calls: 2, outputTokens: 400 })
   clients.invoke = async () => ({ text: 'first.', limited: true, outputTokens: 400 })
+  await assert.rejects(
+    run(
+      {
+        mode: 'relay',
+        steps: [direct, other, direct],
+        tokenLimit: 1024,
+        resume: [{ text: 'start.' }],
+        limits: { calls: 2, outputTokens: 700 },
+      },
+      1,
+    ),
+    /relay step 3/,
+  )
+  assert.equal(requests.length, 0)
   const { rows, preview } = await run(
     {
       mode: 'relay',
-      steps: [direct, other, direct],
+      steps: [direct, other],
       tokenLimit: 1024,
       resume: [{ text: 'start.' }],
       limits: { calls: 2, outputTokens: 700 },
     },
     1,
   )
-  assert.deepEqual(preview.relayLimits, [400, 400])
+  assert.deepEqual(preview.relayLimits, [400])
   assert.deepEqual(totals, [2])
   assert.equal(requests.length, 1)
   assert.match(requests[0].prompt, /400 tokens.*340 tokens/)
   assert.equal(requests[0].tokenLimit, 400)
   assert.equal(requests[0].outputLimit, 400)
   assert.equal(rows[1].effectiveTokenLimit, 400)
-  assert.equal(rows[2].attempted, false)
-  assert.equal(rows[2].budget.calls, 1)
+  assert.equal(rows[1].budget.calls, 1)
+  assert.equal(rows[1].exhausted, true)
 })
 
 test('a paused or replaced connection blocks a queued review before reserving calls', async () => {

@@ -1,7 +1,7 @@
 import { routingContext } from './modelProfiles'
 import { useExportScope } from './ExportScope'
 import { useBoardDrafts, readBoardDraft, writeBoardDraft } from './boardDraftState'
-import type { WorkspaceWork, WorkItem } from './pendingWork'
+import { useWorkNumbers, type WorkspaceWork, type WorkItem } from './pendingWork'
 import { autoPlan, pickLead } from '../shared/auto-plan.mjs'
 import { language, systemText, t, useLanguage, languageReady } from './i18n'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -25,7 +25,6 @@ import {
   recordTask,
   retainedHistory,
   removeTask,
-  reopensCheckpoint,
   taskSnapshot,
   unchangedSource,
 } from '../shared/task-checkpoint.mjs'
@@ -45,6 +44,8 @@ import { portableDraft } from '../shared/draft-cache.mjs'
 import {
   draftChanged,
   forgetDraftWrite,
+  moveComposer,
+  useDraftIndex,
   flushDrafts,
   releaseDraft,
   readLocalDraft,
@@ -117,9 +118,7 @@ const RunReview = onDemand(
 )
 const ApiRunPause = onDemand(() => import('./ApiSettings').then((m) => m.ApiRunPause))
 const FollowUp = onDemand(() => import('./FollowUp').then((m) => m.FollowUp))
-const BudgetControls = onDemand(() => import('./BudgetControls').then((m) => m.BudgetControls))
-const BudgetReport = onDemand(() => import('./BudgetControls').then((m) => m.BudgetReport))
-const RelayLimitPreview = onDemand(() => import('./BudgetControls').then((m) => m.RelayLimitPreview))
+const RetryBudget = onDemand(() => import('./RetryBudget').then((m) => m.RetryBudget))
 const Materials = onDemand(() => import('./Materials').then((m) => m.default))
 const TaskBoard = onDemand(() => import('./TaskBoard').then((m) => m.default))
 const PendingWork = onDemand(() => import('./PendingWorkPanel').then((m) => m.default))
@@ -130,7 +129,8 @@ const History = onDemand(() => import('./History').then((m) => m.History))
 const Results = onDemand(() => import('./Results').then((m) => m.Results))
 const LocalStoragePanel = onDemand(() => import('./LocalStoragePanel').then((m) => m.default))
 
-type Removal = { kind: 'history'; run?: Run } | { kind: 'recent'; flow?: SavedFlow }
+const TaskDialogs = onDemand(() => import('./TaskDialogs').then((m) => m.default))
+type Removal = import('./TaskDialogs').Removal
 
 // Ignore the saved title and prompt when deciding whether a live model selection was edited.
 function sameSetup(a: SavedFlow, b: SavedFlow) {
@@ -162,6 +162,14 @@ const initial: Draft = {
 const narrow = () => window.matchMedia('(max-width: 850px)').matches
 
 type SavedComposer = { draft?: unknown; source?: string; context?: 'thread' | 'independent' }
+type ParkedDraft = {
+  key: string
+  draft: Draft
+  flowId?: string
+  source?: string
+  roomId: string
+  temporary: boolean
+}
 function hasContent(draft: Draft) {
   return !!(
     draft.prompt.trim() ||
@@ -174,8 +182,8 @@ function linkedSource(value?: SavedComposer) {
   // Older drafts saved a stale source even after Start separately.
   return value?.context === 'thread' && typeof value.source === 'string' ? value.source : undefined
 }
-function restoreComposer() {
-  const value = readLocalDraft<SavedComposer>('compose')
+function restoreComposer(key = 'compose') {
+  const value = readLocalDraft<SavedComposer>(key)
   const draft = portableDraft(value?.draft, sources)
   if (!draft) return
   const source = linkedSource(value)
@@ -184,19 +192,19 @@ function restoreComposer() {
   return { draft: { ...draft, answerSelection: undefined }, detached: !!value?.source }
 }
 
-function saveComposer(draft: Draft, source?: string) {
-  if (!draft.prompt.trim()) return releaseDraft('compose')
+function saveComposer(draft: Draft, source?: string, key = 'compose') {
+  if (!draft.prompt.trim()) return releaseDraft(key)
   const stored = portableDraft(draft, sources)
   if (!stored) return
-  if (source && draft.turns?.length)
-    void saveCheckedDraft('compose', { draft: stored, context: 'thread', source })
+  if (source && draft.turns?.length) void saveCheckedDraft(key, { draft: stored, context: 'thread', source })
   else {
     delete stored.answerSelection
-    void saveCheckedDraft('compose', { draft: stored, context: 'independent' })
+    void saveCheckedDraft(key, { draft: stored, context: 'independent' })
   }
 }
 
 function saveFollowUp(id: string, draft: Draft) {
+  if (!draft.prompt.trim()) return releaseDraft('follow:' + id)
   const stored = portableDraft(draft, sources)
   if (stored) void saveCheckedDraft('follow:' + id, stored)
 }
@@ -276,6 +284,10 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   const [temporary, setTemporary] = useState(false)
   const transient = useRef(new Set<string>())
   const rememberDrafts = useDraftPreference()
+  const savedKeys = useDraftIndex()
+  const [parked, setParked] = useState<ParkedDraft[]>([])
+  const [composerKey, setComposerKey] = useState(() => 'compose:' + crypto.randomUUID())
+  const [editChoice, setEditChoice] = useState<Run>()
   const [restored] = useState(restoreComposer)
   const [draft, setDraft] = useState<Draft>(restored?.draft ?? initial)
   const composeSource = useRef(restored?.source)
@@ -290,12 +302,12 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   useEffect(() => watchHistory(setHistory, () => unwritten.current?.id), [])
   const [current, setCurrent] = useState<Run | null>(null)
   const followDrafts = useRef(new Map<string, Draft>())
+  const clearedFollow = useRef(new Set<string>())
   const [, syncDraftState] = useState(0)
   useEffect(() => {
     const cleared = () => {
-      // Changing the storage preference must never discard private, memory-only work.
-      for (const id of followDrafts.current.keys())
-        if (!transient.current.has(id)) followDrafts.current.delete(id)
+      // Clear storage only. Visible and previously opened drafts stay in memory.
+      for (const id of followDrafts.current.keys()) clearedFollow.current.add(id)
       syncDraftState((n) => n + 1)
       savedRevision.current = revisionDraft.current
     }
@@ -303,6 +315,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     return () => window.removeEventListener('concentus:drafts-cleared', cleared)
   }, [])
   function forgetFollowUp(id: string, submitted = false) {
+    clearedFollow.current.delete(id)
     followDrafts.current.delete(id)
     if (submitted) releaseDraft('follow:' + id)
     else forgetDraftWrite('follow:' + id)
@@ -312,6 +325,17 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   useEffect(() => {
     const kept = new Set(history.map((item) => item.id))
     for (const item of previousHistory.current) if (!kept.has(item.id)) forgetFollowUp(item.id)
+    if (previousHistory.current.some((row) => !kept.has(row.id)))
+      setParked((all) =>
+        all.map((p) => {
+          if (!p.source || p.temporary || kept.has(p.source)) return p
+          return {
+            ...p,
+            source: undefined,
+            draft: { ...p.draft, turns: undefined, answerSelection: undefined, shareAnswers: undefined },
+          }
+        }),
+      )
     const source = composeSource.current
     if (source && !kept.has(source) && !transient.current.has(source)) {
       composeSource.current = undefined
@@ -379,13 +403,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   const [supportsBlind, setSupportsBlind] = useState(false)
   const [adaptive, setAdaptive] = useState(false)
   const [flowId, setFlowId] = useState<string>()
-  const [undo, setUndo] = useState<{
-    draft: Draft
-    flowId?: string
-    source?: string
-    roomId: string
-    temporary: boolean
-  }>()
+  const [undo, setUndo] = useState<ParkedDraft>()
   const [pendingFlow, setPendingFlow] = useState<SavedFlow>()
   const [unsaved, setUnsaved] = useState<Run>()
   const unsavedExport = useExportScope(unsaved)
@@ -514,9 +532,10 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     }
   }, [draft, rememberDrafts, temporary])
   useEffect(() => {
+    // First opt-in includes existing work. Re-enabling must not restore cleared text.
     if (rememberDrafts)
       for (const [id, pending] of followDrafts.current)
-        if (!transient.current.has(id)) saveFollowUp(id, pending)
+        if (!transient.current.has(id) && !clearedFollow.current.has(id)) saveFollowUp(id, pending)
   }, [rememberDrafts])
   function changingDraft() {
     revisionDraft.current++
@@ -602,6 +621,10 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         setBudgetSupported(data.budgetControls === true)
         const key = typeof data.materialKey === 'string' ? data.materialKey : ''
         if (currentKey.current && currentKey.current !== key) {
+          setParked((all) =>
+            all.map((p) => ({ ...p, draft: { ...p.draft, materials: unshare(p.draft.materials) } })),
+          )
+          setUndo(undefined)
           setDraft((old) => (old.materials?.length ? { ...old, materials: unshare(old.materials) } : old))
           for (const [id, row] of followDrafts.current)
             if (row.materials?.length)
@@ -956,6 +979,15 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     }
   }
   function edit(run: Run) {
+    if (unsent.current && hasContent(draft)) return setEditChoice(run)
+    startEdit(run)
+  }
+  function startEdit(run: Run, keep = false) {
+    setEditChoice(undefined)
+    if (keep) parkCurrent()
+    else if (!temporary) releaseDraft('compose')
+    setComposerKey('compose:' + crypto.randomUUID())
+    setUndo(undefined)
     setTemporary(transient.current.has(run.id))
     changingDraft()
     composeSource.current = run.thread ? run.id : undefined
@@ -1145,7 +1177,8 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     setReplies({})
     const { resume, resumeTeam, thread = source?.thread, ...base } = spec
     // Earlier turns are already in the prompt. Keep the display copy in this browser.
-    const request: Spec = { ...base, ...(resume && { resume }), ...(resumeTeam && { resumeTeam }) }
+    const { materialCounts, ...wire } = base
+    const request: Spec = { ...wire, ...(resume && { resume }), ...(resumeTeam && { resumeTeam }) }
     const comparison = source && comparisonPlan(source)
     const carried: (Result | undefined)[] = resume
       ? carriedResults(resume, spec.language)
@@ -1219,6 +1252,18 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     if (approval) {
       task.apiTaskId = approval.taskId
       task.apiCalls = approval.prior
+      if (source) {
+        try {
+          await execution.checkContinuation(
+            comparison ? comparisonRequest(spec, comparison.remaining) : request,
+            approval,
+            cancel.signal,
+          )
+        } catch (error) {
+          controller.current = null
+          return notify((error as Error).message)
+        }
+      }
     }
     let privacy: typeof import('./privacyGate')
     try {
@@ -1471,6 +1516,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         if (task.interrupted) return
         if (source) {
           const restored = retire?.()
+          if (restored?.startsWith('compose:')) setParked((all) => all.filter((p) => p.key !== restored))
           if (restored?.startsWith('follow:')) followDrafts.current.delete(restored.slice(7))
           if (restored === 'compose') unsent.current = false
           return
@@ -1677,7 +1723,9 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       ...(context && {
         thread: {
           question: draft.prompt.trim(),
-          turns: context.history,
+          turns: context.history.map((turn, i) =>
+            context.references?.[i] ? { ...turn, references: context.references[i] } : turn,
+          ),
           ...(context.answers.length && { sharedAnswers: context.answers.map((a) => a.id) }),
         },
       }),
@@ -1763,6 +1811,11 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         if (copy && previous) {
           const oldSlots = previous.plan?.selected ?? previous.draft.selected
           spec.sharedMaterial = copy.sharedMaterial
+          if (copy.materialCounts)
+            spec.materialCounts = [
+              copy.materialCounts[0],
+              ...requested.map((id) => copy.materialCounts![oldSlots.indexOf(id) + 1] ?? 0),
+            ]
           spec.steps.forEach((step, i) => {
             const material = copy.steps[oldSlots.indexOf(requested[i])]?.material
             if (material) step.material = material
@@ -1816,7 +1869,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     // Warm the lazy view during review without starting a task.
     void import('./taskExecution').catch(() => {})
     void Results.prepare().catch(() => {})
-    void BudgetControls.prepare().catch(() => {})
+    void import('./BudgetControls').catch(() => {})
     void FollowUp.prepare().catch(() => {})
     if (spec.demo) void run(spec)
     else setReview(spec)
@@ -1985,16 +2038,6 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       ? { ...checkedSpec, tokenLimit: Math.min(checkedSpec.tokenLimit, checkedSpec.limits.outputTokens) }
       : checkedSpec
   const budgetPlan = useBudgetPlan(budgetSupported ? cappedSpec : null, retry?.source.apiCalls)
-  const offlineRoutes =
-    retry && checkedSpec && !checkedSpec.demo
-      ? budgetSteps(checkedSpec).filter(
-          (s) =>
-            !routeAvailable(
-              s,
-              clients.find((c) => c.id === s.provider),
-            ),
-        )
-      : []
   const budgetStatus = budgetPlan.error ? (
     <p role="alert" className="error">
       {budgetPlan.error}{' '}
@@ -2010,6 +2053,33 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       {budgetPlan.plan.budget.reservedUsd}
     </p>
   ) : null
+  async function acceptReview(run: Run) {
+    if (controller.current || current !== run || run.resumedBy || run.id === unsaved?.id) return
+    const accepted: Run = { ...run, acceptedReview: true }
+    if (transient.current.has(run.id)) {
+      setTemporaryRuns((rows) => rows.map((r) => (r === run ? accepted : r)))
+    } else {
+      try {
+        const saved = await changeHistory(
+          (rows) => {
+            if (!unchangedSource(rows, run)) throw new HistoryConflict()
+            return rows.map((r) => (r.id === run.id ? accepted : r))
+          },
+          false,
+          [run.id],
+        )
+        setHistory(saved)
+      } catch {
+        return notify(
+          t(
+            '记录已变化或写入失败，请重新打开后核对。',
+            'Record changed or save failed. Reopen and check it.',
+          ),
+        )
+      }
+    }
+    setCurrent((shown) => (shown === run ? accepted : shown))
+  }
   async function openRun(run: Run) {
     if (run.id === unsaved?.id) run = unsaved
     if (active)
@@ -2037,8 +2107,28 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         )
       }
     }
+    if (!followDrafts.current.has(run.id) && !transient.current.has(run.id)) {
+      const saved = portableDraft(readLocalDraft('follow:' + run.id), sources)
+      if (saved?.prompt.trim()) followDrafts.current.set(run.id, saved)
+    }
     setCurrent(run)
     nav('results')
+  }
+  function parkCurrent() {
+    const previous = {
+      key: composerKey,
+      draft,
+      flowId,
+      roomId: room.current,
+      temporary,
+      source: composeSource.current,
+    }
+    if (unsent.current && hasContent(draft)) {
+      setParked((all) => [...all, previous])
+      if (!temporary && rememberDrafts)
+        moveComposer('compose', composerKey, () => saveComposer(draft, previous.source, composerKey))
+    }
+    return previous
   }
   function replaceDraft(next: Draft, id?: string, source?: string, roomId = '') {
     changingDraft()
@@ -2066,6 +2156,8 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     const source = composeSource.current
     const roomId = room.current
     const next = restoreFlow(flow)
+    const previous = keep ? { key: composerKey, draft, flowId, source, roomId, temporary } : parkCurrent()
+    if (!keep) setComposerKey('compose:' + crypto.randomUUID())
     if (keep) {
       next.prompt = draft.prompt
       next.turns = draft.turns
@@ -2093,7 +2185,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
             (flow.id.startsWith('recent:') ? systemText(flow.name) : flow.name) +
             t('」', '”'),
     )
-    setUndo({ draft, flowId, source, roomId, temporary })
+    setUndo(previous)
   }
   function newTask() {
     if (
@@ -2101,8 +2193,9 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       (unsent.current || view === 'guide' || view === 'connect' || view === 'workspace')
     )
       return nav('compose')
-    const source = composeSource.current
     const roomId = room.current
+    const previous = parkCurrent()
+    setComposerKey('compose:' + crypto.randomUUID())
     replaceDraft({
       ...draft,
       materials: undefined,
@@ -2114,7 +2207,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     })
     if (draft.prompt || draft.demo || draft.turns || draft.materials?.length || flowId || roomId) {
       notify(t('已新建任务', 'New task created'))
-      setUndo({ draft, flowId, source, roomId, temporary })
+      setUndo(previous)
     } else if (undo) {
       setMessage('')
       setUndo(undefined)
@@ -2220,7 +2313,6 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   )
   const liveTemporary = temporaryRuns.find((x) => current?.id === x.id) ?? temporaryRuns.at(-1)
   const composing = !!(temporary || unsent.current) && hasContent(draft)
-  const queuedUndo = undo && hasContent(undo.draft)
   const activeInput = Object.values(draftReplies).some((text) => text.trim())
   const previousRun = activeInput && active
   function go(page: View) {
@@ -2228,7 +2320,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   }
   if (composing)
     items.push({
-      key: 'compose',
+      key: composerKey,
       label: temporary ? t('临时输入', 'Temporary input') : t('新建任务草稿', 'Task draft'),
       open: () => go('compose'),
       text: () => draft.prompt,
@@ -2245,16 +2337,20 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         if (!temporary) releaseDraft('compose')
       },
     })
-  if (undo && queuedUndo && !composing)
+  for (const saved of parked)
     items.push({
-      key: 'undo',
-      label: t('可撤销的草稿', 'Previous draft'),
-      text: () => undo.draft.prompt,
+      key: saved.key,
+      label: saved.temporary ? t('临时输入', 'Temporary input') : t('上一份草稿', 'Previous draft'),
+      text: () => saved.draft.prompt,
       disabled,
-      open: undoTask,
+      open: () => resumeDraft(saved),
       discard: () => {
-        setUndo(undefined)
-        setMessage('')
+        releaseDraft(saved.key)
+        setParked((all) => all.filter((p) => p !== saved))
+        if (undo?.key === saved.key) {
+          setUndo(undefined)
+          setMessage('')
+        }
       },
     })
   if (unsaved)
@@ -2299,6 +2395,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     if (!run) continue
     items.push({
       key: 'follow:' + id,
+      parent: 'temporary:' + id,
       label: transient.current.has(id)
         ? t('临时追问', 'Temporary follow-up')
         : t('追问草稿', 'Follow-up draft'),
@@ -2371,17 +2468,79 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       discard: () => writeBoardDraft(key),
     })
   }
-  function undoTask() {
-    if (!undo) return
-    setTemporary(undo.temporary)
-    if (undo.temporary) releaseDraft('compose')
-    replaceDraft(undo.draft, undo.flowId, undo.source, undo.roomId)
+  const known = new Set(items.map((item) => item.key))
+  for (const key of savedKeys) {
+    if (known.has(key) || key === composerKey) continue
+    const follow = key.startsWith('follow:')
+    const id = key.slice(7)
+    if (follow && followDrafts.current.has(id)) continue
+    const run = follow && history.find((r) => r.id === id)
+    if (follow && !run) continue
+    items.push({
+      key,
+      stored: true,
+      disabled,
+      label: follow ? t('追问草稿', 'Follow-up draft') : t('上一份草稿', 'Previous draft'),
+      open: () => {
+        if (run) return void openRun(run)
+        const saved = restoreComposer(key)
+        if (!saved) return notify(t('草稿已过期或无法读取。', 'Draft expired or unavailable.'))
+        resumeDraft({ key, draft: saved.draft, source: saved.source, temporary: false, roomId: '' })
+        if (saved.detached)
+          notify(
+            t(
+              '未加载原对话，已恢复为独立任务。',
+              'Original thread unavailable. Restored as a separate task.',
+            ),
+          )
+      },
+    })
+  }
+  const numbered = useWorkNumbers(items)
+  function resumeDraft(saved: ParkedDraft, swap = true) {
+    if (swap && composing) parkCurrent()
+    setTemporary(saved.temporary)
+    setComposerKey(saved.key)
+    setParked((all) => all.filter((p) => p.key !== saved.key))
+    replaceDraft(saved.draft, saved.flowId, saved.source, saved.roomId)
+    if (swap || parked.some((p) => p.key === saved.key)) {
+      if (!swap) releaseDraft('compose')
+      if (!saved.temporary) moveComposer(saved.key, 'compose', () => saveComposer(saved.draft, saved.source))
+      savedRevision.current = revisionDraft.current
+    }
     setUndo(undefined)
     setMessage('')
   }
+  function undoTask() {
+    if (undo) resumeDraft(undo, false)
+  }
   const content = (
     <BrowserQuotes desktop={desktop} notify={notify}>
-      {pendingOpen && <PendingWork items={items} close={() => setPendingOpen(false)} />}
+      {pendingOpen && <PendingWork items={numbered} close={() => setPendingOpen(false)} />}
+      {editChoice && (
+        <Modal
+          title={t('保留未发送的草稿？', 'Keep your unsent draft?')}
+          close={() => setEditChoice(undefined)}
+        >
+          <p>
+            {t(
+              '另开任务后，可从待处理内容返回原稿。替换将放弃原稿和文件选择。',
+              'Open separately to keep the original in Pending work. Replacing discards your draft and file selections.',
+            )}
+          </p>
+          <div className="actions">
+            <button className="outline" onClick={() => setEditChoice(undefined)}>
+              {t('取消', 'Cancel')}
+            </button>
+            <button className="danger replace-draft" onClick={() => startEdit(editChoice)}>
+              {t('替换原稿', 'Replace draft')}
+            </button>
+            <button className="primary edit-separately" onClick={() => startEdit(editChoice, true)}>
+              {t('另开任务', 'Open separately')}
+            </button>
+          </div>
+        </Modal>
+      )}
       {previousBoard && (
         <TaskBoard
           taskId={previousBoard}
@@ -2644,6 +2803,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           }}
           submit={(index, value) => pendingReplies.current.get(index)?.(value)}
           active={!!active}
+          acceptReview={() => void acceptReview(result)}
           edit={() => edit(result)}
           saveFlow={() => library.saveFlow(draftFromRun(result))}
           followUp={
@@ -2664,9 +2824,11 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
                   draftChanged()
                   const { turns: _history, ...pending } = draft
                   const before = followDrafts.current.get(result.id)
+                  if (before?.prompt !== pending.prompt) clearedFollow.current.delete(result.id)
                   followDrafts.current.set(result.id, pending)
                   if (!!(before && hasContent(before)) !== !!hasContent(pending)) syncDraftState((n) => n + 1)
-                  if (rememberDrafts && !transientView) saveFollowUp(result.id, pending)
+                  if (rememberDrafts && !transientView && !clearedFollow.current.has(result.id))
+                    saveFollowUp(result.id, pending)
                 }}
                 initial={() => followUpDraft(result, nextTurns ?? [])}
                 clients={clients}
@@ -2681,55 +2843,19 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           }
         />
       )}
-      {retry && (
-        <Modal title={t('确认续跑预算', 'Confirm a new budget')} close={() => setRetry(undefined)}>
-          <p>
-            {t(
-              '上次调用可能已计费。下方额度只计算这次续跑，清空后将不再限制。',
-              'Previous calls may already have been charged. These limits apply only to the new run. Clearing them removes the caps.',
-            )}
-          </p>
-          {retry.source.budget && <BudgetReport summary={retry.source.budget} />}
-          <BudgetControls
-            steps={checkedSpec ? budgetSteps(checkedSpec) : undefined}
-            items={catalog?.items}
-            value={retry.spec.limits}
-            onChange={(limits) => setRetry({ ...retry, spec: { ...retry.spec, limits } })}
-          />
-          {budgetStatus}
-          <RelayLimitPreview spec={checkedSpec} budget={budgetPlan.plan?.budget} items={catalog?.items} />
-          {!!offlineRoutes.length && (
-            <p className="error" role="alert">
-              {t('请调整额度或重新连接以下模型。', 'Adjust the budget or reconnect these models.')}{' '}
-              {offlineRoutes.map(display).join(t('、', ', '))}
-            </p>
-          )}
-          <div className="actions confirm-actions">
-            <button className="outline" onClick={() => setRetry(undefined)}>
-              {t('取消', 'Cancel')}
-            </button>
-            <button
-              className="primary"
-              disabled={
-                (!retry.spec.demo && retry.stamp !== routeStamp) ||
-                !budgetSupported ||
-                budgetPlan.blocked ||
-                !!offlineRoutes.length
-              }
-              onClick={() => void run(retry.spec, retry.source)}
-            >
-              {t('批准并继续', 'Approve and resume')}
-            </button>
-          </div>
-          {!retry.spec.demo && retry.stamp !== routeStamp && (
-            <p role="alert">
-              {t('连接已更改。请取消并重新核对。', 'Connection changed. Cancel and review again.')}
-            </p>
-          )}
-          {!budgetSupported && (
-            <p role="alert">{t('请更新本地服务后再继续。', 'Update the local service to resume.')}</p>
-          )}
-        </Modal>
+      {retry && checkedSpec && (
+        <RetryBudget
+          retry={retry}
+          setRetry={setRetry}
+          checkedSpec={checkedSpec}
+          routeStamp={routeStamp}
+          budgetSupported={budgetSupported}
+          budgetPlan={budgetPlan}
+          budgetStatus={budgetStatus}
+          catalog={catalog}
+          clients={clients}
+          run={run}
+        />
       )}
       {review && (
         <RunReview
@@ -2773,119 +2899,24 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           submit={(backup) => void run(review, undefined, backup)}
         />
       )}
-      {pendingFlow && (
-        <Modal
-          title={t('要保留当前任务内容吗？', 'Keep the current task?')}
-          close={() => setPendingFlow(undefined)}
-        >
-          <p>
-            {t(
-              '这个组合带有任务内容。保留当前内容会沿用未发送的正文和追问上下文，只切换模型和执行设置。',
-              'This preset has its own prompt. Keep your draft and earlier turns to change just the models and execution settings.',
-            )}
-          </p>
-          <div className="actions">
-            <button className="outline" onClick={() => applyFlow(pendingFlow, false)}>
-              {t('使用组合内容', 'Use preset prompt')}
-            </button>
-            <button className="primary" onClick={() => applyFlow(pendingFlow, true)}>
-              {t('保留当前内容', 'Keep my draft')}
-            </button>
-          </div>
-        </Modal>
-      )}
-      {removal && (
-        <Modal
-          title={
-            removal.kind === 'recent'
-              ? removal.flow
-                ? t('从最近移除这个组合？', 'Remove this setup from Recent?')
-                : t('清空最近组合？', 'Clear recent setups?')
-              : removal.run
-                ? t('删除这条记录？', 'Delete this task?')
-                : t('清空所有历史记录？', 'Clear all history?')
-          }
-          close={() => askRemoval(undefined)}
-        >
-          {removal.kind === 'recent' ? (
-            <p>
-              {t(
-                '历史记录和常用组合会保留。下次使用后，搭配会重新出现在「最近」中。',
-                'Your history and presets will stay intact. The setup will return to Recent next time you use it.',
-              )}
-            </p>
-          ) : (
-            <>
-              {removal.run && (
-                <p className="summary">
-                  {question(removal.run).slice(0, 100)}
-                  {question(removal.run).length > 100 && '…'}
-                </p>
-              )}
-              {removal.run && reopensCheckpoint(history, removal.run.id) && (
-                <p>
-                  {t(
-                    '删除这条续跑记录后，可以从上一条未完成记录继续。不会自动调用模型。',
-                    'Deleting this continuation makes its previous checkpoint available again. No models will run automatically.',
-                  )}
-                </p>
-              )}
-              <p>
-                {t('删除后无法恢复。', 'This cannot be undone. ')}
-                {removal.run &&
-                  t(
-                    '由它继续的对话会保留这段问答，需另行删除。',
-                    'Later turns keep their own copy of this exchange. Delete them separately. ',
-                  )}
-                {!removal.run && t('「最近」也会清空。', 'Recent setups will also be cleared. ')}
-                {!removal.run &&
-                  !!unreadableHistory().length &&
-                  t('隔离的记录也将删除。', 'Isolated records will also be deleted. ')}
-                {t('常用组合和已导出的文件不受影响。', 'Presets and exported files will stay intact.')}
-              </p>
-            </>
-          )}
-          <div className="actions">
-            <button className="outline" onClick={() => askRemoval(undefined)}>
-              {t('取消', 'Cancel')}
-            </button>
-            <button className="outline danger" onClick={confirmRemoval}>
-              {removal.kind === 'recent'
-                ? removal.flow
-                  ? t('确认移除', 'Remove')
-                  : t('确认清空', 'Clear')
-                : t('确认删除', 'Delete')}
-            </button>
-          </div>
-        </Modal>
-      )}
-      {confirmStorage && (
-        <Modal
-          title={t('允许保存这份临时内容？', 'Allow saving this temporary content?')}
-          close={() => setConfirmStorage(false)}
-        >
-          <p>
-            {t(
-              '改为普通任务后，本次问题、上文和资料可能写入本机草稿、历史和断点。',
-              'A regular task can save this question, earlier turns and materials in local drafts, history and checkpoints.',
-            )}
-          </p>
-          <div className="actions">
-            <button className="outline" onClick={() => setConfirmStorage(false)}>
-              {t('保持临时', 'Keep temporary')}
-            </button>
-            <button
-              className="primary"
-              onClick={() => {
-                changingDraft()
-                setTemporary(false)
-                setConfirmStorage(false)
-              }}
-            >
-              {t('允许并转为普通任务', 'Allow and switch')}
-            </button>
-          </div>
-        </Modal>
+      {(pendingFlow || removal || confirmStorage) && (
+        <TaskDialogs
+          pendingFlow={pendingFlow}
+          cancelFlow={() => setPendingFlow(undefined)}
+          applyFlow={applyFlow}
+          removal={removal}
+          cancelRemoval={() => askRemoval(undefined)}
+          confirmRemoval={confirmRemoval}
+          history={history}
+          confirmStorage={confirmStorage}
+          storage={(allow) => {
+            if (allow) {
+              changingDraft()
+              setTemporary(false)
+            }
+            setConfirmStorage(false)
+          }}
+        />
       )}
       {library.dialog}
       {message && (
@@ -2926,6 +2957,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       loginPending={loginPending}
       unsaved={!!unsaved}
       pendingCount={items.length}
+      workItems={numbered}
       openPending={() => setPendingOpen(true)}
       temporaryResult={liveTemporary}
       openDraft={
@@ -2935,7 +2967,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           boardKeys.length ||
           (pendingFollowUp && !transientView) ||
           (composing && !temporary) ||
-          (undo && !undo.temporary && queuedUndo) ||
+          parked.some((p) => !p.temporary) ||
           activeInput ||
           ordinaryFollow.length
         )
@@ -2944,7 +2976,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         !!(
           (composing && temporary) ||
           (pendingFollowUp && transientView) ||
-          (undo?.temporary && queuedUndo) ||
+          parked.some((p) => p.temporary) ||
           [...followDrafts.current].some(([id, d]) => transient.current.has(id) && hasContent(d))
         )
       }

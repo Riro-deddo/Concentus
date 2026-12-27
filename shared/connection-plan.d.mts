@@ -4,6 +4,7 @@ type PlannedCall = { index: number; review?: boolean }
 export function connectionPlan(
   spec: Spec,
   available?: (provider: Provider) => number,
+  costs?: { nano?: string }[],
 ): {
   required: PlannedCall[]
   optional: PlannedCall[]
@@ -13,4 +14,8 @@ export function connectionPlan(
     { left: number; required: number; review: number; optional: number; capacity: number }
   >
   maximum: number
+  blockedAt?: number
+  reason?: 'connection' | 'calls' | 'usd'
+  fullUsd?: number
+  prefixUsd?: number
 }

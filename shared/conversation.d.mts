@@ -1,7 +1,13 @@
 import type { Run, Step } from '../src/data'
 type T = (zh: string, en: string) => string
 export type AnswerOption = { id: number; label: string; text: string; provider?: string; model?: string }
-export type ThreadTurn = { question: string; answer: string; answerOptions?: AnswerOption[] }
+export type ThreadTurn = {
+  question: string
+  answer: string
+  answerOptions?: AnswerOption[]
+  references?: number[]
+}
+export function reviewDecision(run: Run): 'pending' | 'accepted' | 'passed' | undefined
 export const maxPrompt: number
 export const maxQuestion: number
 export function question(run: Pick<Run, 'prompt' | 'thread'>): string
@@ -16,6 +22,7 @@ export function threadPrompt(
   prompt: string
   shortened: boolean
   history: ThreadTurn[]
+  references?: (number[] | undefined)[]
   answers: AnswerOption[]
   error?: string
 }

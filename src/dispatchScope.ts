@@ -1,4 +1,5 @@
 import type { Run, Spec, Step } from './data'
+import { t } from './i18n'
 
 // Persistence and history hydration replace Run objects. Retain only the short-lived
 // local run keys, not a second log of recipients, content or file names.
@@ -15,11 +16,42 @@ export function dispatchScope(spec: Spec, step: Step, slot: number) {
     ? (spec.thread.attachmentLengths?.[slot] ?? 0)
     : (step.material?.length ?? 0)
   const own = !!spec.thread?.isolated && (step.material?.length ?? 0) > size
-  const answers = own
-    ? spec.thread?.turns
-        .at(-1)
-        ?.answerOptions?.filter((a) => a.provider === step.provider && a.model === step.model)
-        .map((a) => a.id)
-    : spec.thread?.sharedAnswers
-  return { own, directed: !!size, answers }
+  const turns = spec.thread?.turns ?? []
+  const history = turns.flatMap((turn, i) => {
+    const refs = own
+      ? turn.answerOptions
+          ?.filter((a) => a.provider === step.provider && a.model === step.model)
+          .map((a) => a.id)
+      : (turn.references ?? (i === turns.length - 1 ? spec.thread?.sharedAnswers : undefined))
+    if (spec.thread?.isolated && !(own && refs?.length)) return []
+    return [{ round: i + 1, refs: Array.isArray(refs) ? refs.filter(Number.isSafeInteger) : undefined }]
+  })
+  const counts = spec.materialCounts ?? spec.materialEnds?.map((ends) => ends.length)
+  const shared = spec.sharedMaterial ? counts?.[0] : 0
+  const direct = size && slot >= 0 ? counts?.[slot + 1] : 0
+  const files = shared === undefined || direct === undefined ? undefined : shared + direct
+  const answers = history.at(-1)?.refs
+  return { own, directed: !!size, answers, history, files }
+}
+
+// This renders both sides of the confirmation. No parsing or copying of prose.
+export function scopeDetails({ history, files }: ReturnType<typeof dispatchScope>) {
+  const count = history.reduce((n, { refs }) => n + (refs?.length || 1), 0)
+  const unknown = history.some(({ refs }) => refs?.length === 0)
+  const refs = history.map(
+    ({ round, refs }) =>
+      t('第 ' + round + ' 轮', 'Turn ' + round) +
+      (refs?.length ? ' ' + refs.map((id) => '#' + id).join(', ') : ''),
+  )
+  return [
+    history.length && t(history.length + ' 轮', history.length + (history.length === 1 ? ' turn' : ' turns')),
+    history.length &&
+      (unknown
+        ? t('含截短片段，见预览', 'Includes clipped excerpts, see preview')
+        : t(count + ' 段', count + (count === 1 ? ' excerpt' : ' excerpts'))),
+    t('附件与引用 ', 'Attachments & references ') + (files ?? '—'),
+    history.length > 1 && refs.join(' / '),
+  ]
+    .filter(Boolean)
+    .join(' · ')
 }

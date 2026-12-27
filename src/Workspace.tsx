@@ -940,10 +940,6 @@ export default function Workspace({
   }
   function open(pick: boolean, reopen = false, incoming = carry) {
     if (pending && !expired) return
-    if (noteDraft)
-      return setError(
-        t('请先处理未保存的项目记忆。', 'Resolve unsaved project notes before switching folders.'),
-      )
     void perform('open', async () => {
       const root = reopen
         ? folder?.root
@@ -951,15 +947,30 @@ export default function Workspace({
           ? (await request<{ path: string | null }>('pick')).path
           : path.trim()
       if (!root) return
-      if (folder && root === folder.root && !reopen && !pending && !editing) {
+      const refreshOnly = !!folder && !reopen && !pending
+      if (noteDraft && (!refreshOnly || root !== folder?.root))
+        return setError(
+          t('请先处理未保存的项目记忆。', 'Resolve unsaved project notes before switching folders.'),
+        )
+      const next = await request<Folder>('open', {
+        path: root,
+        replace: !!folder,
+        keepIfSame: refreshOnly,
+        ...(noteDraft && { requireProject: folder?.projectKey }),
+      })
+      // Use the checked directory identity, even after expiry or a service restart.
+      if (refreshOnly && folder?.projectKey && next.projectKey === folder.projectKey) {
+        if (next.id !== folder.id) {
+          setUndo(undefined)
+          setResult(undefined)
+        }
+        setFolder(next)
+        setSelected((paths) => paths.filter((p) => next.files.includes(p)))
+        setPath(next.root)
         setEditing(false)
         setCarry(incoming)
         return
       }
-      const next = await request<Folder>('open', {
-        path: root,
-        replace: !!folder,
-      })
       const sameProject = expired && !!folder?.projectKey && folder.projectKey === next.projectKey
       setPreviousDiff(sameProject ? result.changes : undefined)
       loadFolder(next)
@@ -986,7 +997,17 @@ export default function Workspace({
     if (!entry || !pageVisible || received.current === entry.id) return
     received.current = entry.id
     onEntry?.(entry.id)
-    if (locked || pending || boardBusy || confirm || memory.draft || suggestions || editing || preview) {
+    const mergingNotes = entry.decision && folder && memory.folded && !entry.pick
+    if (
+      locked ||
+      pending ||
+      boardBusy ||
+      confirm ||
+      (memory.draft && !mergingNotes) ||
+      suggestions ||
+      editing ||
+      preview
+    ) {
       setError(
         t(
           '请先完成当前操作或处理待审修改，再从新建任务打开项目。',
@@ -2254,8 +2275,8 @@ export default function Workspace({
           >
             <p>
               {t(
-                '打开目录将清空当前任务和撤销记录。',
-                'Opening a folder clears the current task and undo history.',
+                '重新打开当前目录只刷新文件。切换至其他目录将清空当前任务和撤销记录。',
+                'Reopening this folder refreshes files. Switching folders clears the current task and undo history.',
               )}
             </p>
             {openForm}

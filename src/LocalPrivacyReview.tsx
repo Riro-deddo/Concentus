@@ -497,6 +497,12 @@ export function LocalPrivacyReview({ runs, changed, disabled, protectedId }: Pro
             <summary>
               {t('清理回执', 'Cleanup receipt')} · {receiptItems.length}
             </summary>
+            <p>
+              {t(
+                '仅清理列出的本机副本。已导出的文件和已发送的内容不会被撤回。',
+                'Only the listed local copies are cleared. Exported files and previously sent content remain outside this cleanup.',
+              )}
+            </p>
             <ol className="review-targets" tabIndex={0} aria-label={t('本次清理明细', 'Cleanup details')}>
               {receiptItems.map((label, i) => (
                 <li key={i}>{label}</li>

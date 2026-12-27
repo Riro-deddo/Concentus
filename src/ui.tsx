@@ -102,6 +102,7 @@ type ShellProps = {
   temporaryDraft: boolean
   openDraft: boolean
   pendingCount: number
+  workItems: import('./pendingWork').NumberedItem[]
   openPending: () => void
   loginPending: boolean
   manageStorage: () => void
@@ -539,6 +540,7 @@ export function Shell(p: ShellProps) {
           <UpdatePanel
             {...updates}
             temporaryResult={p.temporaryResult}
+            workItems={p.workItems}
             count={p.pendingCount}
             openPending={() => {
               updates.close()

@@ -475,6 +475,7 @@ export function createConnections({
               )
             },
             force,
+            activity,
           )
       }),
     )

@@ -1,5 +1,5 @@
-import { checkAnswer } from '../shared/answer-checks.mjs'
-import { hasDispatch, dispatchScope } from './dispatchScope'
+import { checkAnswer, unverifiedArithmetic } from '../shared/answer-checks.mjs'
+import { hasDispatch, dispatchScope, scopeDetails } from './dispatchScope'
 import { ChatStream, type SendOrigin } from './ChatStream'
 import { MaterialSummary } from './MaterialSummary'
 import { locale, systemText, t, useLanguage } from './i18n'
@@ -30,7 +30,7 @@ import {
   type Step,
 } from './data'
 import { explainStep, discussionLimit, executionSummary, executionStep, exportRun } from './executionReport'
-import { question } from '../shared/conversation.mjs'
+import { question, reviewDecision } from '../shared/conversation.mjs'
 import { ResumeTask } from './ResumeTask'
 import { UsageSummary } from './UsageSummary'
 import { useExportScope } from './ExportScope'
@@ -59,18 +59,31 @@ function SendReceipt({ run, rows }: { run: Run; rows: Step[] }) {
       !manual &&
       (result.attempted === true ||
         (result.attempted !== false && ['done', 'handoff'].includes(result.status)))
-    if (!attempted && result.status === 'skipped') return []
-    const { answers, directed, own } = dispatchScope(run, step, run.steps.indexOf(step))
-    const status = manual
-      ? t('网页手动操作', 'Manual web step')
-      : attempted
-        ? t('已发起调用', 'Call attempted')
-        : result.attempted === false
-          ? t('未调用', 'Not called')
-          : t('调用状态未知', 'Attempt unconfirmed')
+    if (
+      !attempted &&
+      run.team?.live &&
+      result.status === 'skipped' &&
+      i > run.steps.length &&
+      i < rows.length - 1
+    )
+      return []
+    const scope = dispatchScope(run, step, run.steps.indexOf(step))
+    const { answers, directed, own } = scope
+    const status =
+      result.status === 'skipped' && !attempted
+        ? t('已跳过', 'Skipped')
+        : manual
+          ? t('网页手动操作', 'Manual web step')
+          : attempted
+            ? t('已发起调用', 'Call attempted')
+            : result.attempted === false
+              ? t('未调用', 'Not called')
+              : t('调用状态未知', 'Attempt unconfirmed')
     return [
       <li key={i}>
-        <strong>{display(step)}</strong>
+        <strong>
+          {stageLabel(run, i)} · {display(step)}
+        </strong>
         <div>
           {[
             status,
@@ -81,6 +94,14 @@ function SendReceipt({ run, rows }: { run: Run; rows: Step[] }) {
             attempted && run.thread && !run.thread.isolated && t('对话上文', 'Previous turns'),
             attempted && run.sharedMaterial && t('共享资料', 'Shared material'),
             attempted && directed && t('定向资料', 'Directed material'),
+            attempted && scopeDetails(scope),
+            attempted &&
+              !!result.effectiveTokenLimit &&
+              (result.limitApplied
+                ? t('生效上限 ', 'Effective cap · ')
+                : t('提示预算 ', 'Requested limit · ')) +
+                result.effectiveTokenLimit +
+                ' Token',
           ]
             .filter(Boolean)
             .join(' · ')}
@@ -104,6 +125,17 @@ function SendReceipt({ run, rows }: { run: Run; rows: Step[] }) {
       <ol>{recipients}</ol>
     </details>
   )
+}
+
+function stageLabel(run: Run, index: number) {
+  if (!run.team && !run.reviewInput) return exportStage(run, index)
+  const role =
+    run.mode === 'single' && run.reviewInput
+      ? run.automatic && !index
+        ? t('首答', 'First answer')
+        : t('独立复核', 'Independent review')
+      : exportStage(run, index)
+  return index + 1 + ' · ' + role
 }
 
 function ExecutionLog({ run, rows }: { run: Run; rows: Step[] }) {
@@ -142,7 +174,7 @@ function ExecutionLog({ run, rows }: { run: Run; rows: Step[] }) {
                 <li key={index}>
                   <div className="execution-title">
                     <b>
-                      {exportStage(run, index)} · {display(step)}
+                      {stageLabel(run, index)} · {display(step)}
                     </b>
                     <span>{state}</span>
                   </div>
@@ -342,8 +374,10 @@ type TurnProps = {
 }
 
 function AnswerChecks({ run, item }: { run: Run; item: Result }) {
-  const { checked, failed } = checkAnswer(question(run), item.output ?? '')
-  if (!checked.length) return null
+  const prompt = question(run)
+  const { checked, failed } = checkAnswer(prompt, item.output ?? '')
+  const pendingMath = unverifiedArithmetic(prompt, checked) && t('算式未核验', 'Arithmetic unverified')
+  if (!checked.length) return pendingMath ? <small className="turn-note">{pendingMath}</small> : null
   const labels = {
     json: 'JSON',
     line: t('单行', 'Single line'),
@@ -357,6 +391,7 @@ function AnswerChecks({ run, item }: { run: Run; item: Result }) {
         : t('本地校验通过 · ', 'Local checks passed · ')}
       {(failed.length ? failed : checked).map((k) => labels[k]).join(' / ')}
       {t('（仅检查列出的项目）', ' (listed checks only)')}
+      {pendingMath && ' · ' + pendingMath}
     </small>
   )
 }
@@ -784,6 +819,7 @@ export function Results({
   temporary,
   active,
   entryPoint,
+  acceptReview,
   edit,
   saveFlow,
   resumeProps,
@@ -796,6 +832,7 @@ export function Results({
   temporary?: boolean
   run: Run
   active: boolean
+  acceptReview: () => void
   edit: () => void
   saveFlow: () => void
   resumeProps: { clients: Client[]; native: boolean; teamSupported: boolean; execute: (spec: Spec) => void }
@@ -836,6 +873,7 @@ export function Results({
   const editLabel = t('重新编辑', 'Edit task')
   const saveLabel = t('保存为常用组合', 'Save as preset')
   const exportLabel = t('导出', 'Export')
+  const decision = !active && reviewDecision(run)
   return (
     <div className={'conversation' + (compare ? ' compare' : '') + (run.mode === 'single' ? ' solo' : '')}>
       <ChatStream id={run.id} active={active} origin={entryPoint} composer={followUp}>
@@ -881,6 +919,33 @@ export function Results({
             </div>
           )}
 
+          {(decision === 'pending' || decision === 'accepted') && (
+            <section className="review-disposition" role="status">
+              <strong>
+                {t('调用已完成 · 复核稿未通过本地验收', 'Call completed · Review did not pass local checks')}
+              </strong>
+              {decision === 'accepted' ? (
+                <p>{t('已由你采用。校验记录保持不变。', 'Accepted by you. Check results are unchanged.')}</p>
+              ) : (
+                <>
+                  <p>
+                    {t(
+                      '你可以修改任务或保留完整记录。明确采用后，才会把复核稿作为最终回答导出或带入追问。',
+                      'Edit the task or keep the full record. Accept the review explicitly to use it for answer-only export or follow-up.',
+                    )}
+                  </p>
+                  <button type="button" className="outline" onClick={edit}>
+                    {editLabel}
+                  </button>
+                  {!unsaved && !run.resumedBy && (
+                    <button type="button" className="outline" onClick={acceptReview}>
+                      {t('仍采用复核稿', 'Accept review anyway')}
+                    </button>
+                  )}
+                </>
+              )}
+            </section>
+          )}
           <footer className="chat-activity">
             <div className="line conversation-bar">
               <h1>

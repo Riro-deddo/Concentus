@@ -722,11 +722,33 @@ test('a transport loss keeps the reserved call on later steps of the same approv
   await clients.connect(key())
   await save({ ...secure, maxCalls: 1 })
   const run = runBody(read().settings.revision)
+  const probe = { steps: run.steps, apiApproval: run.apiApproval }
+  assert.deepEqual(await api('/api/connection-plan', probe), { ready: true })
+  assert.deepEqual(await api('/api/connection-plan', probe), { ready: true })
+  const spent = await api(
+    '/api/connection-plan',
+    {
+      ...probe,
+      apiApproval: { ...run.apiApproval, prior: { anthropic: 1 } },
+    },
+    400,
+  )
+  assert.match(spent.error, /调用上限.*剩余 0 次/)
+  assert.equal(calls.length, 0)
   const first = await api('/api/run', run)
   assert.match(first, /"apiCalls":\{"anthropic":1\}/)
   await api('/api/run', run, 400)
   const second = await api('/api/run', { ...run, apiApproval: { ...run.apiApproval, part: 1 } }, 400)
   assert.match(second.error, /调用上限.*剩余 0 次/)
+  const stale = await api(
+    '/api/connection-plan',
+    {
+      ...probe,
+      apiApproval: { ...run.apiApproval, part: 1 },
+    },
+    400,
+  )
+  assert.match(stale.error, /调用上限.*剩余 0 次/)
   const preview = await api('/api/budget-preview', {
     ...run,
     apiPrior: { anthropic: 1 },

@@ -44,7 +44,7 @@ export function useBudgetPlan(spec?: Spec | null, apiPrior?: Record<string, numb
     }
   }
   // Keep the local display copy of the thread out of all server requests.
-  const { thread, ...body } = spec ?? {}
+  const { thread, materialCounts, ...body } = spec ?? {}
   const preview = usePlan<{ budget: BudgetSummary; stamp: string }>(
     'budget-preview',
     !invalid && spec?.limits ? { ...body, apiPrior } : undefined,

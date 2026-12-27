@@ -20,7 +20,61 @@ function raw(id: string) {
     return null
   }
 }
-const tracked = (id: string) => id === 'compose' || id.startsWith('follow:') || id.startsWith('workspace:')
+const tracked = (id: string) =>
+  id === 'compose' || id.startsWith('compose:') || id.startsWith('follow:') || id.startsWith('workspace:')
+let indexed: string[] | undefined
+function changed() {
+  indexed = undefined
+  window.dispatchEvent(new Event('concentus:draft-index'))
+}
+
+// Keep the original expiry and checked payload. Never copy another tab's revision,
+// or promote a memory-only draft just because the preference has been enabled.
+export function moveComposer(from: string, target: string, checkPending: () => void) {
+  if (!draftsEnabled()) return
+  const before = raw(from)
+  if (writes.has(from)) {
+    releaseDraft(from)
+    checkPending()
+  } else if (before && before === revisions.get(from)) {
+    try {
+      if (raw(target) !== null) throw new Error()
+      localStorage.setItem(prefix + target, before)
+      revisions.set(target, before)
+      releaseDraft(from)
+    } catch {
+      window.dispatchEvent(new Event('concentus:draft-error'))
+    }
+  }
+}
+
+// The sidebar reads keys only. Opening a row reads the draft through the normal expiry check.
+function index() {
+  if (indexed) return indexed
+  try {
+    if (draftsEnabled())
+      return (indexed = Object.keys(localStorage)
+        .filter((key) => key.startsWith(prefix + 'follow:') || key.startsWith(prefix + 'compose:'))
+        .map((key) => key.slice(prefix.length)))
+  } catch {
+    /* Draft storage can be unavailable. */
+  }
+  return (indexed = [])
+}
+function watchIndex(sync: () => void) {
+  const refresh = (event: StorageEvent) => {
+    if (event.key === null || event.key.startsWith(prefix) || event.key === preferenceKey) changed()
+  }
+  window.addEventListener('storage', refresh)
+  window.addEventListener('concentus:draft-index', sync)
+  return () => {
+    window.removeEventListener('storage', refresh)
+    window.removeEventListener('concentus:draft-index', sync)
+  }
+}
+export function useDraftIndex(): string[] {
+  return useSyncExternalStore(watchIndex, index)
+}
 export function readLocalDraft<T>(id: string) {
   const before = raw(id)
   const value = cache()?.read(id) as T | undefined
@@ -37,6 +91,8 @@ function cancelWrite(id: string) {
 export function forgetDraftWrite(id: string) {
   cancelWrite(id)
   revisions.delete(id)
+  // Linked cleanup removes the record synchronously after cancelling its writer.
+  if (indexed?.includes(id)) queueMicrotask(changed)
 }
 export async function flushDrafts() {
   while (writes.size) await Promise.all([...writes.values()].map((job) => job.flush()))
@@ -88,6 +144,7 @@ export function releaseDraft(id: string) {
   cancelWrite(id)
   if (revisions.has(id) && raw(id) === revisions.get(id)) cache()?.drop(id)
   revisions.delete(id)
+  changed()
 }
 // Associate a submitted draft with the interrupted run, never the other way
 // around: backups, execution requests and history contain no draft metadata.
@@ -97,7 +154,12 @@ export function submittedDraft(id: string, task: string, source?: string) {
   try {
     const candidates = source
       ? Object.keys(localStorage)
-          .filter((key) => key === prefix + 'compose' || key.startsWith(prefix + 'follow:'))
+          .filter(
+            (key) =>
+              key === prefix + 'compose' ||
+              key.startsWith(prefix + 'compose:') ||
+              key.startsWith(prefix + 'follow:'),
+          )
           .map((key) => key.slice(prefix.length))
       : [id]
     for (const key of candidates) {
@@ -118,6 +180,7 @@ export function submittedDraft(id: string, task: string, source?: string) {
         if (raw(key) !== marked) return
         cache()?.drop(key)
         if (revisions.get(key) === marked) revisions.delete(key)
+        changed()
         return key
       }
     }
@@ -135,6 +198,7 @@ export function saveLocalDraft(id: string, value: unknown) {
   if (local.save(id, value)) {
     if (tracked(id)) revisions.set(id, raw(id))
     if (!expiry) refreshDrafts()
+    else changed()
     return true
   }
   window.dispatchEvent(new Event('concentus:draft-error'))
@@ -146,6 +210,7 @@ export function draftChanged() {
 export function setDraftPreference(on: boolean) {
   if (!cache()?.setEnabled(on)) return false
   if (!on) clearDrafts()
+  changed()
   window.dispatchEvent(new Event('concentus:draft-preference'))
   return true
 }
@@ -187,6 +252,7 @@ function refreshDrafts() {
   expiry = 0
   try {
     const next = cache()?.sweep()
+    changed()
     for (const key of revisions.keys()) if (raw(key) === null) revisions.delete(key)
     if (next !== undefined)
       expiry = window.setTimeout(refreshDrafts, Math.min(7 * 86400000, Math.max(1, next - Date.now())))

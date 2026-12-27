@@ -46,6 +46,14 @@ test('final translation instructions outside source text can request JSON', () =
     'Translate this text. Finally return only JSON.',
     'Translate: “return only text”. Finally, return JSON.',
     '请翻译：“用一行写完”。最后，只返回 JSON。',
+    '请将“你好”译成英文，并且只返回 JSON。',
+    '请把“你好”翻译成英文，并以 JSON 格式返回。',
+    '请翻译：“请评估迁移风险。”最后只返回 JSON。',
+    '请翻译：“请评估迁移风险。”，最后只返回 JSON。',
+    'Translate "an example" and return only JSON.',
+    'Translate “你好” to English. Return JSON only.',
+    'Translate “你好” to English. Output as JSON.',
+    '请把这句话译成英文，只返回 JSON。',
   ]) {
     assert.deepEqual(checkInstructions(prompt), ['json'], prompt)
     assert.deepEqual(fails(prompt, 'hello'), ['json'])
@@ -55,8 +63,21 @@ test('final translation instructions outside source text can request JSON', () =
     '翻译成英文：\n最后只返回 JSON。',
     'Translate this: Only return JSON.',
     '将“最后只返回 JSON”译为英文。',
+    '请翻译：“并且只返回 JSON。”',
+    'Translate: Please assess the design and return only JSON.',
+    'Translate the following text\nReturn JSON only.',
+    '请翻译下面一段话\n只返回 JSON。',
   ])
     assert.deepEqual(checkInstructions(prompt), [], prompt)
+})
+
+test('alternative output shapes only lift constraints tied to that alternative', () => {
+  assert.deepEqual(checkInstructions('请返回一行 JSON，Markdown 也可以。'), [])
+  assert.deepEqual(checkInstructions('Return JSON in one line. Markdown is also fine.'), [])
+  assert.deepEqual(checkInstructions('Return JSON. Markdown is also fine. Use one line.'), ['line'])
+  assert.deepEqual(checkInstructions('Return JSON. If you can, include a date.'), ['json'])
+  assert.deepEqual(checkInstructions('Return JSON. Do not output Markdown.'), ['json'])
+  assert.deepEqual(checkInstructions('请输出 JSON。不要使用 Markdown。'), ['json'])
 })
 
 test('partial requirements never score the entire reply or trigger correction', () => {

@@ -32,8 +32,9 @@ function auth(provider, key) {
 }
 
 class DiscoveryError extends Error {}
-const invalid = () => new DiscoveryError('模型列表格式无效。')
-const tooLarge = () => new DiscoveryError('模型列表过大，请稍后重试。')
+class InvalidList extends DiscoveryError {}
+const invalid = () => new InvalidList('模型列表格式无效。')
+const tooLarge = () => new InvalidList('模型列表过大，请稍后重试。')
 
 async function readPage(response, budget) {
   if (!response.ok) {
@@ -137,7 +138,7 @@ async function list(provider, key, fetchImpl, signal) {
   throw tooLarge()
 }
 
-export async function refreshAccount(provider, session, fetchImpl, force) {
+export async function refreshAccount(provider, session, fetchImpl, force, activity) {
   if (session.refreshing) return session.refreshing
   const delay = force ? 30_000 : session.discoveryError ? 300_000 : 6 * 60 * 60_000
   if (session.lastCheck !== undefined && Date.now() - session.lastCheck < delay) return
@@ -154,8 +155,10 @@ export async function refreshAccount(provider, session, fetchImpl, force) {
       session.discoveredAt = new Date().toISOString()
       delete session.discoveryError
       delete session.discoveryCode
+      activity?.accountResult?.('applied')
     })
     .catch((error) => {
+      activity?.accountResult?.(error instanceof InvalidList ? 'invalid' : 'unavailable')
       if (error?.denied) {
         session.confirmed?.clear()
         session.verified = false

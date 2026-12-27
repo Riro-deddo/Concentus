@@ -1,6 +1,30 @@
 import { verifiedTrace, visibleSources } from './review-trace.mjs'
 import { annotations, materialsFor } from './annotations.mjs'
 
+// When one position is a substring of its opposite, require an occurrence
+// outside that opposing quote. Check the clipped transcript, never hidden text.
+export function statementPosition(text, quote, opposite) {
+  if (!opposite || !quote) return text.indexOf(quote)
+  const nested = opposite.includes(quote)
+  let offset = 0
+  while (offset < text.length) {
+    const i = text.indexOf(quote, offset)
+    if (i < 0) break
+    // These tests also cover partially overlapping excerpts from a longer
+    // opposing sentence. Do not attribute "12 orders" to "112 orders".
+    const prefix = text.slice(Math.max(0, i - 20), i)
+    const suffix = text[i + quote.length] ?? ''
+    const negated = /(?:不|未|别|否|无|\b(?:never|not|no|don['’]t|won['’]t))\s*$/iu.test(prefix)
+    const partialNumber = (/\d$/.test(prefix) && /^\d/.test(quote)) || (/\d$/.test(quote) && /\d/.test(suffix))
+    const start = Math.max(0, i + quote.length - opposite.length)
+    const enclosing = nested ? text.slice(start, i + opposite.length).indexOf(opposite) : -1
+    if (enclosing >= 0) offset = start + enclosing + opposite.length
+    else if (negated || partialNumber) offset = i + 1
+    else return i
+  }
+  return -1
+}
+
 function timeline(run, sources) {
   const { steps, team, results } = run
   const stages = []
@@ -75,8 +99,10 @@ export function evidenceReport(run) {
     end = rows.length - 1
   const speaker = (i) => (i - 1) % n
   const round = (i) => Math.floor((i - 1) / n)
-  const origins = (text) =>
-    sources.filter((s) => s.text.includes(text) && rows[s.index].output.includes(text)).map((s) => s.index)
+  const origins = (text, opposite) =>
+    sources
+      .filter((s) => statementPosition(s.text, text, opposite) >= 0 && rows[s.index].output.includes(text))
+      .map((s) => s.index)
   function saw(previous, current) {
     if (current === end) return true
     if (current <= n || current === previous) return false
@@ -119,13 +145,17 @@ export function evidenceReport(run) {
 
   const items = trace.map((entry) => {
     const { basis, counter, before, after, ...item } = entry
-    const hits = origins(item.quote)
+    const hits = origins(item.quote, counter)
+    if (hits.length) item.index = hits[0]
     // A later reply repeating both positions must not erase a disagreement
     // that is attributable to two different initial speakers.
     const first = hits.filter((i) => i <= n)
     const parties = new Set((first.length ? first : hits).map(speaker))
-    const counterOrigins = counter ? origins(counter).filter((i) => !parties.has(speaker(i))) : []
-    if (counterOrigins.length) item.counter = counter
+    const counterOrigins = counter ? origins(counter, item.quote).filter((i) => !parties.has(speaker(i))) : []
+    if (counter) {
+      item.counter = counter
+      if (!hits.length || !counterOrigins.length) item.uncertainAttribution = true
+    }
     const references = []
     function cite(text, id, index) {
       const found = references.find((ref) => ref.id === id && ref.text === text)

@@ -141,8 +141,9 @@ previous_release() {
 previous_release 0.31.1 159b50b689706437eb736d97cf7329f96d6b125f9ba467f33d7ce80e778ab32a
 previous_release 0.33.11 10436bd7b6cf86ee3cd2efa4b58932db466789fa0ae08eaf7f21bb8c8e0cd279
 previous_release 0.33.12 98cad85590bb3ef7b19e4fb2118a0ed6f96f7be1092a5e9a620096928816fc1d
+previous_release 0.33.13 cfd279ae057f26d5f4a760a52b24c3b2546f884267d3f87d2c82a88ed325b1ab
 round=0
-for previous in 0.0.1 0.0.1 0.31.1 0.33.11 0.33.12; do
+for previous in 0.0.1 0.0.1 0.31.1 0.33.11 0.33.12 0.33.13; do
   round=$((round + 1))
   python3 - "$out/../desktop/macos/test-update.sh" "$stage" "$version" "$saved" "$round" "$previous" <<'PY'
 import os, signal, subprocess, sys

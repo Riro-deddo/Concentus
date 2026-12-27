@@ -46,6 +46,7 @@ export function attachToSpec(draft: Draft, spec: Spec) {
   if (!draft.materials?.some((m) => m.to)) return
   const { direct, sharedMaterial, materialEnds } = allocateMaterials(draft.materials, draft.selected)
   if (spec.team?.independent) spec.materialEnds = materialEnds
+  spec.materialCounts = materialEnds.map((items) => items.length)
   if (sharedMaterial) spec.sharedMaterial = sharedMaterial
   spec.steps = spec.steps.map((s, i) => (direct[i] ? { ...s, material: direct[i] } : s))
 }

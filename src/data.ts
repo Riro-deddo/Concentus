@@ -358,6 +358,8 @@ export type Spec = {
   routing?: 'direct' | 'review' | 'complex'
   sharedMaterial?: string
   materialEnds?: number[][]
+  // Local counts only. No additional attachment names or text in receipts.
+  materialCounts?: number[]
   limits?: import('../shared/budget-controls.mjs').BudgetLimits
   thread?: Thread
   resume?: import('../shared/relay-checkpoint.mjs').CheckpointPart[]
@@ -368,6 +370,7 @@ export type Spec = {
   steps: Step[]
   demo: boolean
   handoff?: boolean
+  relayPrefix?: boolean
   team?: {
     independent?: boolean
     auto?: boolean
@@ -418,6 +421,7 @@ export type Run = Spec & {
   apiCalls?: Record<string, number>
   correctionChecks?: import('../shared/answer-checks.mjs').AnswerCheck[]
   reviewInput?: 'guided' | 'original'
+  acceptedReview?: true
   selection?: {
     rank?: number
     tied?: boolean
@@ -805,6 +809,9 @@ export function decodeHistory(value: unknown) {
       (r.resumedBy === undefined || typeof r.resumedBy === 'string') &&
       typeof r.prompt === 'string' &&
       Array.isArray(r.steps) &&
+      (r.materialCounts === undefined ||
+        (Array.isArray(r.materialCounts) &&
+          r.materialCounts.every((n: number) => Number.isSafeInteger(n) && n >= 0))) &&
       validMaterials(r) &&
       (r.prior === undefined || validTotals(r.prior)) &&
       [r.demo, r.hiddenFromRecent, r.interrupted, r.handoff].every(
@@ -831,6 +838,9 @@ export function decodeHistory(value: unknown) {
             (turn: Thread['turns'][number]) =>
               typeof turn?.question === 'string' &&
               typeof turn.answer === 'string' &&
+              (turn.references === undefined ||
+                (Array.isArray(turn.references) &&
+                  turn.references.every((id) => Number.isSafeInteger(id) && id > 0))) &&
               (!turn.answerOptions ||
                 (Array.isArray(turn.answerOptions) &&
                   turn.answerOptions.every(
@@ -854,6 +864,8 @@ export function decodeHistory(value: unknown) {
           typeof s.model === 'string' &&
           (s.instruction === undefined || typeof s.instruction === 'string'),
       ) &&
+      (r.acceptedReview === undefined ||
+        (r.acceptedReview === true && r.mode === 'single' && !!r.reviewInput)) &&
       (r.reviewInput === undefined ||
         (r.mode === 'single' && (r.reviewInput === 'guided' || r.reviewInput === 'original'))) &&
       (r.correctionChecks === undefined ||

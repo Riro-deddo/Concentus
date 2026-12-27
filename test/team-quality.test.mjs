@@ -107,6 +107,7 @@ test('offline replay compares the same tasks, stays under budget and preserves t
   assert.equal(find('anchor', 'independent').claims[0].after, 'right')
   assert.equal(find('direct', 'auto').calls, 1)
   assert.equal(find('supported', 'auto').calls, 3)
+  assert.equal(find('supported', 'auto').matchedDocuments, 1)
   assert.equal(find('late', 'auto').models, 3)
   assert.ok(find('unsupported', 'independent').challenges > 0)
   assert.ok(find('unsupported', 'auto').challenges > 0)

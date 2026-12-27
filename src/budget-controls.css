@@ -1,4 +1,5 @@
 .budget-control,
+.connection-budget,
 .budget-report {
   min-width: 0;
   color: var(--muted);
@@ -7,7 +8,8 @@
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
 }
-.budget-control {
+.budget-control,
+.connection-budget {
   margin-block: 12px;
   padding: 10px 14px;
   border: 1px solid var(--line);
@@ -25,6 +27,7 @@
   display: none;
 }
 .budget-control strong,
+.connection-budget strong,
 .budget-report strong {
   color: var(--ink);
   font-weight: 600;
@@ -89,9 +92,17 @@
   padding-top: 8px;
 }
 .connection-budget > div small {
+  overflow-wrap: anywhere;
   width: 100%;
   font-size: 0.8rem;
   text-align: end;
+}
+.connection-budget > div .model-cap {
+  text-align: start;
+  font-variant-numeric: tabular-nums;
+}
+.connection-budget > footer {
+  overflow-wrap: anywhere;
 }
 .connection-budget > footer .outline {
   padding: 5px 10px;

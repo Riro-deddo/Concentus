@@ -2,15 +2,15 @@
 
 **One local workspace for multiple AI models.** Compare independent answers, let a team discuss a proposal, or hand unfinished work to the next model.
 
-Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://github.com/RS0077) · [简体中文](README.md#中文) · [User guide](docs/guide.en.md) · [Release notes](https://github.com/Riro-deddo/Concentus/releases/latest)
+Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://github.com/RS0077) · [Simplified Chinese](README.md#chinese) · [User guide](docs/guide.en.md) · [Release notes](https://github.com/Riro-deddo/Concentus/releases/latest)
 
-**v0.33.13 · Reserve the final review and return to unfinished work**
+**v0.33.14 · Recover drafts, check recipients and choose which answer to accept**
 
-- **Check the budget first.** Models on one connection share its allowance. If the first answer and final review need two calls and only one remains, the run stops before sending. Optional discussion cannot spend the review reserve.
-- **Return to pending work.** Open **Pending work** in the sidebar or update panel to resume follow-ups, revisit the original board, find a temporary answer or finish workspace and project notes. Temporary content stays in this window. Export anything you need before restarting.
-- **Check what happened.** Send receipts show attempted recipients and quoted answer numbers. Cleanup receipts keep the preview numbers and link drafts to their source. Sync counts distinguish queued, cancelled, completed and failed operations. An attempt does not confirm delivery.
+- **Keep unfinished work.** Find a previous draft in **Pending work** even after Undo disappears. Review temporary answers, linked follow-ups and exports before restarting. Temporary content stays in this window.
+- **See what each model receives.** If two models reply three times each and you share all turns, each gets six excerpts. Check turns and attachments before confirming, then match each attempt to the send receipt.
+- **Check budgets and answers.** Resume and relay check the remaining allowance first. Disputed views keep both passages. If automatic review still fails, edit the task, retry the review or accept the draft explicitly.
 
-[Release notes](docs/releases/v0.33.13.md#english) · [Previous release](docs/releases/v0.33.12.md) · [Evaluation](docs/quality.md)
+[Release notes](docs/releases/v0.33.14.md#english) · [Previous release](docs/releases/v0.33.13.md#english) · [Evaluation](docs/quality.md)
 
 ![Concentus task editor with model selection, lead and reviewer roles, discussion options and a call budget](docs/workbench-en.png)
 

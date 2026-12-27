@@ -64,6 +64,15 @@ export function createApiDispatch(clients, { steps, language, used = {}, onReser
     plan(spec) {
       const plan = connectionPlan(spec, available)
       for (const [provider, { required, left }] of plan.routes) requireCalls(provider, required, left)
+      if (plan.reason === 'connection')
+        throw new BudgetError(
+          t(
+            '接力第 ' + (plan.blockedAt + 1) + ' 棒的连接额度不足。请缩短接力或调整限额。本次未发送任务。',
+            'Connection allowance runs out at relay step ' +
+              (plan.blockedAt + 1) +
+              '. Shorten the relay or adjust the limit. No calls sent.',
+          ),
+        )
       return plan
     },
     // Only use this check for a fixed plan. Optional speakers and conditional

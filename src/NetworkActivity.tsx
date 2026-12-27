@@ -13,6 +13,8 @@ export type NetworkSnapshot = {
         canceled?: string
         finished?: string
         failed?: boolean
+        application?: 'applied' | 'invalid' | 'unavailable'
+        appliedAt?: number
       }
     >
   >
@@ -153,7 +155,7 @@ export function SyncPermissions({
                       canceled > 0 && t('启动前取消 ', 'Canceled before start ') + canceled,
                       finished > 0 &&
                         failures !== undefined &&
-                        t('正常结束 ', 'Completed ') + (finished - failures),
+                        t('请求正常结束 ', 'Requests completed ') + (finished - failures),
                       !!failures && t('失败 ', 'Failed ') + failures,
                     ]
                       .filter(Boolean)
@@ -173,9 +175,31 @@ export function SyncPermissions({
                       {t('最近结束 · ', 'Last finished · ') +
                         initiatorLabel(receipt.finished) +
                         ' · ' +
-                        (receipt.failed ? t('失败', 'Failed') : t('正常结束', 'Completed'))}
+                        (receipt.failed ? t('失败', 'Failed') : t('请求正常结束', 'Request completed'))}
                     </small>
                   )}
+                  {receipt?.application && (
+                    <small>
+                      {t('最近一次 API 列表处理 · ', 'Latest API list processing · ')}
+                      {receipt.application === 'applied'
+                        ? t('解析成功，已应用', 'Parsed and applied')
+                        : receipt.application === 'invalid'
+                          ? t('列表无效，未应用', 'Invalid list, not applied')
+                          : t('未取得完整列表，未应用', 'List unavailable, not applied')}
+                    </small>
+                  )}
+                  {!!receipt?.appliedAt && (
+                    <small>
+                      {t('上次成功应用 · ', 'Last applied · ')}
+                      {new Date(receipt.appliedAt).toLocaleString(undefined, {
+                        dateStyle: 'short',
+                        timeStyle: 'short',
+                      })}
+                    </small>
+                  )}
+                  <small>
+                    {t('请求结束并不代表数据已更新。', 'A completed request does not confirm an update.')}
+                  </small>
                   <small>{t('已发起不代表对方已收到内容。', 'Dispatch does not confirm delivery.')}</small>
                 </details>
               )}

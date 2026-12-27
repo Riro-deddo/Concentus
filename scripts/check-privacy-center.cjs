@@ -72,7 +72,7 @@ async function permissions(browser, locale) {
     assert.match(receipt, zh ? /最近入队 · 用户操作/ : /Last queued · User action/)
     assert.match(receipt, zh ? /最近结束 · 后台 · 失败/ : /Last finished · Background · Failed/)
     assert.match(receipt, zh ? /启动前取消 1/ : /Canceled before start 1/)
-    assert.match(receipt, zh ? /正常结束 1/ : /Completed 1/)
+    assert.match(receipt, zh ? /请求正常结束 1/ : /Requests completed 1/)
     assert.match(receipt, zh ? /失败 1/ : /Failed 1/)
     await l('.pause-all').click()
     await panel

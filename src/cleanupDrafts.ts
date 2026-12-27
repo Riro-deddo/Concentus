@@ -22,7 +22,7 @@ export type DraftPlan = {
   retry?: { nonce?: string; reviewed: ReadonlyMap<string, string> }
 }
 export function draftKind(key: string): DraftKind | undefined {
-  if (key === composeKey) return 'compose'
+  if (key === composeKey || key.startsWith(composeKey + ':')) return 'compose'
   if (key.startsWith(followPrefix)) return 'follow'
   if (key.startsWith(draftPrefix + 'workspace:')) return 'workspace'
 }
@@ -49,7 +49,7 @@ export function readReceipt(value: unknown): Receipt | undefined {
 }
 export function draftParent(key: string, raw: string | null) {
   if (key.startsWith(followPrefix)) return key.slice(followPrefix.length)
-  if (key !== composeKey || !raw) return
+  if (draftKind(key) !== 'compose' || !raw) return
   try {
     const value = JSON.parse(raw)?.value
     if (value?.context === 'thread' && typeof value.source === 'string') return value.source as string
@@ -68,10 +68,19 @@ export function detachedDraft(raw: string) {
   }
   return JSON.stringify(record)
 }
+export function composerParents() {
+  const parents = new Map<string, string>()
+  for (const key of Object.keys(localStorage)) {
+    if (draftKind(key) !== 'compose') continue
+    const parent = draftParent(key, localStorage.getItem(key))
+    if (parent) parents.set(key, parent)
+  }
+  return parents
+}
 export function orphanDraftKeys(rows: { id: string }[]) {
   const ids = new Set(rows.map((r) => r.id))
   return Object.keys(localStorage).filter((key) => {
-    const parent = draftParent(key, key === composeKey ? localStorage.getItem(key) : null)
+    const parent = draftParent(key, draftKind(key) === 'compose' ? localStorage.getItem(key) : null)
     return parent !== undefined && !ids.has(parent)
   })
 }

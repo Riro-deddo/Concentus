@@ -284,6 +284,7 @@ async function check() {
       assert.equal(await el('.ws-memory-editor textarea').inputValue(), 'unsaved project note')
       assert.doesNotMatch(await page.evaluate(() => JSON.stringify(localStorage)), /unsaved project note/)
       await click('.ws-memory-cancel')
+      await click('.ws-memory-discard')
       await el('.pending-work-link').waitFor({ state: 'detached' })
       await click('.update-notice')
       await el('.update-panel button.primary:enabled').waitFor()

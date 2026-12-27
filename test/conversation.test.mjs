@@ -159,3 +159,20 @@ test('context sent on later turns excludes every omitted answer and does not dup
     history = context.history
   }
 })
+test('failed automatic reviews stay out of answer exports and new context until adopted', () => {
+  const rejected = {
+    mode: 'single',
+    automatic: true,
+    reviewInput: 'guided',
+    prompt: 'Return only JSON.',
+    results: [
+      { status: 'done', output: 'first' },
+      { status: 'done', output: 'second' },
+    ],
+  }
+  for (const run of [rejected, { ...rejected, automatic: false, results: rejected.results.slice(1) }]) {
+    assert.equal(finalAnswer(run, label), '')
+    assert.equal(continueThread(run, label, t), undefined)
+    assert.equal(finalAnswer({ ...run, acceptedReview: true }, label), 'second')
+  }
+})

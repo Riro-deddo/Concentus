@@ -15,7 +15,7 @@ import { safeToStore } from './privacyGate'
 import { Modal } from './ui'
 import './project-memory.css'
 
-type Draft = { notes: string; previous: string; excerpt: boolean }
+type Draft = { notes: string; previous: string; excerpt: boolean; incoming?: string }
 export type ProjectSettings = Pick<ProjectProgress, 'speed' | 'mode'>
 export type TaskStats = Omit<ProjectProgress, 'time' | 'status' | 'restoredAt'>
 
@@ -144,7 +144,10 @@ export function useProjectMemory(projectKey: string | undefined, recipients: rea
 
   function open(summary?: string) {
     fold(false)
-    if (draft && draft.notes !== draft.previous) return
+    if (draft && draft.notes !== draft.previous) {
+      if (summary) edit({ ...draft, incoming: summaryDraft('', summary) })
+      return
+    }
     if (issue === 'stale') setIssue(undefined)
     const previous = record.notes
     edit({ previous, notes: summary ? summaryDraft(previous, summary) : previous, excerpt: !!summary })
@@ -216,8 +219,15 @@ export function ProjectMemory({ memory, locked, pending, count, reuse }: Props) 
     shared,
   } = memory
   const [clearing, setClearing] = useState(false)
+  const [discarding, setDiscarding] = useState(false)
+  const dirty = !!draft && draft.notes !== draft.previous
+  const incoming = draft?.incoming
+  const appended = draft && incoming ? [draft.notes, incoming].filter(Boolean).join('\n\n') : ''
   function close() {
-    memory.edit(undefined)
+    // Closing the dialog also cancels any in-flight save check.
+    memory.edit(dirty && draft ? { ...draft, incoming: undefined } : undefined)
+    memory.fold(dirty)
+    setDiscarding(false)
     setClearing(false)
   }
   const title = t('项目记忆', 'Project memory')
@@ -293,7 +303,73 @@ export function ProjectMemory({ memory, locked, pending, count, reuse }: Props) 
       {draft && !memory.folded && (
         <Modal title={title} close={close}>
           <div className="ws-memory-editor">
-            {clearing ? (
+            {discarding ? (
+              <>
+                <p>
+                  {t(
+                    '放弃未保存的项目笔记？此操作无法撤销。',
+                    'Discard unsaved project notes? This cannot be undone.',
+                  )}
+                </p>
+                <div className="actions">
+                  <button className="outline" onClick={() => setDiscarding(false)}>
+                    {t('取消', 'Cancel')}
+                  </button>
+                  <button
+                    className="danger ws-memory-discard"
+                    onClick={() => {
+                      memory.edit(undefined)
+                      setDiscarding(false)
+                    }}
+                  >
+                    {t('确认放弃', 'Confirm discard')}
+                  </button>
+                </div>
+              </>
+            ) : incoming !== undefined ? (
+              <>
+                <p>
+                  {t(
+                    '项目笔记已有未保存的修改。选择如何加入摘录，取消会保留原稿。',
+                    'You have unsaved project notes. Choose how to use this excerpt or cancel to keep your draft.',
+                  )}
+                </p>
+                <div className="ws-memory-preview">
+                  <strong>{t('当前草稿', 'Current draft')}</strong>
+                  <pre>{draft.notes}</pre>
+                  <strong>{t('新增摘录', 'Incoming excerpt')}</strong>
+                  <pre>{incoming || t('未找到可加入的摘录。', 'No usable excerpt found.')}</pre>
+                </div>
+                {appended.length > maxProjectNotes && (
+                  <small role="alert">
+                    {t('剩余空间不足，请先缩短草稿。', 'Shorten your draft to make room for this excerpt.')}
+                  </small>
+                )}
+                <div className="actions">
+                  <button className="outline" onClick={() => memory.edit({ ...draft, incoming: undefined })}>
+                    {t('取消', 'Cancel')}
+                  </button>
+                  <button
+                    className="outline ws-memory-replace"
+                    disabled={!incoming}
+                    onClick={() =>
+                      memory.edit({ ...draft, notes: incoming, excerpt: true, incoming: undefined })
+                    }
+                  >
+                    {t('替换草稿', 'Replace draft')}
+                  </button>
+                  <button
+                    className="primary ws-memory-append"
+                    disabled={!incoming || appended.length > maxProjectNotes}
+                    onClick={() =>
+                      memory.edit({ ...draft, notes: appended, excerpt: true, incoming: undefined })
+                    }
+                  >
+                    {t('追加到草稿', 'Append to draft')}
+                  </button>
+                </div>
+              </>
+            ) : clearing ? (
               <>
                 <p>
                   {t(
@@ -416,7 +492,11 @@ export function ProjectMemory({ memory, locked, pending, count, reuse }: Props) 
                       {t('稍后继续', 'Continue later')}
                     </button>
                   )}
-                  <button className="outline ws-memory-cancel" onClick={close}>
+                  <button
+                    className="outline ws-memory-cancel"
+                    disabled={memory.checking}
+                    onClick={() => (dirty ? setDiscarding(true) : close())}
+                  >
                     {draft.notes !== draft.previous ? t('放弃修改', 'Discard changes') : t('取消', 'Cancel')}
                   </button>
                   <button

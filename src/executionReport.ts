@@ -1,5 +1,5 @@
 import { policyLabels } from './catalog'
-import { question, finalAnswer } from '../shared/conversation.mjs'
+import { question, finalAnswer, reviewDecision } from '../shared/conversation.mjs'
 import type { Scope } from './ExportScope'
 import { usageMarkdown } from './UsageSummary'
 import { traceMarkdown } from './ReviewTrace'
@@ -285,6 +285,13 @@ export async function exportRun(run: Run, scope: Scope = 'full') {
         t('## 先前回答', '## Earlier answer') + '\n\n' + turn.answer,
       ]),
       question(run),
+      reviewDecision(run) === 'pending' &&
+        t(
+          '复核结果未通过本地验收，尚未采用。',
+          'Review did not pass local checks and has not been accepted.',
+        ),
+      reviewDecision(run) === 'accepted' &&
+        t('用户已明确采用未通过本地验收的复核稿。', 'User accepted this review despite local check results.'),
       run.team?.callBudget && t('总调用预算 ', 'Call budget · ') + discussionLimit(run) + t(' 次', ' calls'),
       run.tokenLimit && t('每棒申请预算 ', 'Requested per step · ') + run.tokenLimit + t(' Token', ' tokens'),
       !run.demo && '## ' + t('执行记录', 'Execution log'),

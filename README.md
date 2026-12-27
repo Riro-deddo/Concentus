@@ -2,19 +2,19 @@
 
 [中文](#中文)　·　[English](#english)
 
-<a id="中文"></a>
+<a id="中文"></a><a id="chinese"></a>
 
 **在本机连接多个 AI 模型，比较回答、分工讨论，或让下一个模型接着写。**
 
 共同开发者 [Riro-deddo](https://github.com/Riro-deddo) & [RS0077](https://github.com/RS0077) · [下载](#download) · [使用手册](docs/guide.md) · [所有版本](https://github.com/Riro-deddo/Concentus/releases)
 
-**v0.33.13 · 先给终审留好额度，离开页面也能接着做**
+**v0.33.14 · 找回草稿，看清发给谁，决定采用哪份回答**
 
-- **先看预算。** 两个型号共用一个连接时，调用次数一起算。如果首答和终审至少需要两次、连接只剩一次，任务会在发送前停下。可选讨论不能用掉终审的预留额度。
-- **找回未完成的事。** 从侧栏或更新面板打开「待处理内容」，继续追问、回到原留言板、查看临时回答，或处理工作区和项目记忆草稿。临时内容只在当前窗口保留，重启前请先导出需要的内容。
-- **核对操作结果。** 发送回执列出本轮调用对象和引用的回答编号。清理回执沿用预览编号，标明关联草稿归属。同步记录把排队、取消、完成和失败分开。发起调用不代表对方已经收到。
+- **留住未发内容。** 新建任务后，即使撤销提示消失，仍可在「待处理内容」找回原稿。重启前逐项核对临时回答、关联追问和导出进度。临时内容仅保留在当前窗口。
+- **看清发送范围。** 两个模型各答三轮，再选择共享全部上文，每位接收者会看到六段回复。确认前核对轮次和附件，执行后按步骤对照发送回执。
+- **先看预算，再验收。** 续跑和接力先检查剩余额度。分歧面板保留正反双方原文。自动复核仍未通过时，可重新编辑、重试复核或明确采用。
 
-[本版更新说明](docs/releases/v0.33.13.md) · [上一版](docs/releases/v0.33.12.md) · [质量评测](docs/quality.md)
+[本版更新说明](docs/releases/v0.33.14.md) · [上一版](docs/releases/v0.33.13.md) · [质量评测](docs/quality.md)
 
 ![和声工作台，可选择模型、分工与调用预算](docs/workbench.png)
 
@@ -191,15 +191,15 @@ Copyright © 2026 [Riro-deddo](https://github.com/Riro-deddo)
 
 **One local workspace for multiple AI models.** Compare independent answers, let a team discuss a proposal, or hand unfinished work to the next model.
 
-Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://github.com/RS0077) · [中文](#中文) · [User guide](docs/guide.en.md) · [Release notes](https://github.com/Riro-deddo/Concentus/releases/latest)
+Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://github.com/RS0077) · [Chinese](#chinese) · [User guide](docs/guide.en.md) · [Release notes](https://github.com/Riro-deddo/Concentus/releases/latest)
 
-**v0.33.13 · Reserve the final review and return to unfinished work**
+**v0.33.14 · Recover drafts, check recipients and choose which answer to accept**
 
-- **Check the budget first.** Models on one connection share its allowance. If the first answer and final review need two calls and only one remains, the run stops before sending. Optional discussion cannot spend the review reserve.
-- **Return to pending work.** Open **Pending work** in the sidebar or update panel to resume follow-ups, revisit the original board, find a temporary answer or finish workspace and project notes. Temporary content stays in this window. Export anything you need before restarting.
-- **Check what happened.** Send receipts show attempted recipients and quoted answer numbers. Cleanup receipts keep the preview numbers and link drafts to their source. Sync counts distinguish queued, cancelled, completed and failed operations. An attempt does not confirm delivery.
+- **Keep unfinished work.** Find a previous draft in **Pending work** even after Undo disappears. Review temporary answers, linked follow-ups and exports before restarting. Temporary content stays in this window.
+- **See what each model receives.** If two models reply three times each and you share all turns, each gets six excerpts. Check turns and attachments before confirming, then match each attempt to the send receipt.
+- **Check budgets and answers.** Resume and relay check the remaining allowance first. Disputed views keep both passages. If automatic review still fails, edit the task, retry the review or accept the draft explicitly.
 
-[Release notes](docs/releases/v0.33.13.md#english) · [Previous release](docs/releases/v0.33.12.md) · [Evaluation](docs/quality.md)
+[Release notes](docs/releases/v0.33.14.md#english) · [Previous release](docs/releases/v0.33.13.md#english) · [Evaluation](docs/quality.md)
 
 ![Concentus task editor with model selection, lead and reviewer roles, discussion options and a call budget](docs/workbench-en.png)
 

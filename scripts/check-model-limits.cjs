@@ -689,6 +689,13 @@ async function checkReservations(browser, locale) {
       assert.equal(run.budget.calls, 4)
       assert.equal(run.budget.reservedUsd, 0.0212)
       assert.equal(run.results.at(-1).output, 'Reviewed')
+      await page.locator('.send-receipt summary').click()
+      await page.locator('.execution-log summary').click()
+      await page.locator('.execution-log .execution-title b').first().waitFor()
+      const stages = await page.locator('.send-receipt li strong').allInnerTexts()
+      assert.equal(new Set(stages).size, 4)
+      assert.match(stages.at(-1), zh ? /检验与汇总/ : /Review and synthesis/)
+      assert.deepEqual(stages, await page.locator('.execution-log .execution-title b').allInnerTexts())
       assert.deepEqual(
         run.steps.map(({ provider, model }) => ({ provider, model })),
         steps,
@@ -720,12 +727,157 @@ async function checkReservations(browser, locale) {
   }
 }
 
+// Exercise the actual confirmation modal and the durable history under
+// connection-only caps. No live account, local files or external requests.
+async function checkRelayAndResume(browser, locale) {
+  const { createApp } = await import('../server/http.mjs')
+  const zh = locale === 'zh-CN'
+  const next = { ...router, model: 'example/fast' }
+  for (const relay of [true, false]) {
+    const steps = relay ? [router, next, local] : [local, router]
+    const maxCalls = relay ? 1 : 2
+    const settings = { revision: 'dry-run', enabled: false, maxCalls, maxOutput: 2048 }
+    const requests = [],
+      errors = [],
+      previews = []
+    const models = [router.model, next.model]
+    const app = createApp({
+      discover: async () => [
+        client(local),
+        { ...client(router), models, verifiedModels: models, apiStatus: settings },
+      ],
+      quote: (model) => ({
+        model,
+        context: 10000,
+        inputPrice: 1,
+        outputPrice: 2,
+        outputLimit: model === next.model ? 768 : 512,
+      }),
+      apiSettings: () => ({ settings }),
+      apiLimits: () => ({ calls: maxCalls, outputTokens: 2048 }),
+      connectionRevision: () => settings.revision,
+      async invoke({ provider, model, outputLimit }) {
+        requests.push({ provider, model, outputLimit })
+        if (relay) return { text: 'Part one.', limited: true }
+        if (requests.length === 1)
+          return JSON.stringify({
+            tasks: [
+              { id: 1, task: 'First' },
+              { id: 2, task: 'Second' },
+            ],
+          })
+        if (requests.length === 4) throw Error('Interrupted final review')
+        return 'Draft ' + provider
+      },
+    })
+    const page = await browser.newPage({ locale, reducedMotion: 'reduce', serviceWorkers: 'block' })
+    page.setDefaultTimeout(12000)
+    page.on('pageerror', (e) => errors.push(e.message))
+    try {
+      app.listen(0, '127.0.0.1')
+      await once(app, 'listening')
+      const base = 'http://127.0.0.1:' + app.address().port + '/'
+      await page.route('**/*', (route) => {
+        const request = route.request()
+        if (!request.url().startsWith(base)) {
+          errors.push('Unexpected request')
+          return route.abort()
+        }
+        if (request.url().endsWith('/api/connection-plan')) previews.push(request.postDataJSON())
+        return route.continue()
+      })
+      const preset = {
+        id: 'caps',
+        name: 'Limits',
+        prompt: 'Compare the two draft plans.',
+        steps,
+        mode: relay ? 'relay' : 'parallel',
+        demo: false,
+        updatedAt: Date.now(),
+        ...(relay ? { tokenLimit: 1024 } : { lead: 0, reviewer: 1, live: true, rounds: 1, callBudget: 4 }),
+      }
+      await page.addInitScript(
+        (flow) => localStorage.setItem('concentus:flows:v1', JSON.stringify([flow])),
+        preset,
+      )
+      await page.goto(base)
+      await page.locator('.service .on').waitFor({ state: 'attached' })
+      await page.getByTitle(preset.name, { exact: true }).click()
+      await page.locator('button.send-task').click()
+      const dialog = page.locator('dialog[open]')
+      const budget = dialog.locator('.connection-budget')
+      const confirm = dialog.locator('.confirm-actions .primary')
+      await budget
+        .locator('.model-cap')
+        .filter({ hasText: relay ? /#1.*512/ : /#2.*512/ })
+        .waitFor()
+      assert.match(await budget.innerText(), /2048/)
+      if (relay) {
+        assert.match(await budget.innerText(), /#2.*768/)
+        assert.match(
+          await budget.innerText(),
+          zh ? /完整接力 3 次.*可执行 1 次/ : /Full relay · 3 calls.*Reachable · 1 call/,
+        )
+        assert.equal(await confirm.isDisabled(), true)
+        await budget.locator('.relay-prefix').click()
+        await budget
+          .locator('.model-cap')
+          .filter({ hasText: /#1.*512/ })
+          .waitFor()
+        assert.equal(await budget.locator('.model-cap').count(), 1)
+      }
+      assert.equal(requests.length, 0)
+      await confirm.click()
+      const history = () => page.evaluate(() => JSON.parse(localStorage.getItem('concentus:history:v1')))
+      if (relay) {
+        await page.locator('.resume-relay button').first().waitFor()
+        const [run] = await history()
+        assert.equal(run.steps.length, 1)
+        assert.equal(run.results[0].effectiveTokenLimit, 512)
+        assert.equal(run.results[0].exhausted, true)
+        assert.deepEqual(requests, [{ ...router, outputLimit: 512 }])
+      } else {
+        await page.locator('.resume-task button').click()
+        await dialog
+          .locator('.error')
+          .filter({ hasText: zh ? /剩余 0 次/ : /remaining 0/ })
+          .waitFor()
+        assert.equal(await dialog.locator('.resume-confirm').isDisabled(), true)
+        const stored = await history()
+        assert.equal(stored.length, 1)
+        assert.equal(stored[0].resumedBy, undefined)
+        assert.equal(stored[0].apiCalls.openrouter, 2)
+        assert.equal(requests.length, 4)
+      }
+      assert.ok(previews.length)
+      assert.ok(
+        previews.every(
+          (p) =>
+            !p.prompt && !p.resume && !p.resumeTeam && !p.sharedMaterial && p.steps.every((s) => !s.material),
+        ),
+      )
+      assert.deepEqual(errors, [])
+    } finally {
+      await page.close()
+      app.emit('shutdown')
+      app.closeAllConnections()
+      app.close()
+    }
+  }
+  console.log(
+    'PASS',
+    locale,
+    'ordered opt-in relay prefix, per-model caps and exhausted resume without history changes',
+  )
+}
+
 async function main() {
   const browser = await chromium.launch({ channel: 'chrome' })
   try {
     await checkLargeRecovery(browser)
     for (const locale of ['zh-CN', 'en-US']) {
       await checkReservations(browser, locale)
+      await checkRelayAndResume(browser, locale)
       await checkAdmission(browser, locale)
       await run(browser, locale)
     }

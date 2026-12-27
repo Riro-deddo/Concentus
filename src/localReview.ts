@@ -3,6 +3,7 @@ import { forgetDraftWrite } from './draftStorage'
 import { inspectRetained, inspectExportFile } from './retainedPrivacy'
 import {
   composeKey,
+  composerParents,
   draftKind,
   draftParent,
   draftPrefix,
@@ -208,14 +209,14 @@ export function prepareRemoval(review: Review, picks: Set<number>, linked: boole
   let detach =
     !!review.retry &&
     [...picks].some((i) => review.report[i].draftKey === composeKey && review.report[i].orphan)
-  if (!drafts.has(composeKey) && ids.size) {
-    const original = localStorage.getItem(composeKey)
-    const source = draftParent(composeKey, original)
-    if (source && ids.has(source)) {
-      if (review.drafts.has(composeKey) && review.drafts.get(composeKey) !== original)
+  if (ids.size) {
+    for (const [key, source] of composerParents()) {
+      if (drafts.has(key) || !ids.has(source)) continue
+      const original = localStorage.getItem(key)
+      if (review.drafts.has(key) && review.drafts.get(key) !== original)
         throw new HistoryConflict()
-      drafts.set(composeKey, original)
-      detach = true
+      drafts.set(key, original)
+      if (key === composeKey) detach = true
     }
   }
   if (protectedId && ids.has(protectedId)) throw new HistoryConflict()

@@ -976,7 +976,11 @@ export async function workflow(
 ) {
   const t = translator(spec.language)
   const { mode, steps, team, tokenLimit } = spec
-  if (!Array.isArray(steps) || steps.length < 2) throw Error('请至少选择 2 个模型。')
+  if (
+    !Array.isArray(steps) ||
+    steps.length < (mode === 'relay' && tokenLimit && spec.relayPrefix === true ? 1 : 2)
+  )
+    throw Error('请至少选择 2 个模型。')
   if (mode === 'parallel') {
     if (![team?.lead, team?.reviewer].every((i) => Number.isInteger(i) && i >= 0 && i < steps.length))
       throw Error('请从参与模型中选择主模型和检验模型。')

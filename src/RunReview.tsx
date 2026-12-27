@@ -18,7 +18,7 @@ import type { Catalog } from './catalog'
 import { t } from './i18n'
 import { Modal } from './ui'
 import { BudgetControls, RelayLimitPreview } from './BudgetControls'
-import { ConnectionBudget, planConnections } from './ConnectionBudget'
+import { ConnectionBudget, planConnections, useReservations } from './ConnectionBudget'
 import { TokenEstimate } from './TokenEstimate'
 import { MaterialSummary } from './MaterialSummary'
 import { ApiSummary, outboundFields } from './ApiSummary'
@@ -90,7 +90,20 @@ export default function RunReview({
   const leadMissing = !!review.team && !only.includes(review.steps[review.team.lead])
   const localPlan = review.team?.auto ? 1 : 0
   const calls = runRows(review).slice(localPlan)
-  const reservations = planConnections(review, clients)
+  const backupRoute = backup && planConnections(review, clients).routes.get(backup.provider)
+  const backupCapped = !!backupRoute && backupRoute.left <= backupRoute.required
+  const approvedBackup =
+    allowCorrection &&
+    !backupCapped &&
+    !review?.limits &&
+    backup &&
+    routeAvailable(
+      backup,
+      clients.find((c) => c.id === backup.provider),
+    )
+      ? backup
+      : undefined
+  const reservations = useReservations(review, clients, undefined, approvedBackup)
   // Reserve opening, proposals and review before counting optional replies in each channel.
   const legacyEnglish = review?.language === 'en' && !englishService
   const fixed = review?.team?.live
@@ -109,19 +122,6 @@ export default function RunReview({
       cascading(review) ||
       (review.automatic && hasInputs(review)))
   const proposedPlan = review?.automatic ? plan : undefined
-  const backupRoute = backup && reservations.routes.get(backup.provider)
-  const backupCapped = !!backupRoute && backupRoute.left <= backupRoute.required
-  const approvedBackup =
-    allowCorrection &&
-    !backupCapped &&
-    !review?.limits &&
-    backup &&
-    routeAvailable(
-      backup,
-      clients.find((c) => c.id === backup.provider),
-    )
-      ? backup
-      : undefined
   const recipients = review ? [...review.steps, ...(approvedBackup ? [approvedBackup] : [])] : []
   const texts = outboundFields({ spec: review, steps: recipients }).map((f) => f.text)
   const decision = useDecision(missing.length || review.demo ? [] : texts)
@@ -162,9 +162,10 @@ export default function RunReview({
       )
     return diff
   })
-  const manual = calls.filter((s) => isWeb(s.provider)).length
-  const fixedManual = fixed.filter((s) => isWeb(s.provider)).length
-  const manualCount = Math.min(manual, budget - fixed.length + fixedManual)
+  const reachable = review.tokenLimit ? calls.slice(0, budget) : calls
+  const manual = reachable.filter((s) => isWeb(s.provider)).length
+  const fixedManual = review.tokenLimit ? manual : fixed.filter((s) => isWeb(s.provider)).length
+  const manualCount = review.tokenLimit ? manual : Math.min(manual, budget - fixed.length + fixedManual)
   const autoCount = Math.min(calls.length - manual, budget - fixedManual) + (approvedBackup ? 1 : 0)
   return (
     <Modal
@@ -391,6 +392,14 @@ export default function RunReview({
               onChange={(limits) => setReview({ ...review, limits })}
             />
           )}
+          {review.limits && !review.demo && (
+            <small>
+              {t(
+                '本机服务使用任务内容估算预算，确认前不会调用模型。',
+                'The local service uses task content to estimate the budget. Models are called only after confirmation.',
+              )}
+            </small>
+          )}
           {budgetStatus}
           <ConnectionBudget
             spec={review}
@@ -399,7 +408,13 @@ export default function RunReview({
             reservedUsd={budgetPlan.plan?.budget.reservedUsd}
             trim={setReview}
           />
-          <RelayLimitPreview spec={review} budget={budgetPlan.plan?.budget} items={catalog?.items} />
+          <RelayLimitPreview
+            spec={review}
+            budget={budgetPlan.plan?.budget}
+            items={catalog?.items}
+            policies={reservations.policies}
+            clients={clients}
+          />
           {review.team && (
             <div className="run-plan">
               <span>

@@ -4,6 +4,7 @@ import type { TraceEntry } from './review-trace.mjs'
 export type Citation = TraceEntry & {
   origins: number[]
   counterOrigins: number[]
+  uncertainAttribution?: boolean
   basisOrigins: number[]
   matches: number[]
   references: { id: number; text: string; indices: number[] }[]
@@ -31,6 +32,7 @@ export type Evidence = {
   drafts: number
   routes: number
   sources: number
+  promptIds?: number[]
   passages: number
   unknownSources: boolean
   stages: Stage[]
@@ -38,3 +40,4 @@ export type Evidence = {
 }
 
 export function evidenceReport(run: Run): Evidence | undefined
+export function statementPosition(text: string, quote: string, opposite?: string): number

@@ -1,7 +1,7 @@
 import { contentKey } from './discussion-stop.mjs'
 export { noNewPoints } from './discussion-stop.mjs'
 import { originalTask } from './relay.mjs'
-import { annotations, emptyIssue, materialsFor } from './annotations.mjs'
+import { annotation, annotations, emptyIssue, materialsFor, reportLines } from './annotations.mjs'
 export { emptyIssue }
 
 export function publicationRules(t) {
@@ -55,8 +55,8 @@ export function finalCheck(t) {
 // These signals only prioritize a check or withhold an unqualified vote.
 // No text heuristic can establish either truth or agreement.
 export function hasConcern(report) {
-  const text = report
-    .split('\n')
+  const text = [...reportLines(report)]
+    .map(({ line }) => line)
     .filter((line) => !emptyIssue(line))
     .join('\n')
   return /未决|尚未解决|待核实|无法核实|仍有保留|存疑|证据不足|依据不足|不同意|不赞同|反对|有分歧|不确定|\b(?:open issues?|unresolved|unverified|uncertain|unsure|disagree|dispute|insufficient evidence|cannot (?:verify|confirm)|not convinced|i object|object to|(?:do not|don['’]t) agree)\b/iu.test(
@@ -77,18 +77,17 @@ function citesInput(draft, inputs) {
 // An identical title above two different recommendations is not a reason
 // to skip checks. Ignore only lines consisting entirely of a citation.
 function body(report) {
-  return report
-    .trim()
-    .split('\n')
-    .slice(1)
-    .map((line) => line.trim())
-    .filter(
-      (line) =>
-        line &&
-        !emptyIssue(line) &&
-        !/^(?:(?:依据|evidence)[:：] *)?["“「][^"“”「」]{12,180}["”」]$/iu.test(line),
-    )
-    .join('\n')
+  const quotes = []
+  const lines = []
+  for (const { raw, line } of reportLines(report.trim().split('\n').slice(1).join('\n'))) {
+    if (emptyIssue(line)) continue
+    const entry = annotation(line)
+    if (entry?.type === 'source') quotes.push(entry.text)
+    // Code is not an annotation, but two different implementations must
+    // never collapse into agreement just because both replies use fences.
+    else if (raw.trim()) lines.push(raw.trimEnd())
+  }
+  return { text: lines.join('\n'), quotes: quotes.join('\n') }
 }
 
 export function focusDrafts(drafts, { prompt, sharedMaterial, steps, materialEnds }) {
@@ -101,29 +100,14 @@ export function focusDrafts(drafts, { prompt, sharedMaterial, steps, materialEnd
     const minority = Math.min(...counts.values())
     return { target: drafts[claims.findIndex((key) => counts.get(key) === minority)].id }
   }
-  // Use the evidence panel's parser for both source annotations and exact
-  // body matches. A prompt-only task can cite a supplied passage directly.
-  const inputs = materialsFor(
-    sharedMaterial || steps.some((s) => s.material)
-      ? { steps, sharedMaterial, materialEnds }
-      : { steps, sharedMaterial: prompt },
-  )
+  const inputs = materialsFor({ prompt, steps, sharedMaterial, materialEnds })
   const unsupported = drafts.find((m) => m.shortened || !citesInput(m, inputs))
   if (unsupported) return { target: unsupported.id }
-  const first = body(drafts[0].report)
-  const different = drafts.find((m) => body(m.report) !== first)
+  const bodies = drafts.map((m) => body(m.report))
+  const different = drafts.find((_, i) => bodies[i].text !== bodies[0].text)
   if (different) return { target: different.id }
   // Identical headings do not establish that two different times, amounts
   // or conditions in the cited lines agree. Leave that decision to review.
-  const evidence = (report) =>
-    report
-      .trim()
-      .split(/\r?\n/)
-      .slice(1)
-      .map((line) => line.trim())
-      .filter((line) => line && !emptyIssue(line))
-      .join('\n')
-  const firstEvidence = evidence(drafts[0].report)
-  const other = drafts.find((draft) => evidence(draft.report) !== firstEvidence)
+  const other = drafts.find((_, i) => bodies[i].quotes !== bodies[0].quotes)
   return other ? { target: other.id, differentQuotes: true } : { matchingCitations: true }
 }

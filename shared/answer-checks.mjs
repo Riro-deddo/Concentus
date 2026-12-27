@@ -29,6 +29,7 @@ function lengthLimit(clause) {
 
 function normalizeMath(text) {
   return text
+    .replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
     .replaceAll('\\times', '*')
     .replaceAll('\\div', '/')
     .replace(/[×·]/g, '*')
@@ -93,7 +94,7 @@ function calculate(text) {
     return [a, b]
   }
   const result = expression(0)
-  return result && pos === source.length ? { value: result, operations } : undefined
+  return result && pos === source.length ? { value: result, operations, source } : undefined
 }
 
 function equality(left, right) {
@@ -107,28 +108,35 @@ function equality(left, right) {
   return a * d === c * b
 }
 
+const expressionInText = /\d[\s)]*[-+*/]\s*[-+(\d]/
+
 function directCalculation(prompt) {
-  if (prompt.length > 320 || /^\d{4}[-/]\d\d?[-/]\d\d?$/.test(prompt)) return
-  const [question, ...rest] = normalizeMath(prompt).split(/[，。！？?；;!\n]|[,.](?!\d)/)
+  const normalized = normalizeMath(prompt)
+  const target = expressionInText.test(normalized)
+  if (/^\d{4}[-/]\d\d?[-/]\d\d?$/.test(normalized)) return
+  if (prompt.length > 320)
+    return target ? { ambiguous: true } : undefined
+  const [question, ...rest] = normalized.split(/[，。！？?；;!\n]|[,.](?!\d)/)
   const expr = question
     .replace(
-      /^(?:请|帮我)?(?:计算|求值|算一下|求|what is|calculate|compute|evaluate|solve)?\s*[:：]?\s*/i,
+      /^(?:(?:请问|请[你您]?|麻烦您?|帮我|帮忙|能否|可否|能不能|please\b|(?:could|can|would) you\b|help me\b)\s*){0,5}(?:计算|求值|算|求|what is|calculate|compute|evaluate|solve)?(?:一下)?\s*[:：]?\s*/i,
       '',
     )
     .replace(/(?:等于多少|是多少|=)?\s*[?？。]?\s*$/, '')
   const direct = calculate(expr)
-  if (!direct?.operations) return
+  if (!direct?.operations) return target ? { ambiguous: true } : undefined
   // Separate presentation instructions from the expression. A second
   // mathematical question makes the target ambiguous, never award a point
   // merely because an unrelated equation in the answer happens to be true.
   for (const part of rest) {
     const clause = part.trim()
     if (!clause) continue
+    if (expressionInText.test(clause)) return { ambiguous: true }
     if (
       !lineRequest.test(clause) &&
       !jsonRequest.test(clause) &&
       !jsonOnly.test(clause) &&
-      !/^(?:请|最后|只需?|仅需?){0,4}(?:写|给出?|返回|输出|回复)?(?:最终)?(?:数字|答案|结果)|^(?:不要|无需|不用)(?:解释|过程|步骤)|^(?:(?:please|just|only|return|write|output|give|show|the|final)\s+){0,7}(?:answer|result|number|no explanation)\b/i.test(
+      !/^(?:请|最后|只需?|仅需?){0,4}(?:写|给[出我]?|返回|输出|回复)?(?:一个|最终)?(?:数字|答案|结果)|^(?:不要|无需|不用)(?:解释|过程|步骤)|^(?:(?:please|just|only|return|write|output|give|show|a|the|final)\s+){0,7}(?:answer|result|number|no explanation)\b/i.test(
         clause,
       )
     )
@@ -154,9 +162,14 @@ function arithmetic(prompt, answer, direct) {
     if (sides.length !== 2) return
     const left = calculate(sides[0])
     if (!left?.operations) return
-    const [a, b] = left.value
-    const [c, d] = direct.value
-    if (a * d !== b * c) return
+    // Equal values alone are insufficient: 2 × 2 is not the submitted 2 + 2.
+    // Permit redundant parentheses around the complete expression.
+    const expression = (source) => {
+      while (source.startsWith('(') && source.endsWith(')') && calculate(source.slice(1, -1)))
+        source = source.slice(1, -1)
+      return source
+    }
+    if (expression(left.source) !== expression(direct.source)) return
     return equality(direct, calculate(sides[1]))
   }
   // Ignore code and quotes. Verify only standalone equalities with a numeric RHS.
@@ -198,6 +211,15 @@ const ambiguous =
 const negated =
   /别(?:再|给|用|输出|返回|写|回复|生成)|不要|不必|无需|禁止|避免|不用|不得|不想|不需要|不应该|不允许|不能|\b(?:do not|don['’]t|never|avoid|without (?:using |returning |outputting )?json|no need to|not required|not to)\b/i
 
+// Alternatives are often given in the following clause. Apply this only to
+// explicit permissions or preferences, never to "do not use Markdown".
+const formatChoice =
+  /(?:也(?:可以|可|接受|允许)|还可以|优先|尽量|建议使用)\s*(?:用|使用|输出|返回|给出|为)?\s*(?:纯文本|文本|文字|表格|markdown|csv|json)|(?:纯文本|文本|文字|表格|其他格式|markdown|csv|json)\s*(?:格式)?\s*(?:也可以|也行|也可|均可|都可以|优先)|\b(?:markdown|csv|plain text|text|other formats?|json)\s+(?:is |are )?(?:also )?(?:fine|ok(?:ay)?|allowed|accepted|acceptable|optional|preferred)\b|\b(?:you (?:may|can) also|alternatively|feel free to)\s+(?:use|return|output|provide)\s+(?:plain text|markdown|csv|json)\b/iu
+
+const translation = /翻译|译成|译为|\b(?:translate|translation)\b/i
+const finalDirection = /^(?:最后|最终|成品|译文|finally\b|for (?:the )?final (?:output|answer)\b)\s*/i
+const continuation = /^(?:并且?|然后|随后|接着|and\b|then\b)\s*/i
+
 function instructions(prompt) {
   const keys = new Set()
   const jsonTypes = new Set()
@@ -206,7 +228,9 @@ function instructions(prompt) {
   const text = prompt
     .replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
     .replace(/不(?:可以|能|可|得|要)(超过|少于|多于|低于)/g, '不$1')
-    .replace(/(?:[：:]\s*)?(?:“[^“”]*”|‘[^‘’]*’|「[^「」]*」|"[^"]*"|'[^'\n]*'|\x60[^\x60\n]+\x60)/g, ' ')
+    .replace(/(?:[：:]\s*)?(?:“[^“”]*”|‘[^‘’]*’|「[^「」]*」|"[^"]*"|'[^'\n]*'|\x60[^\x60\n]+\x60)/g, '\ufffc')
+    // A closing quote delimits its source even without adjacent punctuation.
+    .replace(/\ufffc[ \t]*(?=最后|最终|并且?|随后|然后|\b(?:finally|and|then)\b)/gi, '\ufffc，')
     .replace(/(最后|最终|finally\b)\s*[,，]\s*/gi, '$1 ')
     // Keep a comma before an explicit alternative within the same clause.
     .replace(/[，,]\s*(?=或(?:者)?|\bor\b)/gi, ' ')
@@ -218,6 +242,10 @@ function instructions(prompt) {
     /(?:再|然后|另起|接着|随后|另外|并且?)\s*(?:请|再)?(?:列|给|写|说明|解释|分析|附|补充|输出|返回|提供|分段)|\b(?:then|and|also|followed by)\s+(?:please\s+)?(?:list|give|add|write|explain|summari[sz]e|describe|provide|return|output|append|show|[a-z]+ bullet points?)\b/i
   let parts = false
   let source = false
+  let translating = false
+  let optionalFormat = false
+  let standaloneLine = false
+  let closedSource = false
   for (const line of text.split(/\r\n?|\n/)) {
     if (/^\s*(?:~~~|\x60\x60\x60)/.test(line)) {
       fenced = !fenced
@@ -229,26 +257,29 @@ function instructions(prompt) {
       /(摘要|概要|标题|字段|正文|\b(?:summary|title|abstract|heading))\s*[,，]\s*(?=\d|不超过|最多|限|at most|up to)/gi,
       '$1 ',
     )
+    const quoted = labeled.includes('\ufffc')
     for (const part of labeled.split(/(?<=[?？])|[。；，;！!]|[,.](?!\d)/)) {
-      let clause = part.trim()
+      let clause = part.replaceAll('\ufffc', ' ').trim()
       if (literalTask.test(clause)) {
         literal = true
-        // After a source delimiter the pasted text may itself look like
-        // an instruction. Never re-interpret it as an output constraint.
+        translating = translation.test(clause)
+        closedSource ||= quoted
+        // An unquoted payload after a source delimiter may contain arbitrary
+        // directions. A quoted payload was removed with its delimiter above.
         source = source || /[:：]/.test(clause)
-        continue
+        const tail = translating && !source && clause.match(
+          /(?:翻译|译成|译为|\btranslate\b).*?(?:并且?|最后|最终|然后|随后|\b(?:and|then|finally)\s+)(.+)$/i,
+        )
+        if (!tail) continue
+        clause = tail[1].trim()
       }
       if (literal) {
-        if (
-          source ||
-          !/^(?:最后|最终|成品|译文|finally\b|for (?:the )?final (?:output|answer)\b)/i.test(clause)
-        )
-          continue
-        clause = clause.replace(
-          /^(?:最后|最终|成品|译文|finally\b|for (?:the )?final (?:output|answer)\b)\s*/i,
-          '',
-        )
+        if (source || (!translating && !finalDirection.test(clause))) continue
+        clause = clause.replace(continuation, '').replace(finalDirection, '')
       }
+      const jsonClause = /json\b/i.test(clause)
+      const preference = jsonClause && /\b(?:if you can|if available|preferably)\b/i.test(clause)
+      if ((preference || formatChoice.test(clause)) && !negated.test(clause)) optionalFormat = true
       if (/(?:或|任选|均可|都可以)/.test(clause)) continue
       if (ambiguous.test(clause) || negated.test(clause.replace(/\bdo not exceed\b/gi, ''))) continue
       // "Extract fields and return JSON" states the final format. "Return
@@ -274,15 +305,26 @@ function instructions(prompt) {
         if (/json\s*(?:对象|objects?\b)/i.test(clause)) jsonTypes.add('object')
       }
       if (!partLabel.test(clause)) {
-        if (lineRequest.test(clause) && !lineChoice.test(clause)) keys.add('line')
+        if (lineRequest.test(clause) && !lineChoice.test(clause)) {
+          keys.add('line')
+          if (!jsonClause) standaloneLine = true
+        }
         const limit = lengthLimit(clause)
-        if (limit) limits.push(limit)
+        if (limit) limits.push({ ...limit, jsonClause })
       }
       if (/算式|计算(?!机|器)|列式|求和|\b(?:calculate|compute|arithmetic|equation)\b/i.test(clause))
         keys.add('arithmetic')
     }
+    // A new line after an unbounded translation request can itself be the
+    // source. Do not treat its contents as directions for the final output.
+    if (translating && !closedSource) source = true
   }
-  if (limits.length === 1) keys.add('length')
+  if (optionalFormat) {
+    keys.delete('json')
+    if (!standaloneLine) keys.delete('line')
+  }
+  const applicable = limits.filter((limit) => !optionalFormat || !limit.jsonClause)
+  if (applicable.length === 1) keys.add('length')
   if (keys.has('line') && /第[二2]行(?:写|输出|说明|返回)|\b(?:on |in )?(?:the )?second line\b/i.test(text))
     parts = true
   if (keys.has('json') && /另附|附上(?:一段)?(?:解释|说明)|\bappend (?:an? )?explanation\b/i.test(text))
@@ -295,7 +337,7 @@ function instructions(prompt) {
   if (direct?.operations) keys.add('arithmetic')
   return {
     keys,
-    limit: limits[0],
+    limit: applicable[0],
     direct,
     literal,
     jsonType: jsonTypes.size === 1 ? [...jsonTypes][0] : undefined,
@@ -305,6 +347,12 @@ function instructions(prompt) {
 export function checkInstructions(prompt) {
   if (typeof prompt !== 'string' || prompt.length > 12000) return []
   return [...instructions(prompt.trim()).keys]
+}
+
+export function unverifiedArithmetic(prompt, checked) {
+  if (checked.includes('arithmetic') || typeof prompt !== 'string' || prompt.length > 12000) return false
+  const { keys, direct, literal } = instructions(prompt.trim())
+  return !literal && (keys.has('arithmetic') || direct?.ambiguous === true)
 }
 
 export function checkAnswer(prompt, answer) {

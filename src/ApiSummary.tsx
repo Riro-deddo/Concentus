@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { dispatchScope } from './dispatchScope'
+import { dispatchScope, scopeDetails } from './dispatchScope'
 import { display, isCloud, type Client, type Spec, type Step, sources } from './data'
 import { t } from './i18n'
 import { PrivacyPreview, type PrivacyField } from './PrivacyPreview'
@@ -117,7 +117,8 @@ export function ApiSummary(props: Props) {
             const fallback = i >= spec.steps.length && !!spec.automatic
             const slot = spec.steps.indexOf(step)
             const number = slot < 0 ? i + 1 : slot + 1
-            const { own, directed, answers } = dispatchScope(spec, step, slot)
+            const scope = dispatchScope(spec, step, slot)
+            const { own, directed, answers } = scope
             return (
               <div key={i}>
                 <b>
@@ -136,6 +137,7 @@ export function ApiSummary(props: Props) {
                       t('引用回答 ', 'Answers ') + answers.map((id) => '#' + id).join(', '),
                     !fallback && spec.sharedMaterial && t('共享资料', 'Shared material'),
                     directed && t('定向资料', 'Directed material'),
+                    scopeDetails(scope),
                     !!props.context?.length && t('续跑上下文见预览', 'See preview for reused context'),
                     (spec.team || spec.mode === 'relay') && t('可能含其他回复', 'May include peer replies'),
                   ]

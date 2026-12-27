@@ -2,6 +2,7 @@ import { updateReceipt } from './updateReceipt'
 import { useExportScope } from './ExportScope'
 import { useState } from 'react'
 import type { Run } from './data'
+import type { NumberedItem } from './pendingWork'
 import { Download, RefreshCw } from 'lucide-react'
 import { downloadPercent, type UpdateControls } from './desktopUpdates'
 import { language, locale, t } from './i18n'
@@ -40,29 +41,101 @@ function failure(reason?: string) {
   }
 }
 
-export default function UpdatePanel(
-  props: UpdateControls & { temporaryResult?: Run; count: number; openPending: () => void },
-) {
-  const [exported, setExported] = useState<string>()
-  const [saving, setSaving] = useState(false)
-  const [issue, setIssue] = useState(false)
-  const result = props.temporaryResult
-  const output = useExportScope(result)
-  const exportKey = result && result.id + ':' + output.scope
-  const savedResult = result && exported === exportKey
-  async function exportBeforeRestart() {
-    if (!result || saving || props.busy) return
-    setIssue(false)
-    setSaving(true)
+type RestartChoice = {
+  requested?: boolean
+  decision?: 'saved' | 'discard'
+  saving?: boolean
+  error?: boolean
+}
+function RestartRow({
+  item,
+  current,
+  state,
+  change,
+}: {
+  item: NumberedItem
+  current: boolean
+  state: RestartChoice
+  change: (choice: RestartChoice) => void
+}) {
+  const output = useExportScope(item.run)
+  const label = item.label + ' #' + item.number
+  async function save() {
+    if (state.saving || item.disabled) return
+    change({ saving: true })
     try {
-      await (await import('./executionReport')).exportRun(result, output.scope)
-      setExported(exportKey)
+      const report = await import('./executionReport')
+      if (item.run) await report.exportRun(item.run, output.scope)
+      else await report.exportDraftText(item.text?.() ?? '')
+      // Download APIs cannot establish that the user actually saved the file.
+      change({ requested: true })
     } catch {
-      setIssue(true)
-    } finally {
-      setSaving(false)
+      change({ error: true })
     }
   }
+  return (
+    <li aria-label={label}>
+      <strong>{label}</strong>
+      <fieldset disabled={state.saving || item.disabled}>
+        {item.run && <span onChangeCapture={() => change({})}>{output.control}</span>}
+        {(item.run || item.text?.()?.trim()) && (
+          <button
+            className={current ? 'outline export-temporary' : 'outline restart-export'}
+            disabled={output.blocked}
+            onClick={() => void save()}
+          >
+            {state.requested
+              ? t('再次导出', 'Export again')
+              : item.run
+                ? t('导出回答', 'Export answer')
+                : t('导出文字', 'Export text')}
+          </button>
+        )}
+        <select
+          className="restart-choice"
+          aria-label={t('重启前核对', 'Before restart') + ' · ' + label}
+          value={state.decision ?? ''}
+          onChange={(e) =>
+            change({
+              ...state,
+              decision:
+                e.target.value === 'saved' ? 'saved' : e.target.value === 'discard' ? 'discard' : undefined,
+            })
+          }
+        >
+          <option value="">
+            {state.requested
+              ? t('已请求导出，请核对文件', 'Export requested, check file')
+              : t('待处理', 'Pending')}
+          </option>
+          <option value="saved">{t('已确认另存所需内容', 'I saved what I need')}</option>
+          <option value="discard">{t('重启时放弃未保存内容', 'Discard unsaved work on restart')}</option>
+        </select>
+      </fieldset>
+      {item.run && <small>{output.notice}</small>}
+      {state.error && (
+        <small role="alert" className="error">
+          {t('未能导出，自动重启仍暂停。', 'Export failed. Automatic restart remains paused.')}
+        </small>
+      )}
+    </li>
+  )
+}
+
+export default function UpdatePanel(
+  props: UpdateControls & {
+    temporaryResult?: Run
+    count: number
+    workItems: NumberedItem[]
+    openPending: () => void
+  },
+) {
+  const [choices, setChoices] = useState<Record<number, RestartChoice>>({})
+  const items = props.workItems.filter((item) => !item.stored)
+  const saving = items.some((item) => choices[item.number]?.saving)
+  const exported = items.filter((item) => choices[item.number]?.requested).length
+  const remaining = items.filter((item) => !choices[item.number]?.decision).length
+  const discard = items.filter((item) => choices[item.number]?.decision === 'discard')
   const { status, requesting, pending, busy, queued, clearing, cancel, update, retry, later, skip, close } =
     props
   if (!status) return null
@@ -165,24 +238,36 @@ export default function UpdatePanel(
         </button>
       )}
       {status.lastUpdate && !checking && !downloading && <p>{updateReceipt(status.lastUpdate)}</p>}
-      {props.canDiscard && savedResult && (
-        <p role="status">
-          {t(
-            '已请求导出当前回答，请确认文件保存成功。草稿未导出。',
-            'Export requested. Check that the file was saved. Drafts are not included.',
+      {props.canDiscard && (
+        <section className="restart-review">
+          <p role="status">
+            {t('已请求导出', 'Export requested')} {exported}/{items.length} · {t('待核对', 'To review')}{' '}
+            {remaining}
+          </p>
+          <p>
+            {t(
+              '请逐项核对。文字导出不含附件、文件选择或前文。重启会关闭当前窗口，不会清除本地已存草稿。',
+              'Review each item. Text exports omit attachments, file selections and history. Restart closes this window and keeps previously saved local drafts.',
+            )}
+          </p>
+          <ul>
+            {items.map((item) => (
+              <RestartRow
+                key={item.number}
+                item={item}
+                current={!!item.run && item.run.id === props.temporaryResult?.id}
+                state={choices[item.number] ?? {}}
+                change={(next) => setChoices((old) => ({ ...old, [item.number]: next }))}
+              />
+            ))}
+          </ul>
+          {!!discard.length && (
+            <p className="update-error">
+              {t('将放弃未保存内容', 'Unsaved work to discard')} ·{' '}
+              {discard.map((item) => '#' + item.number).join(', ')}
+            </p>
           )}
-        </p>
-      )}
-      {props.canDiscard && result && (
-        <div>
-          {output.control}
-          <p>{output.notice}</p>
-        </div>
-      )}
-      {props.canDiscard && issue && (
-        <p role="alert" className="error">
-          {t('未能导出，自动重启仍暂停。', 'Export failed. Automatic restart remains paused.')}
-        </p>
+        </section>
       )}
       {verifying && (
         <div>
@@ -329,25 +414,16 @@ export default function UpdatePanel(
                 <button className="outline" onClick={close}>
                   {t('稍后', 'Later')}
                 </button>
-                {result && (
-                  <button
-                    className="outline export-temporary"
-                    disabled={saving || output.blocked}
-                    onClick={() => void exportBeforeRestart()}
-                  >
-                    {savedResult ? t('再次导出', 'Export again') : t('先导出回答', 'Export answer first')}
-                  </button>
-                )}
                 <button
                   className="danger discard-temporary"
-                  disabled={saving}
+                  disabled={saving || !!remaining || !items.length}
                   onClick={props.discardAndInstall}
                 >
-                  {props.openDraft
-                    ? t('放弃未保存内容并重启', 'Discard unsaved work and restart')
-                    : savedResult
-                      ? t('确认已保存，安装并重启', 'Saved, install and restart')
-                      : t('放弃临时内容并重启', 'Discard and restart')}
+                  {remaining
+                    ? t('逐项核对后重启', 'Review all items to restart')
+                    : discard.length
+                      ? t('确认放弃所选内容并重启', 'Discard selected work and restart')
+                      : t('确认已保存，安装并重启', 'Saved, install and restart')}
                 </button>
               </>
             ) : downloading || queued ? (

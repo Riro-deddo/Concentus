@@ -1,6 +1,6 @@
 import { ChevronRight } from 'lucide-react'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { evidenceReport, type Citation, type Evidence, type Stage } from '../shared/evidence.mjs'
+import { evidenceReport, statementPosition, type Citation, type Evidence, type Stage } from '../shared/evidence.mjs'
 import { display, exportStage, type Run } from './data'
 import { t } from './i18n'
 import './review-trace.css'
@@ -18,13 +18,13 @@ function title() {
 function help(report: Evidence) {
   if (report.stages.length && !report.items.length)
     return t(
-      '检验模型没有提供可追溯的取舍记录，无法据此判断共识。下方只展示发言中明确标出的修订、疑点和匹配的附件文字，仍需独立核实。',
-      'No attributable reviewer decisions. Agreement remains unknown. The timeline shows explicit revisions, open issues and matching attachment text. Check these independently.',
+      '检验模型没有提供可追溯的取舍记录，无法据此判断共识。下方只展示发言中明确标出的修订、疑点和匹配的资料文字，仍需独立核实。',
+      'No attributable reviewer decisions. Agreement remains unknown. The timeline shows explicit revisions, open issues and matching material. Check these independently.',
     )
   return report.stages.length
     ? t(
-        '引文与本次发言逐字匹配。资料数仅统计能定位到附件正文的不同文本。相同说法、链接和文字匹配都不能证明来源独立或结论正确。分歧和修订由模型提出，仍需核实。',
-        'Quotes match the transcript. Material counts reflect distinct attachment texts with matching passages. Agreement, links and text matches cannot establish source independence or accuracy. Disputes and revisions are model assessments.',
+        '引文与本次发言逐字匹配。资料数统计能定位到附件正文或题内标明资料的不同文本。相同说法、链接和文字匹配都不能证明来源独立或结论正确。分歧和修订由模型提出，仍需核实。',
+        'Quotes match the transcript. Material counts reflect distinct attachment texts and explicitly labelled passages in the task. Agreement, links and text matches cannot establish source independence or accuracy. Disputes and revisions are model assessments.',
       )
     : t(
         '取舍由检验模型说明。引文已匹配发言原文，事实和测试结果仍需独立核实。',
@@ -41,6 +41,7 @@ function metrics(report: Evidence, run: Run) {
       ? t('部分资料边界不明，来源数未知', 'Some attachment boundaries are missing. Source count unknown.')
       : t('匹配资料 ', 'Matched materials ') + report.sources,
     t('匹配片段 ', 'Distinct matched passages ') + report.passages,
+    ...(report.promptIds ?? []).map((id) => t('题内资料 #', 'In-task material #') + id),
   ]
 }
 function stageTitle(stage: Stage) {
@@ -81,7 +82,7 @@ function material(ids: number[]) {
 }
 
 // Screen and Markdown consume the same already-attributed passages.
-type Passage = { label: string; text: string; indices: number[] }
+type Passage = { label: string; text: string; indices: number[]; opposite?: string }
 function claims(item: Citation, run: Run) {
   const parts: Passage[] = []
   const drafts = item.origins.filter((index) => index <= run.steps.length).length
@@ -90,14 +91,17 @@ function claims(item: Citation, run: Run) {
         t('匹配初稿 ', 'Matching drafts ') + drafts,
         item.matches.length
           ? t('同一发言中匹配的资料 ', 'Materials in matching contributions ') + item.matches.length
-          : t('未匹配附件', 'No attachment match'),
+          : t('未匹配资料', 'No material match'),
       ].join(' · ')
     : ''
-  parts.push({ label, text: item.quote, indices: item.origins })
+  parts.push({ label, text: item.quote, indices: item.origins, opposite: item.counter })
   if (item.counter)
     parts.push({
-      label: t('另一方原文', 'Opposing passage'),
+      label: item.uncertainAttribution
+        ? t('对照引文 · 双方归属未定', 'Contrasting passage · Attribution uncertain')
+        : t('另一方原文', 'Opposing passage'),
       text: item.counter,
+      opposite: item.quote,
       indices: item.counterOrigins,
     })
   for (const ref of item.references) {
@@ -127,9 +131,10 @@ function changes(stage: Stage) {
   return parts
 }
 
-function Original({ quote, index, run }: { quote: string; index: number; run: Run }) {
+function Original({ part, index, run }: { part: Passage; index: number; run: Run }) {
+  const quote = part.text
   const original = run.results[index].output!
-  const start = original.indexOf(quote)
+  const start = statementPosition(original, quote, part.opposite)
   const container = useRef<HTMLPreElement>(null)
   const [expanded, setExpanded] = useState(false)
   useLayoutEffect(() => {
@@ -162,7 +167,7 @@ function Passages({ parts, run }: { parts: Passage[]; run: Run }) {
       {part.label && <span>{part.label}</span>}
       <blockquote>{part.text}</blockquote>
       {part.indices.map((index) => (
-        <Original key={index} quote={part.text} run={run} index={index} />
+        <Original key={index} part={part} run={run} index={index} />
       ))}
     </div>
   ))

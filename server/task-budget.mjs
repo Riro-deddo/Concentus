@@ -75,9 +75,12 @@ export function createTaskBudget(spec) {
           'No verified text rate for ' + step.model + '. Refresh the catalog or choose a supported model.',
         ),
       )
-    let limit = strict && !Number.isFinite(perCall) ? 4096 : perCall
+    const defaulted = strict && !Number.isFinite(perCall)
+    let limit = defaulted ? 4096 : perCall
+    const requested = limit
     if (apiDispatch)
       limit = apiDispatch.outputLimit(step.provider, Number.isFinite(limit) ? limit : undefined) ?? Infinity
+    const connected = limit
     if (strict || (Number.isFinite(limit) && rate?.model === step.model))
       limit = relayOutputLimit(limit, rate)
     if (step.provider === 'openrouter') {
@@ -107,6 +110,16 @@ export function createTaskBudget(spec) {
       rate: known ? rate : undefined,
       strict,
       reserve,
+      source:
+        limit < connected
+          ? 'catalog'
+          : limit < requested
+            ? 'connection'
+            : defaulted
+              ? 'default'
+              : tokenLimit && tokenLimit === requested
+                ? 'relay'
+                : 'task',
       outputLimit: Number.isFinite(limit) ? limit : undefined,
     }
   }
@@ -213,7 +226,7 @@ export function createTaskBudget(spec) {
     const requestId = calls
     reserved += reserve
     if (isLocal) local++
-    onReserved?.(summary())
+    onReserved?.(summary(), outputLimit)
     let cost, input, output
     let covered = reserve
     // A usage event may arrive before the stream closes or repeat in a
@@ -273,7 +286,13 @@ export function createTaskBudget(spec) {
   function allowReply(provider) {
     return provider !== 'openrouter' || !overage
   }
-  return { preflight, invoke: run, summary, fingerprint, allowReply }
+  function policies() {
+    return remaining.map((step) => {
+      const { outputLimit, source, reserve } = price(step, true)
+      return { ...(outputLimit && { outputLimit, source }), nano: String(reserve) }
+    })
+  }
+  return { preflight, invoke: run, summary, fingerprint, allowReply, policies }
 }
 
 export function prepareTaskBudget(spec, clients, apiDispatch) {

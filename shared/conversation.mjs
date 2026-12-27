@@ -1,4 +1,5 @@
 import { excerpt } from './discussion-context.mjs'
+import { checkAnswer } from './answer-checks.mjs'
 
 export const maxPrompt = 12_000
 // Leave room for earlier turns in the service's existing prompt limit.
@@ -20,9 +21,21 @@ function independentAnswers(run, label) {
   })
 }
 
+// Re-evaluate older records, too. A completed transport is not proof that the
+// requested format was met. Acceptance never changes the model's check score.
+export function reviewDecision(run) {
+  if (run.mode !== 'single' || !(run.reviewInput || (run.automatic && run.results.length === 2))) return
+  const row = run.results.at(-1)
+  if (row?.status !== 'done' || !row.output?.trim() || run.results.some((r) => r.privacyRemoved)) return
+  const { failed, checked } = checkAnswer(question(run), row.output)
+  if (!failed.length && checked.length) return 'passed'
+  return run.acceptedReview === true ? 'accepted' : 'pending'
+}
+
 // Only a finished answer can be continued. Interrupted work has its own resume
 // action, and a draft must not be passed on as though it had been reviewed.
 export function finalAnswer(run, label) {
+  if (reviewDecision(run) === 'pending') return ''
   // A failed review must not silently turn a rejected draft into context.
   if (run.automatic && run.mode === 'single' && run.results.length === 2 && run.results[1].status !== 'done')
     return ''
@@ -122,6 +135,9 @@ export function threadPrompt(text, turns, t, selection) {
   let room = maxPrompt - intro.length - empty
   let shortened = false
   const history = []
+  // The local index travels separately from the model's JSON. Never infer
+  // authorship from '#' markers or other text written by a model.
+  const references = []
   let answers = []
   const owner = (item) => JSON.stringify([item.provider, item.model])
   let authors
@@ -130,6 +146,7 @@ export function threadPrompt(text, turns, t, selection) {
     const share = i === turns.length - 1 && i > 0 ? Math.floor(room * 0.7) : room
     const { question, answer, answerOptions } = turns[i]
     let turn = { question, answer }
+    let idsForTurn = turns[i].references
     if (i === turns.length - 1 && answerOptions) {
       const ids = selection && new Set(selection)
       const selected = ids ? answerOptions.filter((a) => ids.has(a.id)) : answerOptions
@@ -147,6 +164,7 @@ export function threadPrompt(text, turns, t, selection) {
         )
       turn = result.turn
       answers = result.answers
+      idsForTurn = answers.map((a) => a.id)
       shortened = result.shortened
     } else if (answerOptions) {
       // Earlier isolated turns contain one excerpt per author. Do not turn
@@ -162,6 +180,7 @@ export function threadPrompt(text, turns, t, selection) {
         break
       }
       turn = previous.turn
+      idsForTurn = previous.answers.map((a) => a.id)
       shortened ||= previous.shortened || matches.length !== answerOptions.length
     } else if (cost(turn) > share) {
       shortened = true
@@ -173,9 +192,12 @@ export function threadPrompt(text, turns, t, selection) {
         limit = Math.floor(limit * 0.9)
       } while (cost(turn) > share && limit > 0)
       if (cost(turn) > share) break
+      // A shortened, already joined response cannot be attributed precisely.
+      if (idsForTurn?.length) idsForTurn = []
     }
     history.unshift(turn)
+    references.unshift(idsForTurn)
     room -= cost(turn)
   }
-  return { prompt: intro + JSON.stringify({ history }), shortened, answers, history }
+  return { prompt: intro + JSON.stringify({ history }), shortened, answers, history, references }
 }

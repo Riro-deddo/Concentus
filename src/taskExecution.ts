@@ -1,7 +1,9 @@
 import { rankModels, type RoutingContext } from '../shared/model-performance.mjs'
 import type { autoPlan } from '../shared/auto-plan.mjs'
 import type { Draft } from './Composer'
-import { type Client, type Run, type Step } from './data'
+import { api, isCloud, type Client, type Run, type Spec, type Step } from './data'
+import { connectionPlan } from '../shared/connection-plan.mjs'
+import { t } from './i18n'
 import { readProfiles, profileKey } from './modelProfiles'
 import { learnTask } from '../shared/answer-review.mjs'
 
@@ -22,6 +24,30 @@ export function apiApproval(task: Run, clients: Client[], source?: Run, backup?:
   if (!Object.keys(routes).length) return
   const taskId = source?.apiTaskId ?? (source && /^[0-9a-f-]{36}$/.test(source.id) ? source.id : task.id)
   return { taskId, attemptId: task.id, prior: source?.apiCalls ?? {}, routes, part: 0 }
+}
+
+// Recheck required API calls under the run lock before touching either
+// history record. Omit optional live speakers, restored rows and all text.
+export async function checkContinuation(
+  spec: Spec,
+  approval: ReturnType<typeof apiApproval>,
+  signal: AbortSignal,
+) {
+  if (!approval || spec.demo) return
+  const { required, optional } = connectionPlan(spec)
+  const calls = spec.tokenLimit ? [...required, ...optional] : required
+  const steps = calls.flatMap(({ index }) => {
+    const { provider, model } = spec.steps[index]
+    return isCloud(provider) ? [{ provider, model }] : []
+  })
+  if (!steps.length) return
+  const answer = await api(
+    'connection-plan',
+    { language: spec.language, steps, apiApproval: approval },
+    signal,
+  )
+  if ((await answer.json()).ready !== true)
+    throw Error(t('请更新本地服务后重试。', 'Restart the updated local service and try again.'))
 }
 
 // Capture what was known when the user approved the task. Never rerank

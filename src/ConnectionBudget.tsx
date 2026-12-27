@@ -1,17 +1,138 @@
+import { useEffect, useState } from 'react'
 import { connectionPlan } from '../shared/connection-plan.mjs'
-import { sources, type Client, type Provider, type Spec, type Step } from './data'
+import { api, sources, type Client, type Provider, type Spec, type Step } from './data'
 import { t } from './i18n'
 
-export function planConnections(spec: Spec, clients: Client[]) {
+type Policy = {
+  outputLimit?: number
+  source?: 'relay' | 'task' | 'catalog' | 'connection' | 'default'
+  nano?: string
+}
+
+export function planConnections(
+  spec: Spec,
+  clients: Client[],
+  prior?: Record<string, number>,
+  policies?: Policy[],
+) {
   const status = new Map(clients.map((client) => [client.id, client.apiStatus]))
-  const plan = connectionPlan(spec, (id) => (spec.demo ? Infinity : (status.get(id)?.maxCalls ?? Infinity)))
-  const blocked = [...plan.routes.values()].some((route) => route.required > route.left)
-  return { ...plan, blocked, status }
+  const plan = connectionPlan(
+    spec,
+    (id) => (spec.demo ? Infinity : Math.max(0, (status.get(id)?.maxCalls ?? Infinity) - (prior?.[id] ?? 0))),
+    policies,
+  )
+  const blocked =
+    plan.blockedAt !== undefined || [...plan.routes.values()].some((route) => route.required > route.left)
+  const indices = new Set([...plan.required, ...plan.optional].map((call) => call.index))
+  return { ...plan, blocked, status, policies, indices }
+}
+
+// Request only provider/model pairs. A catalog cap can differ between two
+// models using the same key. Never send prompts or attachments for this view.
+export function useReservations(
+  spec: Spec,
+  clients: Client[],
+  prior?: Record<string, number>,
+  backup?: Step,
+) {
+  const [reply, setReply] = useState<{ key: string; policies?: Policy[]; error?: string }>()
+  const [revision, retry] = useState(0)
+  const offset = spec.resume?.length ?? 0
+  const active = [...spec.steps.slice(offset), ...(backup ? [backup] : [])]
+  const initial = planConnections(spec, clients, prior)
+  const { indices } = initial
+  if (backup) indices.add(spec.steps.length)
+  const priced = (step: Step, i: number) => step.provider === 'openrouter' && indices.has(offset + i)
+  const steps = active.filter(priced)
+  const needsPolicy =
+    !spec.demo &&
+    steps.length > 0 &&
+    (spec.limits?.usd !== undefined ||
+      spec.tokenLimit ||
+      spec.limits?.outputTokens ||
+      clients.find((c) => c.id === 'openrouter')?.apiStatus?.maxOutput)
+  const body =
+    needsPolicy &&
+    JSON.stringify({
+      language: spec.language,
+      limits: spec.limits,
+      tokenLimit: spec.tokenLimit,
+      steps: steps.map(({ provider, model }) => ({ provider, model })),
+    })
+  const key =
+    body &&
+    JSON.stringify([
+      body,
+      active.map(priced),
+      offset,
+      revision,
+      clients.find((c) => c.id === 'openrouter')?.apiStatus?.revision,
+    ])
+  useEffect(() => {
+    if (!key || !body) return
+    const controller = new AbortController()
+    const timer = setTimeout(async () => {
+      try {
+        const response = await api('connection-plan', JSON.parse(body), controller.signal)
+        const { policies } = await response.json()
+        if (!Array.isArray(policies) || policies.length !== steps.length)
+          throw Error(t('请更新本地服务。', 'Restart the updated local service.'))
+        let index = 0
+        if (!controller.signal.aborted)
+          setReply({
+            key,
+            policies: [...Array(offset), ...active.map((s, i) => (priced(s, i) ? policies[index++] : {}))],
+          })
+      } catch (e) {
+        if (!controller.signal.aborted) setReply({ key, error: (e as Error).message })
+      }
+    }, 90)
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [key, body])
+  const current = key && key === reply?.key ? reply : undefined
+  const policies =
+    current?.policies ?? (!steps.length && spec.tokenLimit && spec.limits?.usd !== undefined ? [] : undefined)
+  const plan = policies ? planConnections(spec, clients, prior, policies) : initial
+  return {
+    ...plan,
+    indices,
+    pending: !!key && !current,
+    error: current?.error,
+    retry: () => retry((n) => n + 1),
+    blocked: plan.blocked || (!!key && !current?.policies),
+  }
+}
+
+export function resumeBlock(plan: ReturnType<typeof planConnections>) {
+  const hit = [...plan.routes].find(([, entry]) => entry.required > entry.left)
+  if (!hit)
+    return plan.blockedAt === undefined
+      ? undefined
+      : t(
+          '第 ' + (plan.blockedAt + 1) + ' 棒的额度不足，请先调整连接限额。',
+          'Insufficient allowance for step ' + (plan.blockedAt + 1) + '. Adjust the connection limit first.',
+        )
+  const [id, { required, left }] = hit
+  return (
+    sources[id].name +
+    ' · ' +
+    t(
+      '需要 ' + required + ' 次，剩余 ' + left + ' 次。调整连接限额前，原断点将保留。',
+      'Required ' +
+        required +
+        ', remaining ' +
+        left +
+        '. Adjust the connection limit. Your checkpoint stays intact.',
+    )
+  )
 }
 
 type Props = {
   spec: Spec
-  plan: ReturnType<typeof planConnections>
+  plan: ReturnType<typeof useReservations>
   reservedUsd?: number
   backup?: Step
   trim: (spec: Spec) => void
@@ -20,16 +141,32 @@ type Props = {
 export function ConnectionBudget({ spec, plan, reservedUsd, backup, trim }: Props) {
   const { team } = spec
   const { routes, required, maximum, status, blocked } = plan
-  if (spec.demo || (!team && spec.steps.length === 1 && !backup && !blocked)) return null
+  if (
+    spec.demo ||
+    (!team &&
+      spec.steps.length === 1 &&
+      !spec.tokenLimit &&
+      !backup &&
+      !blocked &&
+      !plan.policies &&
+      !status.get(spec.steps[0].provider)?.maxOutput)
+  )
+    return null
   const ids = new Set<Provider>(routes.keys())
   if (backup) ids.add(backup.provider)
-  const optional = maximum - required.length + (backup ? 1 : 0)
+  const optional = Math.max(0, maximum - required.length) + (backup ? 1 : 0)
+  const offset = spec.resume?.length ?? 0
+  const all = [...spec.steps, ...(backup ? [backup] : [])]
+  const reasons = {
+    catalog: t('模型目录', 'model catalog'),
+    task: t('任务', 'task'),
+    connection: t('连接', 'connection'),
+    relay: t('接力', 'relay'),
+    default: t('默认上限', 'default'),
+  }
   const reduced = [...routes.values()].some((entry) => entry.capacity < Math.min(plan.slots, entry.optional))
   return (
-    <section
-      className="budget-control connection-budget"
-      aria-label={t('按连接预留', 'Connection reservations')}
-    >
+    <section className="connection-budget" aria-label={t('按连接预留', 'Connection reservations')}>
       <div>
         <strong>{t('按连接预留', 'Connection reservations')}</strong>
         <span>
@@ -46,10 +183,16 @@ export function ConnectionBudget({ spec, plan, reservedUsd, backup, trim }: Prop
           capacity = 0,
           left = status.get(id)?.maxCalls ?? Infinity,
         } = routes.get(id) ?? {}
-        const limit = Math.min(
+        const ceiling = Math.min(
           spec.limits?.outputTokens ?? Infinity,
           status.get(id)?.maxOutput ?? Infinity,
           spec.tokenLimit ?? Infinity,
+          (id === 'anthropic' || id === 'bedrock') &&
+            status.get(id)?.maxOutput &&
+            !spec.limits?.outputTokens &&
+            !spec.tokenLimit
+            ? 8192
+            : Infinity,
         )
         const extra = capacity + (backup?.provider === id ? 1 : 0)
         const price =
@@ -72,25 +215,97 @@ export function ConnectionBudget({ spec, plan, reservedUsd, backup, trim }: Prop
               {t('可选 ≤ ' + extra, 'Optional ≤ ' + extra)}
             </span>
             <small>
-              {Number.isFinite(limit)
-                ? t('每次输出 ≤ ' + limit + ' Token', 'Output ≤ ' + limit + ' tokens per call') + ' · '
+              {status.get(id)?.maxOutput
+                ? t('连接上限 ', 'Connection cap · ') + status.get(id)!.maxOutput + ' Token · '
                 : ''}
               {price === undefined
                 ? t('金额未知', 'Cost unknown')
                 : t('最多预留 $', 'Reserve up to $') + price}
             </small>
+            {all.map((step, i) => {
+              if (!plan.indices.has(i) || step.provider !== id) return null
+              const policy = plan.policies?.[i]
+              const limit = policy?.outputLimit ?? ceiling
+              if (!Number.isFinite(limit) || (id === 'openrouter' && !policy)) return null
+              const reason =
+                policy?.source ??
+                (limit === spec.tokenLimit
+                  ? 'relay'
+                  : limit === spec.limits?.outputTokens
+                    ? 'task'
+                    : limit === status.get(id)?.maxOutput
+                      ? 'connection'
+                      : 'default')
+              return (
+                <small key={i} className="model-cap">
+                  {t('模型 #', 'Model #')}
+                  {i + 1} · {t('生效上限 ', 'Effective cap · ')}
+                  {limit} Token · {reasons[reason]}
+                </small>
+              )
+            })}
           </div>
         )
       })}
-      {blocked ? (
-        <div role="alert" className="budget-warning">
+      {plan.pending && <small role="status">{t('核对模型上限…', 'Checking model caps…')}</small>}
+      {plan.error && (
+        <p className="error" role="alert">
+          {plan.error}{' '}
+          <button type="button" className="text" onClick={plan.retry}>
+            {t('重新检查', 'Check again')}
+          </button>
+        </p>
+      )}
+      {plan.blockedAt !== undefined ? (
+        <footer>
+          <span className="budget-warning" role="alert">
+            {t('第 ' + (plan.blockedAt + 1) + ' 棒', 'Step ' + (plan.blockedAt + 1))} ·{' '}
+            {sources[spec.steps[plan.blockedAt].provider].name} ·{' '}
+            {plan.reason === 'connection'
+              ? t('连接次数不足', 'Connection cap reached')
+              : plan.reason === 'usd'
+                ? t('金额不足', 'USD limit reached')
+                : t('任务次数不足', 'Task call cap reached')}
+          </span>
+          <span>
+            {t('完整接力 ', 'Full relay · ')}
+            {spec.steps.length - offset}
+            {t(' 次', ' calls')}
+            {plan.fullUsd !== undefined && ' · $' + plan.fullUsd}
+            {' / '}
+            {t('按顺序可执行 ', 'Reachable · ')}
+            {maximum}
+            {t(' 次', ' calls')}
+            {plan.prefixUsd !== undefined && ' · $' + plan.prefixUsd}
+          </span>
+          {!!maximum && (
+            <button
+              type="button"
+              className="outline relay-prefix"
+              disabled={plan.pending || !!plan.error}
+              onClick={() =>
+                trim({
+                  ...spec,
+                  relayPrefix: true,
+                  steps: spec.steps.slice(0, offset + maximum),
+                  materialCounts: spec.materialCounts?.slice(0, offset + maximum + 1),
+                })
+              }
+            >
+              {t('仅保留前 ' + maximum + ' 棒并重新核对', 'Review only the first ' + maximum + ' steps')}
+            </button>
+          )}
+        </footer>
+      ) : resumeBlock(plan) ? (
+        <p role="alert" className="budget-warning">
           {t(
             '剩余次数不足以完成必需步骤。请返回调整模型或连接限额。',
             'Required calls exceed a connection limit. Adjust your selection or limits first.',
           )}
-        </div>
+        </p>
       ) : (
-        team?.live && (
+        team?.live &&
+        !spec.resumeTeam && (
           <footer>
             <span>
               {reduced
@@ -100,7 +315,7 @@ export function ConnectionBudget({ spec, plan, reservedUsd, backup, trim }: Prop
                     'Connections share the task cap. Final review comes first.',
                   )}
             </span>
-            {optional > 0 && !spec.resumeTeam && (
+            {optional > 0 && (
               <button
                 type="button"
                 className="outline"

@@ -23,6 +23,7 @@ export function materialsFor(run) {
   const bodies = new Map()
   const matched = new Map()
   const passages = new Set()
+  const promptIds = new Set()
   const { materialEnds } = run
   let unknownSources = false
   const header = /^\[[^\[\]\r\n]{0,128}\]\n/u
@@ -52,16 +53,32 @@ export function materialsFor(run) {
         start = end + 2
       }
     }
-    return parts.map((part) => {
-      const body = part.replace(header, '').trim()
-      const key = body.replace(/\s+/gu, ' ')
-      if (!bodies.has(key)) bodies.set(key, bodies.size + 1)
-      return { id: bodies.get(key), body }
-    })
+    return parts.map((part) => document(part.replace(header, '').trim()))
+  }
+  function document(body) {
+    const key = body.replace(/\s+/gu, ' ')
+    if (!bodies.has(key)) bodies.set(key, bodies.size + 1)
+    return { id: bodies.get(key), body }
   }
   const valid = validMaterials(run)
   const common = valid ? parse(run.sharedMaterial, 0) : []
   const privateInputs = run.steps.map((step, i) => (valid ? parse(step.material, i + 1) : []))
+  // Only explicitly labelled, single-line passages are input material.
+  // All such lines share one origin. Never use the entire task as a source.
+  let inline
+  if (valid && typeof run.prompt === 'string' && run.prompt.length <= 12000) {
+    const lines = []
+    for (const { line } of reportLines(run.prompt)) {
+      const body = line.match(
+        /^(?:参考资料|题内资料|给定材料|资料|材料|原文|(?:reference )?material|source text|passage)\s*[:：]\s*(.+)$/iu,
+      )?.[1]
+      if (body) lines.push(body)
+    }
+    if (lines.length) {
+      inline = document(lines.join('\n'))
+      common.push(inline)
+    }
+  }
   return {
     match(text, speaker) {
       if (
@@ -80,11 +97,12 @@ export function materialsFor(run) {
       if (found.size !== 1) return
       const id = found.values().next().value
       if (!matched.has(id)) matched.set(id, matched.size + 1)
+      if (id === inline?.id) promptIds.add(matched.get(id))
       passages.add(text)
       return matched.get(id)
     },
     counts() {
-      return { sources: matched.size, passages: passages.size, unknownSources }
+      return { sources: matched.size, passages: passages.size, unknownSources, promptIds: [...promptIds] }
     },
   }
 }
@@ -100,43 +118,62 @@ function stripQuotes(text) {
   return text
 }
 
+// Keep annotation text verbatim. Strip decoration only from the list marker
+// and heading, so names like order__id in quoted passages are preserved.
+export function* reportLines(text) {
+  let fence = ''
+  for (const raw of text.split(/\r?\n/u)) {
+    const line = raw.trim().replace(/^(?:[-+*•]|\d+[.)、])\s+/u, '')
+    const marker = line.match(/^(\x60{3,}|~{3,})/u)?.[1]
+    if (marker) {
+      if (!fence) fence = marker
+      else if (marker.startsWith(fence) && marker === line) fence = ''
+    }
+    if (!line || marker || fence || line.startsWith('>')) {
+      yield { raw, line: '' }
+      continue
+    }
+    const label = line
+      .replace(/^(\*\*|__)(未决(?:问题|事项)?|Open issues?|修订|Revision|依据|Evidence)(\s*[:：])?\1/iu, '$2$3')
+      .replace(/^(\*\*|__)((?:未决(?:问题|事项)?|Open issues?|修订|Revision|依据|Evidence)\s*[:：].+)\1$/iu, '$2')
+    yield { raw, line: label }
+  }
+}
+
 // Interpret only explicit public annotation lines. Never infer a correction
 // from semantic similarity or count an example inside a quoted code block.
 export function* annotations(text) {
-  let fence = ''
-  for (const line of text.split(/\r?\n/u)) {
-    const marker = line.match(/^\s*(\x60{3,}|~{3,})/u)?.[1]
-    if (marker) {
-      if (!fence) fence = marker
-      else if (marker.startsWith(fence)) fence = ''
-      continue
-    }
-    if (fence || line.length > 640) continue
-    // A standalone quotation is also an explicit citation. Never treat
-    // quoted phrases inside prose or examples as independent evidence.
-    if (/^\s*(?:“[^“”]{12,180}”|「[^「」]{12,180}」|"[^"]{12,180}")\s*$/u.test(line)) {
-      yield { type: 'source', text: stripQuotes(line.trim()) }
-      continue
-    }
-    const issue = issueText(line).match(/^(未决(?:问题|事项)?|Open issues?)\s*[:：]\s*(.+)$/iu)
-    const match = issue ?? line.match(/^\s*(未决|Open issue|修订|Revision|依据|Evidence)\s*[:：]\s*(.+)$/iu)
-    if (!match) continue
-    const kind = match[1].toLowerCase()
-    const body = match[2].trim()
-    if (!body || emptyIssue(line)) continue
-    if (issue) {
-      if (body.length <= 240) yield { type: 'issue', text: body }
-    } else if (kind === '依据' || kind === 'evidence') {
-      yield { type: 'source', text: stripQuotes(body) }
-    } else {
-      const parts = body.split(/\s*(?:→|->)\s*/u)
-      if (parts.length !== 2) continue
-      const [next, reason, ...rest] = parts[1].split(/\s*·\s*/u)
-      if (!reason || reason.length > 240 || rest.length) continue
-      const before = stripQuotes(parts[0]),
-        after = stripQuotes(next)
-      if (before !== after && [before, after].every((s) => s.length >= 6 && s.length <= 180))
-        yield { type: 'revision', before, after, reason }
-    }
+  for (const { line } of reportLines(text)) {
+    const entry = annotation(line)
+    if (entry) yield entry
+  }
+}
+
+export function annotation(line) {
+  if (!line || line.length > 640) return
+  // A standalone quotation is also an explicit citation. Never treat
+  // quoted phrases inside prose or examples as independent evidence.
+  if (/^\s*(?:“[^“”]{12,180}”|「[^「」]{12,180}」|"[^"]{12,180}")\s*$/u.test(line)) {
+    return { type: 'source', text: stripQuotes(line.trim()) }
+  }
+  const issue = line.match(/^(未决(?:问题|事项)?|Open issues?)\s*[:：]\s*(.+)$/iu)
+  const match = issue ?? line.match(/^(修订|Revision|依据|Evidence)\s*[:：]\s*(.+)$/iu)
+  if (!match) return
+  const kind = match[1].toLowerCase()
+  const body = match[2].trim()
+  if (!body || emptyIssue(line)) return
+  if (issue) {
+    if (body.length <= 240) return { type: 'issue', text: body }
+  } else if (kind === '依据' || kind === 'evidence') {
+    return { type: 'source', text: stripQuotes(body) }
+  } else {
+    const parts = body.split(/\s*(?:→|->)\s*/u)
+    if (parts.length !== 2) return
+    const [next, reason, ...rest] = parts[1].split(/\s*·\s*/u)
+    if (!reason || reason.length > 240 || rest.length) return
+    const before = stripQuotes(parts[0]),
+      after = stripQuotes(next)
+    if (before !== after && [before, after].every((s) => s.length >= 6 && s.length <= 180))
+      return { type: 'revision', before, after, reason }
   }
 }

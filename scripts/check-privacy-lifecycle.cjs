@@ -148,6 +148,20 @@ async function check(browser, locale, width, proxy, scenario) {
         await l('dialog .recipient-summary summary').click()
         await l('dialog .privacy-preview summary').click()
         await l('dialog .privacy-preview pre').first().waitFor()
+        const scopeCount = shared
+          ? zh
+            ? /3 轮 · 6 段/
+            : /3 turns · 6 excerpts/
+          : prompt === 'third'
+            ? zh
+              ? /2 轮 · 2 段/
+              : /2 turns · 2 excerpts/
+            : zh
+              ? /1 轮 · 1 段/
+              : /1 turn · 1 excerpt/
+        const scoped = await l('dialog .recipient-summary > div').allInnerTexts()
+        assert.equal(scoped.length, 2)
+        for (const row of scoped) assert.match(row, scopeCount)
         if (shared) {
           assert.ok(await confirm.isDisabled())
           await l('dialog .material-consent input').check()
@@ -177,6 +191,7 @@ async function check(browser, locale, width, proxy, scenario) {
         const items = await receipt.locator('li').allInnerTexts()
         assert.equal(items.length, 2)
         for (const row of items) {
+          assert.match(row, scopeCount)
           assert.match(row, /已发起调用|Call attempted/)
           assert.doesNotMatch(row, /Alpha excerpt|Beta excerpt/)
           if (shared) assert.match(row, /#1, #2/)
@@ -224,7 +239,8 @@ async function check(browser, locale, width, proxy, scenario) {
       const only = await l('.send-receipt li').allInnerTexts()
       assert.equal(only.length, 1)
       assert.match(only[0], /deepseek-chat[\s\S]*#1/)
-      assert.doesNotMatch(only[0], /#2|moonshot|excerpt/)
+      assert.doesNotMatch(only[0], /#2|moonshot|Alpha excerpt|Beta excerpt/)
+      assert.match(only[0], zh ? /1 轮 · 1 段/ : /1 turn · 1 excerpt/)
       assert.doesNotMatch(sent.at(-1).body, /Beta excerpt/)
     } else if (scenario === 'undo') {
       const toggle = l('button.temporary-toggle')

@@ -1,5 +1,5 @@
 import type { Run } from './data'
-import { composeKey, draftParent } from './cleanupDrafts'
+import { composerParents } from './cleanupDrafts'
 import {
   awaitingLegacyHistory,
   changeHistory,
@@ -37,8 +37,7 @@ export function cleanableHistory(runs: Run[], protectedId?: string, days = 0) {
   const keep = new Set<string>()
   // Editing a previous task from the composer keeps a reference, not a
   // duplicate of its thread. Expiration must not silently detach that draft.
-  const source = days ? draftParent(composeKey, localStorage.getItem(composeKey)) : undefined
-  if (source) keep.add(source)
+  if (days) for (const source of composerParents().values()) keep.add(source)
   for (const r of runs) {
     if (
       (r.interrupted && !r.resumedBy) ||

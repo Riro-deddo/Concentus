@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { ChevronDown, Wallet } from 'lucide-react'
 import { language, t } from './i18n'
-import { display, type Spec } from './data'
+import { display, type Client, type Spec } from './data'
 import {
   relayOutputLimit,
   validateLimits,
@@ -188,25 +188,34 @@ export function BudgetControls({ value, steps = [], items = [], disabled = false
 }
 
 type RelayPreviewProps = {
+  clients?: Client[]
+  policies?: { outputLimit?: number }[]
   spec?: Spec | null
   budget?: BudgetSummary
   items?: readonly { router: string; outputLimit: number | null; context: number | null }[]
 }
 
-export function RelayLimitPreview({ spec, budget, items = [] }: RelayPreviewProps) {
+export function RelayLimitPreview({ spec, budget, items = [], policies, clients }: RelayPreviewProps) {
   if (!spec?.tokenLimit || spec.mode !== 'relay' || spec.demo) return null
   const offset = spec.resume?.length ?? 0
   const requested = Math.min(spec.tokenLimit, spec.limits?.outputTokens ?? Infinity)
   if (!Number.isSafeInteger(requested) || requested < 256) return null
   const limits = spec.steps.slice(offset).map((step, i) => {
     const rate = step.provider === 'openrouter' ? items.find((item) => item.router === step.model) : undefined
-    return { step, limit: budget?.relayLimits?.[i] ?? relayOutputLimit(requested, rate) }
+    const connection = clients?.find((c) => c.id === step.provider)?.apiStatus?.maxOutput ?? Infinity
+    return {
+      step,
+      limit:
+        budget?.relayLimits?.[i] ??
+        policies?.[offset + i]?.outputLimit ??
+        relayOutputLimit(Math.min(connection, requested), rate),
+    }
   })
   if (!limits.some(({ limit }) => limit < requested)) return null
   return (
     <div className="relay-limit-preview">
       <strong>
-        {budget?.relayLimits
+        {budget?.relayLimits || policies
           ? t('每棒输出预算', 'Output budget by step')
           : t('按本机模型库预计', 'Estimated from the local catalog')}
       </strong>

@@ -9,6 +9,7 @@ import {
   validateTeamCheckpoint,
 } from '../shared/team-checkpoint.mjs'
 import { runMessage } from '../shared/run-messages.mjs'
+import { evidenceReport } from '../shared/evidence.mjs'
 
 const agree = '<concentus-agree/>'
 const pass = '<concentus-pass/>'
@@ -189,6 +190,47 @@ test('a file label, URL or example is not a grounded citation for early review',
   }
   const { calls } = await run(input, () => 'East gate.\nEvidence: “' + excerpt + '”')
   assert.equal(calls.length, 3)
+})
+
+test('Auto and the timeline distinguish a task echo from explicit passages and attachments', async () => {
+  const question = '请比较两种方案，核对本周签收情况。'
+  const body = '第三周到货记录共有十二单，全部签收。'
+  for (const [prompt, quote, sharedMaterial, expected, promptIds] of [
+    [question, question, undefined, 4, []],
+    [question + body, body, undefined, 4, []],
+    [question + '\n资料：' + body, question, undefined, 4, []],
+    [question + '\n资料：' + body, body, undefined, 3, [1]],
+    [question + '\nMaterial: ' + excerpt, excerpt, undefined, 3, [1]],
+    [question, body, '[orders]\n' + body, 3, []],
+  ]) {
+    const input = { ...auto(), prompt, sharedMaterial }
+    const { results, calls } = await run(input, ({ index }) =>
+      index <= 2 ? '同意签收。\n依据：“' + quote + '”' : pass,
+    )
+    const report = evidenceReport({ ...input, results })
+    assert.equal(calls.length, expected, prompt)
+    assert.equal(report.sources, expected === 3 ? 1 : 0, prompt)
+    assert.deepEqual(report.promptIds ?? [], promptIds)
+  }
+})
+
+test('Markdown presentation changes neither source matching nor the decision to investigate', async () => {
+  const input = { ...auto(), sharedMaterial: excerpt }
+  for (const label of ['**依据**：', '- 依据：', '1. **Evidence:** ', '* __Evidence__ : ']) {
+    const { results, calls } = await run(input, ({ index }) =>
+      index <= 2
+        ? 'Gate A\n' + (index === 1 ? '依据：' : label) + '“' + excerpt + '”\n~~~\n未决：示例\n~~~'
+        : pass,
+    )
+    assert.equal(calls.length, 3, label)
+    const stage = evidenceReport({ ...input, results }).stages[0]
+    assert.equal(stage.excerpts.length, 2)
+    assert.equal(stage.notes.length, 0)
+  }
+  const { calls } = await run(input, ({ index }) =>
+    index <= 2 ? 'Gate A\nEvidence: ' + excerpt + '\n~~~\nreturn ' + index + '\n~~~' : pass,
+  )
+  assert.equal(calls.length, 4)
 })
 
 test('manual budget larger than available turns also states the executable cap in both languages', async () => {

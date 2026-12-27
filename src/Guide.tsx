@@ -182,8 +182,8 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
       </p>
       <p>
         {t(
-          '「匹配资料」只统计能在发言者收到的附件正文中定位的不同文本。多人引用同一份材料仍算一份。模型配置数、引文数都不能证明证据相互独立，事实和测试结果请另行核实。',
-          'The Matched materials count covers distinct attachment texts quoted by their recipients. Repeated citations of one document count once. Model configurations and quote counts cannot prove independence. Verify facts and tests separately.',
+          '「匹配资料」统计发言者收到的附件正文和任务中以「资料：」开头的单行原文。题内资料合计为一份，任务指令不算依据。多人引用同一份材料仍算一份。模型配置数、引文数都不能证明证据相互独立，事实和测试结果请另行核实。',
+          'Matched materials include the attachments a speaker received and lines beginning with “Material:” in the task. Those lines together count as one source. Instructions do not qualify. Repeated citations of one document count once. Model configurations and quote counts cannot prove independence. Verify facts and tests separately.',
         )}
       </p>
       <h2>{t('常用组合、最近和历史记录', 'Presets, recent setups and history')}</h2>

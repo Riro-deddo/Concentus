@@ -9,6 +9,7 @@ import { translator } from '../shared/language.mjs'
 import { display, isWeb, routeAvailable, type Client, type Run, type Spec, type Step } from './data'
 import { locale, systemText, t } from './i18n'
 import { Modal } from './ui'
+import { ConnectionBudget, useReservations } from './ConnectionBudget'
 import './resume-relay.css'
 
 type ResumeProps = {
@@ -53,6 +54,7 @@ function ResumeDialog({
   const [seen] = useState(stamp)
   const [checked, setChecked] = useState(false)
   const [selected, setSelected] = useState('remaining')
+  const [prefix, setPrefix] = useState<number>()
   const [error, setError] = useState('')
   const { prompt, tokenLimit, demo } = source
   const remaining = source.steps.slice(parts.length)
@@ -79,7 +81,14 @@ function ResumeDialog({
     }
   const canContinue = remaining.length > 0 && remaining.every(available)
   const chosen = options.get(selected)
-  const next = selected === 'remaining' && canContinue ? remaining : chosen ? [chosen] : []
+  const next = selected === 'remaining' && canContinue ? remaining.slice(0, prefix) : chosen ? [chosen] : []
+  const preview = {
+    ...source,
+    steps: [...source.steps.slice(0, parts.length), ...next],
+    resume: parts,
+    limits: undefined,
+  }
+  const reservations = useReservations(preview, clients, source.apiCalls)
   const automatic = demo ? 0 : next.filter((s) => !isWeb(s.provider)).length
   const manual = demo ? 0 : next.length - automatic
   const outdated = !!automatic && !native
@@ -99,7 +108,7 @@ function ResumeDialog({
     ),
   ]
   const start = () => {
-    if (!next.length || outdated) return
+    if (!next.length || outdated || reservations.blocked) return
     const steps = [...source.steps.slice(0, parts.length), ...next].map(({ model, provider, material }) => ({
       material,
       model,
@@ -114,6 +123,7 @@ function ResumeDialog({
         prompt,
         demo,
         sharedMaterial: source.sharedMaterial,
+        materialCounts: source.materialCounts,
         language: source.language,
         tokenLimit,
         resume,
@@ -147,7 +157,10 @@ function ResumeDialog({
         <select
           aria-label={t('接手模型', 'Continue with')}
           value={selected}
-          onChange={(e) => setSelected(e.target.value)}
+          onChange={(e) => {
+            setSelected(e.target.value)
+            setPrefix(undefined)
+          }}
         >
           <option value="remaining" disabled={!canContinue}>
             {canContinue
@@ -181,6 +194,13 @@ function ResumeDialog({
             spec={source}
             context={context}
           />
+          {!!next.length && (
+            <ConnectionBudget
+              spec={preview}
+              plan={reservations}
+              trim={(plan) => setPrefix(plan.steps.length - parts.length)}
+            />
+          )}
         </>
       )}
       <p>
@@ -250,7 +270,12 @@ function ResumeDialog({
         <button
           className="primary"
           onClick={start}
-          disabled={!next.length || outdated || (!demo && (!stamp || stamp !== seen || !checked))}
+          disabled={
+            !next.length ||
+            outdated ||
+            reservations.blocked ||
+            (!demo && (!stamp || stamp !== seen || !checked))
+          }
         >
           {content ? t('确认续写', 'Confirm continuation') : t('确认继续', 'Confirm and resume')}
         </button>
