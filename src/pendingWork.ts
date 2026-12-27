@@ -12,6 +12,7 @@ export type WorkItem = {
   disabled?: boolean
   parent?: string
   stored?: boolean
+  recovery?: { id?: string; materials?: number }
 }
 export type NumberedItem = WorkItem & { number: number; linked: number[] }
 // Numbers are window-local. Never recycle an abandoned number or derive it from a history ID.
@@ -40,6 +41,7 @@ export type WorkspaceWork = {
   key?: string
   task: boolean
   memory: boolean
+  files?: number
   open: (type: 'task' | 'memory' | 'board') => void
   remove: (type: 'task' | 'memory') => void
   text: (type: 'task' | 'memory') => string | undefined

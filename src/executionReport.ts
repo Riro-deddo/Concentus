@@ -1,5 +1,5 @@
 import { policyLabels } from './catalog'
-import { question, finalAnswer, reviewDecision } from '../shared/conversation.mjs'
+import { answerAssessment, question, finalAnswer, reviewDecision } from '../shared/conversation.mjs'
 import type { Scope } from './ExportScope'
 import { usageMarkdown } from './UsageSummary'
 import { traceMarkdown } from './ReviewTrace'
@@ -27,6 +27,39 @@ import {
 } from './data'
 
 const usd = (amount: number) => '$' + Number(amount.toPrecision(10))
+
+// Keep the local checklist identical on screen and in the full export. The
+// answer-only export continues to contain only text approved for reuse.
+export function localChecks(run: Run, row: Result) {
+  if (
+    run.demo ||
+    row.status !== 'done' ||
+    row.privacyRemoved ||
+    (!row.final && (run.team || run.mode === 'relay'))
+  )
+    return []
+  const labels = {
+    json: 'JSON',
+    line: t('单行', 'Single line'),
+    length: t('长度', 'Length'),
+    arithmetic: t('算式', 'Arithmetic'),
+  }
+  const verdict = answerAssessment(run, row)
+  const states = {
+    failed: t('本地校验未通过', 'Local checks failed'),
+    unverified: t('未核验', 'Unverified'),
+    passed:
+      verdict.failed.length || verdict.unverified.length
+        ? t('已通过的项目', 'Passed items')
+        : t('本地校验通过', 'Local checks passed'),
+  }
+  return (['failed', 'unverified', 'passed'] as const).flatMap((status) => {
+    const keys = verdict[status]
+    return keys.length
+      ? [{ status, text: states[status] + ' · ' + keys.map((k) => labels[k]).join(' / ') }]
+      : []
+  })
+}
 function describeTotals(total: ExecutionTotals) {
   return [
     total.partial && !total.attempts
@@ -264,6 +297,7 @@ export async function exportRun(run: Run, scope: Scope = 'full') {
           t(' Token', ' tokens'),
       r.final && t('### 最终答复', '### Final answer'),
       r.output,
+      ...localChecks(run, r).map((check) => check.text),
       r.final && trace,
       r.error && systemText(r.error),
       !r.output && !r.error && stateNames[r.status],

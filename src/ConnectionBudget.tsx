@@ -1,12 +1,24 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { connectionPlan } from '../shared/connection-plan.mjs'
-import { api, sources, type Client, type Provider, type Spec, type Step } from './data'
+import {
+  api,
+  fromList,
+  isCloud,
+  isWeb,
+  sources,
+  type Client,
+  type Provider,
+  type Spec,
+  type Step,
+} from './data'
+import type { useBudgetPlan } from './useWorkspacePlan'
 import { t } from './i18n'
 
-type Policy = {
+export type Policy = {
   outputLimit?: number
   source?: 'relay' | 'task' | 'catalog' | 'connection' | 'default'
   nano?: string
+  rate?: { router: string; context: number; inputPrice: number; outputPrice: number }
 }
 
 export function planConnections(
@@ -34,9 +46,15 @@ export function useReservations(
   clients: Client[],
   prior?: Record<string, number>,
   backup?: Step,
+  approval?: ReturnType<typeof useBudgetPlan>,
+  reviewSpec = spec,
 ) {
-  const [reply, setReply] = useState<{ key: string; policies?: Policy[]; error?: string }>()
+  type Pins = Record<string, string>
+  type Reply = { key: string; policies?: Policy[]; pins?: Pins; error?: string; changed?: boolean }
+  const [reply, setReply] = useState<Reply>()
   const [revision, retry] = useState(0)
+  const [checking, setChecking] = useState(false)
+  const pending = useRef<AbortController | null>(null)
   const offset = spec.resume?.length ?? 0
   const active = [...spec.steps.slice(offset), ...(backup ? [backup] : [])]
   const initial = planConnections(spec, clients, prior)
@@ -44,7 +62,11 @@ export function useReservations(
   if (backup) indices.add(spec.steps.length)
   const priced = (step: Step, i: number) => step.provider === 'openrouter' && indices.has(offset + i)
   const steps = active.filter(priced)
+  const approved = approval?.plan?.policies
+  const invalid = !!spec.tokenLimit && (spec.limits?.outputTokens ?? Infinity) < 256
   const needsPolicy =
+    !invalid &&
+    !approved &&
     !spec.demo &&
     steps.length > 0 &&
     (spec.limits?.usd !== undefined ||
@@ -66,23 +88,34 @@ export function useReservations(
       active.map(priced),
       offset,
       revision,
+      approval?.revision,
       clients.find((c) => c.id === 'openrouter')?.apiStatus?.revision,
     ])
+  async function request(signal: AbortSignal): Promise<Reply> {
+    if (!body || !key) throw Error()
+    const response = await api('connection-plan', JSON.parse(body), signal)
+    const { policies, pins } = await response.json()
+    if (
+      !Array.isArray(policies) ||
+      policies.length !== steps.length ||
+      steps.some((s) => typeof pins?.[s.model] !== 'string')
+    )
+      throw Error(t('请更新本地服务。', 'Restart the updated local service.'))
+    let index = 0
+    return {
+      key,
+      pins,
+      policies: [...Array(offset), ...active.map((s, i) => (priced(s, i) ? policies[index++] : {}))],
+    }
+  }
   useEffect(() => {
+    setChecking(false)
     if (!key || !body) return
     const controller = new AbortController()
     const timer = setTimeout(async () => {
       try {
-        const response = await api('connection-plan', JSON.parse(body), controller.signal)
-        const { policies } = await response.json()
-        if (!Array.isArray(policies) || policies.length !== steps.length)
-          throw Error(t('请更新本地服务。', 'Restart the updated local service.'))
-        let index = 0
-        if (!controller.signal.aborted)
-          setReply({
-            key,
-            policies: [...Array(offset), ...active.map((s, i) => (priced(s, i) ? policies[index++] : {}))],
-          })
+        const next = await request(controller.signal)
+        if (!controller.signal.aborted) setReply(next)
       } catch (e) {
         if (!controller.signal.aborted) setReply({ key, error: (e as Error).message })
       }
@@ -90,19 +123,82 @@ export function useReservations(
     return () => {
       clearTimeout(timer)
       controller.abort()
+      pending.current?.abort()
+      pending.current = null
     }
   }, [key, body])
   const current = key && key === reply?.key ? reply : undefined
   const policies =
-    current?.policies ?? (!steps.length && spec.tokenLimit && spec.limits?.usd !== undefined ? [] : undefined)
+    approved ??
+    current?.policies ??
+    (!steps.length && spec.tokenLimit && spec.limits?.usd !== undefined ? [] : undefined)
+  const priorCaps = useRef<{ lineup: string; policies: Policy[] } | null>(null)
+  const lineup = JSON.stringify([
+    offset,
+    active.map((s) => [s.provider, s.model]),
+    spec.tokenLimit,
+    spec.limits,
+  ])
+  const [diff, setDiff] = useState<{ lineup: string; changes: string[] }>()
+  useEffect(() => {
+    setDiff(undefined)
+    priorCaps.current = null
+  }, [lineup])
+  useEffect(() => {
+    if (!policies?.length) return
+    const old = priorCaps.current
+    if (old?.lineup === lineup) {
+      const changes = policies.flatMap((p, i) => {
+        const before = old.policies[i]?.outputLimit
+        return before && p?.outputLimit && before !== p.outputLimit
+          ? ['#' + (i + 1) + ' · ' + before + ' → ' + p.outputLimit + ' Token']
+          : []
+      })
+      if (changes.length) setDiff({ lineup, changes })
+    }
+    priorCaps.current = { lineup, policies }
+  }, [policies, lineup])
+  // Explicit budgets already verify the complete stamped plan in run().
+  // Implicit caps get a second metadata-only check before leaving the dialog.
+  const latest = useRef(reviewSpec)
+  latest.current = reviewSpec
+  async function approve(send: (pins?: Pins) => void) {
+    if (!key || approved) return send()
+    if (pending.current || !current?.pins) return
+    const ctrl = new AbortController()
+    pending.current = ctrl
+    setChecking(true)
+    try {
+      const next = await request(ctrl.signal)
+      if (ctrl.signal.aborted || (approval && latest.current !== reviewSpec)) return
+      if (
+        JSON.stringify(next.pins) !== JSON.stringify(current.pins) ||
+        JSON.stringify(next.policies) !== JSON.stringify(current.policies)
+      )
+        setReply({ ...next, changed: true })
+      else send(current.pins)
+    } catch (error) {
+      if (!ctrl.signal.aborted) setReply({ key, error: (error as Error).message })
+    } finally {
+      if (pending.current === ctrl) {
+        pending.current = null
+        setChecking(false)
+      }
+    }
+  }
   const plan = policies ? planConnections(spec, clients, prior, policies) : initial
   return {
     ...plan,
     indices,
-    pending: !!key && !current,
+    pending: checking || (!!key && !current),
+    approve,
+    invalid,
+    changed: current?.changed,
+    rates: policies?.flatMap((p) => (p?.rate ? [p.rate] : [])),
+    changes: diff?.lineup === lineup && policies ? diff.changes : [],
     error: current?.error,
     retry: () => retry((n) => n + 1),
-    blocked: plan.blocked || (!!key && !current?.policies),
+    blocked: invalid || checking || plan.blocked || (!!key && !current?.policies),
   }
 }
 
@@ -176,6 +272,12 @@ export function ConnectionBudget({ spec, plan, reservedUsd, backup, trim }: Prop
           )}
         </span>
       </div>
+      {(plan.changed || !!plan.changes?.length) && (
+        <p className="budget-warning" role="status">
+          {t('报价或上限已更新，请核对后确认。', 'Pricing or limits updated. Review before confirming.')}{' '}
+          {plan.changes?.join(' · ')}
+        </p>
+      )}
       {[...ids].map((id) => {
         const {
           required = 0,
@@ -223,23 +325,33 @@ export function ConnectionBudget({ spec, plan, reservedUsd, backup, trim }: Prop
                 : t('最多预留 $', 'Reserve up to $') + price}
             </small>
             {all.map((step, i) => {
-              if (!plan.indices.has(i) || step.provider !== id) return null
+              if (plan.invalid || !plan.indices.has(i) || step.provider !== id) return null
               const policy = plan.policies?.[i]
               const limit = policy?.outputLimit ?? ceiling
               if (!Number.isFinite(limit) || (id === 'openrouter' && !policy)) return null
+              const hard = isCloud(id) || fromList(id)
               const reason =
-                policy?.source ??
-                (limit === spec.tokenLimit
-                  ? 'relay'
-                  : limit === spec.limits?.outputTokens
-                    ? 'task'
-                    : limit === status.get(id)?.maxOutput
-                      ? 'connection'
-                      : 'default')
+                policy?.source === 'relay' &&
+                limit === spec.limits?.outputTokens &&
+                limit < (spec.tokenLimit ?? Infinity)
+                  ? 'task'
+                  : (policy?.source ??
+                    (limit === spec.tokenLimit
+                      ? 'relay'
+                      : limit === spec.limits?.outputTokens
+                        ? 'task'
+                        : limit === status.get(id)?.maxOutput
+                          ? 'connection'
+                          : 'default'))
               return (
                 <small key={i} className="model-cap">
                   {t('模型 #', 'Model #')}
-                  {i + 1} · {t('生效上限 ', 'Effective cap · ')}
+                  {i + 1} ·{' '}
+                  {hard
+                    ? t('生效上限 ', 'Effective cap · ')
+                    : isWeb(id)
+                      ? t('手动交接，目标 ', 'Manual handoff target · ')
+                      : t('提示预算，可能超过 ', 'Prompt target, may exceed ')}
                   {limit} Token · {reasons[reason]}
                 </small>
               )
@@ -282,7 +394,7 @@ export function ConnectionBudget({ spec, plan, reservedUsd, backup, trim }: Prop
             <button
               type="button"
               className="outline relay-prefix"
-              disabled={plan.pending || !!plan.error}
+              disabled={plan.pending || plan.invalid}
               onClick={() =>
                 trim({
                   ...spec,

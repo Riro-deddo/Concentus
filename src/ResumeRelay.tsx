@@ -17,7 +17,7 @@ type ResumeProps = {
   clients: Client[]
   native: boolean
   parts: CheckpointPart[]
-  execute: (spec: Spec) => void
+  execute: (spec: Spec, pins?: Record<string, string>) => void
 }
 
 export function ResumeRelay(props: ResumeProps) {
@@ -54,6 +54,7 @@ function ResumeDialog({
   const [seen] = useState(stamp)
   const [checked, setChecked] = useState(false)
   const [selected, setSelected] = useState('remaining')
+  const [reuse, setReuse] = useState(false)
   const [prefix, setPrefix] = useState<number>()
   const [error, setError] = useState('')
   const { prompt, tokenLimit, demo } = source
@@ -80,13 +81,25 @@ function ResumeDialog({
         add({ provider: c.id, model, instruction: '' })
     }
   const canContinue = remaining.length > 0 && remaining.every(available)
+  const original = remaining[0]
+  const retryOriginal = selected === 'original' && !!original && available(original)
   const chosen = options.get(selected)
-  const next = selected === 'remaining' && canContinue ? remaining.slice(0, prefix) : chosen ? [chosen] : []
+  const next =
+    selected === 'remaining' && canContinue
+      ? remaining.slice(0, prefix)
+      : retryOriginal
+        ? [{ ...original, material: reuse ? original.material : undefined }]
+        : chosen
+          ? [chosen]
+          : []
+  const materialCounts = source.materialCounts?.slice(0, parts.length + next.length + 1)
+  if (materialCounts && next.length && !next[0].material) materialCounts[parts.length + 1] = 0
   const preview = {
     ...source,
     steps: [...source.steps.slice(0, parts.length), ...next],
     resume: parts,
     limits: undefined,
+    materialCounts,
   }
   const reservations = useReservations(preview, clients, source.apiCalls)
   const automatic = demo ? 0 : next.filter((s) => !isWeb(s.provider)).length
@@ -107,7 +120,7 @@ function ResumeDialog({
         : [],
     ),
   ]
-  const start = () => {
+  const start = (pins?: Record<string, string>) => {
     if (!next.length || outdated || reservations.blocked) return
     const steps = [...source.steps.slice(0, parts.length), ...next].map(({ model, provider, material }) => ({
       material,
@@ -117,17 +130,20 @@ function ResumeDialog({
     }))
     try {
       const resume = validateResume(parts, 'relay', tokenLimit, steps.length)
-      execute({
-        mode: 'relay',
-        steps,
-        prompt,
-        demo,
-        sharedMaterial: source.sharedMaterial,
-        materialCounts: source.materialCounts,
-        language: source.language,
-        tokenLimit,
-        resume,
-      })
+      execute(
+        {
+          mode: 'relay',
+          steps,
+          prompt,
+          demo,
+          sharedMaterial: source.sharedMaterial,
+          materialCounts,
+          language: source.language,
+          tokenLimit,
+          resume,
+        },
+        pins,
+      )
       close()
     } catch (err) {
       setError(systemText((err as Error).message))
@@ -157,7 +173,9 @@ function ResumeDialog({
         <select
           aria-label={t('接手模型', 'Continue with')}
           value={selected}
+          disabled={reservations.pending}
           onChange={(e) => {
+            setReuse(false)
             setSelected(e.target.value)
             setPrefix(undefined)
           }}
@@ -167,7 +185,16 @@ function ResumeDialog({
               ? t('按原顺序继续', 'Follow remaining order')
               : t('选择一位模型续写', 'Choose one model')}
           </option>
-          <optgroup label={t('只调用一位模型', 'Run one model only')}>
+          {original && (
+            <option value="original" disabled={!available(original)}>
+              {t(
+                '仅重试原第 ' + (parts.length + 1) + ' 棒',
+                'Retry original step ' + (parts.length + 1) + ' only',
+              )}{' '}
+              · {display(original)}
+            </option>
+          )}
+          <optgroup label={t('换人接手 · 不沿用定向资料', 'New assignment · No directed material')}>
             {[...options].map(([id, s]) => (
               <option value={id} key={id}>
                 {display(s)}
@@ -177,6 +204,27 @@ function ResumeDialog({
         </select>
       </label>
       {!!next.length && <p className="summary">{next.map(display).join(' → ')}</p>}
+      {retryOriginal && original.material && (
+        <label className="material-consent">
+          <input
+            type="checkbox"
+            checked={reuse}
+            disabled={reservations.pending}
+            onChange={(e) => setReuse(e.target.checked)}
+          />
+          {t('沿用原步骤的定向资料', 'Include directed material from this original step')}
+          {' · '}
+          {source.materialCounts?.[parts.length + 1] ?? t('数量未知', 'Count unknown')}
+        </label>
+      )}
+      {chosen && original?.material && (
+        <small>
+          {t(
+            '重新分配不会附带原定向资料。需要沿用时请选择仅重试原步骤。',
+            'Reassignment omits directed material. Retry the original step to include it.',
+          )}
+        </small>
+      )}
       {demo ? (
         <MaterialSummary spec={{ ...source, steps: next }} />
       ) : (
@@ -191,7 +239,7 @@ function ResumeDialog({
             clients={clients}
             steps={next}
             prior={source.apiCalls}
-            spec={source}
+            spec={preview}
             context={context}
           />
           {!!next.length && (
@@ -269,7 +317,7 @@ function ResumeDialog({
         </button>
         <button
           className="primary"
-          onClick={start}
+          onClick={() => void reservations.approve(start)}
           disabled={
             !next.length ||
             outdated ||

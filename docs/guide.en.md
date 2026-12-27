@@ -4,7 +4,13 @@
 
 This guide covers the main branch. Check the [release notes](https://github.com/Riro-deddo/Concentus/releases/latest) to see what ships in your download.
 
-## Finding the v0.33.14 controls
+## Finding the v0.33.15 controls
+
+Compare conflicting saved drafts in **Pending work**. Text inserted into the prompt stays with the draft. Add separate cards and choose recipients again after reopening.
+
+Use **Only this author across turns** on comparison follow-ups, then choose earlier turns. Filtering only the latest turn retains earlier combined replies. Review additions per recipient. Older merged replies with unclear authorship are excluded by default.
+
+Retry the original relay step to opt in to its directed material. Reassigning a step clears that selection. Confirm updated prices and limits. When checks remain unresolved, inspect the text before using the one manual retry or explicitly accepting the answer.
 
 After starting a new task, restore the draft in **Pending work** even after Undo disappears. Compare a board message with draft project notes before appending it. Reopening the current folder refreshes its files. Verify each download before restarting.
 
@@ -85,7 +91,7 @@ A follow-up accepts 8,000 characters. The combined request fits within 12,000 ch
 
 In the same window, each task keeps its own follow-up draft, models and answer selection. Return to the original task after a failed send. A successful send or deletion of the original history entry removes its draft. Deleting a continuation can restore the earlier checkpoint. A new call still requires confirmation.
 
-**Settings → Save drafts on this device** is off by default. Enable it to keep task, follow-up and workspace inputs in plain text for seven days, including inserted text and quotes. Avoid secrets. Turning it off clears saved drafts and the keys to saved reviews. Open drafts and history remain. Unsubmitted web replies stay in the current window only.
+**Settings → Save drafts on this device** is off by default. Enable it to keep task, follow-up and workspace text in plain text for up to seven days, including text inserted into a prompt. Add separate cards and select recipients again after reopening. Avoid secrets. Turning it off clears saved drafts and the keys to saved reviews. Open drafts and history remain. Unsubmitted web replies stay in the current window only.
 
 ### New browser tab
 

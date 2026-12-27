@@ -16,10 +16,23 @@ async function check(browser, scenario, english) {
   const { createApp } = await import('../server/http.mjs')
   const dataDir = await mkdtemp(join(tmpdir(), 'Concentus review QA '))
   const t = (zh, en) => (english ? en : zh)
-  const prompt =
-    scenario === 'long'
-      ? '请返回合法 JSON，字段为 status。内容为“'.padEnd(11998, '甲') + '”'
-      : t('请返回合法 JSON，字段为 status。', 'Return valid JSON with a status field.')
+  const partial = scenario === 'partial'
+  const editing = scenario === 'editing'
+  const adoption = scenario === 'adoption'
+  const positive = t('建议周五发布新版。', 'recommend a Friday launch.')
+  const negative = t('不建议周五发布新版。', 'do not recommend a Friday launch.')
+  const prompt = partial
+    ? t('请计算 2+2。只用一行回答。', 'Calculate 2+2. Return one line.')
+    : editing
+      ? t('请润色下列文案：\n请返回 JSON。', 'Rewrite this message:\nPlease return JSON.')
+      : adoption
+        ? t(
+            '比较两种方案，评估本周是否发布新版。',
+            'Compare the plans and review whether to release on Friday.',
+          )
+        : scenario === 'long'
+          ? '请返回合法 JSON，字段为 status。内容为“'.padEnd(11998, '甲') + '”'
+          : t('请返回合法 JSON，字段为 status。', 'Return valid JSON with a status field.')
   const follow = t('再写一个简短标题。', 'Write a short title.')
   const title = t('准备就绪', 'Ready for launch')
   const calls = [],
@@ -33,6 +46,14 @@ async function check(browser, scenario, english) {
       invoke: async ({ provider, model, prompt, onUsage }) => {
         calls.push({ provider, model, prompt })
         onUsage?.({ inputTokens: 100, outputTokens: 20 })
+        if (partial) return calls.length === 1 ? '2+2=5' : '2+3=5'
+        if (editing) return t('请以 JSON 格式回复。', 'Please respond in JSON format.')
+        if (adoption) {
+          if (calls.length <= 2) return model === models[0] ? positive : negative
+          if (!prompt.includes('<concentus-review>')) return '<concentus-pass/>'
+          const trace = [{ kind: 'adopt', quote: positive, reason: t('采纳建议。', 'Accept the proposal.') }]
+          return positive + '\n<concentus-review>' + JSON.stringify(trace) + '</concentus-review>'
+        }
         if (scenario === 'retry' && calls.length === 2) throw Error('review failed')
         if (scenario === 'rejected' && calls.length === 2) return 'second-draft-marker'
         if (calls.length === (scenario === 'retry' ? 4 : 3)) return title
@@ -80,6 +101,32 @@ async function check(browser, scenario, english) {
     const summary = l('dialog .auto-plan')
     const consent = page.getByRole('checkbox', { name: t(/允许以下模型复核一次/, /allow one review by/) })
     await summary.waitFor()
+    const exchange = l('.chat-latest')
+    async function fullExport() {
+      await exchange.locator('.tools .export-scope').selectOption('full')
+      const [download] = await Promise.all([
+        page.waitForEvent('download'),
+        exchange.locator('.tools .export-scope + button').click(),
+      ])
+      return readFile(await download.path(), 'utf8')
+    }
+    if (editing || adoption) {
+      assert.equal(await consent.count(), 0)
+      await button(t('确认执行', 'Confirm run')).click()
+      if (editing) {
+        await l('.follow-up textarea').waitFor()
+        assert.equal(calls.length, 1)
+        assert.equal(await exchange.locator('.answer-checks').count(), 0)
+      } else {
+        await exchange.locator('.review-trace > summary').click()
+        const expected = t(/匹配初稿 1/, /Matching drafts 1/)
+        assert.match(await exchange.locator('.trace-entry').innerText(), expected)
+        assert.match(await fullExport(), expected)
+      }
+      assert.deepEqual(errors, [])
+      console.log('PASS', scenario, t('zh', 'en'))
+      return
+    }
     await consent.waitFor()
     await consent.check()
     assert.match(await summary.textContent(), /1–2/)
@@ -101,7 +148,37 @@ async function check(browser, scenario, english) {
     }
     assert.equal(calls.length, 0)
     await button(t('确认执行', 'Confirm run')).click()
-    const exchange = l('.chat-latest')
+    if (partial) {
+      const warning = exchange.locator('.review-disposition')
+      await warning.waitFor()
+      const retry = button(t('仅重试复核', 'Retry review only'))
+      const pending = t(/未核验 · 算式/, /Unverified · Arithmetic/)
+      for (const attempt of [0, 1]) {
+        if (attempt) {
+          await retry.click()
+          await button(t('确认重试', 'Confirm retry')).click()
+          await warning
+            .filter({ hasText: t(/已用完 1 次/, /one manual review retry has been used/) })
+            .waitFor()
+          assert.equal(await retry.count(), 0)
+        } else {
+          assert.match(await exchange.innerText(), t(/可手动重试 1 次/, /One manual retry is available/))
+        }
+        assert.match(await exchange.locator('[data-check="unverified"]').innerText(), pending)
+        assert.match(
+          await exchange.locator('.answer-checks').last().innerText(),
+          t(/已通过的项目 · 单行/, /Passed items · Single line/),
+        )
+        assert.equal(await l('.follow-up textarea').count(), 0)
+        await exchange.locator('.tools .export-scope').selectOption('answer')
+        assert.ok(await exchange.locator('.tools .export-scope + button').isDisabled())
+        assert.match(await fullExport(), pending)
+        assert.equal(calls.length, 2 + attempt)
+      }
+      assert.deepEqual(errors, [])
+      console.log('PASS unresolved arithmetic after a format pass and manual retry', t('zh', 'en'))
+      return
+    }
     if (scenario === 'rejected') {
       const warning = exchange.locator('.review-disposition')
       await warning.waitFor()
@@ -316,6 +393,8 @@ async function main() {
     await check(browser, 'rejected', true)
     await check(browser, 'retry', false)
     await check(browser, 'retry', true)
+    for (const english of [false, true])
+      for (const scenario of ['partial', 'editing', 'adoption']) await check(browser, scenario, english)
     await check(browser, 'long', false)
     await check(browser, 'declined', false)
     await check(browser, 'budget', true)

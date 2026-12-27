@@ -30,7 +30,7 @@ type Props = {
   clients: Client[]
   native: boolean
   teamSupported: boolean
-  execute: (spec: Spec) => void
+  execute: (spec: Spec, pins?: Record<string, string>) => void
 }
 
 function resumeContext(spec: Spec, indices: number[]) {
@@ -94,12 +94,11 @@ export function ResumeTask(props: Props) {
     return (
       <section className="resume-relay resume-task">
         <span>
-          {failedReview
-            ? t(
-                '重试只向原复核模型发送一次请求，可能产生费用。',
-                'Retry makes one request to the original reviewer and may incur charges.',
-              )
-            : t('首答已保留，复核未完成。', 'First answer saved. Review incomplete.')}
+          {!failedReview && t('首答已保留，复核未完成。', 'First answer saved. Review incomplete. ')}
+          {t(
+            '可手动重试 1 次，只向原复核模型发送一次请求，可能产生费用。',
+            'One manual retry is available. It makes one request to the original reviewer and may incur charges.',
+          )}
         </span>
         <button type="button" onClick={launch}>
           <Play />

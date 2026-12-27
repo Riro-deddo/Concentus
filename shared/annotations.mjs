@@ -1,4 +1,5 @@
 import { validMaterials } from './materials.mjs'
+import { statementPosition } from './passages.mjs'
 
 function issueText(line) {
   return line
@@ -91,7 +92,7 @@ export function materialsFor(run) {
         return
       const found = new Set()
       for (const doc of [...common, ...privateInputs[speaker]]) {
-        if (doc.body.includes(text)) found.add(doc.id)
+        if (statementPosition(doc.body, text) >= 0) found.add(doc.id)
       }
       // A common snippet across several documents has no unique provenance.
       if (found.size !== 1) return
@@ -134,8 +135,14 @@ export function* reportLines(text) {
       continue
     }
     const label = line
-      .replace(/^(\*\*|__)(未决(?:问题|事项)?|Open issues?|修订|Revision|依据|Evidence)(\s*[:：])?\1/iu, '$2$3')
-      .replace(/^(\*\*|__)((?:未决(?:问题|事项)?|Open issues?|修订|Revision|依据|Evidence)\s*[:：].+)\1$/iu, '$2')
+      .replace(
+        /^(\*\*|__)(未决(?:问题|事项)?|Open issues?|修订|Revision|依据|Evidence)(\s*[:：])?\1/iu,
+        '$2$3',
+      )
+      .replace(
+        /^(\*\*|__)((?:未决(?:问题|事项)?|Open issues?|修订|Revision|依据|Evidence)\s*[:：].+)\1$/iu,
+        '$2',
+      )
     yield { raw, line: label }
   }
 }

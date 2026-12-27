@@ -5,8 +5,7 @@ import web from './web.json' with { type: 'json' }
 
 // Local, deterministic and deliberately conservative. Never inspect a private
 // attachment's contents or contact a model to decide who should see it.
-function difficulty(prompt) {
-  const { text, writing } = taskIntent(prompt)
+function difficulty({ text, writing, extraAnalysis }) {
   if (writing) return 'direct'
   if (
     /安全审[计查]|生产环境|数据迁移|数据库迁移|回滚|上线风险|权限设计|威胁建模|架构设计|设计.{0,16}架构|故障排查|根因|医疗决策|投资决策|\b(?:security (?:audit|review)|production|migration|rollback|threat model|root cause|architecture|diagnos(?:e|is))\b/i.test(
@@ -15,6 +14,7 @@ function difficulty(prompt) {
   )
     return 'complex'
   const analysis =
+    extraAnalysis ||
     /分析|对比|比较|取舍|权衡|评[估审]|审[查核阅]|辩论|论证|优缺点|方案|核实|验证|风险|证据|可行性|可靠性|集思广益|讨论|规划|设计|\b(?:analy[sz]e|analysis|compar\w*|trade[ -]?offs?|advise|evaluate|assess|review|debate|risks?|evidence|verify|plan|design|alternatives|brainstorm)\b/i.test(
       text,
     )
@@ -30,7 +30,8 @@ export function pickLead({ prompt, selected, lead, blind }, context) {
 }
 
 export function autoPlan({ prompt, selected, materials = [], turns, demo }, context) {
-  const level = difficulty(prompt)
+  const intent = taskIntent(prompt)
+  const level = difficulty(intent)
   const target = level === 'direct' ? 1 : level === 'review' ? 2 : 3
   // Honour explicit recipients even on a short request. allocateMaterials
   // rejects a stale recipient instead of retargeting it to the next model.
@@ -73,6 +74,7 @@ export function autoPlan({ prompt, selected, materials = [], turns, demo }, cont
     limited: n < target,
     pinned,
     base,
+    ...(intent.extraAnalysis && { extraAnalysis: true }),
     maxCalls: base + (backup ? 1 : Math.min(n, extra)),
     ...(backup && { backup }),
   }
@@ -90,6 +92,8 @@ export function autoDescription(plan, t) {
   const calls = base === maxCalls ? String(base) : base + '–' + maxCalls
   return [
     reason,
+    plan.extraAnalysis &&
+      t('改写或翻译之外还有分析要求', 'Analysis requested alongside editing or translation'),
     limited && t('候选不足，按已选数量执行', 'Limited by your selection'),
     pinned > 0 && t('保留指定收件人', 'Named recipients included'),
     plan.backup && t('校验失败时可追加复核', 'An extra review is available if checks fail'),

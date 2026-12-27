@@ -59,3 +59,19 @@
 .pending-confirm p {
   margin: 8px 0;
 }
+.draft-conflict .text {
+  margin-inline-start: 8px;
+}
+.conflict-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: 12px;
+  margin-block-start: 8px;
+  font-size: 13px;
+}
+.conflict-pair small {
+  display: block;
+}
+.conflict-pair textarea {
+  margin-block-start: 6px;
+}

@@ -42,8 +42,8 @@ function DraftSetting() {
       </button>
       <p id="draft-policy">
         {t(
-          '任务、追问和工作区输入在本机明文保存 7 天，含插入的文件文字和网页引用。请勿填写密钥。',
-          'Task, follow-up and workspace drafts, including inserted text and quotes, stay on this device in plain text for 7 days. Avoid secrets.',
+          '任务、追问和工作区正文以明文保存在本机 7 天，含直接插入正文的文字。独立资料卡、接收人和项目文件选择仅留在当前窗口，重开后请重新添加。请勿填写密钥。',
+          'Task, follow-up and workspace text, including passages inserted into the text, stays on this device in plain text for 7 days. Add separate cards, their recipients and project file selections again after reopening. Avoid secrets.',
         )}
       </p>
       {confirm && enabled && (
@@ -118,14 +118,15 @@ type Props = {
 
 export default function SettingsPanel(p: Props) {
   const [privacy, setPrivacy] = useState(false)
-  if (privacy) return (
-    <PrivacyCenter
-      clients={p.clients}
-      catalog={p.catalog}
-      changeCatalog={p.changeCatalog}
-      back={() => setPrivacy(false)}
-    />
-  )
+  if (privacy)
+    return (
+      <PrivacyCenter
+        clients={p.clients}
+        catalog={p.catalog}
+        changeCatalog={p.changeCatalog}
+        back={() => setPrivacy(false)}
+      />
+    )
   return (
     <div className="settings-list">
       <label className="language-setting">

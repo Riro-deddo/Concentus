@@ -1,4 +1,5 @@
-import type { Result, Spec, stream } from '../src/data'
+import type { Result, Spec } from '../src/data'
+import type { stream } from '../src/taskExecution'
 
 export function exceedsLegacyCapacity(spec: Spec): boolean
 export function runMixed(

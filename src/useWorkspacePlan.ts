@@ -45,10 +45,11 @@ export function useBudgetPlan(spec?: Spec | null, apiPrior?: Record<string, numb
   }
   // Keep the local display copy of the thread out of all server requests.
   const { thread, materialCounts, ...body } = spec ?? {}
-  const preview = usePlan<{ budget: BudgetSummary; stamp: string }>(
-    'budget-preview',
-    !invalid && spec?.limits ? { ...body, apiPrior } : undefined,
-  )
+  const preview = usePlan<{
+    budget: BudgetSummary
+    stamp: string
+    policies?: import('./ConnectionBudget').Policy[]
+  }>('budget-preview', !invalid && spec?.limits ? { ...body, apiPrior } : undefined)
   return { ...preview, blocked: !!spec?.limits && (!preview.plan || preview.verifying) }
 }
 
@@ -90,6 +91,7 @@ function usePlan<T extends { stamp: string }>(endpoint: string, input?: object) 
   }, [key, revision, endpoint])
   const current = key && key === result?.key ? result : undefined
   return {
+    revision,
     verifying,
     async verify() {
       if (!key || !current?.plan || verification.current) return false

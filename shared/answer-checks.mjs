@@ -1,3 +1,5 @@
+import { editVerb } from './task-intent.mjs'
+
 // These are local, reproducible checks, not an assessment of factual correctness.
 // Prefer no signal over an ambiguous one. Only keys, never user text, leave this module.
 const jsonRequest =
@@ -114,8 +116,7 @@ function directCalculation(prompt) {
   const normalized = normalizeMath(prompt)
   const target = expressionInText.test(normalized)
   if (/^\d{4}[-/]\d\d?[-/]\d\d?$/.test(normalized)) return
-  if (prompt.length > 320)
-    return target ? { ambiguous: true } : undefined
+  if (prompt.length > 320) return target ? { ambiguous: true } : undefined
   const [question, ...rest] = normalized.split(/[，。！？?；;!\n]|[,.](?!\d)/)
   const expr = question
     .replace(
@@ -205,7 +206,7 @@ function arithmetic(prompt, answer, direct) {
 // Treat the source text of a translation, transcript or example as data, even
 // if the user pasted it without quotes or on a new line. When unsure, abstain.
 const literalTask =
-  /翻译|译成|译为|原样|逐字|复述|抄写|原文[：:]|(?:示例|例子)[：:]|\b(?:translate|translation|transcribe|verbatim|repeat exactly|example\s*:|source text\s*:)/i
+  /原样|逐字|复述|抄写|原文[：:]|(?:示例|例子)[：:]|\b(?:transcribe|verbatim|repeat exactly|example\s*:|source text\s*:)/i
 const ambiguous =
   /[?？]|如何|怎么|为何|为什么|能否|是否|可不可以|什么意思|为例|举例|哪些|或(?:者)?\s*(?:文本|文字|表格|纯|markdown|csv|json)|\b(?:how|why|what|whether|example|can i|can you|should|may|instructions? say|instead of|rather than|or(?!\s+(?:less|fewer)\b)|if possible)\b/i
 const negated =
@@ -216,7 +217,6 @@ const negated =
 const formatChoice =
   /(?:也(?:可以|可|接受|允许)|还可以|优先|尽量|建议使用)\s*(?:用|使用|输出|返回|给出|为)?\s*(?:纯文本|文本|文字|表格|markdown|csv|json)|(?:纯文本|文本|文字|表格|其他格式|markdown|csv|json)\s*(?:格式)?\s*(?:也可以|也行|也可|均可|都可以|优先)|\b(?:markdown|csv|plain text|text|other formats?|json)\s+(?:is |are )?(?:also )?(?:fine|ok(?:ay)?|allowed|accepted|acceptable|optional|preferred)\b|\b(?:you (?:may|can) also|alternatively|feel free to)\s+(?:use|return|output|provide)\s+(?:plain text|markdown|csv|json)\b/iu
 
-const translation = /翻译|译成|译为|\b(?:translate|translation)\b/i
 const finalDirection = /^(?:最后|最终|成品|译文|finally\b|for (?:the )?final (?:output|answer)\b)\s*/i
 const continuation = /^(?:并且?|然后|随后|接着|and\b|then\b)\s*/i
 
@@ -228,7 +228,10 @@ function instructions(prompt) {
   const text = prompt
     .replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
     .replace(/不(?:可以|能|可|得|要)(超过|少于|多于|低于)/g, '不$1')
-    .replace(/(?:[：:]\s*)?(?:“[^“”]*”|‘[^‘’]*’|「[^「」]*」|"[^"]*"|'[^'\n]*'|\x60[^\x60\n]+\x60)/g, '\ufffc')
+    .replace(
+      /(?:[：:]\s*)?(?:“[^“”]*”|‘[^‘’]*’|「[^「」]*」|"[^"]*"|'[^'\n]*'|\x60[^\x60\n]+\x60)/g,
+      '\ufffc',
+    )
     // A closing quote delimits its source even without adjacent punctuation.
     .replace(/\ufffc[ \t]*(?=最后|最终|并且?|随后|然后|\b(?:finally|and|then)\b)/gi, '\ufffc，')
     .replace(/(最后|最终|finally\b)\s*[,，]\s*/gi, '$1 ')
@@ -242,7 +245,7 @@ function instructions(prompt) {
     /(?:再|然后|另起|接着|随后|另外|并且?)\s*(?:请|再)?(?:列|给|写|说明|解释|分析|附|补充|输出|返回|提供|分段)|\b(?:then|and|also|followed by)\s+(?:please\s+)?(?:list|give|add|write|explain|summari[sz]e|describe|provide|return|output|append|show|[a-z]+ bullet points?)\b/i
   let parts = false
   let source = false
-  let translating = false
+  let editing = false
   let optionalFormat = false
   let standaloneLine = false
   let closedSource = false
@@ -259,22 +262,32 @@ function instructions(prompt) {
     )
     const quoted = labeled.includes('\ufffc')
     for (const part of labeled.split(/(?<=[?？])|[。；，;！!]|[,.](?!\d)/)) {
+      if (source) break
       let clause = part.replaceAll('\ufffc', ' ').trim()
-      if (literalTask.test(clause)) {
+      const edit = clause.match(editVerb)
+      const translation = /\btranslation\b/i.test(clause)
+      if (edit || translation || literalTask.test(clause)) {
         literal = true
-        translating = translation.test(clause)
+        editing = !!edit || translation
         closedSource ||= quoted
         // An unquoted payload after a source delimiter may contain arbitrary
-        // directions. A quoted payload was removed with its delimiter above.
-        source = source || /[:：]/.test(clause)
-        const tail = translating && !source && clause.match(
-          /(?:翻译|译成|译为|\btranslate\b).*?(?:并且?|最后|最终|然后|随后|\b(?:and|then|finally)\s+)(.+)$/i,
-        )
-        if (!tail) continue
-        clause = tail[1].trim()
+        // directions. Preserve explicit requirements before that delimiter.
+        const boundary = clause.search(/[:：]/)
+        if (boundary >= 0) {
+          source = true
+          clause = clause.slice(0, boundary)
+        }
+        if (!edit || edit.index >= clause.length) continue
+        const tail = clause
+          .slice(edit.index + edit[0].length)
+          .match(/(?:并且?|最后|最终|然后|随后|\b(?:and|then|finally)\s+)(.+)$/i)
+        const prefix = clause.slice(0, edit.index).trim()
+        if (tail) clause = tail[1].trim()
+        else if (jsonRequest.test(prefix) || lineRequest.test(prefix)) clause = prefix
+        else continue
       }
       if (literal) {
-        if (source || (!translating && !finalDirection.test(clause))) continue
+        if (!editing && !finalDirection.test(clause)) continue
         clause = clause.replace(continuation, '').replace(finalDirection, '')
       }
       const jsonClause = /json\b/i.test(clause)
@@ -315,9 +328,9 @@ function instructions(prompt) {
       if (/算式|计算(?!机|器)|列式|求和|\b(?:calculate|compute|arithmetic|equation)\b/i.test(clause))
         keys.add('arithmetic')
     }
-    // A new line after an unbounded translation request can itself be the
+    // A new line after an unbounded editing request can itself be the
     // source. Do not treat its contents as directions for the final output.
-    if (translating && !closedSource) source = true
+    if (editing && !closedSource) source = true
   }
   if (optionalFormat) {
     keys.delete('json')

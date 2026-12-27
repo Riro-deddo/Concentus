@@ -19,7 +19,7 @@ type Props = {
   budgetStatus: ReactNode
   clients: Client[]
   catalog?: Catalog
-  run: (spec: Spec, source: Run) => void
+  run: (spec: Spec, source: Run, pins?: Record<string, string>) => void
 }
 
 export function RetryBudget({
@@ -34,7 +34,14 @@ export function RetryBudget({
   catalog,
   run,
 }: Props) {
-  const reservations = useReservations(checkedSpec, clients, retry.source.apiCalls)
+  const reservations = useReservations(
+    checkedSpec,
+    clients,
+    retry.source.apiCalls,
+    undefined,
+    budgetPlan,
+    retry.spec,
+  )
   const offlineRoutes = !checkedSpec.demo
     ? budgetSteps(checkedSpec).filter(
         (s) =>
@@ -55,7 +62,7 @@ export function RetryBudget({
       {retry.source.budget && <BudgetReport summary={retry.source.budget} />}
       <BudgetControls
         steps={budgetSteps(checkedSpec)}
-        items={catalog?.items}
+        items={reservations.rates ?? catalog?.items}
         value={retry.spec.limits}
         onChange={(limits) => setRetry({ ...retry, spec: { ...retry.spec, limits } })}
       />
@@ -92,7 +99,7 @@ export function RetryBudget({
             reservations.blocked ||
             !!offlineRoutes.length
           }
-          onClick={() => void run(retry.spec, retry.source)}
+          onClick={() => void reservations.approve((pins) => run(retry.spec, retry.source, pins))}
         >
           {t('批准并继续', 'Approve and resume')}
         </button>

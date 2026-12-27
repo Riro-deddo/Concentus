@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { connectionPlan } from '../shared/connection-plan.mjs'
-import { createTaskBudget, prepareTaskBudget } from '../server/task-budget.mjs'
+import { catalogOffer, createTaskBudget, prepareTaskBudget, reviewedQuote } from '../server/task-budget.mjs'
 import { createApiDispatch } from '../server/api-dispatch.mjs'
 import { execute, validate } from '../server/engine.mjs'
 
@@ -15,6 +15,38 @@ const quote = (model) => ({
   inputPrice: 1,
   outputPrice: 2,
   outputLimit: model === first.model ? 512 : 768,
+})
+
+test('catalog snapshots protect both implicit caps and explicit per-model budget previews', () => {
+  let rate = quote(first.model)
+  const live = (model) => (model === first.model ? rate : quote(model))
+  const pinned = reviewedQuote(live, { [first.model]: catalogOffer(rate) }, 'en')
+  const spec = validate({ ...relay, limits: { usd: 1 } })
+  const before = prepareTaskBudget(spec, { quote: live })
+  assert.equal(pinned(first.model).outputLimit, 512)
+  assert.deepEqual(
+    before.plannedPolicies.map((p) => p.outputLimit),
+    before.preview.relayLimits,
+  )
+  for (const outputLimit of [1024, 300]) {
+    rate = { ...rate, outputLimit }
+    assert.throws(() => pinned(first.model), /changed/)
+    const next = prepareTaskBudget(spec, { quote: live })
+    assert.notEqual(next.stamp, before.stamp)
+    assert.equal(next.plannedPolicies[0].outputLimit, outputLimit)
+    assert.deepEqual(
+      next.plannedPolicies.map((p) => p.outputLimit),
+      next.preview.relayLimits,
+    )
+  }
+  rate = { ...quote(first.model), inputPrice: 2 }
+  const updated = prepareTaskBudget(spec, { quote: live })
+  assert.equal(before.plannedPolicies[0].rate.inputPrice, 1)
+  assert.equal(updated.plannedPolicies[0].rate.inputPrice, 2)
+  assert.notEqual(updated.stamp, before.stamp)
+  assert.throws(() => pinned(first.model), /changed/)
+  rate = undefined
+  assert.throws(() => pinned(first.model), /changed/)
 })
 
 test('an unreachable leg blocks every later handoff across connections, even when the last model is free', () => {

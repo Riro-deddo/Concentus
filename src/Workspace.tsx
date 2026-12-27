@@ -323,6 +323,10 @@ export default function Workspace({
   const locked = !!operation || busy || !!restoring || !!unavailable?.receiptId
   const taskDraft = !!prompt.trim() || selected.length > 0
   const noteDraft = memory.draft?.notes !== memory.draft?.previous
+  const [notesBlocked, blockNotes] = useState(false)
+  useEffect(() => {
+    if (!noteDraft) blockNotes(false)
+  }, [noteDraft])
   const draftActions = useRef<WorkspaceWork | null>(null)
   useLayoutEffect(() => {
     draftActions.current = {
@@ -349,6 +353,7 @@ export default function Workspace({
     if (taskDraft || noteDraft) draftChanged()
     onDraft?.({
       key: folder?.projectKey,
+      files: selected.length,
       task: taskDraft,
       memory: noteDraft,
       open: (type) => draftActions.current?.open(type),
@@ -356,7 +361,7 @@ export default function Workspace({
       text: (type) => draftActions.current?.text(type),
     })
     return () => onDraft?.()
-  }, [onDraft, folder?.projectKey, taskDraft, noteDraft])
+  }, [onDraft, folder?.projectKey, taskDraft, noteDraft, selected.length])
   // A file reader may finish after further typing, a review, or a project
   // switch. Never append to the previous render's text or to another folder.
   const latest = useRef({ prompt, id: folder?.id, limit: 12000, editable: false })
@@ -693,6 +698,7 @@ export default function Workspace({
     if (active) onBusy?.(true)
     setOperation(action)
     setError('')
+    blockNotes(false)
     try {
       await work(current.signal)
     } catch (e) {
@@ -948,16 +954,15 @@ export default function Workspace({
           : path.trim()
       if (!root) return
       const refreshOnly = !!folder && !reopen && !pending
-      if (noteDraft && (!refreshOnly || root !== folder?.root))
-        return setError(
-          t('请先处理未保存的项目记忆。', 'Resolve unsaved project notes before switching folders.'),
-        )
-      const next = await request<Folder>('open', {
+      if (noteDraft && (!refreshOnly || !folder?.projectKey)) return blockNotes(true)
+      const next = await request<Folder | { differentProject: true }>('open', {
         path: root,
         replace: !!folder,
         keepIfSame: refreshOnly,
-        ...(noteDraft && { requireProject: folder?.projectKey }),
+        ...(noteDraft && { requireProject: folder?.projectKey, checkIdentity: true }),
       })
+      if ('differentProject' in next || (noteDraft && next.projectKey !== folder?.projectKey))
+        return blockNotes(true)
       // Use the checked directory identity, even after expiry or a service restart.
       if (refreshOnly && folder?.projectKey && next.projectKey === folder.projectKey) {
         if (next.id !== folder.id) {
@@ -1282,9 +1287,9 @@ export default function Workspace({
       {t('停止', 'Stop')}
     </button>
   )
-  const errorMessage = error && (
+  const errorMessage = (error || (notesBlocked && noteDraft)) && (
     <p className="error" role="alert">
-      {error}
+      {error || t('请先处理未保存的项目记忆。', 'Resolve unsaved project notes before switching folders.')}
     </p>
   )
   function retryLookup() {

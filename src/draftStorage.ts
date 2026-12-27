@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { draftCache, preferenceKey } from '../shared/draft-cache.mjs'
+import { draftPrefix as prefix } from './cleanupDrafts'
 
 function cache() {
   try {
@@ -12,13 +13,15 @@ export const draftsEnabled = () => cache()?.enabled() ?? false
 // An accepted task can finish after a different tab has saved a newer draft.
 // Remember the exact local version used here and retire only that version.
 const revisions = new Map<string, string | null>()
-const prefix = 'concentus:draft:v1:'
 function raw(id: string) {
   try {
     return localStorage.getItem(prefix + id)
   } catch {
     return null
   }
+}
+export function verifiedDraft(id: string) {
+  return !!revisions.get(id) && !writes.has(id) && revisions.get(id) === raw(id) && draftsEnabled()
 }
 const tracked = (id: string) =>
   id === 'compose' || id.startsWith('compose:') || id.startsWith('follow:') || id.startsWith('workspace:')
@@ -54,7 +57,12 @@ function index() {
   try {
     if (draftsEnabled())
       return (indexed = Object.keys(localStorage)
-        .filter((key) => key.startsWith(prefix + 'follow:') || key.startsWith(prefix + 'compose:'))
+        .filter(
+          (key) =>
+            key.startsWith(prefix + 'follow:') ||
+            key.startsWith(prefix + 'compose:') ||
+            key.startsWith(prefix + 'workspace:conflict:'),
+        )
         .map((key) => key.slice(prefix.length)))
   } catch {
     /* Draft storage can be unavailable. */
@@ -78,7 +86,7 @@ export function useDraftIndex(): string[] {
 export function readLocalDraft<T>(id: string) {
   const before = raw(id)
   const value = cache()?.read(id) as T | undefined
-  if (tracked(id)) revisions.set(id, before)
+  if (tracked(id)) revisions.set(id, value === undefined ? null : before)
   return value
 }
 type Pending = { cancel: () => void; flush: () => Promise<void> }
@@ -100,6 +108,9 @@ export async function flushDrafts() {
 export function saveCheckedDraft(id: string, value: unknown) {
   cancelWrite(id)
   if (!draftsEnabled()) return
+  // Use the version loaded into the editor, not whatever another tab wrote
+  // before this keystroke. A new or explicitly cleared editor starts empty.
+  const baseline = revisions.get(id) ?? null
   const previous = raw(id)
   const control = new AbortController()
   let running: Promise<void> | undefined
@@ -116,7 +127,10 @@ export function saveCheckedDraft(id: string, value: unknown) {
   async function check() {
     let blocked: boolean | undefined
     try {
-      const { blockedFields } = await import('./privacyGate')
+      const [{ blockedFields }, { protectOtherDraft, withDraftLock }] = await Promise.all([
+        import('./privacyGate'),
+        import('./draftConflict'),
+      ])
       if (control.signal.aborted) return
       blocked = (
         await blockedFields(
@@ -124,13 +138,29 @@ export function saveCheckedDraft(id: string, value: unknown) {
           AbortSignal.any([control.signal, AbortSignal.timeout(8000)]),
         )
       )[0]
+      if (blocked === false) {
+        await withDraftLock(() => {
+          if (writes.get(id) !== job || !draftsEnabled()) return
+          const current = raw(id)
+          if (!current && previous) return
+          const copy = current && current !== baseline && protectOtherDraft(id, current, value)
+          if (raw(id) !== current || !draftsEnabled()) {
+            if (copy) localStorage.removeItem(copy)
+            throw Error()
+          }
+          writes.delete(id)
+          if (saveLocalDraft(id, value)) {
+            if (copy) window.dispatchEvent(new Event('concentus:draft-conflict'))
+          } else if (copy) localStorage.removeItem(copy)
+        })
+      }
     } catch {
       // Keep the last verified revision if the service is unavailable.
     }
     if (writes.get(id) !== job) return
     writes.delete(id)
-    if (previous !== raw(id) || !draftsEnabled()) return
-    if (blocked === false) saveLocalDraft(id, value)
+    if (!draftsEnabled()) return
+    if (blocked === false) window.dispatchEvent(new Event('concentus:draft-error'))
     else {
       if (blocked) releaseDraft(id)
       void import('./privacyEvents').then((m) => m.recordPrivacyEvent('notSaved')).catch(() => {})
@@ -217,7 +247,9 @@ export function setDraftPreference(on: boolean) {
 function subscribe(onChange: () => void) {
   const sync = (e: StorageEvent) => {
     if (e.key === preferenceKey || e.key === null) {
-      if (!draftsEnabled()) clearDrafts()
+      // A sleeping tab may process both storage events after saving is on
+      // again. Still invalidate writes from before the explicit clear.
+      if (e.newValue !== 'yes' || !draftsEnabled()) clearDrafts()
       onChange()
     }
   }

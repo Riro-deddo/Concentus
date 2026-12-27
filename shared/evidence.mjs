@@ -1,29 +1,8 @@
 import { verifiedTrace, visibleSources } from './review-trace.mjs'
 import { annotations, materialsFor } from './annotations.mjs'
+import { matchesSource, statementPosition } from './passages.mjs'
 
-// When one position is a substring of its opposite, require an occurrence
-// outside that opposing quote. Check the clipped transcript, never hidden text.
-export function statementPosition(text, quote, opposite) {
-  if (!opposite || !quote) return text.indexOf(quote)
-  const nested = opposite.includes(quote)
-  let offset = 0
-  while (offset < text.length) {
-    const i = text.indexOf(quote, offset)
-    if (i < 0) break
-    // These tests also cover partially overlapping excerpts from a longer
-    // opposing sentence. Do not attribute "12 orders" to "112 orders".
-    const prefix = text.slice(Math.max(0, i - 20), i)
-    const suffix = text[i + quote.length] ?? ''
-    const negated = /(?:不|未|别|否|无|\b(?:never|not|no|don['’]t|won['’]t))\s*$/iu.test(prefix)
-    const partialNumber = (/\d$/.test(prefix) && /^\d/.test(quote)) || (/\d$/.test(quote) && /\d/.test(suffix))
-    const start = Math.max(0, i + quote.length - opposite.length)
-    const enclosing = nested ? text.slice(start, i + opposite.length).indexOf(opposite) : -1
-    if (enclosing >= 0) offset = start + enclosing + opposite.length
-    else if (negated || partialNumber) offset = i + 1
-    else return i
-  }
-  return -1
-}
+export { statementPosition }
 
 function timeline(run, sources) {
   const { steps, team, results } = run
@@ -100,9 +79,7 @@ export function evidenceReport(run) {
   const speaker = (i) => (i - 1) % n
   const round = (i) => Math.floor((i - 1) / n)
   const origins = (text, opposite) =>
-    sources
-      .filter((s) => statementPosition(s.text, text, opposite) >= 0 && rows[s.index].output.includes(text))
-      .map((s) => s.index)
+    sources.filter((s) => matchesSource(s, rows, text, opposite)).map((s) => s.index)
   function saw(previous, current) {
     if (current === end) return true
     if (current <= n || current === previous) return false
@@ -182,7 +159,7 @@ export function evidenceReport(run) {
     const matches = [...new Set(references.map((ref) => ref.id))]
     if (before && after) {
       const candidates = origins(after)
-      if (final.output?.includes(after)) candidates.push(end)
+      if (statementPosition(final.output ?? '', after) >= 0) candidates.push(end)
       candidates.some((i) => revision(before, after, item.reason, i, hits, item.quote))
     }
     return { ...item, origins: hits, counterOrigins, basisOrigins, matches, references }

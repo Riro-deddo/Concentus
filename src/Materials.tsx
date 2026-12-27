@@ -485,8 +485,8 @@ export default function Materials({
                     'The project team will receive the titles and excerpts after confirmation. File titles omit folders.',
                   )
                 : t(
-                    '核对标题和节选，再选择收件人。文件标题不含目录。未分配的内容仅在本页暂存。',
-                    'Review titles and excerpts before choosing recipients. File titles omit folders. Unassigned material stays in this tab.',
+                    '核对标题和节选，再选择收件人。文件标题不含目录。所有资料卡仅在本页暂存，刷新后请重新添加并选择收件人。',
+                    'Review titles and excerpts before choosing recipients. File titles omit folders. All cards stay in this tab. Add them and select recipients again after reloading.',
                   )}
             </small>
             {pending.map((m) => (

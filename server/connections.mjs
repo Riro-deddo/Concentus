@@ -456,6 +456,7 @@ export function createConnections({
     if (provider !== undefined && !canDiscover(provider))
       throw new ConnectionError('此来源不支持查询模型列表。')
     const ids = provider ? [provider] : automaticLists()
+    const batch = activity?.accountBatch?.()
     await Promise.all(
       ids.map((id) => {
         const session = sessions.get(id)
@@ -475,10 +476,11 @@ export function createConnections({
               )
             },
             force,
-            activity,
+            batch ?? activity,
           )
       }),
     )
+    batch?.finish()
     return ids.map(info)
   }
   function forget(provider) {

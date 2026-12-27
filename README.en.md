@@ -4,13 +4,13 @@
 
 Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://github.com/RS0077) · [Simplified Chinese](README.md#chinese) · [User guide](docs/guide.en.md) · [Release notes](https://github.com/Riro-deddo/Concentus/releases/latest)
 
-**v0.33.14 · Recover drafts, check recipients and choose which answer to accept**
+**v0.33.15 · Keep both drafts, select turns and check each requirement**
 
-- **Keep unfinished work.** Find a previous draft in **Pending work** even after Undo disappears. Review temporary answers, linked follow-ups and exports before restarting. Temporary content stays in this window.
-- **See what each model receives.** If two models reply three times each and you share all turns, each gets six excerpts. Check turns and attachments before confirming, then match each attempt to the send receipt.
-- **Check budgets and answers.** Resume and relay check the remaining allowance first. Disputed views keep both passages. If automatic review still fails, edit the task, retry the review or accept the draft explicitly.
+- **Recover both versions.** When two tabs edit the same saved draft, compare both copies in **Pending work**. Check which materials need to be added again before closing.
+- **Decide what to share.** In a comparison follow-up, **Only this author across turns** also filters earlier replies. Choose individual turns and see what each recipient will receive for the first time.
+- **Review before continuing.** Recheck changes to prices and output caps. Opt in to directed material when retrying an original relay step. A review that fixes formatting but leaves a previous failure unresolved still needs your explicit acceptance.
 
-[Release notes](docs/releases/v0.33.14.md#english) · [Previous release](docs/releases/v0.33.13.md#english) · [Evaluation](docs/quality.md)
+[Release notes](docs/releases/v0.33.15.md#english) · [Previous release](docs/releases/v0.33.14.md#english) · [Evaluation](docs/quality.md)
 
 ![Concentus task editor with model selection, lead and reviewer roles, discussion options and a call budget](docs/workbench-en.png)
 
@@ -114,7 +114,7 @@ The model library refreshes daily by default. When scores are available, the lea
 Workspace snapshots contain only the affected files. Snapshots and the key are in local app data, accessible to the same OS account. Each project retains up to 20 batches for 30 days. You can delete them manually. Keep a separate full project backup.
 
 - History, presets and project notes are stored locally in plain text. History holds up to 20 recent entries plus 20 open checkpoints, subject to available storage. A follow-up contains a copy of previous turns. Delete related entries separately if you want to remove those copies.
-- **Settings → Save drafts on this device** is off by default. When enabled, task, follow-up and workspace prompts stay in plain text for seven days, including inserted text and browser excerpts. Saving a pending review in the desktop app requires separate consent. Applying it still requires confirmation.
+- **Settings → Save drafts on this device** is off by default. If enabled, task, follow-up and workspace text stays on this device in plain text for up to seven days, including anything inserted into the prompt. Separate attachment and web excerpt cards, their recipients and project file selections must be added again. A saved prompt can keep a reminder that cards were present. Saving a pending desktop review requires separate consent. Applying it still requires confirmation.
 - The local service keeps configured API keys and proxy credentials in memory only. Saved proxy addresses, ports and limits stay on this device. Your browser manages website sessions.
 - Attachment labels keep just the file name. Web quotes omit the address bar path, query, IP addresses and common intranet names from the source label. Check the file name and selected text for personal details.
 - Cloud models receive the task and relevant context. Teams, relays and follow-ups may share one model’s output with another. Review the files, excerpts and recipients before sending.

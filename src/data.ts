@@ -658,82 +658,6 @@ export async function api(path: string, body?: object, signal?: AbortSignal) {
   return response
 }
 
-export async function stream(
-  spec: Spec,
-  signal: AbortSignal,
-  update: (index: number, result: Result) => void,
-  handoff?: (index: number, prompt: string) => Promise<string | null>,
-  budgetStamp?: string,
-  materialKey?: string,
-  approval?: {
-    taskId: string
-    attemptId: string
-    prior: Record<string, number>
-    routes: Record<string, string>
-    part: number
-  },
-  routeStamp?: string,
-) {
-  // An older server must reject the new route instead of silently running independent calls.
-  const path = spec.limits
-    ? 'budget-run'
-    : spec.resumeTeam
-      ? 'resume-team'
-      : spec.resume
-        ? 'resume-relay'
-        : spec.team?.blind
-          ? 'blind-review'
-          : spec.team?.callBudget
-            ? 'live-budget'
-            : spec.team?.live
-              ? 'live'
-              : spec.team?.rounds
-                ? 'discussion'
-                : spec.team || spec.tokenLimit
-                  ? 'workflow'
-                  : 'run'
-  const response = await api(
-    spec.team?.independent ? 'independent/' + path : path,
-    {
-      ...spec,
-      ...(approval &&
-        spec.steps.some((s) => isCloud(s.provider)) && {
-          apiApproval: { ...approval, part: approval.part++ },
-        }),
-      ...(materialKey && (spec.sharedMaterial || spec.steps.some((s) => s.material)) && { materialKey }),
-      ...(routeStamp && !spec.demo && { routeStamp }),
-      executionDetails: true,
-      ...(!spec.demo && !spec.team && spec.mode !== 'relay' && { streamAnswers: true }),
-      ...(spec.limits && { budgetStamp }),
-    },
-    signal,
-  )
-  const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader()
-  let replyError: unknown
-  let buffer = ''
-  while (true) {
-    const { done, value } = await reader.read()
-    if (done)
-      throw replyError ?? Error(t('服务连接已中断。', 'Connection to the local service was interrupted.'))
-    buffer += value
-    const lines = buffer.split('\n')
-    buffer = lines.pop()!
-    for (const line of lines) {
-      const { finished, index, ticket, ...result } = JSON.parse(line)
-      if (finished) return
-      if (ticket && handoff && result.status === 'handoff') {
-        // Do not block delivery of sibling reports while a web reply is being entered.
-        void handoff(index, result.webPrompt)
-          .then((output) => api('reply', { ticket, output }, signal))
-          .catch((error) => {
-            replyError = error
-            void reader.cancel().catch(() => {})
-          })
-      } else update(index, result)
-    }
-  }
-}
-
 export const historyKey = 'concentus:history:v1'
 function validResult(row: Result) {
   return (
@@ -838,6 +762,10 @@ export function decodeHistory(value: unknown) {
             (turn: Thread['turns'][number]) =>
               typeof turn?.question === 'string' &&
               typeof turn.answer === 'string' &&
+              (turn.round === undefined || (Number.isSafeInteger(turn.round) && turn.round > 0)) &&
+              (turn.author === undefined ||
+                (typeof turn.author?.provider === 'string' && typeof turn.author.model === 'string')) &&
+              turn.baseline === undefined &&
               (turn.references === undefined ||
                 (Array.isArray(turn.references) &&
                   turn.references.every((id) => Number.isSafeInteger(id) && id > 0))) &&
@@ -865,7 +793,9 @@ export function decodeHistory(value: unknown) {
           (s.instruction === undefined || typeof s.instruction === 'string'),
       ) &&
       (r.acceptedReview === undefined ||
-        (r.acceptedReview === true && r.mode === 'single' && !!r.reviewInput)) &&
+        (r.acceptedReview === true &&
+          r.mode === 'single' &&
+          (!!r.reviewInput || (r.automatic === true && r.steps.length === 2)))) &&
       (r.reviewInput === undefined ||
         (r.mode === 'single' && (r.reviewInput === 'guided' || r.reviewInput === 'original'))) &&
       (r.correctionChecks === undefined ||

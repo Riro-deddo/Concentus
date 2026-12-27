@@ -2,6 +2,7 @@ import type { Draft } from '../src/Composer'
 import type { RoutingContext } from './model-performance.mjs'
 type Plan = {
   backup?: string
+  extraAnalysis?: boolean
   level: 'direct' | 'review' | 'complex'
   selected: string[]
   limited: boolean

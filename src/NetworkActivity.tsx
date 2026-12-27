@@ -14,6 +14,7 @@ export type NetworkSnapshot = {
         finished?: string
         failed?: boolean
         application?: 'applied' | 'invalid' | 'unavailable'
+        batch?: { applied: number; invalid: number; unavailable: number }
         appliedAt?: number
       }
     >
@@ -176,6 +177,17 @@ export function SyncPermissions({
                         initiatorLabel(receipt.finished) +
                         ' · ' +
                         (receipt.failed ? t('失败', 'Failed') : t('请求正常结束', 'Request completed'))}
+                    </small>
+                  )}
+                  {receipt?.batch && (
+                    <small className="sync-batch">
+                      {t('最近完成的一批 · 已应用 ', 'Last completed batch · Applied ')}
+                      {receipt.batch.applied}
+                      {t(' · 未应用 ', ' · Not applied ')}
+                      {receipt.batch.invalid + receipt.batch.unavailable}
+                      {!!receipt.batch.invalid && t(' · 列表无效 ', ' · Invalid ') + receipt.batch.invalid}
+                      {!!receipt.batch.unavailable &&
+                        t(' · 未取全 ', ' · Incomplete ') + receipt.batch.unavailable}
                     </small>
                   )}
                   {receipt?.application && (

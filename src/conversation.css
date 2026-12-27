@@ -450,6 +450,19 @@
   font-weight: 600;
   margin-bottom: 0.22em;
 }
+.turn-note.answer-checks {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.2em 1.15em;
+}
+.answer-checks [data-check] {
+  font-weight: 600;
+  margin: 0;
+}
+.answer-checks [data-check='unverified'] {
+  color: var(--ink);
+}
 .turn .turn-text {
   font-size: 1em;
   line-height: 1.82;

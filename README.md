@@ -8,13 +8,13 @@
 
 共同开发者 [Riro-deddo](https://github.com/Riro-deddo) & [RS0077](https://github.com/RS0077) · [下载](#download) · [使用手册](docs/guide.md) · [所有版本](https://github.com/Riro-deddo/Concentus/releases)
 
-**v0.33.14 · 找回草稿，看清发给谁，决定采用哪份回答**
+**v0.33.15 · 草稿分开保留，历史按轮选择，答案逐项验收**
 
-- **留住未发内容。** 新建任务后，即使撤销提示消失，仍可在「待处理内容」找回原稿。重启前逐项核对临时回答、关联追问和导出进度。临时内容仅保留在当前窗口。
-- **看清发送范围。** 两个模型各答三轮，再选择共享全部上文，每位接收者会看到六段回复。确认前核对轮次和附件，执行后按步骤对照发送回执。
-- **先看预算，再验收。** 续跑和接力先检查剩余额度。分歧面板保留正反双方原文。自动复核仍未通过时，可重新编辑、重试复核或明确采用。
+- **找回不同版本。** 两个页面修改了同一份本机草稿，可以从「待处理内容」对照两份文字。重开前请确认哪些资料需要重新添加。
+- **选择发给谁。** 对比追问时，点「仅引用该模型的回答」可同时筛选历史。逐轮勾选早期内容，发送前查看每位接收者将新增哪些片段。
+- **核对后再继续。** 报价或输出上限变化时，重新核对预算。仅重试原接力步骤可选用原定向资料。复核稿即使格式正确，原失败项仍未核验时也需你明确采用。
 
-[本版更新说明](docs/releases/v0.33.14.md) · [上一版](docs/releases/v0.33.13.md) · [质量评测](docs/quality.md)
+[本版更新说明](docs/releases/v0.33.15.md) · [上一版](docs/releases/v0.33.14.md) · [质量评测](docs/quality.md)
 
 ![和声工作台，可选择模型、分工与调用预算](docs/workbench.png)
 
@@ -147,7 +147,7 @@ Windows x64 和 Mac 可直接安装缺少的命令行组件。Concentus 下载�
 | 项目 | 保存和共享方式 |
 | --- | --- |
 | 任务记录 | 历史、常用组合和项目笔记以明文保存在本机。最近记录和未完成断点各保留最多 20 条，受可用空间限制。删除原记录后，后续追问中的上下文副本需单独清理。 |
-| 草稿 | 「设置 → 本机保存草稿」默认关闭。开启后，任务、追问和工作区输入连同文件选段和网页引用以明文保留 7 天。桌面端待审修改需单独确认暂存，恢复后仍须确认写入。 |
+| 草稿 | 「设置 → 本机保存草稿」默认关闭。开启后，任务、追问和工作区的输入正文（含插入正文的文字）在本机明文保存最多 7 天。独立附件卡、网页资料卡、接收方和项目文件选择需重新添加。正文可附带曾有资料卡的提醒。桌面端待审修改需单独确认暂存，恢复后仍须确认写入。 |
 | 项目快照 | 仅保存受影响的文件。快照和密钥存放在本机应用数据目录，同一系统账号可读取。每个项目最多保留近 30 天内的 20 批，可手动删除。请另行备份完整项目。 |
 | 登录信息 | 连接设置中的 API Key 和代理凭据只保存在本机服务内存中。保存的代理地址、端口和用量上限会写入本机。浏览器管理网页登录状态。 |
 | 附件和引用 | 附件标签只保留文件名。网页引用省去地址栏路径、查询参数、IP 和常见内网主机名。请自行检查文件名和选段里的个人信息。 |
@@ -193,13 +193,13 @@ Copyright © 2026 [Riro-deddo](https://github.com/Riro-deddo)
 
 Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://github.com/RS0077) · [Chinese](#chinese) · [User guide](docs/guide.en.md) · [Release notes](https://github.com/Riro-deddo/Concentus/releases/latest)
 
-**v0.33.14 · Recover drafts, check recipients and choose which answer to accept**
+**v0.33.15 · Keep both drafts, select turns and check each requirement**
 
-- **Keep unfinished work.** Find a previous draft in **Pending work** even after Undo disappears. Review temporary answers, linked follow-ups and exports before restarting. Temporary content stays in this window.
-- **See what each model receives.** If two models reply three times each and you share all turns, each gets six excerpts. Check turns and attachments before confirming, then match each attempt to the send receipt.
-- **Check budgets and answers.** Resume and relay check the remaining allowance first. Disputed views keep both passages. If automatic review still fails, edit the task, retry the review or accept the draft explicitly.
+- **Recover both versions.** When two tabs edit the same saved draft, compare both copies in **Pending work**. Check which materials need to be added again before closing.
+- **Decide what to share.** In a comparison follow-up, **Only this author across turns** also filters earlier replies. Choose individual turns and see what each recipient will receive for the first time.
+- **Review before continuing.** Recheck changes to prices and output caps. Opt in to directed material when retrying an original relay step. A review that fixes formatting but leaves a previous failure unresolved still needs your explicit acceptance.
 
-[Release notes](docs/releases/v0.33.14.md#english) · [Previous release](docs/releases/v0.33.13.md#english) · [Evaluation](docs/quality.md)
+[Release notes](docs/releases/v0.33.15.md#english) · [Previous release](docs/releases/v0.33.14.md#english) · [Evaluation](docs/quality.md)
 
 ![Concentus task editor with model selection, lead and reviewer roles, discussion options and a call budget](docs/workbench-en.png)
 
@@ -303,7 +303,7 @@ The model library refreshes daily by default. When scores are available, the lea
 Workspace snapshots contain only the affected files. Snapshots and the key are in local app data, accessible to the same OS account. Each project retains up to 20 batches for 30 days. You can delete them manually. Keep a separate full project backup.
 
 - History, presets and project notes are stored locally in plain text. History holds up to 20 recent entries plus 20 open checkpoints, subject to available storage. A follow-up contains a copy of previous turns. Delete related entries separately if you want to remove those copies.
-- **Settings → Save drafts on this device** is off by default. When enabled, task, follow-up and workspace prompts stay in plain text for seven days, including inserted text and browser excerpts. Saving a pending review in the desktop app requires separate consent. Applying it still requires confirmation.
+- **Settings → Save drafts on this device** is off by default. If enabled, task, follow-up and workspace text stays on this device in plain text for up to seven days, including anything inserted into the prompt. Separate attachment and web excerpt cards, their recipients and project file selections must be added again. A saved prompt can keep a reminder that cards were present. Saving a pending desktop review requires separate consent. Applying it still requires confirmation.
 - The local service keeps configured API keys and proxy credentials in memory only. Saved proxy addresses, ports and limits stay on this device. Your browser manages website sessions.
 - Attachment labels keep just the file name. Web quotes omit the address bar path, query, IP addresses and common intranet names from the source label. Check the file name and selected text for personal details.
 - Cloud models receive the task and relevant context. Teams, relays and follow-ups may share one model’s output with another. Review the files, excerpts and recipients before sending.

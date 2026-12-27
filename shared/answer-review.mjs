@@ -1,4 +1,5 @@
-import { checkAnswer, checkMessage, unverifiedArithmetic } from './answer-checks.mjs'
+import { checkAnswer, checkMessage } from './answer-checks.mjs'
+import { answerAssessment } from './conversation.mjs'
 import { recordPerformance } from './model-performance.mjs'
 import web from './web.json' with { type: 'json' }
 
@@ -74,9 +75,9 @@ export function learnTask(profiles, run) {
     const sample = { ok, elapsedMs: row.elapsedMs }
     if (opening) sample.planned = ok && !!row.tasks && !row.note
     else if (ok) {
-      const { checked, failed } = checkAnswer(prompt, row.output)
+      const { passed, failed, unverified } = answerAssessment(run, row)
       // A format check cannot establish that an ambiguous calculation was right.
-      if (checked.length && !unverifiedArithmetic(prompt, checked)) sample.passed = !failed.length
+      if ((passed.length || failed.length) && !unverified.length) sample.passed = !failed.length
     }
     profiles = recordPerformance(profiles, step, prompt, sample)
   }

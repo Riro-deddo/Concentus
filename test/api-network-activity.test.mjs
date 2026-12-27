@@ -690,3 +690,23 @@ test('account labels stay independent from route edits and identities never appe
   await clients.disconnect(provider)
   assert.equal(label(), undefined)
 })
+test('batch receipts count each list once, independent of completion order, without a per-account log', () => {
+  const monitor = createNetworkActivity()
+  const receipt = () => syncReceipts([monitor]).accounts?.batch
+  for (const order of [
+    ['applied', 'invalid'],
+    ['invalid', 'applied'],
+  ]) {
+    const batch = monitor.accountBatch()
+    for (const status of order) batch.accountResult(status)
+    batch.finish()
+    batch.accountResult('applied')
+    monitor.accountBatch().finish()
+    assert.deepEqual(receipt(), { applied: 1, invalid: 1, unavailable: 0 })
+  }
+  const next = monitor.accountBatch()
+  next.accountResult('unavailable')
+  assert.equal(receipt().applied, 1)
+  next.finish()
+  assert.deepEqual(receipt(), { applied: 0, invalid: 0, unavailable: 1 })
+})

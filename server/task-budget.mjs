@@ -34,6 +34,38 @@ function validRate(rate, model) {
   )
 }
 
+// An implicit connection or relay cap still depends on a catalog snapshot,
+// even when the user did not set a monetary budget.
+export function catalogOffer(rate) {
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        rate?.model,
+        rate?.context,
+        rate?.inputPrice,
+        rate?.outputPrice,
+        rate?.outputLimit,
+        rate?.expires,
+      ]),
+    )
+    .digest('hex')
+}
+
+export function reviewedQuote(quote, pins, language) {
+  if (!pins) return quote
+  return (model) => {
+    const rate = quote?.(model)
+    if (!Object.hasOwn(pins, model) || pins[model] !== catalogOffer(rate))
+      throw new BudgetError(
+        translator(language)(
+          '模型报价或输出上限已变化，请重新核对后再发送。',
+          'The model price or cap changed. Review it before sending again.',
+        ),
+      )
+    return rate
+  }
+}
+
 export function createTaskBudget(spec) {
   const { limits: raw, steps, language, invoke, quote, tokenLimit } = spec
   const t = translator(language)
@@ -149,8 +181,27 @@ export function createTaskBudget(spec) {
       )
   }
 
+  const plannedPolicies = []
+  function describe({ outputLimit, source, reserve, rate }) {
+    return {
+      ...(outputLimit && { outputLimit, source }),
+      nano: String(reserve),
+      ...(rate && {
+        rate: {
+          router: rate.model,
+          inputPrice: rate.inputPrice,
+          outputPrice: rate.outputPrice,
+          context: rate.context,
+        },
+      }),
+    }
+  }
   function preflight(plan, optional = [], slots = 0, routes) {
-    const row = (call) => price(steps[call.index], true)
+    const row = ({ index }) => {
+      const entry = price(steps[index], true)
+      plannedPolicies[index] = describe(entry)
+      return entry
+    }
     const required = plan.map(row)
     // Live speakers are chosen dynamically. Any remaining speaker could
     // take a turn, so budget for the most expensive permitted subset.
@@ -288,11 +339,10 @@ export function createTaskBudget(spec) {
   }
   function policies() {
     return remaining.map((step) => {
-      const { outputLimit, source, reserve } = price(step, true)
-      return { ...(outputLimit && { outputLimit, source }), nano: String(reserve) }
+      return describe(price(step, true))
     })
   }
-  return { preflight, invoke: run, summary, fingerprint, allowReply, policies }
+  return { preflight, invoke: run, summary, fingerprint, allowReply, policies, plannedPolicies }
 }
 
 export function prepareTaskBudget(spec, clients, apiDispatch) {

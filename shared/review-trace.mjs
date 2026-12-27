@@ -1,5 +1,6 @@
 import { blindContext, discussionContext, excerpt } from './discussion-context.mjs'
 import { translator } from './language.mjs'
+import { matchesSource, statementPosition } from './passages.mjs'
 
 // The reviewer may append a separate, optional envelope. It cannot supply
 // a participant identity, a link, a vote, or a successful verification status.
@@ -82,7 +83,7 @@ function readEntry(item, contains, finalText) {
     passage(after) &&
     before.trim() !== after.trim() &&
     contains(before) &&
-    (contains(after) || finalText.includes(after))
+    (contains(after) || statementPosition(finalText, after) >= 0)
   )
     Object.assign(result, { before, after })
   return result
@@ -111,7 +112,8 @@ export function reviewResult(text, prompt, excerpts, independent = false) {
       : items.filter(
           (entry) =>
             valid(entry) &&
-            excerpts.filter((s) => typeof s === 'string' && s.includes(entry.quote)).length === 1,
+            excerpts.filter((s) => typeof s === 'string' && statementPosition(s, entry.quote) >= 0).length ===
+              1,
         )
     if (trace.length) return { output, trace }
   } catch {
@@ -184,10 +186,16 @@ export function verifiedTrace(trace, rows, assign = false, independent = false, 
     for (const item of trace) {
       const entry = readEntry(item, contains, rows.at(-1)?.output ?? '')
       if (!entry) continue
-      const index = sources.find(
-        (s) => s.text.includes(entry.quote) && rows[s.index].output.includes(entry.quote),
-      )?.index
-      if (index === undefined || (!assign && item.index !== index)) continue
+      const index = sources.find((s) => matchesSource(s, rows, entry.quote, entry.counter))?.index
+      if (index === undefined) continue
+      if (!assign && item.index !== index) {
+        // Older histories stored the first substring hit. Only accept that
+        // exact legacy anchor, and always replace it with the validated one.
+        const old = sources.find(
+          (s) => s.text.includes(entry.quote) && rows[s.index].output.includes(entry.quote),
+        )
+        if (!old || item.index !== old.index) continue
+      }
       if (
         accepted.some(
           (other) =>
@@ -211,7 +219,12 @@ export function verifiedTrace(trace, rows, assign = false, independent = false, 
     let index
     for (let i = 1; i < rows.length - 1; i++) {
       const row = rows[i]
-      if (row?.status !== 'done' || typeof row.output !== 'string' || !row.output.includes(quote)) continue
+      if (
+        row?.status !== 'done' ||
+        typeof row.output !== 'string' ||
+        statementPosition(row.output, quote) < 0
+      )
+        continue
       if (index !== undefined || row.output.indexOf(quote) !== row.output.lastIndexOf(quote)) {
         index = undefined
         break

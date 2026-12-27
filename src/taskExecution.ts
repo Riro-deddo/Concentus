@@ -1,7 +1,7 @@
 import { rankModels, type RoutingContext } from '../shared/model-performance.mjs'
 import type { autoPlan } from '../shared/auto-plan.mjs'
 import type { Draft } from './Composer'
-import { api, isCloud, type Client, type Run, type Spec, type Step } from './data'
+import { api, isCloud, type Client, type Run, type Spec, type Step, type Result } from './data'
 import { connectionPlan } from '../shared/connection-plan.mjs'
 import { t } from './i18n'
 import { readProfiles, profileKey } from './modelProfiles'
@@ -11,6 +11,84 @@ export { checkAnswer } from '../shared/answer-checks.mjs'
 export { correctionRequest } from '../shared/answer-review.mjs'
 export { runMixed } from '../shared/web-tasks.mjs'
 export { recordDispatch } from './dispatchScope'
+
+export async function stream(
+  spec: Spec,
+  signal: AbortSignal,
+  update: (index: number, result: Result) => void,
+  handoff?: (index: number, prompt: string) => Promise<string | null>,
+  budgetStamp?: string,
+  materialKey?: string,
+  approval?: {
+    taskId: string
+    attemptId: string
+    prior: Record<string, number>
+    routes: Record<string, string>
+    part: number
+  },
+  routeStamp?: string,
+  catalogPins?: Record<string, string>,
+) {
+  // An older server must reject the new route instead of silently running independent calls.
+  const path = spec.limits
+    ? 'budget-run'
+    : spec.resumeTeam
+      ? 'resume-team'
+      : spec.resume
+        ? 'resume-relay'
+        : spec.team?.blind
+          ? 'blind-review'
+          : spec.team?.callBudget
+            ? 'live-budget'
+            : spec.team?.live
+              ? 'live'
+              : spec.team?.rounds
+                ? 'discussion'
+                : spec.team || spec.tokenLimit
+                  ? 'workflow'
+                  : 'run'
+  const response = await api(
+    spec.team?.independent ? 'independent/' + path : path,
+    {
+      ...spec,
+      ...(approval &&
+        spec.steps.some((s) => isCloud(s.provider)) && {
+          apiApproval: { ...approval, part: approval.part++ },
+        }),
+      ...(materialKey && (spec.sharedMaterial || spec.steps.some((s) => s.material)) && { materialKey }),
+      ...(routeStamp && !spec.demo && { routeStamp }),
+      executionDetails: true,
+      ...(!spec.demo && !spec.team && spec.mode !== 'relay' && { streamAnswers: true }),
+      ...(spec.limits && { budgetStamp }),
+      ...(!spec.limits && catalogPins && { catalogPins }),
+    },
+    signal,
+  )
+  const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader()
+  let replyError: unknown
+  let buffer = ''
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done)
+      throw replyError ?? Error(t('服务连接已中断。', 'Connection to the local service was interrupted.'))
+    buffer += value
+    const lines = buffer.split('\n')
+    buffer = lines.pop()!
+    for (const line of lines) {
+      const { finished, index, ticket, ...result } = JSON.parse(line)
+      if (finished) return
+      if (ticket && handoff && result.status === 'handoff') {
+        // Do not block delivery of sibling reports while a web reply is being entered.
+        void handoff(index, result.webPrompt)
+          .then((output) => api('reply', { ticket, output }, signal))
+          .catch((error) => {
+            replyError = error
+            void reader.cancel().catch(() => {})
+          })
+      } else update(index, result)
+    }
+  }
+}
 
 // Never send the connection inventory. A provider receives only the payload
 // constructed by the adapter. These IDs stay between the UI and local service.

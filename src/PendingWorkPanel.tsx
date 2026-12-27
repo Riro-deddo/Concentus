@@ -1,24 +1,38 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { ChevronRight, Download, Trash2 } from 'lucide-react'
 import { t } from './i18n'
 import { Modal } from './ui'
 import { useExportScope } from './ExportScope'
 import type { NumberedItem } from './pendingWork'
+import { ConflictCopy, DraftRecovery } from './DraftRecovery'
 import './pending.css'
 
-function PendingRow({ item, close }: { item: NumberedItem; close: () => void }) {
+function PendingRow({
+  item,
+  close,
+  edits,
+}: {
+  item: NumberedItem
+  close: () => void
+  edits: Map<string, string>
+}) {
   const [clear, ask] = useState(false)
   const [message, notice] = useState('')
   const [saving, wait] = useState(false)
-  const [editing, edit] = useState<string>()
+  const [editing, setEditing] = useState<string>()
+  function edit(next?: string) {
+    setEditing(next)
+    if (next?.trim() && next !== item.text?.()) edits.set(item.key, next)
+    else edits.delete(item.key)
+  }
   const scope = useExportScope(item.run)
-  async function save() {
+  async function save(copy?: string) {
     if (saving) return
     wait(true)
     try {
       const report = await import('./executionReport')
       if (item.run) await report.exportRun(item.run, scope.scope)
-      else await report.exportDraftText(item.text?.() ?? '')
+      else await report.exportDraftText(copy ?? item.text?.() ?? '')
       notice(t('已请求导出，请核对文件。', 'Export requested. Check the saved file.'))
     } catch {
       notice(
@@ -51,6 +65,8 @@ function PendingRow({ item, close }: { item: NumberedItem; close: () => void }) 
           </button>
         )}
       </div>
+      <DraftRecovery item={item} />
+      {item.stored && <ConflictCopy id={item.key} save={save} disabled={locked} />}
       {!!item.linked.length && (
         <small>
           {t('关联未发输入', 'Linked unsent input')} {item.linked.map((n) => '#' + n).join(', ')}
@@ -58,6 +74,12 @@ function PendingRow({ item, close }: { item: NumberedItem; close: () => void }) 
       )}
       {editing !== undefined && item.edit && (
         <>
+          <small>
+            {t(
+              '关闭会在本窗口保留非空修改。点取消可恢复原文。',
+              'Closing keeps non-empty edits in this window. Cancel restores the original.',
+            )}
+          </small>
           <textarea
             aria-label={label}
             maxLength={4000}
@@ -122,7 +144,7 @@ function PendingRow({ item, close }: { item: NumberedItem; close: () => void }) 
                     ? scope.notice
                     : t('只保存输入文字，不包含附件或上文。', 'Input text only. No files or prior turns.')
                 }
-                onClick={save}
+                onClick={() => save()}
               >
                 <Download />
                 {item.run ? t('导出', 'Export') : t('导出文字', 'Export text')}
@@ -149,7 +171,15 @@ function PendingRow({ item, close }: { item: NumberedItem; close: () => void }) 
   )
 }
 
-export default function PendingWork({ items, close }: { items: NumberedItem[]; close: () => void }) {
+export default function PendingWork({ items, close: dismiss }: { items: NumberedItem[]; close: () => void }) {
+  const edits = useRef(new Map<string, string>())
+  function close() {
+    for (const item of items) {
+      const text = edits.current.get(item.key)
+      if (text) item.edit?.(text)
+    }
+    dismiss()
+  }
   const local = items.filter((item) => item.stored)
   return (
     <Modal title={t('待处理内容', 'Pending work')} close={close}>
@@ -169,7 +199,7 @@ export default function PendingWork({ items, close }: { items: NumberedItem[]; c
                   {items
                     .filter((item) => !item.stored)
                     .map((item) => (
-                      <PendingRow key={item.key} item={item} close={close} />
+                      <PendingRow key={item.key} item={item} close={close} edits={edits.current} />
                     ))}
                 </ul>
               </>
@@ -185,7 +215,7 @@ export default function PendingWork({ items, close }: { items: NumberedItem[]; c
                 </p>
                 <ul>
                   {local.map((item) => (
-                    <PendingRow key={item.key} item={item} close={close} />
+                    <PendingRow key={item.key} item={item} close={close} edits={edits.current} />
                   ))}
                 </ul>
               </>

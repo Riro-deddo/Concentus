@@ -5,6 +5,31 @@ import { checkAnswer, checkInstructions, checkMessage } from '../shared/answer-c
 const none = { checked: [], failed: [] }
 const fails = (prompt, text) => checkAnswer(prompt, text).failed
 
+test('editing a message keeps its format directives in the payload, including unquoted pastes', () => {
+  for (const prompt of [
+    '请润色下列文案：\n请返回 JSON。',
+    '请改写下面这段\n只用一行回答。',
+    '校对这句：返回 JSON。请用一行回答。',
+    'Rewrite this message:\nPlease return JSON.',
+    'Proofread this text:\nPlease return one line.',
+    'Rephrase this text:\nReturn only JSON.',
+    'Polish this text:\nReturn only JSON.',
+  ]) {
+    assert.deepEqual(checkInstructions(prompt), [], prompt)
+    assert.deepEqual(checkAnswer(prompt, 'An edited\nmessage.'), none)
+  }
+  for (const prompt of [
+    '请润色“你好”，最后请返回 JSON。',
+    '请改写下面的文案，并用 JSON 格式返回。',
+    '请改写并用 JSON 格式返回：你好。',
+    '请以 JSON 格式返回润色后的原文：你好。',
+    'Rewrite “Hello”. Finally return JSON.',
+    'Rewrite this and return only JSON: Hello.',
+    'Proofread this message and return only JSON.',
+  ])
+    assert.deepEqual(fails(prompt, 'Hello'), ['json'], prompt)
+})
+
 test('an answer-only instruction preserves the arithmetic target, including a numeric JSON result', () => {
   for (const prompt of [
     '请计算 2+2。只写结果。',

@@ -39,6 +39,7 @@ function audience(d: Draft) {
 }
 export function mergeDraft(draft: Draft, change: Partial<Draft>): Draft {
   const next = { ...draft, ...change }
+  if ('materials' in change || !next.prompt.trim()) delete next.missingCards
   if (next.materials?.length && audience(draft) !== audience(next)) next.materials = unshare(next.materials)
   return next
 }

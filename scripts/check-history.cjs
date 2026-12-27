@@ -713,6 +713,120 @@ const assert = require('node:assert/strict')
       await context.close()
       console.log('PASS submitting in one window keeps another draft')
     }
+    for (const follow of [false, true]) {
+      const { context, page } = await open('conflicting-drafts', [seeded], undefined, 'en-US')
+      if (follow)
+        await context.addInitScript(() => Object.defineProperty(navigator, 'locks', { value: undefined }))
+      const key = 'concentus:draft:v1:' + (follow ? 'follow:qa' : 'compose')
+      const prefix = 'concentus:draft:v1:compose:conflict:'
+      const input = (p) => p.locator(follow ? '.follow-up textarea' : '.composer textarea')
+      async function ready(p) {
+        await load(p)
+        if (follow) await p.locator('.history-entry > button:first-child').first().click()
+        await input(p).waitFor()
+      }
+      async function type(p, text) {
+        await input(p).fill(text)
+        await p.waitForFunction(([k, v]) => localStorage.getItem(k)?.includes(v), [key, text])
+      }
+      await page.addInitScript(() => localStorage.setItem('concentus:keep-drafts:v1', 'yes'))
+      await ready(page)
+      await type(page, 'shared baseline')
+      const other = await context.newPage()
+      await ready(other)
+      assert.equal(await input(other).inputValue(), 'shared baseline')
+      await type(page, 'version from first page')
+      const expiry = await page.evaluate((k) => JSON.parse(localStorage.getItem(k)).expires, key)
+      await type(other, 'version from second page')
+      await type(other, 'second page updated')
+      await ready(page)
+      assert.equal(await input(page).inputValue(), 'second page updated')
+      await page.locator('.pending-work-link').click()
+      const copy = page.locator('.pending-item').filter({ hasText: 'Conflict copy' })
+      await copy.waitFor()
+      assert.doesNotMatch(await copy.innerText(), /version from first page/)
+      await copy.locator('.draft-conflict button').click()
+      assert.deepEqual(await copy.locator('textarea').evaluateAll((els) => els.map((el) => el.value)), [
+        'version from first page',
+        'second page updated',
+      ])
+      const [download] = await Promise.all([
+        page.waitForEvent('download'),
+        copy.locator('.pending-export').click(),
+      ])
+      const exported = await require('node:fs/promises').readFile(await download.path(), 'utf8')
+      assert.match(exported, /version from first page/)
+      assert.doesNotMatch(exported, /second page updated|原有记录仅供测试/)
+      const copies = await page.evaluate(
+        (prefix) =>
+          Object.keys(localStorage)
+            .filter((k) => k.startsWith(prefix))
+            .map((k) => JSON.parse(localStorage.getItem(k))),
+        prefix,
+      )
+      assert.equal(copies.length, 1)
+      assert.equal(copies[0].expires, expiry)
+      if (follow) {
+        assert.equal(copies[0].value.source, 'qa')
+        assert.doesNotMatch(JSON.stringify(copies), /原有记录仅供测试/)
+      }
+      await copy.locator('.pending-return').click()
+      await page.locator('.composer textarea').first().waitFor()
+      assert.equal(await page.locator('.composer textarea').first().inputValue(), 'version from first page')
+      // Clearing on one page invalidates writers in the other. A later opt-in
+      // and navigation must not materialize either previously cleared copy.
+      const drafts = () => Object.keys(localStorage).filter((k) => k.startsWith('concentus:draft:v1:'))
+      await other.evaluate(() => {
+        window.addEventListener('concentus:drafts-cleared', () => (window.cleared = true), { once: true })
+      })
+      await page.locator('aside .bottom > button').click()
+      const toggle = page.locator('.draft-setting [role=switch]')
+      await toggle.click()
+      await page.getByRole('button', { name: 'Turn off and clear', exact: true }).click()
+      await other.waitForFunction(() => window.cleared)
+      assert.deepEqual(await other.evaluate(drafts), [])
+      await toggle.click()
+      await other.waitForFunction(() => localStorage.getItem('concentus:keep-drafts:v1') === 'yes')
+      await other.getByRole('button', { name: 'New task', exact: true }).first().click()
+      await other.evaluate(() => window.concentusFlushHistory())
+      assert.deepEqual(await other.evaluate(drafts), [])
+      await context.close()
+      console.log(
+        'PASS concurrent edits preserve two checked versions, expiry and recovery, follow-up =',
+        follow,
+      )
+    }
+    for (const follow of [false, true]) {
+      const { context, page } = await open('draft-materials', [seeded], undefined, 'en-US')
+      await page.addInitScript(() => localStorage.setItem('concentus:keep-drafts:v1', 'yes'))
+      const l = (s) => page.locator(s)
+      const input = l(follow ? '.follow-up textarea' : '.composer textarea')
+      async function reopen() {
+        await load(page)
+        if (follow) await l('.history-entry > button:first-child').first().click()
+        await input.waitFor()
+      }
+      await reopen()
+      await l('.add-material').first().click()
+      await page.getByRole('button', { name: 'Quote web text', exact: true }).click()
+      await l('.material-entry textarea').fill('private card only')
+      await l('.material-panel .primary').click()
+      await l('.material-card select').first().selectOption({ index: 1 })
+      await input.fill('keep this input')
+      await page.waitForFunction(() => JSON.stringify(localStorage).includes('missingCards'))
+      assert.doesNotMatch(await page.evaluate(() => JSON.stringify(localStorage)), /private card only/)
+      await l('.pending-work-link').click()
+      await l('.draft-recovery').filter({ hasText: 'Re-add' }).waitFor()
+      await page.keyboard.press('Escape')
+      await reopen()
+      await l('.draft-readd').waitFor()
+      assert.equal(await input.inputValue(), 'keep this input')
+      assert.equal(await l('.material-card').count(), 0)
+      await l('.draft-readd button').click()
+      await l('.draft-readd').waitFor({ state: 'hidden' })
+      await context.close()
+      console.log('PASS assigned web card omitted and reattachment explained, follow-up =', follow)
+    }
     calls = 0
     async function simulateFinalWriteFailure(page) {
       await page.evaluate(() => {

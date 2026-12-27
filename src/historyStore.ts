@@ -87,6 +87,24 @@ export async function prepareHistory() {
   await connect()
 }
 
+// In older webviews, serialize localStorage's synchronous compare-and-save
+// across tabs using one empty transaction. No draft data goes into history.
+export async function withDraftTransaction(commit: () => void) {
+  const db = await connect()
+  return new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(store, 'readwrite')
+    tx.objectStore(store).get('draft-write-guard').onsuccess = () => {
+      try {
+        commit()
+      } catch (error) {
+        reject(error)
+      }
+    }
+    tx.oncomplete = () => resolve()
+    tx.onabort = () => reject(tx.error ?? new HistoryConflict())
+  })
+}
+
 // Without Web Locks a second window can mistake a running checkpoint for a
 // crashed task. Compare and reserve the owner in one IndexedDB transaction,
 // before advancing a parent or deleting anything. No task content goes here.

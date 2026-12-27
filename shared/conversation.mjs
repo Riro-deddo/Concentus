@@ -1,5 +1,5 @@
 import { excerpt } from './discussion-context.mjs'
-import { checkAnswer } from './answer-checks.mjs'
+import { checkAnswer, unverifiedArithmetic } from './answer-checks.mjs'
 
 export const maxPrompt = 12_000
 // Leave room for earlier turns in the service's existing prompt limit.
@@ -12,6 +12,43 @@ export const question = (run) => run.thread?.question ?? run.prompt
 const format = (answers) =>
   answers.map(({ id, label, text }) => '#' + id + ' ' + label + '\n' + text).join('\n\n')
 
+const known = (s) => !!s && typeof s.provider === 'string' && !!s.provider && typeof s.model === 'string'
+const owner = (s) => JSON.stringify([s.provider, s.model])
+const route = ({ provider, model }) => ({ provider, model })
+export const turnKey = (turn, index) =>
+  Number.isSafeInteger(turn.round) && turn.round > 0 ? turn.round : -(index + 1)
+
+// A shared turn stores the exact sent text once. Rebuild only excerpts whose
+// measured lengths and generated headers still cover that text exactly.
+// Never infer boundaries from labels, # markers or prose inside an answer.
+export function optionsOf(turn) {
+  if (turn?.answerOptions) return turn.answerOptions
+  if (!Array.isArray(turn?.origins) || !turn.origins.length) return
+  const options = []
+  let offset = 0
+  for (const entry of turn.origins) {
+    if (
+      !known(entry) ||
+      !Number.isSafeInteger(entry.id) ||
+      entry.id < 1 ||
+      !Number.isSafeInteger(entry.length) ||
+      entry.length < 1 ||
+      typeof entry.label !== 'string'
+    )
+      return
+    const { id, label, length } = entry
+    const header = (offset ? '\n\n' : '') + '#' + id + ' ' + label + '\n'
+    if (!turn.answer.startsWith(header, offset)) return
+    offset += header.length
+    const text = turn.answer.slice(offset, offset + length)
+    if (text.length !== length) return
+    options.push({ id, label, ...route(entry), text })
+    offset += length
+  }
+  if (offset === turn.answer.length && new Set(options.map((a) => a.id)).size === options.length)
+    return options
+}
+
 function independentAnswers(run, label) {
   return run.steps.flatMap((step, i) => {
     const { status, output } = run.results[i] ?? {}
@@ -21,14 +58,36 @@ function independentAnswers(run, label) {
   })
 }
 
-// Re-evaluate older records, too. A completed transport is not proof that the
-// requested format was met. Acceptance never changes the model's check score.
+function isReview(run) {
+  return run.mode === 'single' && (run.reviewInput || (run.automatic && run.results.length === 2))
+}
+
+// Keep all consumers on one verdict. A retry has only the names of the
+// original failures. Older two-answer records may have only the first answer.
+export function answerAssessment(run, row) {
+  const prompt = question(run)
+  const { failed, checked } = checkAnswer(prompt, row.output ?? '')
+  const missing = new Set()
+  if (unverifiedArithmetic(prompt, checked)) missing.add('arithmetic')
+  if (isReview(run) && run.results.at(-1) === row) {
+    const original = run.results.length === 2 && run.results[0]
+    const required = run.correctionChecks?.length
+      ? run.correctionChecks
+      : original?.output && !original.privacyRemoved
+        ? checkAnswer(prompt, original.output).failed
+        : []
+    for (const key of required) if (!checked.includes(key)) missing.add(key)
+  }
+  return { passed: checked.filter((k) => !failed.includes(k)), failed, unverified: [...missing] }
+}
+
+// Acceptance never changes the model's check score.
 export function reviewDecision(run) {
-  if (run.mode !== 'single' || !(run.reviewInput || (run.automatic && run.results.length === 2))) return
+  if (!isReview(run)) return
   const row = run.results.at(-1)
   if (row?.status !== 'done' || !row.output?.trim() || run.results.some((r) => r.privacyRemoved)) return
-  const { failed, checked } = checkAnswer(question(run), row.output)
-  if (!failed.length && checked.length) return 'passed'
+  const { failed, passed, unverified } = answerAssessment(run, row)
+  if (passed.length && !failed.length && !unverified.length) return 'passed'
   return run.acceptedReview === true ? 'accepted' : 'pending'
 }
 
@@ -56,13 +115,30 @@ export function continueThread(run, label, t) {
     run.mode === 'parallel' && !run.team && !run.tokenLimit ? independentAnswers(run, label) : undefined
   const answer = answerOptions ? format(answerOptions) : finalAnswer(run, label)
   if (!answer) return
-  // Options only live in the composer. Persist the exact, selected history
-  // returned by threadPrompt so deselected outputs cannot reappear later.
+  const prior = run.thread?.turns ?? []
+  const previous = prior.at(-1)?.round
+  const round = !prior.length
+    ? 1
+    : Number.isSafeInteger(previous) && previous > 0 && previous < Number.MAX_SAFE_INTEGER
+      ? previous + 1
+      : undefined
+  const single =
+    run.mode === 'single' && run.steps?.length === 1 && run.results.length === 1 && known(run.steps[0])
+      ? run.steps[0]
+      : undefined
+  // The prior plan is ephemeral. It lets the confirmation compare recipients
+  // without persisting another copy of the plan or any option not sent.
+  const recipients = run.steps?.filter(known).map(route)
   const all = [
-    ...(run.thread?.turns ?? []),
+    ...prior,
     {
       question: question(run),
       answer: excerpt(answer, maxStored / 2, t),
+      ...(round && { round }),
+      ...(single && { author: route(single) }),
+      ...(recipients?.length && {
+        baseline: { recipients, isolated: !!run.thread?.isolated },
+      }),
       ...(answerOptions && { answerOptions }),
     },
   ]
@@ -122,7 +198,7 @@ function comparisonTurn(question, selected, room, t) {
 
 // The new question comes first, followed by quoted history as JSON. The newest
 // turn gets most of the space. Sizes are measured after JSON escaping.
-export function threadPrompt(text, turns, t, selection) {
+export function threadPrompt(text, turns, t, selection, scope = {}) {
   const intro =
     text.trim() +
     '\n\n' +
@@ -134,70 +210,157 @@ export function threadPrompt(text, turns, t, selection) {
   const empty = JSON.stringify({ history: [] }).length
   let room = maxPrompt - intro.length - empty
   let shortened = false
+  let filtered = false
+  let otherExcerpts = 0
+  const otherLabels = new Set()
+  let unknownTurns = 0
   const history = []
   // The local index travels separately from the model's JSON. Never infer
   // authorship from '#' markers or other text written by a model.
-  const references = []
+  const local = []
+  const excluded = new Set(scope.excludedRounds)
+  const latest = turns.at(-1)
+  const currentOptions = optionsOf(latest)
+  // A missing comparison participant is still outside the selected authors,
+  // even when the user has selected every successful reply this turn.
+  const restrictEarlier = !!currentOptions && !scope.keepShared
+  const sameRecipient =
+    known(latest?.author) &&
+    scope.recipients?.length === 1 &&
+    owner(scope.recipients[0]) === owner(latest.author)
   let answers = []
-  const owner = (item) => JSON.stringify([item.provider, item.model])
-  let authors
-  const invalid = (error) => ({ error, prompt: '', shortened: false, history: [], answers: [] })
+  let authors = new Set(sameRecipient ? [owner(latest.author)] : [])
+  const invalid = (error) => ({ error, prompt: '', shortened: false, history: [], answers: [], local: [] })
+  if (selection && !currentOptions)
+    return invalid(t('引用来源已变化，请重新选择。', 'The source changed. Select the answers again.'))
   for (let i = turns.length - 1; i >= 0; i--) {
-    const share = i === turns.length - 1 && i > 0 ? Math.floor(room * 0.7) : room
-    const { question, answer, answerOptions } = turns[i]
+    const current = i === turns.length - 1
+    const source = turns[i]
+    if (!current && excluded.has(turnKey(source, i))) {
+      filtered = true
+      continue
+    }
+    const share = current && i > 0 ? Math.floor(room * 0.7) : room
+    const { question, answer } = source
+    const options = current ? currentOptions : optionsOf(source)
     let turn = { question, answer }
-    let idsForTurn = turns[i].references
-    if (i === turns.length - 1 && answerOptions) {
-      const ids = selection && new Set(selection)
-      const selected = ids ? answerOptions.filter((a) => ids.has(a.id)) : answerOptions
-      if (!selected.length || (ids && selected.length !== ids.size))
-        return invalid(t('请至少选择一份可用回答。', 'Select at least one available answer.'))
-      authors = new Set(selected.filter((a) => a.provider && typeof a.model === 'string').map(owner))
+    const info = source.round ? { round: source.round } : {}
+    if (options) {
+      let selected
+      if (current) {
+        const ids = selection && new Set(selection)
+        selected = ids ? options.filter((a) => ids.has(a.id)) : options
+        if (!selected.length || (ids && selected.length !== ids.size))
+          return invalid(t('请至少选择一份可用回答。', 'Select at least one available answer.'))
+        authors = new Set(selected.filter(known).map(owner))
+      } else {
+        // A previous private thread never becomes shared via a "latest only"
+        // toggle. Keep only verified authors, even if their slot has changed.
+        const restrict = source.answerOptions || source.ownOnly || restrictEarlier
+        selected = restrict ? options.filter((a) => known(a) && authors.has(owner(a))) : options
+        if (!selected.length || (restrict && new Set(selected.map(owner)).size !== selected.length)) {
+          filtered = true
+          continue
+        }
+        filtered ||= selected.length !== options.length
+      }
       const result =
-        comparisonTurn(question, selected, share, t) ?? comparisonTurn(question, selected, room, t)
-      if (!result)
+        comparisonTurn(question, selected, share, t) ??
+        (current ? comparisonTurn(question, selected, room, t) : undefined)
+      if (!result) {
+        if (!current) {
+          shortened = true
+          break
+        }
         return invalid(
           t(
             '上下文放不下所选回答。请减少选择或缩短问题。',
             'The selected answers do not fit. Choose fewer answers or shorten your question.',
           ),
         )
+      }
       turn = result.turn
-      answers = result.answers
-      idsForTurn = answers.map((a) => a.id)
-      shortened = result.shortened
-    } else if (answerOptions) {
-      // Earlier isolated turns contain one excerpt per author. Do not turn
-      // another author's private thread into shared context on a mode switch.
-      const matches = answerOptions.filter((a) => authors?.has(owner(a)))
-      if (!matches.length || new Set(matches.map(owner)).size !== matches.length) {
-        shortened = true
+      if (current) answers = result.answers
+      else if (currentOptions) {
+        for (const a of selected)
+          if (!authors.has(owner(a))) {
+            otherExcerpts++
+            otherLabels.add(a.label)
+          }
+      }
+      info.references = result.answers.map((a) => a.id)
+      if (selected.every(known)) {
+        info.origins = result.answers.map(({ id, label, text }, index) => ({
+          id,
+          label,
+          length: text.length,
+          ...route(selected[index]),
+        }))
+      }
+      if (!currentOptions && (source.answerOptions || source.ownOnly)) info.ownOnly = true
+      shortened ||= result.shortened
+    } else {
+      const own = known(source.author) && authors.has(owner(source.author))
+      if (!current && ((restrictEarlier && !own) || source.ownOnly)) {
+        filtered = true
         continue
       }
-      const previous = comparisonTurn(question, matches, share, t)
-      if (!previous) {
+      if (source.references) info.references = source.references
+      if (cost(turn) > share) {
         shortened = true
-        break
+        if (share < minimum) break
+        const asked = excerpt(turn.question, Math.floor(share / 4), t)
+        let limit = share - asked.length
+        do {
+          turn = { question: asked, answer: excerpt(turns[i].answer, limit, t) }
+          limit = Math.floor(limit * 0.9)
+        } while (cost(turn) > share && limit > 0)
+        if (cost(turn) > share) break
+        // A shortened, already joined response cannot be attributed precisely.
+        if (info.references?.length) info.references = []
       }
-      turn = previous.turn
-      idsForTurn = previous.answers.map((a) => a.id)
-      shortened ||= previous.shortened || matches.length !== answerOptions.length
-    } else if (cost(turn) > share) {
-      shortened = true
-      if (share < minimum) break
-      const asked = excerpt(turn.question, Math.floor(share / 4), t)
-      let limit = share - asked.length
-      do {
-        turn = { question: asked, answer: excerpt(turns[i].answer, limit, t) }
-        limit = Math.floor(limit * 0.9)
-      } while (cost(turn) > share && limit > 0)
-      if (cost(turn) > share) break
-      // A shortened, already joined response cannot be attributed precisely.
-      if (idsForTurn?.length) idsForTurn = []
+      if (known(source.author)) {
+        info.author = route(source.author)
+        if (!current && currentOptions && !own) {
+          otherExcerpts++
+          otherLabels.add(source.author.model || source.author.provider)
+        }
+      } else if (!current && currentOptions) unknownTurns++
     }
     history.unshift(turn)
-    references.unshift(idsForTurn)
+    local.unshift(info)
     room -= cost(turn)
   }
-  return { prompt: intro + JSON.stringify({ history }), shortened, answers, history, references }
+  const warning = [
+    otherExcerpts &&
+      t(
+        '还将附带其他作者的 ' + otherExcerpts + ' 段回答',
+        'Also includes ' +
+          otherExcerpts +
+          (otherExcerpts === 1 ? ' excerpt' : ' excerpts') +
+          ' from other authors',
+      ) +
+        ' (' +
+        [...otherLabels].join(t('、', ', ')) +
+        ')' +
+        t('。', '. '),
+    unknownTurns &&
+      t(
+        '含来源不明的 ' + unknownTurns + ' 轮。',
+        'Includes ' + unknownTurns + (unknownTurns === 1 ? ' turn' : ' turns') + ' of uncertain authorship. ',
+      ),
+  ]
+    .filter(Boolean)
+    .join('')
+  return {
+    prompt: intro + JSON.stringify({ history }),
+    warning,
+    shortened,
+    filtered,
+    answers,
+    history,
+    local,
+    otherExcerpts,
+    unknownTurns,
+  }
 }

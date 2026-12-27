@@ -55,12 +55,18 @@ test('drafts preserve selected routes and answer IDs without copying answers or 
     slots,
     selected: ['b'],
     answerSelection: [2],
+    excludedRounds: [1, 3],
+    keepShared: true,
+    shareAnswers: true,
     turns: [{ answer: 'sensitive' }],
   }
   const copy = portableDraft(draft, { codex: {} })
   assert.equal(copy.prompt, 'hello')
   assert.equal(copy.slots.length, 1)
   assert.deepEqual(copy.answerSelection, [2])
+  assert.deepEqual(copy.excludedRounds, [1, 3])
+  assert.equal(copy.keepShared, undefined)
+  assert.equal(copy.shareAnswers, undefined)
   assert.equal(copy.slots[0].model, 'b')
   assert.doesNotMatch(JSON.stringify(copy), /apiKey|sensitive|turns/)
   assert.equal(portableDraft({ ...draft, selected: ['unavailable'] }, { codex: {} }), undefined)
@@ -84,6 +90,22 @@ test('draft cache tolerates blocked storage, corrupted values and quota exhausti
   }
   assert.equal(local.enabled(), false)
   assert.equal(local.read('compose'), undefined)
+})
+
+test('draft recovery reminds users to re-add materials without saving cards, recipients or instructions', () => {
+  const draft = {
+    prompt: 'draft text',
+    mode: 'single',
+    demo: false,
+    slots: [{ id: 'a', model: 'a', provider: 'codex', instruction: 'private note' }],
+    selected: ['a'],
+    materials: [{ name: 'private name', text: 'private excerpt', to: 'private audience' }],
+  }
+  const saved = portableDraft(draft, { codex: {} })
+  assert.equal(saved.missingCards, true)
+  assert.doesNotMatch(JSON.stringify(saved), /private|materials/)
+  assert.deepEqual(portableDraft(saved, { codex: {} }), saved)
+  assert.equal(portableDraft({ ...draft, materials: [] }, { codex: {} }).missingCards, undefined)
 })
 
 test('clearing and expiration tolerate storage keys being reordered during removal', () => {

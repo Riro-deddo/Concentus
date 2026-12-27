@@ -12,6 +12,34 @@ import { teamCheckpoint, teamRemaining } from '../shared/team-checkpoint.mjs'
 
 const selected = ['b', 'a', 'c', 'd']
 const plan = (prompt, materials) => autoPlan({ prompt, selected, materials })
+test('explicit risk assessments after rewriting have consistent routing in either language', () => {
+  for (const prompt of [
+    '请把数据库迁移与回滚方案翻译成英文，并给出风险评估。',
+    '请把数据库迁移与回滚方案翻译成英文，并提供风险评估。',
+    '请把数据库迁移与回滚方案翻译成英文，并说明风险。',
+    '请把数据库迁移与回滚方案翻译成英文，并做风险评估。',
+    '请翻译以下内容：\n数据库迁移与回滚方案。\n另外评估主要风险。',
+    'Translate the migration plan and assess the risks.',
+    'Translate the migration plan and provide a risk assessment.',
+    'Rewrite the migration plan and give a risk analysis.',
+    'Translate the migration plan and explain the risks.',
+    'Translate this text:\nThe migration plan.\nAlso assess the risks.',
+  ]) {
+    assert.equal(plan(prompt).maxCalls, 7, prompt)
+    assert.match(
+      autoDescription(plan(prompt), (_, en) => en),
+      /Analysis requested/,
+    )
+    assert.notEqual(taskKind(prompt), 'writing', prompt)
+  }
+  for (const prompt of [
+    '请校对下列文案：翻译数据库迁移方案，并提供风险评估。',
+    'Proofread this text:\nTranslate the migration plan and provide a risk assessment.',
+    'Translate the migration plan. Do not provide a risk assessment.',
+    '请翻译数据库迁移方案，不要提供风险评估。',
+  ])
+    assert.equal(plan(prompt).maxCalls, 1, prompt)
+})
 test('routing and profile selection agree on the requested transformation', () => {
   for (const prompt of [
     '翻译成英文：数据库迁移和回滚方案。',

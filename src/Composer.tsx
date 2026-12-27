@@ -1,7 +1,7 @@
 import { t } from './i18n'
 import './privacy-task.css'
 import { useLayoutEffect, useRef, useState } from 'react'
-import { maxPrompt, maxQuestion, threadPrompt, type ThreadTurn } from '../shared/conversation.mjs'
+import { maxPrompt, maxQuestion, optionsOf, threadPrompt, type ThreadTurn } from '../shared/conversation.mjs'
 import { comboMode } from '../shared/combo-selection.mjs'
 import { ArrowUp, BookmarkPlus, ChevronDown, MessagesSquare, Plus, Square } from 'lucide-react'
 import {
@@ -19,18 +19,19 @@ import { onDemand } from './onDemand'
 import type { Material } from './materialDraft'
 import { currentMode, executionModes, ModeSelect } from './ModeSelect'
 import { ModelLogo } from './ModelLogo'
-import { TokenEstimate } from './TokenEstimate'
 import { useQuoteTarget } from './BrowserQuote'
 import { HarmonyWave } from './HarmonyWave'
 import { callBudgetError } from './taskBudget'
 import { Roles } from './TaskOptions'
 
 const ModelPicker = onDemand(() => import('./ModelPicker').then((m) => m.ModelPicker))
+const TokenEstimate = onDemand(() => import('./TokenEstimate').then((m) => m.TokenEstimate))
 const FollowUpContext = onDemand(() => import('./FollowUpContext').then((m) => m.FollowUpContext))
 const Materials = onDemand(() => import('./Materials').then((m) => m.default))
 const MaterialCards = onDemand(() => import('./Materials').then((m) => m.MaterialCards))
 export type Draft = {
   materials?: Material[]
+  missingCards?: boolean
   prompt: string
   mode: Mode
   slots: Slot[]
@@ -48,6 +49,8 @@ export type Draft = {
   turns?: ThreadTurn[]
   answerSelection?: number[]
   shareAnswers?: boolean
+  excludedRounds?: number[]
+  keepShared?: boolean
 }
 type Props = {
   openBoard: () => void
@@ -103,8 +106,15 @@ export function Composer({
   const slotsById = new Map(slots.map((s) => [s.id, s]))
   const steps = selected.map((id) => slotsById.get(id)!)
   const invalidBudget = !!callBudgetError(draft)
-  const options = turns?.at(-1)?.answerOptions
-  const context = turns?.length && options ? threadPrompt(prompt, turns, t, draft.answerSelection) : undefined
+  const options = optionsOf(turns?.at(-1))
+  const context =
+    turns?.length && (options || turns.length > 1)
+      ? threadPrompt(prompt, turns, t, draft.answerSelection, {
+          excludedRounds: draft.excludedRounds,
+          keepShared: draft.keepShared,
+          recipients: steps,
+        })
+      : undefined
   const [editing, edit] = useState<string | null>(null)
   const [choosing, choose] = useState(false)
   const [batch, pick] = useState<File[]>()
@@ -180,7 +190,18 @@ export function Composer({
         </>
       )}
       {!!turns?.length && !followUp && (
-        <button className="tag" onClick={() => patch({ turns: undefined, answerSelection: undefined })}>
+        <button
+          className="tag"
+          onClick={() =>
+            patch({
+              turns: undefined,
+              answerSelection: undefined,
+              excludedRounds: undefined,
+              keepShared: undefined,
+              shareAnswers: undefined,
+            })
+          }
+        >
           {t(
             '接着 ' + turns.length + ' 轮对话提问 · 改为独立任务',
             'Continuing ' + turns.length + (turns.length === 1 ? ' turn' : ' turns') + ' · Start separately',
@@ -200,9 +221,14 @@ export function Composer({
           )}
         </p>
       )}
-      {options && context && (
+      {turns && context && (
         <FollowUpContext
-          options={options}
+          options={options ?? []}
+          turns={turns}
+          excludedRounds={draft.excludedRounds}
+          keepShared={draft.keepShared}
+          include={(excludedRounds) => patch({ excludedRounds })}
+          keep={(keepShared) => patch({ keepShared })}
           recipients={selected.length}
           askOnly={
             demo
@@ -225,21 +251,23 @@ export function Composer({
                     auto: false,
                     compare: false,
                     shareAnswers: false,
+                    keepShared: undefined,
                     answerSelection: [answer.id],
                   })
                 }
           }
           separate={
+            options &&
             !draft.auto &&
             !demo &&
             ((mode === 'parallel' && draft.compare) || (mode === 'single' && draft.shareAnswers === false))
               ? !draft.shareAnswers
               : undefined
           }
-          share={(shareAnswers) => patch({ shareAnswers })}
+          share={(shareAnswers) => patch({ shareAnswers, keepShared: undefined })}
           selection={draft.answerSelection}
           context={context}
-          change={(answerSelection) => patch({ answerSelection })}
+          change={(answerSelection) => patch({ answerSelection, keepShared: undefined })}
         />
       )}
       {followUp && !stop && !turns?.length && (
@@ -269,6 +297,17 @@ export function Composer({
           }
         }}
       >
+        {draft.missingCards && (
+          <small className="draft-readd" role="status">
+            {t(
+              '已恢复正文。资料卡未保存，请重新添加并选择接收人。',
+              'Text restored. Add the missing materials again and choose recipients.',
+            )}
+            <button className="text" type="button" onClick={() => patch({ missingCards: undefined })}>
+              {t('知道了', 'Dismiss')}
+            </button>
+          </small>
+        )}
         {!!draft.materials?.length && (
           <MaterialCards
             items={draft.materials}
@@ -355,7 +394,7 @@ export function Composer({
             </button>
           )}
           {!!prompt.length && (
-            <small className="near-cap draft-count">
+            <div className="near-cap draft-count">
               <TokenEstimate
                 text={[prompt, ...(draft.materials ?? []).filter((m) => m.to).map((m) => m.text)].join('\n')}
                 compact
@@ -365,7 +404,7 @@ export function Composer({
                   {prompt.length} / {limit}
                 </span>
               )}
-            </small>
+            </div>
           )}
           <button
             className="save-flow"

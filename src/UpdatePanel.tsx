@@ -3,6 +3,7 @@ import { useExportScope } from './ExportScope'
 import { useState } from 'react'
 import type { Run } from './data'
 import type { NumberedItem } from './pendingWork'
+import { DraftRecovery } from './DraftRecovery'
 import { Download, RefreshCw } from 'lucide-react'
 import { downloadPercent, type UpdateControls } from './desktopUpdates'
 import { language, locale, t } from './i18n'
@@ -76,6 +77,7 @@ function RestartRow({
   return (
     <li aria-label={label}>
       <strong>{label}</strong>
+      <DraftRecovery item={item} />
       <fieldset disabled={state.saving || item.disabled}>
         {item.run && <span onChangeCapture={() => change({})}>{output.control}</span>}
         {(item.run || item.text?.()?.trim()) && (

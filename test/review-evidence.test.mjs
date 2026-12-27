@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { reviewInstructions, reviewResult, verifiedTrace } from '../shared/review-trace.mjs'
 import { evidenceReport } from '../shared/evidence.mjs'
+import { focusDrafts } from '../shared/deliberation.mjs'
 import { allocateMaterials } from '../shared/materials.mjs'
 import { translator } from '../shared/language.mjs'
 import { workflow } from '../shared/workflow.mjs'
@@ -36,18 +37,89 @@ function record() {
   }
 }
 
+test('adoption with no opposing quote respects negation and numeric boundaries', () => {
+  for (const [quote, opposite] of [
+    ['建议周五发布新版。', '不建议周五发布新版。'],
+    ['recommend a Friday launch.', 'do not recommend a Friday launch.'],
+    ['12 orders', '112 orders'],
+    ['12 orders', '-12 orders'],
+  ]) {
+    for (const [a, b] of [
+      [quote, opposite],
+      [opposite, quote],
+    ]) {
+      const run = record()
+      run.results[1].output = a
+      run.results[2].output = b
+      run.results.at(-1).trace = verifiedTrace(
+        [{ kind: 'adopt', quote, reason }],
+        run.results,
+        true,
+        true,
+        run,
+      )
+      const [item] = evidenceReport(run).items
+      assert.deepEqual(item.origins, [a === quote ? 1 : 2], quote)
+      assert.equal(item.index, item.origins[0])
+      assert.equal(run.results.at(-1).trace[0].index, item.index)
+      run.results.at(-1).trace[0].index = 1 // Legacy first substring anchor.
+      assert.equal(evidenceReport(run).items[0].index, item.index)
+      run.results[1].output = run.results[2].output = opposite
+      assert.deepEqual(evidenceReport(run).items, [])
+    }
+  }
+})
+
+test('a clipped number cannot count as support for immediate review', () => {
+  for (const [whole, clipped] of [
+    ['第三周到货共112单，所有包裹已全部签收。', '12单，所有包裹已全部签收。'],
+    ['Received 112 orders in the third week.', '12 orders in the third week.'],
+    ['We recorded 8.12 units in total this week.', '12 units in total this week.'],
+    ['We recorded −12 units in total this week.', '12 units in total this week.'],
+    ['We recorded $12,500 in total this week.', '500 in total this week.'],
+    ['The final total came to 12.5 percent.', 'The final total came to 12'],
+    ['The daily improvement reached 12%.', 'The daily improvement reached 12'],
+    ['昨日新增有效订单一共122单。', '昨日新增有效订单一共122'],
+    ['昨天不建议周五发布新版，排期应推迟。', '建议周五发布新版，排期应推迟。'],
+  ]) {
+    const run = record()
+    run.sharedMaterial = '[orders]\n' + whole
+    const assess = (text) =>
+      focusDrafts(
+        [1, 2].map((id) => ({ id, report: 'Answer\nEvidence: “' + text + '”' })),
+        run,
+      )
+    assert.equal(assess(clipped).target, 1, clipped)
+    assert.equal(assess(whole).matchingCitations, true, whole)
+    run.sharedMaterial += '\n' + clipped
+    assert.equal(assess(clipped).matchingCitations, true, clipped)
+  }
+})
+
 test('a disputed quote nested inside the opposite position cannot steal its attribution', () => {
   for (const [positive, negative] of [
     ['建议周五发布新版。', '不建议周五发布新版。'],
     ['recommend a Friday launch.', 'do not recommend a Friday launch.'],
     ['12 orders', '112 orders'],
   ]) {
-    for (const [a, b] of [[positive, negative], [negative, positive]]) {
-      for (const [quote, counter] of [[a, b], [b, a]]) {
+    for (const [a, b] of [
+      [positive, negative],
+      [negative, positive],
+    ]) {
+      for (const [quote, counter] of [
+        [a, b],
+        [b, a],
+      ]) {
         const run = record()
         run.results[1].output = a
         run.results[2].output = b
-        const trace = verifiedTrace([{ kind: 'dispute', quote, counter, reason }], run.results, true, true, run)
+        const trace = verifiedTrace(
+          [{ kind: 'dispute', quote, counter, reason }],
+          run.results,
+          true,
+          true,
+          run,
+        )
         run.results.at(-1).trace = trace
         const [item] = evidenceReport(run).items
         assert.deepEqual(item.origins, [quote === a ? 1 : 2])
@@ -73,7 +145,8 @@ test('a single source discussing both positions keeps the text but cannot establ
 
 test('empty issue annotations are not presented as open disputes', () => {
   const run = record()
-  run.results[1].output = 'Yes\n未决：无。\nOpen issue: n/a\n未决 ：暂无\nOpen issue: No unresolved questions.'
+  run.results[1].output =
+    'Yes\n未决：无。\nOpen issue: n/a\n未决 ：暂无\nOpen issue: No unresolved questions.'
   run.results[2].output = 'Yes\nOpen issue: None.\n未决：时间未知'
   assert.deepEqual(
     evidenceReport(run).stages.flatMap((stage) => stage.notes.map((item) => item.text)),
@@ -100,7 +173,10 @@ test('material boundaries come from assignment, not bracketed headings inside th
     const one = report([monthly])
     assert.equal(one.sources, 1)
     assert.equal(one.passages, 2)
-    assert.deepEqual(one.stages[0].excerpts.map((ref) => ref.id), [1, 1])
+    assert.deepEqual(
+      one.stages[0].excerpts.map((ref) => ref.id),
+      [1, 1],
+    )
     assert.equal(report([basis, counter]).sources, 2)
     assert.equal(report([monthly, monthly]).sources, 1)
     assert.equal(report([monthly], true).unknownSources, true)

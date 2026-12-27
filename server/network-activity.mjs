@@ -54,6 +54,7 @@ export function syncReceipts(monitors) {
       latest.set(key, item.order)
       const category = (result[item.group] ??= {})
       if (item.phase === 'application') category.application = item.outcome
+      else if (item.phase === 'batch') category.batch = { ...item.counts }
       else if (item.phase === 'appliedAt') category.appliedAt = item.minute
       else category[item.phase] = item.initiator
       if (item.phase === 'finished') category.failed = item.failed
@@ -148,7 +149,27 @@ export function createNetworkActivity() {
         minute: Math.floor(Date.now() / 60000) * 60000,
       })
   }
+  // One receipt per completed refresh, regardless of page count and
+  // completion order. Joined or throttled requests add no new outcomes.
+  function accountBatch() {
+    const counts = { applied: 0, invalid: 0, unavailable: 0 }
+    let complete = false
+    return {
+      accountResult(outcome) {
+        if (complete || !Object.hasOwn(counts, outcome)) return
+        counts[outcome]++
+        accountResult(outcome)
+      },
+      finish() {
+        if (complete) return
+        complete = true
+        if (Object.values(counts).some(Boolean))
+          events.set('accounts/batch', { order: ++order, group: 'accounts', phase: 'batch', counts })
+      },
+    }
+  }
   const monitor = {
+    accountBatch,
     queue,
     run,
     accountResult,

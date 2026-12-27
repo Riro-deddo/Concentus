@@ -3,6 +3,47 @@ import test from 'node:test'
 import { autoPlan } from '../shared/auto-plan.mjs'
 import { checkMessage } from '../shared/answer-checks.mjs'
 import { correctionRequest, learnTask } from '../shared/answer-review.mjs'
+import { continueThread, finalAnswer, reviewDecision } from '../shared/conversation.mjs'
+
+test('a format-only pass cannot resolve an unverified review, including retries and older records', () => {
+  const done = (output) => ({ status: 'done', output })
+  for (const [prompt, wrong, incomplete] of [
+    ['请计算 2+2。只用一行回答。', '2+2=5', '2+3=5'],
+    ['Calculate 2+2. Return one line.', '5', '2+3=5'],
+    ['Calculate 2+2. Return JSON.', '5', '{"answer":5}'],
+  ]) {
+    const source = { mode: 'single', prompt, automatic: true, results: [done(wrong), done(incomplete)] }
+    for (const run of [
+      source,
+      { ...source, reviewInput: 'guided', correctionChecks: ['arithmetic'] },
+      {
+        ...source,
+        automatic: false,
+        reviewInput: 'original',
+        correctionChecks: ['arithmetic'],
+        results: [done(incomplete)],
+      },
+    ]) {
+      assert.equal(reviewDecision(run), 'pending')
+      assert.equal(finalAnswer(run), '')
+      assert.equal(continueThread(run), undefined)
+      assert.equal(reviewDecision({ ...run, acceptedReview: true }), 'accepted')
+      assert.equal(finalAnswer({ ...run, acceptedReview: true }), incomplete)
+      assert.equal(reviewDecision({ ...run, results: [...run.results.slice(0, -1), done('4')] }), 'passed')
+    }
+  }
+})
+
+test('the original failed check survives a standalone retry even without a direct math question', () => {
+  const run = {
+    mode: 'single',
+    prompt: 'Return one line.',
+    reviewInput: 'guided',
+    correctionChecks: ['arithmetic'],
+    results: [{ status: 'done', output: 'All done' }],
+  }
+  assert.equal(reviewDecision(run), 'pending')
+})
 
 const primary = { provider: 'codex', model: 'model-a', instruction: '' }
 const reserve = { provider: 'ollama', model: 'model-b', instruction: '' }
@@ -85,8 +126,7 @@ test('arithmetic credit for direct questions requires a result tied to the reque
   })
   assert.equal(ambiguous.checks, 0)
   assert.equal(sample('1 + 1 = 2\n3 + 4 = 7').checks, 0)
-  for (const output of ['5', '2+2=5'])
-    assert.ok(correctionRequest(problem, { ...valid, output }, reserve))
+  for (const output of ['5', '2+2=5']) assert.ok(correctionRequest(problem, { ...valid, output }, reserve))
 })
 
 test('politeness cannot award credit for unrelated equations or a matching presentation alone', () => {

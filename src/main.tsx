@@ -36,7 +36,14 @@ import { hideRecent } from '../shared/recent-combinations.mjs'
 import { autoPool, restoreFlow, snapshotFlow, type SavedFlow } from '../shared/saved-flows.mjs'
 import { useFlowLibrary } from './Flows'
 import { privacyRevision, setPrivacyRevision, usePrivacyRevision } from './privacySession'
-import { continueThread, maxPrompt, maxQuestion, question, threadPrompt } from '../shared/conversation.mjs'
+import {
+  continueThread,
+  maxPrompt,
+  maxQuestion,
+  optionsOf,
+  question,
+  threadPrompt,
+} from '../shared/conversation.mjs'
 import { separateAnswers } from '../shared/comparison-context.mjs'
 import { BrowserQuotes } from './BrowserQuote'
 import { chooseModelWithReason } from '../shared/policy.mjs'
@@ -73,7 +80,6 @@ import {
   setupBusy,
   slot,
   sources,
-  stream,
   type Client,
   type Provider,
   type Run,
@@ -161,7 +167,12 @@ const initial: Draft = {
 }
 const narrow = () => window.matchMedia('(max-width: 850px)').matches
 
-type SavedComposer = { draft?: unknown; source?: string; context?: 'thread' | 'independent' }
+type SavedComposer = {
+  draft?: unknown
+  source?: string
+  context?: 'thread' | 'independent'
+  follow?: boolean
+}
 type ParkedDraft = {
   key: string
   draft: Draft
@@ -187,9 +198,14 @@ function restoreComposer(key = 'compose') {
   const draft = portableDraft(value?.draft, sources)
   if (!draft) return
   const source = linkedSource(value)
-  const turns = source ? readHistory().find((r) => r.id === source)?.thread?.turns : undefined
+  const run = source ? readHistory().find((r) => r.id === source) : undefined
+  const turns =
+    run && value?.follow ? (isSummary(run) ? undefined : continueThread(run, display, t)) : run?.thread?.turns
   if (turns?.length) return { draft: { ...draft, turns }, source }
-  return { draft: { ...draft, answerSelection: undefined }, detached: !!value?.source }
+  return {
+    draft: { ...draft, answerSelection: undefined, excludedRounds: undefined },
+    detached: !!value?.source,
+  }
 }
 
 function saveComposer(draft: Draft, source?: string, key = 'compose') {
@@ -199,6 +215,7 @@ function saveComposer(draft: Draft, source?: string, key = 'compose') {
   if (source && draft.turns?.length) void saveCheckedDraft(key, { draft: stored, context: 'thread', source })
   else {
     delete stored.answerSelection
+    delete stored.excludedRounds
     void saveCheckedDraft(key, { draft: stored, context: 'independent' })
   }
 }
@@ -332,14 +349,28 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           return {
             ...p,
             source: undefined,
-            draft: { ...p.draft, turns: undefined, answerSelection: undefined, shareAnswers: undefined },
+            draft: {
+              ...p.draft,
+              turns: undefined,
+              answerSelection: undefined,
+              shareAnswers: undefined,
+              excludedRounds: undefined,
+              keepShared: undefined,
+            },
           }
         }),
       )
     const source = composeSource.current
     if (source && !kept.has(source) && !transient.current.has(source)) {
       composeSource.current = undefined
-      setDraft((old) => ({ ...old, turns: undefined, answerSelection: undefined, shareAnswers: undefined }))
+      setDraft((old) => ({
+        ...old,
+        turns: undefined,
+        answerSelection: undefined,
+        shareAnswers: undefined,
+        excludedRounds: undefined,
+        keepShared: undefined,
+      }))
       setReview(null)
       setUndo(undefined)
     }
@@ -514,10 +545,19 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           'Sensitive text or incomplete check. Draft kept in this window only.',
         ),
       )
+    const conflict = () =>
+      notify(
+        t(
+          '另一页改过草稿。已保留两份，可在待处理内容中对比。',
+          'Another tab edited this draft. Compare both versions in Pending work.',
+        ),
+      )
+    window.addEventListener('concentus:draft-conflict', conflict)
     window.addEventListener('concentus:draft-private', privateDraft)
     window.addEventListener('concentus:review-open', openReview)
     window.addEventListener('concentus:draft-error', failed)
     return () => {
+      window.removeEventListener('concentus:draft-conflict', conflict)
       window.removeEventListener('concentus:draft-private', privateDraft)
       window.removeEventListener('concentus:review-open', openReview)
       window.removeEventListener('concentus:draft-error', failed)
@@ -944,9 +984,10 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     return {
       prompt: question(run),
       turns: run.thread?.turns,
+      ...(run.mode === 'single' && run.thread?.isolated && { shareAnswers: false }),
       mode: run.automatic || run.team?.auto ? 'parallel' : run.mode,
       auto: run.automatic || run.team?.auto,
-      demo: run.demo,
+      demo: run.demo ?? false,
       slots: reconcileSlots(slots, selected, clients),
       selected,
       compare: run.mode === 'parallel' && !run.team,
@@ -1104,7 +1145,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           : t('已清空历史记录', 'History cleared'),
     )
   }
-  async function run(spec: Spec, source?: Run, backup?: Step) {
+  async function run(spec: Spec, source?: Run, backup?: Step, pins?: Record<string, string>) {
     if (!independent && spec.team?.independent)
       return notify(
         t(
@@ -1149,7 +1190,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     setReview(null)
     const start = () => {
       if (controller.current || unwritten.current) return
-      const job = dispatchTask(spec, source, approvedStamp, source ? undefined : backup)
+      const job = dispatchTask(spec, source, approvedStamp, source ? undefined : backup, pins)
       running.current = job
       return job.finally(() => {
         if (running.current === job) running.current = undefined
@@ -1165,7 +1206,13 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       )
     }
   }
-  async function dispatchTask(spec: Spec, source?: Run, approvedStamp?: string, backup?: Step) {
+  async function dispatchTask(
+    spec: Spec,
+    source?: Run,
+    approvedStamp?: string,
+    backup?: Step,
+    pins?: Record<string, string>,
+  ) {
     if (controller.current) return
     const followId = !source && view === 'results' ? current?.id : undefined
     const ephemeral = !source && (followId ? transient.current.has(followId) : temporary)
@@ -1446,7 +1493,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         cancel.signal,
         (index, row) => update(originalIndex(index), row),
         (s, signal, update, reply) =>
-          stream(s, signal, update, reply, approvedStamp, materialKey, approval, routeStamp),
+          execution.stream(s, signal, update, reply, approvedStamp, materialKey, approval, routeStamp, pins),
         (index, prompt) => handoff(originalIndex(index), prompt),
         spec.team?.blind
           ? supportsBlind
@@ -1471,7 +1518,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
             t('无法保存复核记录，未发起额外调用。', 'Could not save the review. No extra call was made.'),
           )
         cancel.signal.throwIfAborted()
-        await stream(
+        await execution.stream(
           correction,
           cancel.signal,
           (_, row) => update(1, row),
@@ -1480,6 +1527,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           undefined,
           approval,
           routeStamp,
+          pins,
         )
       }
     } catch (e) {
@@ -1538,6 +1586,9 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
             materials: undefined,
             turns: undefined,
             answerSelection: undefined,
+            excludedRounds: undefined,
+            keepShared: undefined,
+            shareAnswers: undefined,
           }))
         }
       } else if (recorded) finishDraft()
@@ -1642,14 +1693,18 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       ((draft.mode === 'parallel' && draft.compare) ||
         (draft.mode === 'single' && draft.shareAnswers === false)) &&
       !draft.shareAnswers &&
-      draft.turns?.at(-1)?.answerOptions?.length
+      optionsOf(draft.turns?.at(-1))?.length
     const context =
       !separate && draft.turns?.length
-        ? threadPrompt(draft.prompt, draft.turns, t, draft.answerSelection)
+        ? threadPrompt(draft.prompt, draft.turns, t, draft.answerSelection, {
+            excludedRounds: draft.excludedRounds,
+            keepShared: draft.keepShared,
+            recipients: selected,
+          })
         : undefined
     if (context?.error) return notify(context.error)
     if (context?.answers.length) {
-      const previous = draft.turns?.at(-1)?.answerOptions ?? []
+      const previous = optionsOf(draft.turns?.at(-1)) ?? []
       const added = selected.filter(
         (step) =>
           !previous.some(
@@ -1675,16 +1730,24 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     if (context)
       notes.unshift(
         (context.answers.length
-          ? t('本次引用回答 ', 'Selected answers ') +
+          ? t('最近一轮引用回答 ', 'Answers from the latest turn ') +
             context.answers.map((a) => '#' + a.id).join(', ') +
             t('。', '. ')
           : t('会附上先前的问答。', 'Earlier turns are included. ')) +
+          (context.warning
+            ? context.warning +
+              t('接收者 · ', 'Recipients · ') +
+              selected.map(display).join(t('、', ', ')) +
+              t('。', '. ')
+            : '') +
+          (context.filtered
+            ? t('已按轮次与作者范围筛选上文。', 'History filtered by turn and author. ')
+            : '') +
           (context.shortened
             ? t('内容较长，已节选或省略部分上下文。', 'Some context was shortened or omitted to fit.')
             : ''),
       )
     const routed = plan ? { ...draft, selected: requested } : draft
-    setReviewNote(notes)
     let backup: Step | undefined
     if (plan?.backup && !draft.demo && !context && !draft.materials?.length) {
       const slot = draft.slots.find((s) => s.id === plan.backup)
@@ -1723,9 +1786,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       ...(context && {
         thread: {
           question: draft.prompt.trim(),
-          turns: context.history.map((turn, i) =>
-            context.references?.[i] ? { ...turn, references: context.references[i] } : turn,
-          ),
+          turns: context.history.map((turn, i) => ({ ...turn, ...context.local[i] })),
           ...(context.answers.length && { sharedAnswers: context.answers.map((a) => a.id) }),
         },
       }),
@@ -1834,7 +1895,14 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           t('请连接新版服务再使用独立上文。', 'Connect to the updated service to keep histories separate.'),
         )
       try {
-        const scoped = separateAnswers(draft.turns, draft.answerSelection, spec.steps, spec.sharedMaterial, t)
+        const scoped = separateAnswers(
+          draft.turns,
+          draft.answerSelection,
+          spec.steps,
+          spec.sharedMaterial,
+          t,
+          draft.excludedRounds,
+        )
         spec.steps = scoped.steps
         spec.thread = {
           question: spec.prompt,
@@ -1842,12 +1910,20 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           isolated: true,
           attachmentLengths: scoped.sizes,
         }
-        if (scoped.shortened)
+        if (scoped.shortened || scoped.filtered)
           notes.unshift(
-            t(
-              '部分上文已节选，或因来源不明确而省略。请核对各模型的预览。',
-              'Some prior turns were shortened or omitted when authorship was unclear. Check each preview.',
-            ),
+            (scoped.filtered
+              ? t(
+                  '已排除未选轮次、其他作者或来源不明的片段。',
+                  'Unselected turns, other authors or unverified excerpts were omitted. ',
+                )
+              : '') +
+              (scoped.shortened
+                ? t(
+                    '部分上文已按长度节选。请核对发送预览。',
+                    'Some history was shortened to fit. Review the send preview.',
+                  )
+                : ''),
           )
         previewKey.current = materialKey
       } catch (e) {
@@ -1866,6 +1942,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     const scopeChanged =
       !!copy && (scope(copy) !== scope(spec) || JSON.stringify(previous?.backup) !== JSON.stringify(backup))
     reviewed.current = { draft, patch, plan, backup, routing, redacted: !!copy, scopeChanged }
+    setReviewNote(notes)
     // Warm the lazy view during review without starting a task.
     void import('./taskExecution').catch(() => {})
     void Results.prepare().catch(() => {})
@@ -2034,7 +2111,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   const checkedSpec =
     retry && subset ? comparisonRequest(retry.spec, subset.remaining) : (retry?.spec ?? review)
   const cappedSpec =
-    checkedSpec?.tokenLimit && checkedSpec.limits?.outputTokens
+    checkedSpec?.tokenLimit && checkedSpec.limits?.outputTokens && checkedSpec.limits.outputTokens >= 256
       ? { ...checkedSpec, tokenLimit: Math.min(checkedSpec.tokenLimit, checkedSpec.limits.outputTokens) }
       : checkedSpec
   const budgetPlan = useBudgetPlan(budgetSupported ? cappedSpec : null, retry?.source.apiCalls)
@@ -2162,6 +2239,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       next.prompt = draft.prompt
       next.turns = draft.turns
       next.answerSelection = draft.answerSelection
+      next.excludedRounds = draft.excludedRounds
       Object.assign(next, { materials: unshare(draft.materials) })
     }
     const unavailable =
@@ -2198,10 +2276,14 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     setComposerKey('compose:' + crypto.randomUUID())
     replaceDraft({
       ...draft,
+      missingCards: undefined,
       materials: undefined,
       prompt: '',
       turns: undefined,
       answerSelection: undefined,
+      excludedRounds: undefined,
+      keepShared: undefined,
+      shareAnswers: undefined,
       demo: false,
       slots: draft.slots.map((s) => ({ ...s, instruction: '' })),
     })
@@ -2293,7 +2375,9 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       if (!continueThread(quoting, display, t))
         return notify(t('请在回答完成后引用。', 'Quote this after the answer is complete.'))
       const { turns, ...pending } = boardDraft
-      followDrafts.current.set(quoting.id, { ...pending, materials })
+      const next = { ...pending, materials, missingCards: undefined }
+      followDrafts.current.set(quoting.id, next)
+      if (rememberDrafts && !clearedFollow.current.has(quoting.id)) saveFollowUp(quoting.id, next)
       draftChanged()
       setFollowRefresh((v) => v + 1)
       requestAnimationFrame(() => document.querySelector('.follow-up')?.scrollIntoView({ block: 'center' }))
@@ -2324,6 +2408,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       label: temporary ? t('临时输入', 'Temporary input') : t('新建任务草稿', 'Task draft'),
       open: () => go('compose'),
       text: () => draft.prompt,
+      recovery: { id: temporary ? undefined : 'compose', materials: draft.materials?.length },
       disabled,
       discard: () => {
         patch({
@@ -2331,6 +2416,8 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           materials: undefined,
           turns: undefined,
           answerSelection: undefined,
+          excludedRounds: undefined,
+          keepShared: undefined,
           shareAnswers: undefined,
           slots: draft.slots.map((s) => ({ ...s, instruction: '' })),
         })
@@ -2342,6 +2429,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       key: saved.key,
       label: saved.temporary ? t('临时输入', 'Temporary input') : t('上一份草稿', 'Previous draft'),
       text: () => saved.draft.prompt,
+      recovery: { id: saved.temporary ? undefined : saved.key, materials: saved.draft.materials?.length },
       disabled,
       open: () => resumeDraft(saved),
       discard: () => {
@@ -2402,6 +2490,10 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       open: () => void openRun(run),
       disabled,
       text: () => followDrafts.current.get(id)?.prompt ?? entry.prompt,
+      recovery: {
+        id: transient.current.has(id) ? undefined : 'follow:' + id,
+        materials: entry.materials?.length,
+      },
       discard: () => {
         forgetFollowUp(id, !transient.current.has(id))
         if (current?.id === id) setFollowRefresh((v) => v + 1)
@@ -2430,6 +2522,8 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         },
         disabled,
         text: () => workspaceDraft.text(type),
+        recovery:
+          type === 'task' ? { id: 'workspace:' + workspaceDraft.key, materials: workspaceDraft.files } : {},
         discard: workspacePending ? undefined : () => workspaceDraft.remove(type),
       })
     }
@@ -2471,6 +2565,11 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   const known = new Set(items.map((item) => item.key))
   for (const key of savedKeys) {
     if (known.has(key) || key === composerKey) continue
+    if (key.startsWith('workspace:conflict:')) {
+      if (workspaceDraft?.key && key.startsWith('workspace:conflict:' + workspaceDraft.key + ':'))
+        items.push({ key, label: t('工作区草稿副本', 'Workspace draft copy'), stored: true })
+      continue
+    }
     const follow = key.startsWith('follow:')
     const id = key.slice(7)
     if (follow && followDrafts.current.has(id)) continue
@@ -2480,7 +2579,11 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       key,
       stored: true,
       disabled,
-      label: follow ? t('追问草稿', 'Follow-up draft') : t('上一份草稿', 'Previous draft'),
+      label: key.startsWith('compose:conflict:')
+        ? t('冲突副本', 'Conflict copy')
+        : follow
+          ? t('追问草稿', 'Follow-up draft')
+          : t('上一份草稿', 'Previous draft'),
       open: () => {
         if (run) return void openRun(run)
         const saved = restoreComposer(key)
@@ -2785,14 +2888,14 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
             clients,
             native: supportsResume,
             teamSupported: supportsTeamResume,
-            execute: (spec) => {
+            execute: (spec, pins) => {
               if (spec.limits || result.limits)
                 setRetry({
                   spec: { ...spec, limits: spec.limits ?? result.limits },
                   source: result,
                   stamp: routeStamp,
                 })
-              else void run(spec, result)
+              else void run(spec, result, undefined, pins)
             },
           }}
           desktop={desktop}
@@ -2826,7 +2929,11 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
                   const before = followDrafts.current.get(result.id)
                   if (before?.prompt !== pending.prompt) clearedFollow.current.delete(result.id)
                   followDrafts.current.set(result.id, pending)
-                  if (!!(before && hasContent(before)) !== !!hasContent(pending)) syncDraftState((n) => n + 1)
+                  if (
+                    !!(before && hasContent(before)) !== !!hasContent(pending) ||
+                    before?.materials?.length !== pending.materials?.length
+                  )
+                    syncDraftState((n) => n + 1)
                   if (rememberDrafts && !transientView && !clearedFollow.current.has(result.id))
                     saveFollowUp(result.id, pending)
                 }}
@@ -2854,18 +2961,26 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           budgetStatus={budgetStatus}
           catalog={catalog}
           clients={clients}
-          run={run}
+          run={(spec, source, pins) => void run(spec, source, undefined, pins)}
         />
       )}
       {review && (
         <RunReview
+          baseline={reviewed.current?.draft.turns?.at(-1)?.baseline}
           redacted={reviewed.current?.redacted}
           scopeChanged={reviewed.current?.scopeChanged}
           applyCopy={(next) => {
             const src = reviewed.current
             if (src)
               start(
-                { ...src.draft, prompt: next.prompt.trim(), turns: undefined, answerSelection: undefined },
+                {
+                  ...src.draft,
+                  prompt: next.prompt.trim(),
+                  turns: undefined,
+                  answerSelection: undefined,
+                  excludedRounds: undefined,
+                  keepShared: undefined,
+                },
                 src.patch,
                 next,
               )
@@ -2896,7 +3011,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           supportsDiscussions={supportsDiscussions}
           englishService={englishService}
           reviewNote={reviewNote}
-          submit={(backup) => void run(review, undefined, backup)}
+          submit={(backup, pins) => void run(review, undefined, backup, pins)}
         />
       )}
       {(pendingFlow || removal || confirmStorage) && (

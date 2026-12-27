@@ -22,11 +22,14 @@ import { ConnectionBudget, planConnections, useReservations } from './Connection
 import { TokenEstimate } from './TokenEstimate'
 import { MaterialSummary } from './MaterialSummary'
 import { ApiSummary, outboundFields } from './ApiSummary'
+import type { PriorPlan } from '../shared/conversation.mjs'
+import { newRecipient } from './dispatchScope'
 import { PrivacyDecision, useDecision } from './PrivacyDecision'
 import { cascading, hasInputs } from './materialDraft'
 import type { useBudgetPlan } from './useWorkspacePlan'
 
 type Props = {
+  baseline?: PriorPlan
   review: Spec
   redacted?: boolean
   scopeChanged?: boolean
@@ -52,10 +55,11 @@ type Props = {
   supportsDiscussions: boolean
   englishService: boolean
   reviewNote: string[]
-  submit: (backup?: Step) => void
+  submit: (backup?: Step, pins?: Record<string, string>) => void
 }
 
 export default function RunReview({
+  baseline,
   review,
   redacted,
   scopeChanged,
@@ -103,7 +107,7 @@ export default function RunReview({
     )
       ? backup
       : undefined
-  const reservations = useReservations(review, clients, undefined, approvedBackup)
+  const reservations = useReservations(review, clients, undefined, approvedBackup, budgetPlan)
   // Reserve opening, proposals and review before counting optional replies in each channel.
   const legacyEnglish = review?.language === 'en' && !englishService
   const fixed = review?.team?.live
@@ -119,6 +123,10 @@ export default function RunReview({
     !!review &&
     (scopeChanged ||
       !!review.thread?.sharedAnswers?.length ||
+      (!!review.thread &&
+        !review.thread.isolated &&
+        !!baseline &&
+        review.steps.some((s) => newRecipient(baseline, s))) ||
       cascading(review) ||
       (review.automatic && hasInputs(review)))
   const proposedPlan = review?.automatic ? plan : undefined
@@ -345,6 +353,7 @@ export default function RunReview({
             <p role="status">{t('已改用副本，将按下方内容执行。', 'Using the reviewed copy below.')}</p>
           )}
           <ApiSummary
+            baseline={baseline}
             clients={clients}
             steps={recipients}
             spec={review}
@@ -360,7 +369,7 @@ export default function RunReview({
                 onChange={(e) => setConsent(e.target.checked ? review : undefined)}
               />
               <span>
-                {review.thread?.sharedAnswers?.length
+                {review.thread && !review.thread.isolated
                   ? t(
                       '我确认将引用的回答及其引文分享给本次所有接收模型。',
                       'Share the selected answers and their quotations with every recipient in this run.',
@@ -387,7 +396,7 @@ export default function RunReview({
           {budgetSupported && (
             <BudgetControls
               steps={recipients}
-              items={catalog?.items}
+              items={reservations.rates ?? catalog?.items}
               value={review.limits}
               onChange={(limits) => setReview({ ...review, limits })}
             />
@@ -550,7 +559,7 @@ export default function RunReview({
               Chinese handoff instructions.
             </p>
           )}
-          {review.tokenLimit && (
+          {review.tokenLimit && !reservations.invalid && (
             <p>
               {t('每棒申请预算', 'Requested per step ·')}{' '}
               {Math.min(review.tokenLimit, review.limits?.outputTokens ?? Infinity)}{' '}
@@ -655,7 +664,7 @@ export default function RunReview({
                 reservations.blocked ||
                 (confirmRecipients && consent !== review)
               }
-              onClick={() => submit(approvedBackup)}
+              onClick={() => void reservations.approve((pins) => submit(approvedBackup, pins))}
             >
               {t('确认执行', 'Confirm run')}
             </button>

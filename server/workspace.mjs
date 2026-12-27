@@ -522,8 +522,11 @@ export function createWorkspace(clients, resources, dataDir, { canPark = !!dataD
       const folder = await listFolder(body.path, signal)
       const projectKey = await identity(folder.root)
       signal.throwIfAborted()
-      if (body.requireProject !== undefined && body.requireProject !== projectKey)
+      if (body.requireProject !== undefined && body.requireProject !== projectKey) {
+        // Return only a mismatch. Keep the current session and its undo stack.
+        if (body.checkIdentity === true) return { differentProject: true }
         fail('目录已变化，请先处理未保存的项目记忆。', 'Folder changed. Resolve unsaved project notes first.')
+      }
       // Opening a separate window may also carry an id. Retire the previous
       // session only on an explicit switch, after the new folder was read.
       if (body.replace === true) {
@@ -778,7 +781,18 @@ export function createWorkspace(clients, resources, dataDir, { canPark = !!dataD
           await checkVerification(session, body, identity)
         })
         const { stats, summary, context, limits, paths, activity, budget, cumulative } = session.pending
-        session.undo = { token, changes, stats, summary, context, limits, paths, activity, budget, cumulative }
+        session.undo = {
+          token,
+          changes,
+          stats,
+          summary,
+          context,
+          limits,
+          paths,
+          activity,
+          budget,
+          cumulative,
+        }
       }
       session.pending = undefined
       return { ok: true }

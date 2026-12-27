@@ -1,4 +1,3 @@
-import { checkAnswer, unverifiedArithmetic } from '../shared/answer-checks.mjs'
 import { hasDispatch, dispatchScope, scopeDetails } from './dispatchScope'
 import { ChatStream, type SendOrigin } from './ChatStream'
 import { MaterialSummary } from './MaterialSummary'
@@ -29,7 +28,14 @@ import {
   type Run,
   type Step,
 } from './data'
-import { explainStep, discussionLimit, executionSummary, executionStep, exportRun } from './executionReport'
+import {
+  explainStep,
+  discussionLimit,
+  executionSummary,
+  executionStep,
+  exportRun,
+  localChecks,
+} from './executionReport'
 import { question, reviewDecision } from '../shared/conversation.mjs'
 import { ResumeTask } from './ResumeTask'
 import { UsageSummary } from './UsageSummary'
@@ -374,24 +380,16 @@ type TurnProps = {
 }
 
 function AnswerChecks({ run, item }: { run: Run; item: Result }) {
-  const prompt = question(run)
-  const { checked, failed } = checkAnswer(prompt, item.output ?? '')
-  const pendingMath = unverifiedArithmetic(prompt, checked) && t('算式未核验', 'Arithmetic unverified')
-  if (!checked.length) return pendingMath ? <small className="turn-note">{pendingMath}</small> : null
-  const labels = {
-    json: 'JSON',
-    line: t('单行', 'Single line'),
-    length: t('长度', 'Length'),
-    arithmetic: t('算式', 'Arithmetic'),
-  }
+  const checks = localChecks(run, item)
+  if (!checks.length) return null
   return (
-    <small className={failed.length ? 'error' : 'turn-note'}>
-      {failed.length
-        ? t('本地校验未通过 · ', 'Local checks failed · ')
-        : t('本地校验通过 · ', 'Local checks passed · ')}
-      {(failed.length ? failed : checked).map((k) => labels[k]).join(' / ')}
-      {t('（仅检查列出的项目）', ' (listed checks only)')}
-      {pendingMath && ' · ' + pendingMath}
+    <small className="turn-note answer-checks">
+      {checks.map(({ status, text }) => (
+        <span key={status} data-check={status} className={status === 'failed' ? 'error' : undefined}>
+          {text}
+        </span>
+      ))}
+      <span>{t('仅检查列出的项目', 'Listed checks only')}</span>
     </small>
   )
 }
@@ -509,9 +507,7 @@ function Turn({ run, index, step, active, replies }: TurnProps) {
           {(!live || item.final) && <CopyButton text={item.output} />}
         </div>
       )}
-      {!run.demo && item.status === 'done' && (item.final || (!run.team && run.mode !== 'relay')) && (
-        <AnswerChecks run={run} item={item} />
-      )}
+      <AnswerChecks run={run} item={item} />
       {(item.note || next) && (
         <div className="turn-note">
           {next && (
@@ -835,7 +831,12 @@ export function Results({
   acceptReview: () => void
   edit: () => void
   saveFlow: () => void
-  resumeProps: { clients: Client[]; native: boolean; teamSupported: boolean; execute: (spec: Spec) => void }
+  resumeProps: {
+    clients: Client[]
+    native: boolean
+    teamSupported: boolean
+    execute: (spec: Spec, pins?: Record<string, string>) => void
+  }
 } & Replies) {
   const rows = runRows(run)
   const [diffRun, setDiffRun] = useState<string>()
@@ -928,6 +929,14 @@ export function Results({
                 <p>{t('已由你采用。校验记录保持不变。', 'Accepted by you. Check results are unchanged.')}</p>
               ) : (
                 <>
+                  {run.reviewInput && run.steps.length === 1 && (
+                    <p>
+                      {t(
+                        '已用完 1 次手动复核机会。不会再自动调用模型。',
+                        'The one manual review retry has been used. No further calls will run automatically.',
+                      )}
+                    </p>
+                  )}
                   <p>
                     {t(
                       '你可以修改任务或保留完整记录。明确采用后，才会把复核稿作为最终回答导出或带入追问。',

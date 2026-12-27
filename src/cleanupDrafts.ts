@@ -61,9 +61,12 @@ export function detachedDraft(raw: string) {
   const record = JSON.parse(raw)
   delete record.submitted
   delete record.value.source
+  delete record.value.follow
   record.value.context = 'independent'
   if (record.value.draft) {
     delete record.value.draft.answerSelection
+    delete record.value.draft.excludedRounds
+    delete record.value.draft.keepShared
     delete record.value.draft.shareAnswers
   }
   return JSON.stringify(record)

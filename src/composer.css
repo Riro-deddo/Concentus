@@ -78,6 +78,34 @@
   color: var(--muted);
   margin: 0.25rem 0 0.65rem;
 }
+.context-rounds {
+  margin: 0.6rem 0;
+  padding: 0.4rem 0.8rem;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.context-rounds p {
+  margin: 0;
+  color: var(--muted);
+}
+.context-rounds label span:first-of-type {
+  flex: none;
+}
+.context-rounds label span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.follow-context .context-extra {
+  padding: 0.25rem 0.65rem;
+  background: var(--tint);
+  border-radius: 0.5rem;
+  overflow-wrap: anywhere;
+}
+.follow-context .context-extra button {
+  margin-inline-start: 0.5rem;
+}
 .follow-context label {
   color: var(--ink);
   min-width: 0;
@@ -277,6 +305,20 @@ html:lang(en) .task-home h1 {
   color: var(--blue);
   background: var(--select);
   font-weight: 600;
+}
+.draft-recovery {
+  display: block;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.draft-readd {
+  display: block;
+  color: var(--muted);
+  padding: 8px 12px 0;
+  line-height: 1.5;
+}
+.draft-readd button {
+  margin-inline-start: 8px;
 }
 .composer {
   background: var(--surface);

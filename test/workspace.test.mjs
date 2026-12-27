@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import test from 'node:test'
 import { createApp } from '../server/http.mjs'
 import { createWorkspace } from '../server/workspace.mjs'
@@ -142,6 +142,25 @@ test('switching folders releases only the replaced review and its desktop update
   await call('open', { ...change, id: other.id, token: second.token })
   assert.equal(workspace.hasPending(), false)
   assert.equal(await readFile(join(root, file), 'utf8'), source)
+})
+
+test('project identity accepts an equivalent path and preserves undo when a switch is declined', async (t) => {
+  const { root, post, read } = await setup(t, async () => answer())
+  const { token } = await post('run', spec)
+  await post('apply', { token })
+  const same = { replace: true, keepIfSame: true }
+  const opened = await post('open', { ...same, path: root })
+  const guard = { ...same, requireProject: opened.projectKey, checkIdentity: true }
+  const refreshed = await post('open', { ...guard, path: root + sep })
+  assert.equal(refreshed.id, opened.id)
+  assert.equal(refreshed.projectKey, opened.projectKey)
+  const other = join(root, 'other')
+  await mkdir(other)
+  await writeFile(join(other, 'other.txt'), 'another project')
+  assert.deepEqual(await post('open', { ...guard, path: other }), { differentProject: true })
+  await post('open', { ...guard, path: other, checkIdentity: false }, 400)
+  await post('undo', { token })
+  assert.equal(await read(), source)
 })
 
 test('a folder switch tolerates a cleared or expired review and retires the old undo ticket', async (t) => {

@@ -19,8 +19,8 @@ async function check(browser, locale, width, proxy, scenario) {
       const content =
         scenario === 'compare'
           ? JSON.parse(init.body).model === 'deepseek-chat'
-            ? 'Alpha excerpt'
-            : 'Beta excerpt'
+            ? 'Alpha excerpt ' + Math.ceil(sent.length / 2)
+            : 'Beta excerpt ' + Math.ceil(sent.length / 2)
           : 'clean reply'
       return Response.json({ choices: [{ message: { content }, finish_reason: 'stop' }] })
     },
@@ -164,6 +164,10 @@ async function check(browser, locale, width, proxy, scenario) {
         for (const row of scoped) assert.match(row, scopeCount)
         if (shared) {
           assert.ok(await confirm.isDisabled())
+          const delta = await l('dialog .recipient-delta').allInnerTexts()
+          assert.equal(delta.length, 2)
+          assert.match(delta[0], zh ? /第 1 轮 #2 .*第 3 轮 #1, #2/ : /Turn 1 #2 .*Turn 3 #1, #2/)
+          assert.match(delta[1], zh ? /第 1 轮 #1 .*第 3 轮 #1, #2/ : /Turn 1 #1 .*Turn 3 #1, #2/)
           await l('dialog .material-consent input').check()
         } else {
           assert.equal(await l('dialog .material-consent').count(), 0)
@@ -214,6 +218,54 @@ async function check(browser, locale, width, proxy, scenario) {
         assert.match(body, /Alpha excerpt/)
         assert.match(body, /Beta excerpt/)
       }
+      // A previously joined turn must still be separable after storage and reload.
+      await page.setViewportSize({ width: 1280, height: 785 })
+      await page.reload()
+      await l('.service .on').waitFor({ state: 'attached' })
+      await l('.history-entry > button:first-child').first().click()
+      await follow.fill('Only quote Alpha')
+      await l('.follow-context > details > summary').click()
+      await l('.context-scope select').selectOption('shared')
+      await l('.context-item .only-quote').first().click()
+      await l('.include-round').first().uncheck()
+      await l('.context-filter input').check()
+      assert.match(await l('.context-extra').innerText(), zh ? /其他作者的 2 段/ : /2 excerpt.*other authors/)
+      await l('.follow-up .send-task').click()
+      await l('dialog .material-consent input').waitFor()
+      assert.match(await l('dialog[open]').innerText(), zh ? /其他作者的 2 段/ : /2 excerpt.*other authors/)
+      assert.ok(await confirm.isDisabled())
+      await l('dialog .confirm-actions button.outline').click()
+      assert.equal(sent.length, 8)
+      await l('.context-extra button').click()
+      assert.equal(await l('.context-extra').count(), 0)
+      await l('.follow-up .send-task').click()
+      await l('dialog .recipient-summary summary').click()
+      await l('dialog .recipient-summary > div').first().waitFor()
+      const rows = await l('dialog .recipient-summary > div').allInnerTexts()
+      for (const text of rows)
+        assert.match(
+          text,
+          zh ? /第 2 轮 #1 \/ 第 3 轮 #1 \/ 第 4 轮 #1/ : /Turn 2 #1 \/ Turn 3 #1 \/ Turn 4 #1/,
+        )
+      await l('dialog .material-consent input').check()
+      await l('dialog .confirm-actions button.primary:enabled').click()
+      const completed = async () => {
+        await page.waitForFunction(
+          () =>
+            !document.querySelector('dialog[open]') &&
+            document.querySelector('.follow-up textarea')?.value === '',
+        )
+        await flush()
+      }
+      await completed()
+      assert.equal(sent.length, 10)
+      for (const { body } of sent.slice(-2)) {
+        assert.match(body, /Alpha excerpt 2.*Alpha excerpt 3.*Alpha excerpt 4/)
+        assert.doesNotMatch(
+          body,
+          /Beta excerpt|Alpha excerpt 1|baseline|origins|excludedRounds|sharedAnswers/,
+        )
+      }
       await follow.fill('Reply to one')
       await l('.follow-context > details > summary').click()
       await l('.context-item .only-quote').first().click({ timeout: 3000 })
@@ -233,15 +285,28 @@ async function check(browser, locale, width, proxy, scenario) {
           document.querySelector('.follow-up textarea')?.value === '',
       )
       await flush()
-      assert.equal(sent.length, 9)
+      assert.equal(sent.length, 11)
       assert.equal(JSON.parse(sent.at(-1).body).model, 'deepseek-chat')
       await l('.send-receipt summary').click()
       const only = await l('.send-receipt li').allInnerTexts()
       assert.equal(only.length, 1)
       assert.match(only[0], /deepseek-chat[\s\S]*#1/)
       assert.doesNotMatch(only[0], /#2|moonshot|Alpha excerpt|Beta excerpt/)
-      assert.match(only[0], zh ? /1 轮 · 1 段/ : /1 turn · 1 excerpt/)
+      assert.match(
+        only[0],
+        zh ? /4 轮 · 4 段.*第 2 轮 #1.*第 5 轮 #1/ : /4 turns · 4 excerpts.*Turn 2 #1.*Turn 5 #1/,
+      )
       assert.doesNotMatch(sent.at(-1).body, /Beta excerpt/)
+      await follow.fill('Continue with Alpha')
+      await l('.follow-up .send-task').click()
+      await l('dialog .confirm-actions button.primary:enabled').click()
+      await completed()
+      assert.equal(sent.length, 12)
+      assert.match(
+        sent.at(-1).body,
+        /Alpha excerpt 2.*Alpha excerpt 3.*Alpha excerpt 4.*Alpha excerpt 5.*Alpha excerpt 6/,
+      )
+      assert.doesNotMatch(sent.at(-1).body, /Beta excerpt|Alpha excerpt 1|origins|baseline/)
     } else if (scenario === 'undo') {
       const toggle = l('button.temporary-toggle')
       await toggle.click()

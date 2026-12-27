@@ -149,6 +149,22 @@ test('Auto skips peers only for matching quoted inputs, never declaring facts es
   }
 })
 
+test('clipped quantities send matching drafts through a counterexample check in both languages', async () => {
+  for (const [language, quote, label] of [
+    ['zh', '112单，所有包裹已全部签收。', '依据：'],
+    ['en', '112 orders in the third week.', 'Evidence: '],
+  ]) {
+    const input = { ...auto(), language, sharedMaterial: '[notes]\n' + quote }
+    for (const text of [quote, quote.slice(1)]) {
+      const draft = 'Order count\n' + label + '“' + text + '”'
+      const { calls, results } = await run(input, ({ index }) => (index <= 2 ? draft : pass))
+      const verified = text === quote
+      assert.equal(calls.length, verified ? 3 : 4)
+      assert.equal(evidenceReport({ ...input, results }).sources, verified ? 1 : 0)
+    }
+  }
+})
+
 test('empty issue variants agree across drafts while substantive concerns keep a review slot', async () => {
   const input = { ...auto(), sharedMaterial: excerpt }
   const draft = 'Use the east gate.\nEvidence: “' + excerpt + '”'

@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { dispatchScope, scopeDetails } from './dispatchScope'
+import { dispatchScope, scopeDetails, scopeDelta } from './dispatchScope'
+import type { PriorPlan } from '../shared/conversation.mjs'
 import { display, isCloud, type Client, type Spec, type Step, sources } from './data'
 import { t } from './i18n'
 import { PrivacyPreview, type PrivacyField } from './PrivacyPreview'
@@ -8,6 +9,7 @@ import type { Decision } from './PrivacyDecision'
 import './materials.css'
 
 type Props = {
+  baseline?: PriorPlan
   clients: Client[]
   steps: Step[]
   prior?: Record<string, number>
@@ -119,6 +121,7 @@ export function ApiSummary(props: Props) {
             const number = slot < 0 ? i + 1 : slot + 1
             const scope = dispatchScope(spec, step, slot)
             const { own, directed, answers } = scope
+            const delta = scopeDelta(spec, step, scope, props.baseline)
             return (
               <div key={i}>
                 <b>
@@ -128,7 +131,13 @@ export function ApiSummary(props: Props) {
                   {[
                     spec.team?.lead === slot && !spec.team.auto && t('主模型', 'Lead'),
                     spec.team?.reviewer === slot && t('检验', 'Reviewer'),
-                    spec.mode === 'relay' && t('接力', 'Relay'),
+                    spec.mode === 'relay' &&
+                      (spec.resume?.length
+                        ? t(
+                            '接力第 ' + number + ' 棒 · 本次第 ' + (i + 1) + ' 步',
+                            'Relay step ' + number + ' · Step ' + (i + 1) + ' this run',
+                          )
+                        : t('接力', 'Relay')),
                     fallback ? t('仅校验失败后复核', 'Fallback review only') : t('任务正文', 'Task'),
                     own && t('仅本模型上文', 'Own history only'),
                     !spec.thread?.isolated && spec.thread && t('对话上文', 'Previous turns'),
@@ -144,6 +153,7 @@ export function ApiSummary(props: Props) {
                     .filter(Boolean)
                     .join(' · ')}
                 </small>
+                {delta && <small className="recipient-delta">{delta}</small>}
               </div>
             )
           })}

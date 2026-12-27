@@ -2,7 +2,7 @@ import { createServer } from 'node:http'
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { execute, validate } from './engine.mjs'
-import { createTaskBudget, prepareTaskBudget } from './task-budget.mjs'
+import { catalogOffer, createTaskBudget, prepareTaskBudget, reviewedQuote } from './task-budget.mjs'
 import { maxTeamBytes } from '../shared/team-checkpoint.mjs'
 import { createConnections } from './connections.mjs'
 import { syncReceipts } from './network-activity.mjs'
@@ -377,15 +377,20 @@ export function createApp(
           prior?.dispatch.preflight(routeSpec.steps, prior.used)
           return json(200, { ready: true })
         }
+        const pins = new Map()
         const preview = createTaskBudget({
           ...routeSpec,
           // Validation folds a task output cap into the relay request. Keep
           // the original amount here so the UI names the right limiting rule.
           tokenLimit,
-          quote: clients.quote,
+          quote(model) {
+            const rate = clients.quote?.(model)
+            pins.set(model, catalogOffer(rate))
+            return rate
+          },
           apiDispatch: createApiDispatch(clients, routeSpec),
         })
-        return json(200, { policies: preview.policies() })
+        return json(200, { policies: preview.policies(), pins: Object.fromEntries(pins) })
       }
       // This authenticated loopback endpoint returns decisions only. A missing
       // service implementation in fixture apps still enforces the public rules.
@@ -453,7 +458,12 @@ export function createApp(
           )
         budget = prepareTaskBudget(spec, clients, attempt?.dispatch)
         if (spec.limits) {
-          if (url === '/api/budget-preview') return json(200, { budget: budget.preview, stamp: budget.stamp })
+          if (url === '/api/budget-preview')
+            return json(200, {
+              budget: budget.preview,
+              stamp: budget.stamp,
+              policies: budget.plannedPolicies,
+            })
           // Legacy call-count-only clients have no price or per-step quote.
           // Never allow an unstamped monetary approval to silently change.
           const pinned =
@@ -469,6 +479,12 @@ export function createApp(
                   : '报价、输出上限或任务设置已变化，请刷新页面后重新确认预算。本次未调用模型。',
             })
         } else {
+          if (body.catalogPins) {
+            const check = reviewedQuote(clients.quote, body.catalogPins, spec.language)
+            for (const step of spec.steps.slice(spec.resume?.length ?? 0))
+              if (step.provider === 'openrouter' && Object.hasOwn(body.catalogPins, step.model))
+                check(step.model)
+          }
           if ((url === '/api/resume-relay') !== !!spec.resume) throw Error('请指定待恢复的接力。')
           if ((url === '/api/resume-team') !== !!spec.resumeTeam)
             throw Error(spec.language === 'en' ? 'Select a saved team task.' : '请指定待恢复的协作任务。')
@@ -728,7 +744,7 @@ export function createApp(
         // Browser-managed relays and workflows also use the single-call route.
         streamAnswers: body.streamAnswers === true && body.handoff !== true,
         invoke: clients.invoke,
-        quote: clients.quote,
+        quote: reviewedQuote(clients.quote, body.catalogPins, spec.language),
         budget,
         signal: controller.signal,
         emit,

@@ -6,4 +6,5 @@ export function separateAnswers(
   steps: Step[],
   sharedMaterial: string | undefined,
   t: (zh: string, en: string) => string,
-): { history: ThreadTurn[]; shortened: boolean; sizes: number[]; steps: Step[] }
+  excludedRounds?: number[],
+): { history: ThreadTurn[]; shortened: boolean; filtered: boolean; sizes: number[]; steps: Step[] }

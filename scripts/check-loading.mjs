@@ -34,7 +34,9 @@ assert.ok(initialBytes < 450_000, `Initial JS is ${initialBytes} bytes including
 // Reused by the workflow editor and the composer. Budget validation and the
 // single-model description stay immediate, the collaboration form does not.
 for (const feature of ['TaskControls', 'FollowUpContext']) {
-  const chunk = chunks.find((item) => item.isDynamicEntry && basename(item.facadeModuleId) === feature + '.tsx')
+  const chunk = chunks.find(
+    (item) => item.isDynamicEntry && basename(item.facadeModuleId) === feature + '.tsx',
+  )
   assert.ok(chunk && !initial.includes(chunk), `${feature} should load on demand`)
 }
 const views = [
@@ -60,6 +62,7 @@ const views = [
   'PendingWorkPanel',
   'QuoteDialog',
   'TaskDialogs',
+  'SidebarHistory',
 ]
 for (const view of views) {
   const chunk = chunks.find((item) => item.isDynamicEntry && basename(item.facadeModuleId) === view + '.tsx')

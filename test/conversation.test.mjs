@@ -48,8 +48,8 @@ test('turns accumulate in order and storage drops the oldest first', () => {
   const first = continueThread(run(undefined, 'A1', 'Q1'), label, t)
   const second = continueThread(run({ question: 'Q2', turns: first }, 'A2'), label, t)
   assert.deepEqual(second, [
-    { question: 'Q1', answer: 'A1' },
-    { question: 'Q2', answer: 'A2' },
+    { question: 'Q1', answer: 'A1', round: 1 },
+    { question: 'Q2', answer: 'A2', round: 2 },
   ])
   let turns
   for (let i = 0; i < 8; i++)
@@ -141,14 +141,17 @@ test('short answers stay intact, large escaped selections fit, impossible select
 test('context sent on later turns excludes every omitted answer and does not duplicate draft metadata', () => {
   const original = 'question '.repeat(500)
   const input = comparison(['discard-A', 'keep-B'])
+  input[0].answerOptions.forEach((a) => {
+    a.provider = 'codex'
+  })
   input[0].question = original
   const first = threadPrompt('again', input, t, [2])
   assert.equal(first.history[0].question, original)
-  let history = first.history
+  let history = first.history.map((turn, i) => ({ ...turn, ...first.local[i] }))
   for (let n = 0; n < 3; n++) {
     const next = {
       mode: 'parallel',
-      steps,
+      steps: input[0].answerOptions.map(({ provider, model }) => ({ provider, model })),
       thread: { question: 'turn ' + n, turns: JSON.parse(JSON.stringify(history)) },
       results: [done('discard-' + n), done('keep-' + n)],
     }
@@ -156,7 +159,7 @@ test('context sent on later turns excludes every omitted answer and does not dup
     assert.deepEqual(read(context), context.history)
     assert.doesNotMatch(JSON.stringify(context), /discard-|answerOptions/)
     assert.ok(context.prompt.includes('keep-B'))
-    history = context.history
+    history = context.history.map((turn, i) => ({ ...turn, ...context.local[i] }))
   }
 })
 test('failed automatic reviews stay out of answer exports and new context until adopted', () => {

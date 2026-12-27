@@ -123,8 +123,13 @@ export function portableDraft(input, providers) {
   }
   const { prompt, mode, demo } = input
   const copy = { prompt, mode, demo, slots, selected }
+  // A reminder is sufficient. Never persist cards, names, counts or recipients.
+  if (input.missingCards === true || (Array.isArray(input.materials) && input.materials.length))
+    copy.missingCards = true
   // Retain an explicit author-only selection, never consent to wider sharing.
   if (mode === 'single' && input.shareAnswers === false) copy.shareAnswers = false
+  if (Array.isArray(input.excludedRounds) && input.excludedRounds.every(Number.isSafeInteger))
+    copy.excludedRounds = [...new Set(input.excludedRounds)]
   if (input.auto === true && mode === 'parallel' && !input.compare && !input.blind) copy.auto = true
   for (const key of ['compare', 'live', 'blind']) if (typeof input[key] === 'boolean') copy[key] = input[key]
   for (const key of ['lead', 'reviewer']) if (selected.includes(input[key])) copy[key] = input[key]

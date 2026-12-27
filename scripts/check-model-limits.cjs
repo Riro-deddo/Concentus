@@ -431,6 +431,10 @@ async function checkAdmission(browser, locale) {
       assert.deepEqual(requests.at(-1), { outputLimit: limit, tokenLimit: undefined })
     }
     await prepare([cli, local], 'Unsupported limit')
+    assert.match(
+      await l('dialog .model-cap').first().innerText(),
+      zh ? /提示预算.*256/ : /Prompt target.*256/,
+    )
     await drop(cli)
     await l('dialog .budget-warning').waitFor()
     assert.equal(await l('dialog[open] .primary').isDisabled(), true)
@@ -749,7 +753,7 @@ async function checkRelayAndResume(browser, locale) {
       quote: (model) => ({
         model,
         context: 10000,
-        inputPrice: 1,
+        inputPrice: model === next.model ? undefined : 1,
         outputPrice: 2,
         outputLimit: model === next.model ? 768 : 512,
       }),
@@ -819,6 +823,10 @@ async function checkRelayAndResume(browser, locale) {
           zh ? /完整接力 3 次.*可执行 1 次/ : /Full relay · 3 calls.*Reachable · 1 call/,
         )
         assert.equal(await confirm.isDisabled(), true)
+        await dialog.locator('.budget-control summary').click()
+        await page.getByLabel(zh ? '任务总额 (USD)' : 'Task total (USD)', { exact: true }).fill('0.1')
+        await budget.getByText(zh ? /没有可核实/ : /No verified text rate/).waitFor()
+        assert.equal(await confirm.isDisabled(), true)
         await budget.locator('.relay-prefix').click()
         await budget
           .locator('.model-cap')
@@ -871,12 +879,143 @@ async function checkRelayAndResume(browser, locale) {
   )
 }
 
+// Exercise transitions, not just the initial preview. No external account or network.
+async function checkReapproval(browser, locale) {
+  const { createApp } = await import('../server/http.mjs')
+  const zh = locale === 'zh-CN'
+  const second = { ...router, model: 'example/fast' }
+  const models = [router.model, second.model]
+  const settings = { revision: 'review', enabled: false, maxCalls: 3, maxOutput: 2048 }
+  const calls = [],
+    errors = []
+  let limit = 512
+  const app = createApp({
+    discover: async () => [
+      client(local),
+      { ...client(router), models, verifiedModels: models, apiStatus: settings },
+    ],
+    quote: (model) => ({ model, context: 10000, inputPrice: 1, outputPrice: 2, outputLimit: limit }),
+    apiSettings: () => ({ settings }),
+    apiLimits: () => ({ calls: 3, outputTokens: 2048 }),
+    connectionRevision: () => settings.revision,
+    async invoke({ provider, model, outputLimit, prompt }) {
+      calls.push({ model, outputLimit, attached: prompt.includes('Directed fixture') })
+      if (calls.length === 2) throw Error('fixture interrupted')
+      return { text: 'Draft', limited: calls.length === 1, limitApplied: true }
+    },
+  })
+  const page = await browser.newPage({ locale, reducedMotion: 'reduce', serviceWorkers: 'block' })
+  page.setDefaultTimeout(13000)
+  page.on('pageerror', (e) => errors.push(e.message))
+  try {
+    app.listen(0, '127.0.0.1')
+    await once(app, 'listening')
+    const base = 'http://127.0.0.1:' + app.address().port + '/'
+    await page.route('**/*', (r) => (r.request().url().startsWith(base) ? r.continue() : r.abort()))
+    await page.addInitScript((flow) => localStorage.setItem('concentus:flows:v1', JSON.stringify([flow])), {
+      id: 'recheck',
+      name: 'Recheck',
+      prompt: 'Compare plans',
+      steps: [router, second, local],
+      mode: 'relay',
+      demo: false,
+      updatedAt: Date.now(),
+      tokenLimit: 1024,
+    })
+    await page.goto(base)
+    await page.locator('.service .on').waitFor({ state: 'attached' })
+    await page.getByTitle('Recheck', { exact: true }).click()
+    await page
+      .locator('.composer textarea')
+      .first()
+      .evaluate((node) => {
+        const dataTransfer = new DataTransfer()
+        dataTransfer.items.add(new File(['Directed fixture'], 'notes.txt', { type: 'text/plain' }))
+        node.dispatchEvent(new DragEvent('drop', { dataTransfer, bubbles: true, cancelable: true }))
+      })
+    await page.locator('.material-entry').waitFor()
+    await page.locator('.material-panel .primary').click()
+    await page.locator('.material-card select').first().selectOption({ index: 3 })
+    await page.locator('button.send-task').click()
+    const dialog = page.locator('dialog[open]')
+    const caps = dialog.locator('.model-cap')
+    const confirm = dialog.locator('.confirm-actions .primary')
+    await caps.filter({ hasText: /#1.*512/ }).waitFor()
+    const consent = dialog.locator('.material-consent input')
+    await consent.check()
+    limit = 1024
+    await confirm.click()
+    await caps.filter({ hasText: /#1.*1024/ }).waitFor()
+    assert.match(await dialog.innerText(), /512 → 1024/)
+    assert.equal(calls.length, 0)
+    await dialog.locator('.budget-control summary').click()
+    const output = page.getByLabel(zh ? '每次输出 Token' : 'Output tokens per call', { exact: true })
+    await output.fill('128')
+    await dialog.getByText(zh ? /接力每棒至少需要 256/ : /Relay requires at least 256/).waitFor()
+    assert.equal(await caps.count(), 0)
+    assert(await confirm.isDisabled())
+    await output.fill('')
+    await page.getByLabel(zh ? '任务总额 (USD)' : 'Task total (USD)', { exact: true }).fill('0.1')
+    await dialog.getByText(zh ? /本次最多预留/ : /Maximum reservation/).waitFor()
+    limit = 300
+    await consent.check()
+    await confirm.click()
+    const retry = dialog.getByRole('button', { name: zh ? '重新检查' : 'Check again', exact: true })
+    await retry.click()
+    await caps.filter({ hasText: /#1.*300/ }).waitFor()
+    await dialog.getByText(zh ? /本次最多预留/ : /Maximum reservation/).waitFor()
+    assert.equal(calls.length, 0)
+    assert.match(await dialog.locator('.relay-limit-preview').innerText(), /300/)
+    await consent.check()
+    await confirm.click()
+    await page.locator('.resume-relay button').first().click()
+    const select = page.getByLabel(zh ? '接手模型' : 'Continue with', { exact: true })
+    await select.selectOption(JSON.stringify([second.provider, second.model]))
+    await dialog.locator('.recipient-summary summary').click()
+    const recipient = dialog.locator('.recipient-summary > div')
+    assert.match(await recipient.innerText(), /#2.*example\/fast/)
+    assert.doesNotMatch(await recipient.innerText(), /定向资料|Directed material/)
+    await select.selectOption('original')
+    const reuse = dialog.locator('.material-consent input')
+    assert.equal(await reuse.isChecked(), false)
+    await reuse.check()
+    assert.match(await recipient.innerText(), /定向资料|Directed material/)
+    await dialog.locator('button.primary').last().click()
+    await dialog.locator('.confirm-actions button.primary').click()
+    await page.waitForFunction(
+      () =>
+        JSON.parse(localStorage.getItem('concentus:history:v1') ?? '[]')[0]?.results.at(-1)?.status ===
+        'done',
+    )
+    assert.deepEqual(
+      calls.map((row) => [row.model, row.outputLimit, row.attached]),
+      [
+        [router.model, 300, false],
+        [second.model, 300, true],
+        [second.model, 300, true],
+      ],
+    )
+    assert.deepEqual(errors, [])
+    console.log(
+      'PASS',
+      locale,
+      'catalog changes with and without USD, invalid target, directed retry and absolute slot',
+    )
+  } finally {
+    await page.close()
+    app.emit('shutdown')
+    app.closeAllConnections()
+    app.close()
+  }
+}
+
 async function main() {
   const browser = await chromium.launch({ channel: 'chrome' })
   try {
     await checkLargeRecovery(browser)
     for (const locale of ['zh-CN', 'en-US']) {
       await checkReservations(browser, locale)
+      await checkReapproval(browser, locale)
       await checkRelayAndResume(browser, locale)
       await checkAdmission(browser, locale)
       await run(browser, locale)
