@@ -4,17 +4,17 @@
 
 **[Open Concentus on the web · No install](https://riro-deddo.github.io/Concentus/)**
 
-Use DeepSeek, Doubao or Kimi individually, compare answers, run a team discussion or pass on unfinished work. Sign in and send each prompt on the official site, then paste the reply back. Tasks stay in this tab. Export to Markdown before reloading. Download the full app for local clients, APIs and project workspaces.
+Open **Models & APIs** and connect OpenRouter or a [personal gateway](gateway/README.md#personal-gateway) to run models from multiple providers automatically. You can also use DeepSeek, Doubao or Kimi manually. Sign in on each website, send the prompt and paste the reply back.
 
 Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://github.com/RS0077) · [Simplified Chinese](README.md#chinese) · [User guide](docs/guide.en.md) · [Release notes](https://github.com/Riro-deddo/Concentus/releases/latest)
 
-**v0.33.16 · Task desk**
+**v0.33.17 · Web APIs and multi-model collaboration**
 
-- **Run separate conversations.** Ask one model to check a report, then click **New task** to have a team draft an outline. The sidebar shows running and queued tasks as well as those that need your input. Open any row to switch conversations. Background results stay out of your way.
-- **Set a shared limit.** Open **Concurrency settings** beside Task desk. Automatic mode uses CPU and available memory to run 1–4 tasks. You can choose 1–8 instead. Resource pressure and connection limits may reduce actual concurrency. Each task keeps its own budget.
-- **Review project changes separately.** Open up to eight workspace tabs. Each proposal uses its own file snapshot and can be tested in a temporary project copy. Concentus rechecks files and selected dependencies before applying changes so stale proposals cannot overwrite an earlier edit.
+- **Have models review each other.** Choose two models in **Compare** for independent answers. Switch to **Team** for a round of peer review followed by a synthesis from the reviewer. **Auto** and **Relay** are available too.
+- **Review the plan before sending.** Check recipients, attachment text, shared notes and the maximum call count. You can cap total API output. Input may also be billed. Team and Relay can share earlier replies or excerpts with later participants.
+- **Choose what to keep.** Connection keys stay in page memory and you reconnect after reloading. A separate passphrase lets you save encrypted presets and history in this browser. Services you contact directly can see your source IP. Use the desktop app for proxy controls, privacy checks, local clients and project workspaces.
 
-[Release notes](docs/releases/v0.33.16.md#english) · [Previous release](docs/releases/v0.33.15.md#english) · [Evaluation](docs/quality.md)
+[Release notes](docs/releases/v0.33.17.md#english) · [Previous release](docs/releases/v0.33.16.md#english) · [Evaluation](docs/quality.md)
 
 ![Concentus task editor with model selection, lead and reviewer roles, discussion options and a call budget](docs/workbench-en.png)
 
@@ -24,8 +24,10 @@ Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://gi
 | --- | --- | --- |
 | Windows 10 / 11 x64 | [Installer](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-Setup-x64.exe) · [Portable ZIP](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-Windows-x64.zip) | Launch from Start, or extract the entire ZIP and open `Concentus.exe` |
 | macOS 14+ | [Universal DMG](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-macOS.dmg) | Drag the app to Applications. The same download runs on Apple silicon and Intel |
-| Hosted web app | [Open now](https://riro-deddo.github.io/Concentus/) | Send and paste replies manually. No Node.js installation needed. |
+| Hosted web app | [Open now](https://riro-deddo.github.io/Concentus/) | Connect an API or use website steps manually. No Node.js installation needed. |
 | Local browser app | [Versioned ZIP](https://github.com/Riro-deddo/Concentus/releases/latest) | Install Node.js 22.12+, extract the archive and run `node server/index.mjs --open` |
+
+The sections below cover the desktop and local browser apps. For the hosted version, see the [web guide](docs/guide.en.md#pages).
 
 Desktop apps include Node.js. Windows binaries are unsigned. The Mac app has an ad hoc signature and has not been notarized. Check the [SHA-256 file](https://github.com/Riro-deddo/Concentus/releases/latest/download/SHA256SUMS.txt) for your release. Version 0.23.0 and later support in-app updates from Settings.
 
@@ -94,9 +96,11 @@ With focus in the browser, use `Ctrl` on Windows or `⌘` on Mac with `L`, `T`, 
 | Connection | What to use |
 | --- | --- |
 | [Local clients](docs/guide.en.md#local-clients) | Concentus detects Codex, Antigravity, Claude Code, Gemini CLI, Qwen Code and Ollama. Choose **Use** for a connected client |
-| Web apps | Sign in on DeepSeek, Doubao or Kimi. Send the prompt manually and quote or paste the answer into the matching step. Review it before submitting |
+| Web apps | Use DeepSeek, Doubao or Kimi alone, or pick two or three for a comparison or ordered relay. Sign in and send prompts manually on each site. Select the matching step to paste and review the reply before submitting |
 | API | A provider or OpenRouter API key for automatic calls. Chat subscriptions and API usage may be billed separately |
 | Accounts | A local Open WebUI account or Huawei Cloud Pangu IAM. Enter other website passwords only on the provider’s site |
+
+**Switching tasks in the browser**　With the sidebar hidden, select the task count at the top to see **Needs input** first. Returning to a conversation restores your reading position. After a brief interruption, Concentus retries reading missing output up to four times without resubmitting the task. Choose **Reconnect** to refresh the status once the local service is back. Reloading or closing the page still interrupts tasks.
 
 **Per-API proxies**　Open **My models → API → Advanced settings** for the service handling the request. For example, if you use Claude through OpenRouter, configure OpenRouter. A saved proxy handles model calls and account model lists. If the proxy fails, Concentus stops the request without trying a direct connection. Providers usually see the proxy’s exit IP and can still identify your account. [Scope, credentials and limits](docs/guide.en.md#per-api-proxies)
 

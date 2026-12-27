@@ -4,6 +4,12 @@ import { t } from './i18n'
 
 export type SendOrigin = { id: string; parent?: string; box?: DOMRect; questionTop?: number }
 
+// Survive switching screens in this tab, never a reload. Do not retain a run,
+// its messages, a DOM node or clipboard text, including for temporary chats.
+type ReplyPosition = { index: number; start: number; end: number; top: number }
+type ReadingPosition = { top: number; following: boolean; reply?: ReplyPosition }
+const positions = new Map<string, ReadingPosition>()
+
 // Let the transcript scroll independently of the input, side panel and browser.
 // A single scroll owner handles every mode, including the live discussion.
 export function ChatStream({
@@ -36,6 +42,27 @@ export function ChatStream({
     const latest = flow.querySelector<HTMLElement>('.chat-latest')!
     const field = dock.current!.querySelector<HTMLTextAreaElement>('.composer textarea')
     const box = dock.current!.querySelector<HTMLElement>('.composer')
+    const saved = positions.get(id)
+    let reply = saved?.reply
+    function rememberReply(event: Event) {
+      const node = event.target
+      if (!(node instanceof HTMLTextAreaElement) || !/^reply-\d+$/.test(node.id)) return
+      reply = {
+        index: Number(node.id.slice(6)),
+        start: node.selectionStart,
+        end: node.selectionEnd,
+        top: node.scrollTop,
+      }
+    }
+    // A handoff textarea scrolls independently. Restore only the same step
+    // without focusing it, so returning on a phone won't open the keyboard.
+    if (reply) {
+      const area = flow.querySelector<HTMLTextAreaElement>('#reply-' + reply.index)
+      if (area) {
+        area.setSelectionRange(reply.start, reply.end)
+        area.scrollTop = reply.top
+      } else reply = undefined
+    }
     let lastTop = el.scrollTop
     const measure = () => {
       lastTop = el.scrollTop
@@ -48,11 +75,15 @@ export function ChatStream({
       if (el.scrollTop !== lastTop) measure()
     }
 
-    // On opening a saved task, start at its question. On a follow-up, keep
-    // the previous reply in view above the new question.
-    el.scrollTop = latest.getBoundingClientRect().top - flow.getBoundingClientRect().top
+    // A first visit starts at the question. Return to an existing conversation
+    // where the reader left it, even if more output arrived in the background.
+    el.scrollTop = saved
+      ? saved.following
+        ? el.scrollHeight
+        : saved.top
+      : latest.getBoundingClientRect().top - flow.getBoundingClientRect().top
     measure()
-    if (active && origin?.box && field && !document.querySelector('dialog[open]')) {
+    if (!saved && active && origin?.box && field && !document.querySelector('dialog[open]')) {
       if (matchMedia('(pointer: fine)').matches) field.focus({ preventScroll: true })
       const before = origin.box
       if (box && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -93,9 +124,18 @@ export function ChatStream({
     resize.observe(flow)
     resize.observe(el)
     el.addEventListener('scroll', track, { passive: true })
+    flow.addEventListener('scroll', rememberReply, true)
+    flow.addEventListener('focusout', rememberReply)
     return () => {
       resize.disconnect()
       el.removeEventListener('scroll', track)
+      flow.removeEventListener('scroll', rememberReply, true)
+      flow.removeEventListener('focusout', rememberReply)
+      // React may already have replaced the child nodes. Save the last
+      // measurement for this ID, not the new transcript's scroll position.
+      positions.delete(id)
+      positions.set(id, { top: lastTop, following: following.current, reply })
+      if (positions.size > 64) positions.delete(positions.keys().next().value!)
     }
     // This is an entry transition, never replay it when a stream finishes.
   }, [id])

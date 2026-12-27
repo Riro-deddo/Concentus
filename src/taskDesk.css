@@ -5,8 +5,6 @@
 .desk-head,
 .desk-item,
 .desk-settings label {
-  flex-wrap: wrap;
-  gap: 0.5em;
   display: flex;
   gap: 4px;
   align-items: center;
@@ -51,7 +49,7 @@
 .desk-item[data-phase='failed'] {
   color: light-dark(#bb3640, #ff99a1);
 }
-.side-scroll .desk-item .desk-open {
+:is(.side-scroll, .desk-switch-list) .desk-item .desk-open {
   flex: 1;
   display: grid;
   align-items: center;
@@ -67,6 +65,9 @@
 }
 .desk-item .desk-open small {
   grid-column: 2;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
   color: inherit;
   font-size: 0.85em;
   line-height: 1.25;
@@ -76,13 +77,13 @@
   width: 1em;
   height: 1em;
 }
-.side-scroll .desk-stop {
+:is(.side-scroll, .desk-switch-list) .desk-stop {
   width: 2.2em;
   padding: 0;
   justify-content: center;
   color: var(--muted);
 }
-.side-scroll .desk-stop svg {
+:is(.side-scroll, .desk-switch-list) .desk-stop svg {
   width: 0.9em;
   height: 0.9em;
   fill: currentColor;
@@ -104,6 +105,8 @@
   color: var(--muted);
 }
 .desk-settings label {
+  flex-wrap: wrap;
+  gap: 0.5em;
   justify-content: space-between;
   font-weight: 600;
 }
@@ -135,4 +138,81 @@
 }
 .desk-metrics small {
   color: var(--muted);
+}
+
+.task-switch {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 0.43em;
+  margin-left: auto;
+  padding: 0.5em 0.85em;
+  font-size: 0.81em;
+  background: var(--tint);
+  color: var(--sub);
+  border-radius: 30px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+.task-switch svg {
+  width: 1.15em;
+  height: 1.15em;
+}
+.task-switch[data-pending='true'] {
+  background: var(--select);
+  color: var(--blue);
+}
+.task-switch:hover {
+  background: var(--tab);
+  color: var(--blue);
+}
+.task-switch + .service {
+  margin-left: 0;
+}
+.desk-switch-list {
+  max-height: 65dvh;
+  overflow: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.desk-switch-list h3 {
+  padding: 0.95em 0.25em 0.35em;
+  font-size: 0.82em;
+  color: var(--muted);
+  font-weight: 600;
+}
+.desk-switch-list .desk-open {
+  min-width: 0;
+  font-size: 0.95em;
+  border-radius: 10px;
+}
+.desk-switch-list .desk-open span {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.desk-switch-list .desk-stop {
+  width: 44px;
+  min-height: 44px;
+  border-radius: 10px;
+}
+.desk-switch-list .desk-open:hover {
+  background: var(--select);
+}
+.desk-switch-list .desk-stop:hover {
+  color: var(--red);
+  background: var(--tint);
+}
+@media (max-width: 580px) {
+  header .task-switch {
+    font-size: 0.88em;
+    min-height: 36px;
+  }
+  .task-switch span {
+    display: none;
+  }
+  .desk-item .desk-stop {
+    min-height: 40px;
+    min-width: 40px;
+  }
 }

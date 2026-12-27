@@ -1,17 +1,9 @@
 name: Concentus web
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - 'pages/**'
-      - 'test/pages-engine.test.mjs'
-      - 'shared/**'
-      - 'src/HarmonyWave.tsx'
-      - 'src/mark-small.svg'
-      - 'package*.json'
-      - 'tsconfig.json'
-      - '.github/workflows/pages.yml'
+  workflow_run:
+    workflows: ['Desktop release']
+    types: [completed]
 
 permissions:
   contents: read
@@ -21,29 +13,28 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build:
-    if: github.ref == 'refs/heads/main'
+  released:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_sha == github.sha))
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '24'
-          package-manager-cache: false
-      - run: npm ci --ignore-scripts
-      - run: node --test test/pages-engine.test.mjs
-      - run: node_modules/.bin/tsc --noEmit -p pages/tsconfig.json
-      - run: node pages/build.mjs
-      - name: Check the published subpath in Chrome with local replies
+      - name: Confirm that main is the current public desktop release
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          npm install --prefix "$RUNNER_TEMP/qa" --ignore-scripts --no-audit --no-fund playwright-core@1.62.1
-          NODE_PATH="$RUNNER_TEMP/qa/node_modules" node pages/check.cjs dist/pages
-      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
-        with:
-          path: dist/pages
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" = "$GITHUB_SHA"
+
+  build:
+    needs: released
+    uses: ./.github/workflows/check-pages.yml
+    with:
+      deploy: true
+
   deploy:
     needs: build
     runs-on: ubuntu-latest

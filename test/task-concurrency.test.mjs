@@ -588,3 +588,135 @@ test('workspace polling preserves session exclusion, cancellation and one-use re
   assert.equal(calls.length, 1)
   assert.equal((await api('concurrency')).total, 0)
 })
+
+test('recoverable polls replay one batch, coalesce duplicate reads and retire the final batch on acknowledgement', async (t) => {
+  const pool = createTaskPool({ resources: headroom })
+  const sessions = taskStreams(pool)
+  t.after(() => sessions.close())
+  const task = ids()
+  let publish
+  let starts = 0
+  const complete = Promise.withResolvers()
+  sessions.open(task, async ({ emit }) => {
+    starts++
+    publish = emit
+    emit({ delta: 'ABC' })
+    return complete.promise
+  })
+  const read = (cursor) => sessions.read(task.taskChannel, undefined, cursor)
+  assert.equal(await read(1), undefined)
+  assert.equal(starts, 0)
+  const first = await read(0)
+  assert.equal(first.cursor, 1)
+  assert.equal(first.length, first.lines.length)
+  assert.equal(first.finished, false)
+  assert.equal(await read(), undefined)
+  assert.equal(await read(2), undefined)
+  assert.deepEqual(await read(0), first)
+  const p = read(1),
+    duplicate = read(1)
+  publish({ delta: '中文 Δ' })
+  const next = await p
+  assert.equal(next.cursor, 2)
+  assert.equal(next.length, next.lines.length)
+  assert.deepEqual(await duplicate, next)
+  assert.equal(await read(0), undefined)
+  complete.resolve({ result: 'exactly once' })
+  const final = await read(2)
+  assert.ok(final.finished)
+  assert.match(final.lines, /exactly once/)
+  assert.deepEqual(await read(2), final)
+  assert.deepEqual(await read(final.cursor), { acknowledged: true })
+  assert.equal(await read(2), undefined)
+  assert.equal(sessions.busy(), false)
+  assert.equal(starts, 1)
+})
+
+test('retransmission cannot confirm queued work or reopen a cancelled, expired or restarted stream', async (t) => {
+  const { api, calls, finish, poll, cancel } = await local(t)
+  const first = task('holds the slot'),
+    next = task('queued')
+  await api('concurrency', { limit: 1 })
+  await api('run', first)
+  await poll(first)
+  assert.equal((await api('run', next)).replay, 1)
+  const read = (cursor, received, status) => api('task-events', { ...ticket(next), cursor, received }, status)
+  const queued = await read(0)
+  assert.equal(queued.scheduling.state, 'queued')
+  calls[0].reply('release')
+  await finish(first)
+  assert.deepEqual(await read(0, 1), queued)
+  const promotion = await read(queued.cursor, 1)
+  assert.ok(promotion.offer)
+  assert.deepEqual(await read(queued.cursor, promotion.offer), promotion)
+  assert.equal(calls.length, 1)
+  await cancel(next)
+  await read(promotion.cursor, promotion.offer, 409)
+  assert.equal(calls.length, 1)
+  const pool = createTaskPool({ resources: headroom })
+  const previous = taskStreams(pool, { idleMs: 50 })
+  const finished = ids()
+  previous.open(finished, async () => ({ result: 'expired' }))
+  const last = await previous.read(finished.taskChannel, undefined, 0)
+  assert.ok(last.finished)
+  const restarted = taskStreams(pool)
+  assert.equal(await restarted.read(finished.taskChannel, undefined, 0), undefined)
+  assert.equal(restarted.busy(), false)
+  await pause(120)
+  assert.equal(await previous.read(finished.taskChannel, undefined, 0), undefined)
+  assert.equal(previous.busy(), false)
+})
+
+test('only the acknowledged offer starts a queued task, once even if the promotion response is lost', async (t) => {
+  const { api, calls, finish, poll, cancel } = await local(t)
+  const a = task('first'),
+    b = task('next')
+  await api('concurrency', { limit: 1 })
+  await api('run', a)
+  await poll(a)
+  await api('run', b)
+  const read = (cursor, received) => api('task-events', { ...ticket(b), cursor, received })
+  let batch = await read(0)
+  calls[0].reply('release')
+  await finish(a)
+  for (let i = 0; i < 10 && !batch.offer; i++) batch = await read(batch.cursor)
+  assert.ok(batch.offer)
+  const request = () => read(batch.cursor, batch.offer)
+  const delivered = await request()
+  assert.deepEqual(await request(), delivered)
+  assert.equal(calls.length, 2)
+  assert.equal(calls[1].step.prompt, 'next')
+  await cancel(b)
+  assert.equal(calls[1].step.signal.aborted, true)
+})
+
+test('replay preserves the same website handoff and does not reopen a consumed reply', async (t) => {
+  const { api, calls, cancel } = await local(t)
+  const job = {
+    ...task('Only one relay'),
+    mode: 'relay',
+    tokenLimit: 512,
+    steps: [{ provider: 'deepseekWeb' }, { provider: 'codex' }],
+  }
+  await api('workflow', job)
+  const read = (cursor) => api('task-events', { ...ticket(job), cursor })
+  const initial = await read(0)
+  const { ticket: key } = initial.lines
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line))
+    .find((row) => row.ticket)
+  assert.ok(key)
+  assert.deepEqual(await read(0), initial)
+  await api('reply', {
+    ticket: key,
+    output: 'Begin once\n<concentus-handoff>{"progress":"written","next":"continue"}</concentus-handoff>',
+  })
+  assert.deepEqual(await read(0), initial)
+  await api('reply', { ticket: key, output: 'duplicate' }, 409)
+  const next = await read(initial.cursor)
+  assert.deepEqual(await read(initial.cursor), next)
+  assert.equal(calls.length, 1)
+  assert.doesNotMatch(calls[0].step.prompt, /duplicate/)
+  await cancel(job)
+})

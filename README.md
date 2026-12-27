@@ -8,17 +8,17 @@
 
 **[打开和声网页版 · 免安装](https://riro-deddo.github.io/Concentus/)**
 
-在浏览器里选择 DeepSeek、豆包或 Kimi，单独提问、并排对比、交叉讨论或按序接力。请在各家官网自行登录、发送并回填回答。任务仅保留在当前页面，刷新前可导出 Markdown。使用本机客户端、API 或项目工作区，请下载完整版。
+打开「模型与 API」，授权 OpenRouter 或接入[个人网关](gateway/README.md)，就能让多家模型自动协作。也可以选 DeepSeek、豆包或 Kimi，在官网登录、发送并贴回回答。
 
 共同开发者 [Riro-deddo](https://github.com/Riro-deddo) & [RS0077](https://github.com/RS0077) · [下载](#download) · [使用手册](docs/guide.md) · [所有版本](https://github.com/Riro-deddo/Concentus/releases)
 
-**v0.33.16 · 多任务工作台**
+**v0.33.17 · 网页版 API 接入与多模型协作**
 
-- **同时做几件事。** 先让一个模型检查报告，再点「新建任务」请另一组模型写提纲。侧栏「任务工作台」会显示哪些在运行、哪些在排队、哪些等你回填。点一行切回对话，完成的任务不会抢走焦点。
-- **按电脑和连接安排任务。** 打开工作台右侧的「并发设置」。自动模式根据处理器和可用内存安排 1–4 个任务，也可指定 1–8 个。资源紧张或某个连接限流时，实际数量可能更低。每项任务分别核对预算。
-- **分开检查项目改动。** 工作区可同时打开 8 个标签。每份方案使用独立文件快照，可在临时项目副本中验证。应用前会复查文件和依赖，避免后提交的方案覆盖先前的修改。
+- **让模型互相审阅。** 选两个模型做「并行对比」，看它们各自的答案。切到「协作讨论」，模型会先独立作答，再交叉审阅，最后由检验模型汇总。也可选「自动」或「模型接力」。
+- **发送前看清内容和预算。** 核对接收方、附件文本、共享留言和最多调用次数。可以限制 API 总输出，输入也可能计费。讨论和接力会把先前的回答或节选交给后续模型。
+- **自己决定保留什么。** 连接密钥仅存于当前页面内存，刷新后需重新连接。可用独立口令在浏览器里加密保存组合与历史。浏览器直连时，接收服务能看到来源 IP。需要自定义代理、隐私检查、本机客户端或项目工作区，请使用桌面版。
 
-[本版更新说明](docs/releases/v0.33.16.md) · [上一版](docs/releases/v0.33.15.md) · [质量评测](docs/quality.md)
+[本版更新说明](docs/releases/v0.33.17.md) · [上一版](docs/releases/v0.33.16.md) · [质量评测](docs/quality.md)
 
 ![和声工作台，可选择模型、分工与调用预算](docs/workbench.png)
 
@@ -30,7 +30,7 @@
 | --- | --- | --- |
 | Windows 10 / 11 x64 | [安装版](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-Setup-x64.exe) · [免安装版](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-Windows-x64.zip) | 从开始菜单启动，或完整解压 ZIP 后运行 `Concentus.exe`。 |
 | macOS 14+ | [通用版](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-macOS.dmg) | 将应用拖入「应用程序」。Apple 芯片和 Intel 共用一个安装包。 |
-| 免安装网页版 | [直接打开](https://riro-deddo.github.io/Concentus/) | 在官网手动发送和回填，无需安装 Node.js。 |
+| 免安装网页版 | [直接打开](https://riro-deddo.github.io/Concentus/) | 连接 API 自动执行，或手动使用官网。无需安装 Node.js。 |
 | 本机浏览器版 | [版本压缩包](https://github.com/Riro-deddo/Concentus/releases/latest) | 安装 Node.js 22.12+，解压后运行下方命令。 |
 
 ```sh
@@ -38,6 +38,8 @@ node server/index.mjs --open
 ```
 
 桌面版自带 Node.js。从 v0.23.0 起，可在「设置」中检查更新。Windows 版尚未签名，macOS 版使用临时签名，未经 Apple 公证。下载后请核对 [SHA-256 校验值](https://github.com/Riro-deddo/Concentus/releases/latest/download/SHA256SUMS.txt)。
+
+以下介绍桌面版与本机浏览器版。免安装版请看[网页版指南](docs/guide.md#pages)。
 
 **先试用，无需账号。** 点 **我的模型 → 离线演练 → 开始演练**。演练使用内置示例，不会调用模型。
 
@@ -127,9 +129,11 @@ node server/index.mjs --open
 | 接入方式 | 使用方法 |
 | --- | --- |
 | [本机客户端](docs/guide.md#本机客户端) | 自动检测 Codex、Antigravity、Claude Code、Gemini CLI、Qwen Code 和 Ollama。已连接的客户端点「选用」。 |
-| 网页版 | 在 DeepSeek、豆包或 Kimi 官网登录并手动发送任务。选中回答点「引用」或粘贴回对应步骤，核对后提交。 |
+| [网页版](docs/guide.md#网页版) | DeepSeek、豆包、Kimi 可单选，也可选两到三家并行对比或按编号接力。在官网登录并手动发送，点站点名跳回对应步骤，粘贴回答并核对后提交。 |
 | API | 配置厂商或 OpenRouter 的 API Key 后可自动调用。聊天订阅和 API 额度可能分开计费。 |
 | 账号登录 | 支持本机 Open WebUI 和华为云盘古 IAM。其他网站的密码只在对应官网输入。 |
+
+**在浏览器里切换任务**　侧栏收起时，点顶部的任务数，优先查看 **待操作** 的任务。切回对话会回到刚才的阅读位置。短暂断线时，工作台最多重试 4 次补收任务输出，不会重新提交任务。若本机服务断开，恢复服务后可点 **重连** 更新状态。刷新或关闭页面仍会中断任务。
 
 **按 API 设置代理**　在「我的模型 → API」找到实际接收请求的服务商，打开「高级设置」。例如，通过 OpenRouter 调用 Claude，就配置 OpenRouter。启用并保存后，模型调用与账号模型查询都走该代理。代理故障时请求停止，不会自动直连。服务商通常看到代理出口 IP，仍可通过密钥识别账号。[代理范围、凭据与调用上限](docs/guide.md#每个-api-独立设置代理)
 
@@ -202,17 +206,17 @@ Copyright © 2026 [Riro-deddo](https://github.com/Riro-deddo)
 
 **[Open Concentus on the web · No install](https://riro-deddo.github.io/Concentus/)**
 
-Use DeepSeek, Doubao or Kimi individually, compare answers, run a team discussion or pass on unfinished work. Sign in and send each prompt on the official site, then paste the reply back. Tasks stay in this tab. Export to Markdown before reloading. Download the full app for local clients, APIs and project workspaces.
+Open **Models & APIs** and connect OpenRouter or a [personal gateway](gateway/README.md#personal-gateway) to run models from multiple providers automatically. You can also use DeepSeek, Doubao or Kimi manually. Sign in on each website, send the prompt and paste the reply back.
 
 Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://github.com/RS0077) · [Chinese](#chinese) · [User guide](docs/guide.en.md) · [Release notes](https://github.com/Riro-deddo/Concentus/releases/latest)
 
-**v0.33.16 · Task desk**
+**v0.33.17 · Web APIs and multi-model collaboration**
 
-- **Run separate conversations.** Ask one model to check a report, then click **New task** to have a team draft an outline. The sidebar shows running and queued tasks as well as those that need your input. Open any row to switch conversations. Background results stay out of your way.
-- **Set a shared limit.** Open **Concurrency settings** beside Task desk. Automatic mode uses CPU and available memory to run 1–4 tasks. You can choose 1–8 instead. Resource pressure and connection limits may reduce actual concurrency. Each task keeps its own budget.
-- **Review project changes separately.** Open up to eight workspace tabs. Each proposal uses its own file snapshot and can be tested in a temporary project copy. Concentus rechecks files and selected dependencies before applying changes so stale proposals cannot overwrite an earlier edit.
+- **Have models review each other.** Choose two models in **Compare** for independent answers. Switch to **Team** for a round of peer review followed by a synthesis from the reviewer. **Auto** and **Relay** are available too.
+- **Review the plan before sending.** Check recipients, attachment text, shared notes and the maximum call count. You can cap total API output. Input may also be billed. Team and Relay can share earlier replies or excerpts with later participants.
+- **Choose what to keep.** Connection keys stay in page memory and you reconnect after reloading. A separate passphrase lets you save encrypted presets and history in this browser. Services you contact directly can see your source IP. Use the desktop app for proxy controls, privacy checks, local clients and project workspaces.
 
-[Release notes](docs/releases/v0.33.16.md#english) · [Previous release](docs/releases/v0.33.15.md#english) · [Evaluation](docs/quality.md)
+[Release notes](docs/releases/v0.33.17.md#english) · [Previous release](docs/releases/v0.33.16.md#english) · [Evaluation](docs/quality.md)
 
 ![Concentus task editor with model selection, lead and reviewer roles, discussion options and a call budget](docs/workbench-en.png)
 
@@ -222,8 +226,10 @@ Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://gi
 | --- | --- | --- |
 | Windows 10 / 11 x64 | [Installer](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-Setup-x64.exe) · [Portable ZIP](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-Windows-x64.zip) | Launch from Start, or extract the entire ZIP and open `Concentus.exe` |
 | macOS 14+ | [Universal DMG](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-macOS.dmg) | Drag the app to Applications. The same download runs on Apple silicon and Intel |
-| Hosted web app | [Open now](https://riro-deddo.github.io/Concentus/) | Send and paste replies manually. No Node.js installation needed. |
+| Hosted web app | [Open now](https://riro-deddo.github.io/Concentus/) | Connect an API or use website steps manually. No Node.js installation needed. |
 | Local browser app | [Versioned ZIP](https://github.com/Riro-deddo/Concentus/releases/latest) | Install Node.js 22.12+, extract the archive and run `node server/index.mjs --open` |
+
+The sections below cover the desktop and local browser apps. For the hosted version, see the [web guide](docs/guide.en.md#pages).
 
 Desktop apps include Node.js. Windows binaries are unsigned. The Mac app has an ad hoc signature and has not been notarized. Check the [SHA-256 file](https://github.com/Riro-deddo/Concentus/releases/latest/download/SHA256SUMS.txt) for your release. Version 0.23.0 and later support in-app updates from Settings.
 
@@ -292,9 +298,11 @@ With focus in the browser, use `Ctrl` on Windows or `⌘` on Mac with `L`, `T`, 
 | Connection | What to use |
 | --- | --- |
 | [Local clients](docs/guide.en.md#local-clients) | Concentus detects Codex, Antigravity, Claude Code, Gemini CLI, Qwen Code and Ollama. Choose **Use** for a connected client |
-| Web apps | Sign in on DeepSeek, Doubao or Kimi. Send the prompt manually and quote or paste the answer into the matching step. Review it before submitting |
+| Web apps | Use DeepSeek, Doubao or Kimi alone, or pick two or three for a comparison or ordered relay. Sign in and send prompts manually on each site. Select the matching step to paste and review the reply before submitting |
 | API | A provider or OpenRouter API key for automatic calls. Chat subscriptions and API usage may be billed separately |
 | Accounts | A local Open WebUI account or Huawei Cloud Pangu IAM. Enter other website passwords only on the provider’s site |
+
+**Switching tasks in the browser**　With the sidebar hidden, select the task count at the top to see **Needs input** first. Returning to a conversation restores your reading position. After a brief interruption, Concentus retries reading missing output up to four times without resubmitting the task. Choose **Reconnect** to refresh the status once the local service is back. Reloading or closing the page still interrupts tasks.
 
 **Per-API proxies**　Open **My models → API → Advanced settings** for the service handling the request. For example, if you use Claude through OpenRouter, configure OpenRouter. A saved proxy handles model calls and account model lists. If the proxy fails, Concentus stops the request without trying a direct connection. Providers usually see the proxy’s exit IP and can still identify your account. [Scope, credentials and limits](docs/guide.en.md#per-api-proxies)
 

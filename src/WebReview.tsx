@@ -23,22 +23,24 @@ async function inspect(text: string, signal: AbortSignal): Promise<Review> {
 // A preview is useful feedback but not a grant to use the clipboard. Recheck
 // the complete, assembled text at the point of use. Invalidate asynchronous
 // continuations on edits, reconnects, navigation and canceled manual steps.
-export function useWebReview(text: string, delay = 0) {
+export function useWebReview(text: string, delay = 0, lifetime?: AbortSignal) {
   const revision = usePrivacyRevision()
   const [attempt, retry] = useState(0)
   const source = useMemo(() => ({ text, revision, attempt }), [text, revision, attempt])
   const [result, set] = useState<{ source: typeof source; review: Review }>()
   const [busy, setBusy] = useState(false)
-  const active = useRef<AbortController>(undefined)
+  const active = useRef<AbortSignal>(undefined)
   const review = result?.source === source ? result.review : undefined
   useLayoutEffect(() => {
     setBusy(false)
     const controller = new AbortController()
-    active.current = controller
+    const signal = lifetime ? AbortSignal.any([lifetime, controller.signal]) : controller.signal
+    active.current = signal
     const timer = text
       ? window.setTimeout(async () => {
-          const review = await inspect(text, controller.signal)
-          if (controller.signal.aborted || revision !== privacyRevision()) return
+          if (signal.aborted) return
+          const review = await inspect(text, signal)
+          if (signal.aborted || revision !== privacyRevision()) return
           set({ source, review })
           if (review.state === 'blocked') recordPrivacyEvent('blocked')
           else if (review.warning) recordPrivacyEvent('warning')
@@ -48,11 +50,11 @@ export function useWebReview(text: string, delay = 0) {
       controller.abort()
       window.clearTimeout(timer)
     }
-  }, [source, delay])
+  }, [source, delay, lifetime])
 
-  const ready = review?.state === 'passed' && !busy
+  const ready = review?.state === 'passed' && !busy && !lifetime?.aborted
   async function useChecked(accept: (value: string, signal: AbortSignal) => Promise<void> | void) {
-    const signal = active.current?.signal
+    const signal = active.current
     if (!ready || !signal || signal.aborted || privacyRevision() !== revision) return
     setBusy(true)
     try {

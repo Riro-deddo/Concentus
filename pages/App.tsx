@@ -8,16 +8,20 @@ import {
   SquarePen,
   Trash2,
   X,
-  ShieldCheck,
+  Cable,
   ArrowUpRight,
   BookOpen,
 } from 'lucide-react'
+import { Picker, useDirectory } from './Directory'
+import { consumeOpenRouterLogin } from './api.mjs'
+import { Library } from './Library'
 import { blank, Composer } from './Composer'
 import { Conversation } from './Conversation'
-import { labels, useTasks, external, repo, type Job } from './model'
+import { labels, apiId, useTasks, external, repo, type Job } from './model'
 import type { Lang } from './engine.mjs'
 import mark from '../src/mark-small.svg'
 import './style.css'
+import './automation.css'
 
 function App() {
   const [lang, language] = useState<Lang>(() =>
@@ -26,13 +30,17 @@ function App() {
   const words = labels(lang)
   const { t } = words
   const desk = useTasks()
+  const directory = useDirectory()
+  const [picking, pick] = useState(false)
+  const routes = directory.routes
+  const [opening, note] = useState('')
   const [draft, set] = useState(blank)
   const [menu, show] = useState(() => !matchMedia('(max-width: 830px)').matches)
   const help = useRef<HTMLDialogElement>(null)
   const sidebar = useRef<HTMLElement>(null)
   const opener = useRef<HTMLButtonElement>(null)
   const current = desk.current
-  const protect = !!(draft.prompt || desk.jobs.length)
+  const protect = !!(draft.prompt || opening || desk.jobs.length)
   useEffect(() => {
     document.documentElement.lang = t('zh-CN', 'en')
     document.title = t('Concentus · 和声网页版', 'Concentus · Web')
@@ -60,7 +68,7 @@ function App() {
     if (!menu || !narrow) return
     sidebar.current?.querySelector('button')?.focus()
     function close(e: KeyboardEvent) {
-      if (e.key === 'Escape' && !help.current?.open) {
+      if (e.key === 'Escape' && !document.querySelector('dialog[open]')) {
         show(false)
         opener.current?.focus()
       }
@@ -91,6 +99,29 @@ function App() {
   const close = t('关闭', 'Close')
   return (
     <div className="app">
+      {picking && (
+        <Picker
+          lang={lang}
+          words={words}
+          chosen={draft.ids}
+          single={draft.mode === 'single'}
+          dir={directory}
+          close={() => pick(false)}
+          locked={(prefix) =>
+            desk.jobs.some((j) => j.status === 'active' && j.plan.ids.some((id) => id.startsWith(prefix)))
+          }
+          apply={(ids) => {
+            set({
+              ...draft,
+              ids,
+              lead: undefined,
+              reviewer: undefined,
+              mode: draft.mode === 'single' ? 'single' : ids.length === 1 ? 'auto' : draft.mode,
+            })
+            open()
+          }}
+        />
+      )}
       {menu && narrow && (
         <button className="shade" tabIndex={-1} onClick={() => show(false)} aria-label={close} />
       )}
@@ -108,6 +139,23 @@ function App() {
           <SquarePen />
           {newTask}
         </button>
+        <button className="connect-nav" onClick={() => pick(true)}>
+          <Cable />
+          {t('模型与 API', 'Models & APIs')}
+          {routes.size > 0 && <small>{routes.size}</small>}
+        </button>
+        <Library
+          words={words}
+          draft={draft}
+          current={current}
+          jobs={desk.jobs}
+          apply={(saved) => {
+            if (saved.ids.some((id) => apiId(id) && !routes.has(id))) return false
+            set({ ...saved, prompt: saved.prompt ?? draft.prompt })
+            open()
+            return true
+          }}
+        />
         <section className="history">
           <h2>{t('本页任务', 'This session')}</h2>
           {!desk.jobs.length && <p>{t('开始后可在这里切换任务。', 'Started tasks will appear here.')}</p>}
@@ -118,10 +166,14 @@ function App() {
                 <small>
                   {words.mode[j.mode]} ·{' '}
                   {j.status === 'active'
-                    ? t('待回填', 'Needs input')
+                    ? j.turns.some((turn) => turn.submit)
+                      ? t('待回填', 'Needs input')
+                      : t('运行中', 'Running')
                     : j.status === 'done'
                       ? t('已完成', 'Done')
-                      : t('已停止', 'Stopped')}
+                      : j.status === 'stopped'
+                        ? t('已停止', 'Stopped')
+                        : t('失败', 'Failed')}
                 </small>
               </button>
               <button
@@ -182,21 +234,35 @@ function App() {
         </header>
         <div className="scroll" key={current?.id ?? 0}>
           {current ? (
-            <Conversation job={current} words={words} edit={desk.edit} remove={() => remove(current)} />
+            <Conversation
+              job={current}
+              words={words}
+              edit={desk.edit}
+              post={desk.post}
+              remove={() => remove(current)}
+            />
           ) : (
             <Composer
               draft={draft}
+              lang={lang}
+              routes={routes}
+              connect={() => pick(true)}
+              opening={opening}
+              note={note}
               words={words}
               set={set}
               begin={() => {
-                desk.begin({ ...draft, lang })
+                desk.begin({ ...draft, lang }, routes, opening)
+                note('')
                 set(blank())
               }}
             />
           )}
           <footer>
-            <ShieldCheck />
-            {t('任务仅在本页保留，刷新前请导出。', 'Tasks stay in this tab. Export before refreshing.')}
+            {t(
+              '默认仅保留在本页。可在「组合与历史」保存。',
+              'This tab only by default. Save in Presets & history.',
+            )}
           </footer>
         </div>
       </main>
@@ -210,14 +276,14 @@ function App() {
         <ol>
           <li>
             {t(
-              '选模式和网站，写下任务。添加文本会将文件内容放进输入框，发送前请核对。',
-              'Pick a mode and sites. Attached text appears in the prompt. Review it before sharing.',
+              '点「连接模型」登录 OpenRouter 或接入网关，选中模型后直接发任务。也可单独选择官网。添加文本会将文件内容放进输入框，发送前请核对。',
+              'Connect OpenRouter or a gateway and select models to run automatically. You can also choose websites. Attached text appears in the prompt. Review it before sharing.',
             )}
           </li>
           <li>
             {t(
-              '复制每步任务，在对应官网登录，新建对话并发送。回到本页粘贴完整回答。和声不会代发消息或读取网页登录状态。',
-              'Copy each prompt, sign in on the official site and send it in a fresh chat. Paste the full answer here. Concentus cannot read your login or send messages for you.',
+              'API 模型自动执行。选择官网时，请复制任务到对应网站的新对话并手动贴回回答。',
+              'API models run automatically. For website steps, send the prompt in a new chat and paste the answer here.',
             )}
           </li>
           <li>
@@ -229,19 +295,17 @@ function App() {
         </ol>
         <p>
           {t(
-            '任务不上传至 GitHub。请勿输入密码或密钥。导出文件、剪贴板和官网对话需自行管理。',
-            'Task text stays out of GitHub. Do not enter passwords or API keys. Manage exports, clipboard and site histories separately.',
+            '任务按你的选择发给相应服务，可能计费。连接仅在当前页面有效。停止任务无法撤回已发送内容。',
+            'Selected services receive the task and may charge for requests. Connections last for this page. Stopping cannot recall requests.',
           )}
         </p>
         <a className="light" href={repo + '/releases/latest'} {...external}>
           <Download />
-          {t(
-            '使用本机客户端、API 和工作区，请下载完整版',
-            'Get the full app for local clients, APIs and projects',
-          )}
+          {t('使用本机客户端和项目工作区，请下载完整版', 'Get the full app for local clients and projects')}
         </a>
       </dialog>
     </div>
   )
 }
+void consumeOpenRouterLogin(navigator.language.startsWith('zh') ? 'zh' : 'en').catch(() => {})
 createRoot(document.getElementById('root')!).render(<App />)

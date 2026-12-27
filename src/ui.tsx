@@ -79,6 +79,7 @@ export type ShellProps = {
   workspacePending: boolean
   dark: boolean
   online: boolean | undefined
+  reconnect: () => Promise<void>
   failedScan?: import('./clientRefresh').LastScan
   active: boolean
   taskDesk?: import('./TaskDesk').TaskDeskProps
@@ -137,8 +138,18 @@ export function Shell(p: ShellProps) {
   const [hideFlows, setHideFlows] = useState(false)
   const selected = p.view === 'compose' ? p.selectedFlow : undefined
   const browserLabel = t('打开或收起浏览器', 'Show or hide browser')
-  const serviceStatus =
-    p.online === undefined
+  const [recovering, setRecovering] = useState(0)
+  const [checking, setChecking] = useState(false)
+  useEffect(() => {
+    function progress(e: Event) {
+      setRecovering((e as CustomEvent<{ count: number }>).detail.count)
+    }
+    window.addEventListener('concentus:task-retry', progress)
+    return () => window.removeEventListener('concentus:task-retry', progress)
+  }, [])
+  const serviceStatus = recovering
+    ? t('正在恢复任务连接', 'Reconnecting to tasks') + ' · ' + recovering
+    : p.online === undefined
       ? t('正在连接', 'Connecting')
       : p.online
         ? p.failedScan
@@ -157,7 +168,12 @@ export function Shell(p: ShellProps) {
         id="sidebar"
         aria-label={t('侧栏', 'Sidebar')}
         onKeyDown={(e) => {
-          if (drawer && e.key === 'Escape') {
+          if (
+            drawer &&
+            e.key === 'Escape' &&
+            !e.defaultPrevented &&
+            !document.querySelector('dialog[open]')
+          ) {
             e.preventDefault()
             p.toggleMenu()
           }
@@ -359,14 +375,34 @@ export function Shell(p: ShellProps) {
           <b title={p.conversationTitle ?? selected?.name}>
             {p.conversationTitle || selected?.name || pages[p.view]}
           </b>
+          {!p.menu && p.taskDesk && (p.active || p.taskDesk.recent.length > 0) && (
+            <TaskDesk {...p.taskDesk} compact />
+          )}
           <span
-            className="service"
+            className={'service' + (recovering ? ' retrying' : p.online === false ? ' disconnected' : '')}
             data-workbench-mounted="true"
             title={serviceStatus}
             data-desktop-ready={p.desktop && p.online ? 'true' : undefined}
           >
             <i className={p.online ? 'on' : ''} />
-            <span>{serviceStatus}</span>
+            <span role="status">{serviceStatus}</span>
+            {p.online === false && (
+              <button
+                className="reconnect"
+                type="button"
+                disabled={checking}
+                onClick={async () => {
+                  setChecking(true)
+                  try {
+                    await p.reconnect()
+                  } finally {
+                    setChecking(false)
+                  }
+                }}
+              >
+                {checking ? t('连接中…', 'Connecting…') : t('重连', 'Reconnect')}
+              </button>
+            )}
           </span>
           <button
             className="language-switch"

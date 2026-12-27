@@ -35,9 +35,11 @@ async function measure(createApp, browser, locale, count) {
     assert.ok(await prompt.evaluate((el) => el === document.activeElement && !el.readOnly && !el.disabled))
     const interactive = Math.round(await page.evaluate(() => performance.now()))
     await page.waitForLoadState('networkidle')
-    const brands = await page.locator('.composer .mini-logos img').evaluateAll((images) =>
-      images.map((img) => img.complete && img.naturalWidth > 0 && img.dataset.publisher),
-    )
+    const brands = await page
+      .locator('.composer .mini-logos img')
+      .evaluateAll((images) =>
+        images.map((img) => img.complete && img.naturalWidth > 0 && img.dataset.publisher),
+      )
     assert.deepEqual(brands, ['openai', 'google'].slice(0, count))
     const scripts = await page.evaluate(() =>
       performance
@@ -56,6 +58,7 @@ async function measure(createApp, browser, locale, count) {
     )
     assert.ok(!scripts.some((s) => s.name.includes('publisher-icons')), 'Loaded the entire logo catalog')
     assert.ok(!scripts.some((s) => s.name.includes('token-worker')), 'Tokenizer loaded before user input')
+    assert.ok(!scripts.some((s) => s.name.includes('TaskList-')), 'Loaded the task list on an empty desk')
     assert.ok(bytes < limit, 'First screen JS exceeds ' + limit + ' decoded bytes')
     assert.ok(interactive < 5000, 'Composer did not become usable in time')
     await page.keyboard.type('draft')

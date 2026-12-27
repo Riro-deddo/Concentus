@@ -1,0 +1,203 @@
+.lib-open {
+  flex: none;
+  min-height: 44px;
+  padding: 0 14px;
+  justify-content: flex-start;
+  font-size: 0.95rem;
+  gap: 14px;
+  margin: -9px 0 10px;
+}
+.lib-open:hover {
+  background: var(--selected);
+}
+.lib-open small {
+  margin-left: auto;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--blue);
+}
+.lib-open small[role='status'] {
+  color: var(--warn);
+}
+.lib-dialog {
+  width: min(520px, calc(100vw - 24px));
+  max-height: min(88dvh, 780px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+}
+.lib-dialog .job-bar {
+  margin-bottom: 16px;
+  gap: 8px;
+}
+.lib-dialog .job-bar h2 {
+  font-size: 1.16rem;
+}
+.lib-dialog .lib-error,
+.lib-dialog .lib-notice {
+  margin: 8px 0;
+  color: var(--warn);
+  font-size: 0.88rem;
+}
+.lib-dialog .lib-notice {
+  color: var(--good);
+}
+.lib-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.lib-access label {
+  display: block;
+  font-size: 0.9rem;
+  margin: 12px 0;
+}
+.lib-access label input {
+  margin-top: 4px;
+}
+.lib-access .lib-line {
+  margin: 18px 0;
+}
+.lib-access .primary {
+  margin-left: auto;
+}
+.lib-dialog input:not([type='checkbox']) {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  background: var(--paper);
+  line-height: 1.4;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  padding: 10px 12px;
+  color: var(--ink);
+  font-size: 1rem;
+}
+.lib-dialog input:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+.lib-dialog small {
+  display: block;
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+.lib-lock,
+.lib-apply,
+.lib-reset {
+  font-size: 0.88rem;
+  min-height: 36px;
+  white-space: nowrap;
+  color: var(--sub);
+}
+.lib-reset {
+  color: var(--warn);
+}
+.lib-apply {
+  color: var(--blue);
+}
+.lib-tabs {
+  display: flex;
+  border-bottom: 1px solid var(--line);
+  gap: 1.2rem;
+  margin: 12px 0 16px;
+}
+.lib-tabs button {
+  justify-content: flex-start;
+  border-radius: 0;
+  padding: 5px 0 9px;
+  font-size: 0.92rem;
+  font-weight: 600;
+  border-bottom: 2px solid transparent;
+  color: var(--sub);
+}
+.lib-tabs button[aria-pressed='true'] {
+  border-color: var(--blue);
+  color: var(--blue);
+}
+.lib-tabs small {
+  color: inherit;
+}
+.lib-save {
+  padding: 14px;
+  background: var(--pale);
+  border-radius: 12px;
+  margin-bottom: 14px;
+}
+.lib-save p {
+  margin-bottom: 10px;
+  font-size: 0.88rem;
+}
+.lib-save .primary {
+  flex: none;
+}
+.lib-auto {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.86rem;
+  margin-top: 12px;
+  color: var(--sub);
+}
+.lib-auto input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  flex: none;
+  accent-color: var(--blue);
+}
+.lib-empty {
+  padding: 28px 0;
+  text-align: center;
+}
+.lib-row {
+  padding: 8px 0 13px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 7px;
+}
+.lib-row .lib-line strong {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 0.95rem;
+}
+.lib-row details {
+  font-size: 0.88rem;
+}
+.lib-row summary {
+  color: var(--blue);
+}
+.lib-row pre {
+  margin: 4px 0 14px;
+  line-height: 1.65;
+}
+.lib-row details section {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+@media (max-width: 450px) {
+  .lib-dialog {
+    padding: 16px;
+  }
+  .lib-dialog .job-bar h2 {
+    font-size: 1.05rem;
+  }
+  .lib-row .lib-line {
+    gap: 6px;
+  }
+  .lib-tabs {
+    gap: 16px;
+  }
+  .lib-lock,
+  .lib-apply,
+  .lib-reset {
+    font-size: 0.81rem;
+  }
+  .lib-access .primary {
+    font-size: 0.87rem;
+    padding-inline: 12px;
+  }
+}

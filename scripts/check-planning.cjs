@@ -180,6 +180,7 @@ async function check() {
     // reply just registers a channel. Only its final batch can lose a result.
     async function interruptDevelopment(tab, { enabled = () => true, committed, keepProgress = false }) {
       const channels = new Set()
+      const disconnected = new Set()
       const forward = (route) =>
         route.fetch({ headers: { ...route.request().headers(), 'x-concentus-desktop': desktopSecret } })
       function drop(route, response, lines, batch) {
@@ -210,13 +211,18 @@ async function check() {
         return route.fulfill({ response })
       })
       await tab.route(url + 'api/task-events', async (route) => {
-        const { channel } = route.request().postDataJSON()
+        const { channel, cursor } = route.request().postDataJSON()
+        // Either a transient frame loss (replay succeeds), or an outage
+        // lasting through all reads. The latter must still use the existing
+        // operation receipt, including after pause or page reload.
+        if (disconnected.has(channel)) return route.fulfill({ contentType: 'application/json', body: '' })
         if (!channels.has(channel)) return route.fallback()
         const response = await forward(route)
         assert.ok(response.ok())
         const batch = await response.json()
         if (!batch.finished) return route.fulfill({ response })
         channels.delete(channel)
+        if (!keepProgress && cursor !== undefined) disconnected.add(channel)
         return drop(route, response, batch.lines, batch)
       })
     }

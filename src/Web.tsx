@@ -11,11 +11,43 @@ const linkProps = { target: '_blank', rel: 'noopener noreferrer' }
 
 export type Replies = {
   desktop?: boolean
+  lifetime?: AbortController
   drafts: Record<number, string>
   setDraft: (index: number, value: string) => void
   submit: (index: number, value: string | null) => void
 }
 type ReplyProps = Replies & { provider: Web; prompt: string; index: number; run: Run }
+
+type StepCopy = { original: string; provider: Web; replacement?: string; editing?: string }
+// Deliberately separate from Run, history, persistent drafts and exports. Only
+// the text survives navigation. Checks and clipboard feedback never do.
+const copies = new WeakMap<AbortSignal, Map<number, StepCopy>>()
+
+function useStepCopy(signal: AbortSignal | undefined, index: number, provider: Web, original: string) {
+  const [saved, setSaved] = useState(() => signal && copies.get(signal)?.get(index))
+  const current = saved?.original === original && saved.provider === provider ? saved : undefined
+  function save(replacement?: string, editing?: string) {
+    if (signal?.aborted) return
+    const value =
+      replacement === undefined && editing === undefined
+        ? undefined
+        : { original, provider, replacement, editing }
+    setSaved(value)
+    if (!signal) return
+    if (!value) {
+      copies.get(signal)?.delete(index)
+      return
+    }
+    let steps = copies.get(signal)
+    if (!steps) {
+      steps = new Map()
+      copies.set(signal, steps)
+      signal.addEventListener('abort', () => copies.delete(signal), { once: true })
+    }
+    steps.set(index, value)
+  }
+  return { replacement: current?.replacement, editor: current?.editing, save }
+}
 
 function forwarding({ team, mode, tokenLimit, steps }: Run, index: number) {
   if (team) {
@@ -153,7 +185,18 @@ function forwarding({ team, mode, tokenLimit, steps }: Run, index: number) {
   }
 }
 
-export function WebReply({ drafts, setDraft, submit, provider, prompt, index, run, desktop }: ReplyProps) {
+export function WebReply({
+  drafts,
+  setDraft,
+  submit,
+  provider,
+  prompt,
+  index,
+  run,
+  desktop,
+  lifetime,
+}: ReplyProps) {
+  const signal = lifetime?.signal
   const { api, url: site } = web[provider]
   // The desktop app opens its side browser for this step.
   const url = desktop ? sideBrowser + '?open=' + encodeURIComponent(site) : site
@@ -165,12 +208,9 @@ export function WebReply({ drafts, setDraft, submit, provider, prompt, index, ru
         '请在已订阅的 Muse Code 客户端选择 Wonder Full，推理强度选 Max。粘贴并发送任务后，将回答贴回下方。',
         'In your subscribed Muse Code client, select Wonder Full and set reasoning to Max. Paste and send the task, then paste the reply below.',
       )
-    : t('请在 ', 'Open ') +
+    : t('在 ', 'Paste the task on ') +
       name +
-      t(
-        ' 官网粘贴并发送，复制回答后回到这里。',
-        ' and send the pasted task. Copy the reply and come back here.',
-      )
+      t(' 官网粘贴并发送，复制回答后回到这里。', ', send it and bring the reply back here.')
   const reply = drafts[index] || ''
   const field = useRef<HTMLTextAreaElement>(null)
   useQuoteTarget(field, {
@@ -183,14 +223,16 @@ export function WebReply({ drafts, setDraft, submit, provider, prompt, index, ru
     reply: true,
   })
   const details = useRef<HTMLDetailsElement>(null)
-  const [replacement, setReplacement] = useState<{ source: string; text: string }>()
-  const taskText = replacement?.source === prompt ? replacement.text : prompt
-  const task = useWebReview(taskText)
-  const [editing, setEditing] = useState<{ source: typeof task.source; text: string }>()
-  const editor = editing?.source === task.source ? editing : undefined
-  const [notice, setNotice] = useState<{ source: typeof task.source; copied: boolean }>()
-  const copied = notice?.source === task.source && notice.copied
-  const canCopy = !editor && task.ready
+  const { replacement, editor, save } = useStepCopy(signal, index, provider, prompt)
+  const taskText = replacement ?? prompt
+  const task = useWebReview(taskText, 0, signal)
+  const [notice, setNotice] = useState<{
+    source: typeof task.source
+    status: 'copied' | 'manual' | 'launch'
+  }>()
+  const status = notice?.source === task.source ? notice.status : undefined
+  const copied = status === 'copied' || status === 'launch'
+  const canCopy = editor === undefined && task.ready
   const [pasteError, setPasteError] = useState('')
   const [skip, confirmSkip] = useState(false)
   const limit = 1024 * 1024
@@ -202,7 +244,12 @@ export function WebReply({ drafts, setDraft, submit, provider, prompt, index, ru
   const last = run.team?.live && opinion && index > speakers ? run.results[index - speakers] : undefined
   const tooLarge = reply.length > limit / 4 && new TextEncoder().encode(reply).length > limit
   const replyText = tooLarge || repeated || pastedTask ? '' : trimmed
-  const response = useWebReview(replyText, 180)
+  const response = useWebReview(replyText, 180, signal)
+  function finish(value: string | null) {
+    if (signal?.aborted) return
+    save()
+    submit(index, value)
+  }
   function copy(open: boolean) {
     if (!canCopy) return
     void task.useChecked(async (text, signal) => {
@@ -211,25 +258,33 @@ export function WebReply({ drafts, setDraft, submit, provider, prompt, index, ru
       } catch {
         if (signal.aborted) return
         if (details.current) details.current.open = true
-        setNotice({ source: task.source, copied: false })
+        setNotice({ source: task.source, status: 'manual' })
         return
       }
       if (signal.aborted) return
-      setNotice({ source: task.source, copied: true })
-      if (open && !muse) window.open(url, '_blank', 'noopener,noreferrer')
+      if (!open || muse) return setNotice({ source: task.source, status: 'copied' })
+      // With noopener, null can also mean success. Keep a normal link handy
+      // for browsers that require a fresh user gesture after async checks.
+      setNotice({ source: task.source, status: 'launch' })
+      try {
+        window.open(url, '_blank', 'noopener,noreferrer')
+      } catch {
+        // The copy succeeded. The user can open the link without copying again.
+      }
     })
   }
   async function paste() {
     setPasteError(
       t(
-        '正在读取剪贴板。如果浏览器询问，请点「允许」，或直接在输入框按 Ctrl+V。',
-        'Reading the clipboard. Choose Allow if your browser asks, or press Ctrl+V in the text box.',
+        '正在读取剪贴板。也可以直接粘贴到输入框。',
+        'Reading the clipboard. You can also paste directly into the text box.',
       ),
     )
     try {
       const value = await navigator.clipboard.readText()
       if (!value.trim()) throw Error()
-      if (field.current && !field.current.value) setDraft(index, value)
+      if (signal?.aborted || !field.current || field.current.value) return
+      setDraft(index, value)
       setPasteError('')
     } catch {
       setPasteError(t('请在输入框中手动粘贴回复。', 'Paste the reply into the text box manually.'))
@@ -265,21 +320,26 @@ export function WebReply({ drafts, setDraft, submit, provider, prompt, index, ru
             {t('仅复制任务', 'Copy task only')}
           </button>
         )}
-        {task.review && task.review.state !== 'failed' && !editor && (
+        {!muse && canCopy && (
+          <a href={url} {...linkProps} className="text handoff-open">
+            {t('打开官网', 'Open website')}
+            <ArrowUpRight />
+          </a>
+        )}
+        {task.review && task.review.state !== 'failed' && editor === undefined && (
           <button
             type="button"
             className="text"
             disabled={task.busy}
             onClick={() => {
-              if (task.review)
-                setEditing({ source: task.source, text: redactedWebText(taskText, task.review) })
+              if (task.review) save(replacement, redactedWebText(taskText, task.review))
             }}
           >
             {t('编辑脱敏副本', 'Edit a redacted copy')}
           </button>
         )}
       </div>
-      {editor && (
+      {editor !== undefined && (
         <div className="handoff-editor">
           <small>
             {t(
@@ -289,19 +349,18 @@ export function WebReply({ drafts, setDraft, submit, provider, prompt, index, ru
           </small>
           <textarea
             aria-label={t('本步脱敏副本', 'Redacted copy for this step')}
-            value={editor.text}
-            onChange={(e) => setEditing({ source: task.source, text: e.target.value })}
+            value={editor}
+            onChange={(e) => save(replacement, e.target.value)}
           />
           <div className="handoff-tools">
-            <button className="text" onClick={() => setEditing(undefined)}>
+            <button className="text" onClick={() => save(replacement)}>
               {t('取消', 'Cancel')}
             </button>
             <button
               className="outline"
-              disabled={!editor.text.trim()}
+              disabled={!editor.trim()}
               onClick={() => {
-                setReplacement({ source: prompt, text: editor.text })
-                setEditing(undefined)
+                save(editor)
                 setNotice(undefined)
                 task.retry()
                 recordPrivacyEvent('redacted')
@@ -312,31 +371,33 @@ export function WebReply({ drafts, setDraft, submit, provider, prompt, index, ru
           </div>
         </div>
       )}
-      {!editor && task.review?.state === 'passed' && (
+      {editor === undefined && task.review?.state === 'passed' && (
         <>
-          <small role="status">
-            {notice?.source === task.source &&
-              (copied
-                ? t('任务已复制。', 'Task copied. ')
-                : t(
-                    '浏览器未允许复制。请手动复制下方任务。',
-                    'Clipboard access was blocked. Copy the task below manually. ',
-                  ))}
+          <small role="status" className="handoff-feedback">
+            {status && (
+              <strong>
+                {status === 'manual'
+                  ? t(
+                      '无法写入剪贴板。请选中下方文字手动复制。',
+                      'Clipboard unavailable. Select and copy the text below manually.',
+                    )
+                  : status === 'launch'
+                    ? t(
+                        '任务已复制。如页面没有打开，请点「打开官网」。',
+                        'Task copied. If the page did not open, choose “Open website”.',
+                      )
+                    : t('任务已复制。', 'Task copied.')}
+              </strong>
+            )}
             {instructions}
           </small>
           <details ref={details}>
             <summary>
-              {replacement?.source === prompt
+              {replacement !== undefined
                 ? t('查看本步副本', 'View this step’s copy')
                 : t('查看本步任务', 'View this step’s task')}
             </summary>
             <pre>{taskText}</pre>
-            {!muse && canCopy && (
-              <a href={url} {...linkProps} className="text">
-                {t('打开官网', 'Open website')}
-                <ArrowUpRight />
-              </a>
-            )}
           </details>
         </>
       )}
@@ -402,7 +463,7 @@ export function WebReply({ drafts, setDraft, submit, provider, prompt, index, ru
           <button className="text" onClick={() => confirmSkip(false)}>
             {t('取消', 'Cancel')}
           </button>
-          <button className="danger" onClick={() => submit(index, null)}>
+          <button className="danger" onClick={() => finish(null)}>
             {t('确认跳过', 'Confirm skip')}
           </button>
         </div>
@@ -414,7 +475,7 @@ export function WebReply({ drafts, setDraft, submit, provider, prompt, index, ru
           <button
             className="primary"
             disabled={!response.ready}
-            onClick={() => void response.useChecked((value) => submit(index, value))}
+            onClick={() => void response.useChecked(finish)}
           >
             {forward.stopsOnSkip && !run.tokenLimit
               ? t('提交回复并继续', 'Submit and continue')

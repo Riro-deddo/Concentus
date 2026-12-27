@@ -1,18 +1,39 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUpRight, Check, ChevronRight, Copy, Download, Trash2 } from 'lucide-react'
+import {
+  ArrowUpRight,
+  Check,
+  ChevronRight,
+  Copy,
+  Download,
+  Trash2,
+  MessageSquare,
+  Square,
+  Zap,
+} from 'lucide-react'
 import { sites } from './engine.mjs'
-import { download, external, icons, problem, stageLabel, type Job, type Turn, type Words } from './model'
+import {
+  apiId,
+  download,
+  external,
+  icons,
+  problem,
+  stageLabel,
+  type Job,
+  type Turn,
+  type Words,
+} from './model'
 
-type Edit = (job: Job, index: number, text: string, submit?: boolean) => void
+type Edit = (job: Job, index: number, text: string, submit?: boolean, forward?: boolean) => void
 function Response({ job, turn, edit, words }: { job: Job; turn: Turn; edit: Edit; words: Words }) {
   const { t, name } = words
+  const [forward, allow] = useState(false)
   const site = sites.find((s) => s.id === turn.id)!
   const details = useRef<HTMLDetailsElement>(null)
   const area = useRef<HTMLTextAreaElement>(null)
   const [notice, setNotice] = useState('')
   const [copied, setCopied] = useState(false)
   const pending = turn.submit && job.status === 'active'
-  const submitted = !!turn.reply && !turn.submit
+  const submitted = !!turn.reply && !turn.submit && !turn.stream
   const label = stageLabel(job, turn, words)
   const taskWarning = problem(turn.prompt, words)
   const warning = turn.reply.length > 64000 ? { block: true, message: '' } : problem(turn.reply, words)
@@ -33,7 +54,7 @@ function Response({ job, turn, edit, words }: { job: Job; turn: Turn; edit: Edit
   }
   const title = (
     <>
-      <img src={icons[turn.id]} alt="" />
+      {apiId(turn.id) ? <Zap /> : <img src={icons[turn.id]} alt="" />}
       {name(turn.id)} <small>{label}</small>
     </>
   )
@@ -43,7 +64,18 @@ function Response({ job, turn, edit, words }: { job: Job; turn: Turn; edit: Edit
         {title}
         {submitted && <Check aria-label={t('已提交', 'Submitted')} />}
       </h3>
-      {pending ? (
+      {apiId(turn.id) ? (
+        <>
+          <small>{job.destinations[turn.id]}</small>
+          {turn.stream && (
+            <p className="live" role="status">
+              {t('正在生成…', 'Generating…')}
+            </p>
+          )}
+          {turn.failed && <small>{t('未完成', 'Interrupted')}</small>}
+          {turn.reply && <pre>{turn.reply}</pre>}
+        </>
+      ) : pending ? (
         <>
           <div className="controls">
             <button className="copy light" disabled={taskWarning.block} onClick={copy}>
@@ -88,7 +120,10 @@ function Response({ job, turn, edit, words }: { job: Job; turn: Turn; edit: Edit
               '将' + name(turn.id) + '的完整回复粘贴到这里…',
               'Paste the full reply from ' + name(turn.id) + '…',
             )}
-            onChange={(e) => edit(job, turn.index, e.target.value)}
+            onChange={(e) => {
+              allow(false)
+              edit(job, turn.index, e.target.value)
+            }}
           />
           {(turn.reply.length > 64000 || repeated || warning.message) && (
             <p className="warning" role="alert">
@@ -99,10 +134,22 @@ function Response({ job, turn, edit, words }: { job: Job; turn: Turn; edit: Edit
                   : warning.message}
             </p>
           )}
+          {turn.forward && (
+            <label className="forward">
+              <input type="checkbox" checked={forward} onChange={(e) => allow(e.target.checked)} />
+              {t('允许后续 API 步骤引用这条回复', 'Allow later API steps to use this reply')}
+            </label>
+          )}
           <button
             className="primary submit"
-            disabled={!turn.reply.trim() || turn.reply.length > 64000 || warning.block || repeated}
-            onClick={() => edit(job, turn.index, turn.reply, true)}
+            disabled={
+              (!!turn.forward && !forward) ||
+              !turn.reply.trim() ||
+              turn.reply.length > 64000 ||
+              warning.block ||
+              repeated
+            }
+            onClick={() => edit(job, turn.index, turn.reply, true, forward)}
           >
             <Check />
             {t('提交回复', 'Submit reply')}
@@ -115,24 +162,101 @@ function Response({ job, turn, edit, words }: { job: Job; turn: Turn; edit: Edit
   )
 }
 
+type Post = (job: Job, text: string, target: string, drop?: number) => void
+function Board({ job, words, post }: { job: Job; words: Words; post: Post }) {
+  const { t, name } = words
+  const [text, write] = useState('')
+  const [target, choose] = useState('')
+  const warning = problem(text, words)
+  const long = job.notes.reduce((sum, n) => sum + n.text.length + 1, text.length) > 12000
+  return (
+    <details className="task-notes">
+      <summary>
+        <MessageSquare />
+        {t('留言板', 'Board')} · {job.notes.length}
+      </summary>
+      {job.notes.map((note, i) => (
+        <div key={i}>
+          <small>
+            {note.target ? name(note.target) : t('所有参与者', 'Everyone')} ·{' '}
+            {note.used.length
+              ? t('已用于步骤 ', 'Used in steps ') + note.used.map((n) => n + 1).join(', ')
+              : t('未使用', 'Not used')}
+          </small>
+          <pre>{note.text}</pre>
+          {job.status === 'active' && (
+            <button onClick={() => post(job, '', '', i)}>{t('移除', 'Remove')}</button>
+          )}
+        </div>
+      ))}
+      {job.status === 'active' && (
+        <>
+          <textarea
+            className="board-input"
+            aria-label={t('新增留言', 'New note')}
+            value={text}
+            onChange={(e) => write(e.target.value)}
+            placeholder={t(
+              '仅加入后续生成的任务，不会重发已开始的步骤',
+              'Applies to future prompts only. Started steps will not be resent.',
+            )}
+          />
+          {(long || warning.message) && (
+            <p className="warning" role="alert">
+              {long ? t('留言总长超出 12000 字。', 'Notes exceed 12,000 characters.') : warning.message}
+            </p>
+          )}
+          <div className="controls">
+            <select
+              value={target}
+              onChange={(e) => choose(e.target.value)}
+              aria-label={t('留言对象', 'Share with')}
+            >
+              <option value="">{t('所有参与者', 'Everyone')}</option>
+              {job.plan.ids.map((id) => (
+                <option key={id} value={id}>
+                  {name(id)}
+                </option>
+              ))}
+            </select>
+            <button
+              className="light post-note"
+              disabled={long || !text.trim() || warning.block}
+              onClick={() => {
+                post(job, text.trim(), target)
+                write('')
+              }}
+            >
+              {t('共享留言', 'Share note')}
+            </button>
+          </div>
+        </>
+      )}
+    </details>
+  )
+}
+
 export function Conversation({
   job,
   words,
   edit,
   remove,
+  post,
 }: {
   job: Job
   words: Words
   edit: Edit
   remove: () => void
+  post: Post
 }) {
   const { t, name, mode } = words
   const pending = job.turns.filter((turn) => turn.submit)
-  const archive = job.mode === 'relay' || job.mode === 'team'
-  const previous = job.turns.filter((turn) => !turn.submit)
+  const archive = job.plan.mode === 'relay' || job.plan.mode === 'team'
+  const previous = job.turns.filter((turn) => !turn.submit && !turn.stream)
   const card = (turn: Turn) => <Response key={turn.index} {...{ job, words, edit, turn }} />
   const content = useRef<HTMLDivElement>(null)
-  const stage = pending[0]?.stage
+  const live = job.turns.filter((turn) => turn.submit || turn.stream)
+  const stage = live[0]?.stage
   const count = job.turns.length
   useEffect(() => {
     if (count && archive) content.current?.scrollIntoView({ block: 'nearest' })
@@ -156,6 +280,12 @@ export function Conversation({
     <section className="conversation">
       <div className="job-bar">
         <h1>{mode[job.mode]}</h1>
+        {job.status === 'active' && (
+          <button className="light stop" onClick={() => job.controller.abort()}>
+            <Square />
+            {t('停止', 'Stop')}
+          </button>
+        )}
         {job.status === 'done' && (
           <button id="export" className="light" onClick={() => download(job, words)}>
             <Download />
@@ -172,7 +302,25 @@ export function Conversation({
         </button>
       </div>
       <div className="question">{job.prompt}</div>
-      {job.status === 'active' && <p className="hint">{instructions}</p>}
+      {job.plan.apiCalls > 0 && (
+        <div className="usage" role="status">
+          <b>
+            {job.mode === 'auto' ? words.mode[job.plan.mode] + ' · ' : ''}API {job.usage?.calls ?? 0} /{' '}
+            {job.plan.apiCalls}
+          </b>
+          {job.usage && (
+            <span>
+              {job.usage.estimated ? t('约 ', '~ ') : ''}
+              {t('输入 ', 'In ')}
+              {job.usage.input} · {t('输出 ', 'Out ')}
+              {job.usage.output} tokens
+              {job.usage.cost !== undefined ? ' · $' + job.usage.cost.toFixed(5) : ''}
+            </span>
+          )}
+        </div>
+      )}
+      <Board {...{ job, words, post }} />
+      {job.status === 'active' && pending.length > 0 && <p className="hint">{instructions}</p>}
       {pending.length > 1 && (
         <nav className="jump">
           {pending.map((turn) => (
@@ -199,6 +347,11 @@ export function Conversation({
         </details>
       )}
       <div ref={content}>
+        {job.status === 'stopped' && (
+          <p role="status" className="warning">
+            {job.usage?.calls ? job.error : t('任务已停止。', 'Task stopped.')}
+          </p>
+        )}
         {job.status === 'failed' && (
           <p role="alert" className="warning">
             {job.error}
@@ -210,8 +363,8 @@ export function Conversation({
             {t('已完成', 'Completed')}
           </h2>
         )}
-        {stage && job.mode === 'team' && <h2 className="phase">{stageLabel(job, pending[0], words)}</h2>}
-        <div className="cards">{(archive ? pending : job.turns).map(card)}</div>
+        {stage && job.plan.mode === 'team' && <h2 className="phase">{stageLabel(job, live[0], words)}</h2>}
+        <div className="cards">{(archive ? live : job.turns).map(card)}</div>
         {archive && job.final && (
           <article className="step output">
             <h3>{t('最终结果', 'Final result')}</h3>

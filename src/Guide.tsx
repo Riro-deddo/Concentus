@@ -280,10 +280,10 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
         )}
       </p>
       <p>
-        <b>{t('网页版', 'Web apps')}</b>{' '}
+        <b>{t('网页版', 'Web')}</b>{' '}
         {t(
-          '点「打开官网」登录。桌面客户端使用独立的右侧浏览器，网页版使用当前浏览器。执行时点「复制任务并打开官网」，在官网粘贴并发送，将完整回答贴回和声，核对后提交。和声不会读取网站密码或 Cookie。要自动收发，请用对应的 API Key。',
-          'Choose “Open website” to sign in. The desktop app uses a separate side browser. The web edition uses your current browser. Choose “Copy task and open website”, paste and send the task, then paste the full reply back here for review. Concentus does not read website passwords or cookies. Use an API key for automatic calls.',
+          '点「打开官网」登录。桌面端在右侧浏览器打开，浏览器版用当前浏览器。可单选一家，或在「网页组合」选两到三家并行对比、按编号接力。复制任务后到官网粘贴并发送，点步骤名切回对应回复框，粘贴完整回答并核对后提交。和声不会读取网站密码或 Cookie。要自动收发，请用对应的 API Key。',
+          'Choose “Open website” to sign in. The desktop app uses a separate side browser. The web edition uses your current browser. Use one site or select two or three in Web group for a comparison or a numbered relay. Copy the task, send it on the site, then choose the matching step and review the full reply before submitting. Concentus does not read website passwords or cookies. Use an API key for automatic calls.',
         )}
       </p>
       <p>

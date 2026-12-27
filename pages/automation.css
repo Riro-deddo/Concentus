@@ -1,0 +1,439 @@
+.connect-nav,
+.lib-open {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  min-height: 44px;
+  justify-content: flex-start;
+  padding: 0 14px;
+  font-size: 0.95rem;
+  margin: 0;
+}
+.connect-nav:hover {
+  background: var(--selected);
+}
+.connect-nav small {
+  margin-left: auto;
+  color: var(--blue);
+}
+.create {
+  margin-bottom: 6px;
+}
+.history {
+  margin-top: 14px;
+}
+.models .pick-model {
+  min-height: 42px;
+  background: var(--pale);
+  color: var(--blue);
+  border-color: var(--selected);
+  font-size: 0.92rem;
+}
+.site {
+  min-width: 0;
+  max-width: 100%;
+}
+.site button:first-child {
+  min-width: 0;
+}
+.site button span,
+.entry span,
+.choices span,
+.endpoint > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.site button span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  max-width: 215px;
+}
+.modes {
+  gap: 4px;
+}
+.limits {
+  margin: 15px auto 0;
+  font-size: 0.88rem;
+  text-align: center;
+  max-width: 620px;
+}
+.limits summary {
+  gap: 9px;
+  color: var(--sub);
+  min-height: 35px;
+}
+.limits summary small {
+  background: var(--pale);
+  padding: 3px 7px;
+  border-radius: 5px;
+}
+.limits[open] {
+  background: var(--pale);
+  border-radius: 14px;
+  padding: 10px 14px 15px;
+}
+.limits textarea,
+.task-notes textarea {
+  margin: 10px 0;
+  min-height: 65px;
+}
+.roles,
+.budget-row,
+.usage,
+.endpoint,
+.pick-actions,
+.switches,
+.filterbar,
+.choices button,
+.forward {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.roles {
+  justify-content: center;
+  margin-top: 14px;
+  flex-wrap: wrap;
+}
+.roles label,
+.budget-row label,
+.picker label {
+  font-size: 0.87rem;
+  color: var(--sub);
+  min-width: 0;
+}
+.roles label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.roles select,
+.task-notes select {
+  max-width: min(200px, 50vw);
+}
+.budget-row label {
+  flex: 1;
+  text-align: left;
+}
+.budget-row input,
+.budget-row select,
+.roles select,
+.task-notes select,
+.picker input {
+  padding: 9px 11px;
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  min-height: 40px;
+}
+.budget-row input,
+.budget-row select,
+.picker input {
+  width: 100%;
+  display: block;
+  margin-top: 5px;
+}
+.task-notes {
+  margin: 10px 0;
+  color: var(--sub);
+  font-size: 0.88rem;
+}
+.task-notes summary {
+  display: inline-flex;
+  min-height: 36px;
+}
+.task-notes[open] {
+  padding: 8px 15px;
+  background: var(--pale);
+  border-radius: 13px;
+}
+.task-notes > div:not(.controls) {
+  border-top: 1px solid var(--line);
+  padding: 12px 0;
+}
+.task-notes pre {
+  margin: 4px 0;
+  color: var(--ink);
+}
+.task-notes button {
+  color: var(--blue);
+}
+.live,
+.usage {
+  font-size: 0.87rem;
+  color: var(--sub);
+  flex-wrap: wrap;
+}
+.live {
+  color: var(--blue);
+}
+.usage b {
+  color: var(--blue);
+  font-weight: 550;
+}
+.forward {
+  margin: 12px 0;
+  font-size: 0.85rem;
+  color: var(--sub);
+}
+.forward input {
+  accent-color: var(--blue);
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+.approval,
+.picker {
+  max-height: 90dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+.picker {
+  width: min(94%, 560px);
+}
+.picker form label {
+  display: block;
+  margin: 13px 0 9px;
+  font-weight: 550;
+}
+.picker .switches {
+  background: var(--rail);
+  padding: 4px;
+  border-radius: 10px;
+  font-size: 0.9rem;
+  margin-block: 15px;
+}
+.switches button {
+  flex: 1;
+  padding: 6px;
+}
+.switches [aria-pressed='true'] {
+  background: var(--paper);
+  color: var(--blue);
+  font-weight: 600;
+}
+.picker .oauth {
+  width: 100%;
+  min-height: 46px;
+}
+.picker p,
+.approval p {
+  font-size: 0.86rem;
+  color: var(--sub);
+  margin: 11px 0;
+}
+.picker .warning {
+  color: var(--warn);
+}
+.picker small {
+  display: block;
+  font-size: 0.78rem;
+}
+.picker .filterbar {
+  margin: 14px 0;
+}
+.picker .filterbar label {
+  position: relative;
+  flex: 1;
+}
+.filterbar input {
+  margin: 0;
+  padding-left: 36px;
+}
+.filterbar svg:first-child {
+  position: absolute;
+  left: 10px;
+  top: 12px;
+}
+.filterbar .add-source svg {
+  position: static;
+}
+.endpoint,
+.recipients > div {
+  border-bottom: 1px solid var(--line);
+  padding: 10px 0;
+}
+.endpoint b,
+.recipients b {
+  font-weight: 600;
+  font-size: 0.93rem;
+}
+.endpoint > div {
+  margin-right: auto;
+}
+.endpoint .icon {
+  font-size: 0.95rem;
+}
+.choices {
+  max-height: min(38dvh, 345px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.choices button {
+  width: 100%;
+  justify-content: flex-start;
+  padding: 10px;
+  font-size: 0.91rem;
+  font-weight: 560;
+  text-align: left;
+}
+.choices span {
+  flex: 1;
+}
+.choices button:hover,
+.choices button[aria-pressed='true'] {
+  background: var(--pale);
+  color: var(--blue);
+}
+.choices b {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--line);
+  color: var(--blue);
+  border-radius: 6px;
+  flex: none;
+}
+.choices [aria-pressed='true'] b {
+  background: var(--blue);
+  color: var(--paper);
+}
+.pick-actions {
+  margin-top: 15px;
+  justify-content: space-between;
+}
+.pick-actions button:last-child {
+  margin-left: auto;
+}
+.recipients small {
+  display: block;
+}
+.approval details {
+  font-size: 0.875rem;
+  color: var(--sub);
+}
+.approval pre {
+  max-height: 25vh;
+  overflow: auto;
+  border-left: 2px solid var(--line);
+  padding: 0 12px;
+}
+@media (max-height: 820px) {
+  .compose {
+    padding-block: 18px;
+  }
+  .harmony-wave {
+    width: min(48%, 400px);
+  }
+  .intro h1 {
+    font-size: 1.8rem;
+  }
+  .modes {
+    margin: 20px 0 16px;
+  }
+  .models {
+    margin-top: 17px;
+  }
+  .limits {
+    margin-top: 7px;
+  }
+}
+@media (max-width: 660px) {
+  .modes {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 0;
+  }
+  .modes button {
+    font-size: clamp(0.7rem, 3.18vw, 0.82rem);
+    flex-direction: column;
+    padding: 7px 0;
+    gap: 7px;
+    min-width: 0;
+    min-height: 55px;
+  }
+  .models {
+    gap: 6px;
+  }
+  .models .pick-model {
+    font-size: 0.83rem;
+    padding: 0 10px;
+  }
+  .models .site {
+    max-width: 100%;
+  }
+  .harmony-wave {
+    width: min(78%, 342px);
+  }
+  .intro h1 {
+    font-size: clamp(1.4rem, 6vw, 1.7rem);
+  }
+  .compose {
+    padding-block: 14px;
+  }
+  .toolbar {
+    gap: 6px;
+  }
+  .toolbar .primary {
+    padding: 0 12px;
+    font-size: 0.86rem;
+  }
+  .picker,
+  .approval {
+    padding: 17px;
+    width: calc(100% - 18px);
+  }
+  .picker input,
+  .limits input,
+  .roles select,
+  .limits select {
+    font-size: 16px;
+  }
+  .picker .oauth {
+    min-height: 44px;
+  }
+  .picker .filterbar {
+    gap: 8px;
+  }
+  .choices button {
+    padding-inline: 6px;
+  }
+  .roles label {
+    flex: 1;
+    min-width: 120px;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .roles select {
+    width: 100%;
+    min-width: 0;
+  }
+  .budget-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .budget-row label:first-child {
+    grid-column: span 2;
+  }
+  .usage {
+    gap: 5px 12px;
+  }
+  .task-notes .controls {
+    gap: 7px;
+  }
+  .task-notes .controls select {
+    min-width: 0;
+    flex: 1;
+  }
+  .controls .post-note {
+    font-size: 0.82rem;
+  }
+  .job-bar {
+    flex-wrap: wrap;
+  }
+}

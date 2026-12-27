@@ -376,7 +376,7 @@ export function createApp(
           return json(200, { ok: true })
         }
         if (res.destroyed) return
-        const batch = await streams.read(key, body?.received)
+        const batch = await streams.read(key, body?.received, body?.cursor)
         if (res.destroyed) return
         return batch ? json(200, batch) : json(409, { error: '任务已结束，请检查执行记录。' })
       }
@@ -680,7 +680,7 @@ export function createApp(
               ? 'This task is already active or the queue is full. Try again later.'
               : '任务已在运行或队列已满，请稍后重试。',
         })
-      return json(200, { accepted: true })
+      return json(200, { accepted: true, replay: 1 })
     }
     if (url === '/api/workspace') {
       const stream = ['develop', 'develop-v2'].includes(body?.action) && body.stream === true

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { inspect, runTask, sites } from '../pages/engine.mjs'
+import { createConnection } from '../pages/api.mjs'
+import { inspect, runTask, sites, planTask, budgetError } from '../pages/engine.mjs'
 
 const ids = ['moonshotWeb', 'deepseekWeb', 'doubaoWeb']
 const base = { ids, prompt: 'Plan a small book club.', lang: 'en' }
@@ -185,4 +186,383 @@ test('a failed or sensitive reply cannot be forwarded to another site or produce
     assert.ok(seen.every((s) => !s.prompt.includes(secret)))
     assert.ok(seen.every((s) => s.stage !== 'review'))
   }
+})
+
+const routes = ['api:A', 'api:B', 'api:C']
+const parallel = { ...base, mode: 'compare', ids: routes }
+const auto = { ...parallel, mode: 'auto' }
+const team = { ...parallel, mode: 'team', lead: 1, reviewer: 2 }
+const tick = () => new Promise((resolve) => setImmediate(resolve))
+function apiTask(spec, call, overrides = {}, manual = assert.fail, controller = new AbortController()) {
+  return runTask(spec, controller.signal, manual, { approved: [...spec.ids], call, ...overrides })
+}
+
+test('one deterministic plan for selection, approval and execution, no calls during preview', async () => {
+  const seen = []
+  const call = async (step) => {
+    seen.push(step)
+    return { text: 'Answer ' + step.id }
+  }
+  for (const [prompt, count, level, max] of [
+    ['Translate this word', 1, 'direct', 1],
+    ['Compare two ideas', 2, 'review', 5],
+    ['Design an architecture', 3, 'complex', 7],
+  ]) {
+    seen.length = 0
+    const spec = { ...auto, prompt }
+    const plan = planTask(spec)
+    assert.equal(plan.level, level)
+    assert.deepEqual(plan.ids, routes.slice(0, count))
+    assert.equal(plan.calls, max)
+    assert.equal(plan.apiCalls, max)
+    assert.equal(plan.mode, count > 1 ? 'team' : 'single')
+    assert.equal(seen.length, 0)
+    const answer = await apiTask(spec, call, { approved: plan.ids })
+    assert.equal(answer, 'Answer ' + plan.ids.at(-1))
+    assert.deepEqual(
+      seen.slice(0, count).map((step) => step.id),
+      plan.ids,
+    )
+    assert.ok(seen.every((step) => plan.ids.includes(step.id)))
+    assert.ok(seen.length <= max)
+    if (count > 1) {
+      assert.ok(seen.slice(0, count).every((step) => !step.cross && !step.prompt.includes('Answer api:')))
+      assert.equal(seen.at(-1).stage, 'review')
+      assert.ok(seen.slice(count, -1).some((step) => step.cross))
+      assert.ok(
+        seen.slice(count, -1).every((step) => plan.ids.every((id) => step.prompt.includes('Answer ' + id))),
+      )
+    }
+  }
+})
+
+test('selected API targets require approval, validation fails before launching any manual or paid step', async () => {
+  let sent = 0
+  const forbidden = async () => {
+    sent++
+    return { text: 'unexpected' }
+  }
+  for (const options of [{ approved: [] }, { approved: routes.slice(0, 1) }, { call: undefined }]) {
+    await assert.rejects(
+      apiTask({ ...parallel, ids: [ids[0], ...routes] }, forbidden, options, forbidden),
+      /Confirm all API/,
+    )
+  }
+  for (const change of [
+    { maxCalls: -1 },
+    { maxCalls: 0 },
+    { maxCalls: 513 },
+    { maxCalls: 7.1 },
+    { maxTokens: 0 },
+    { maxTokens: Infinity },
+    { maxTokens: 16777217 },
+    { maxTokens: 1.1 },
+    { maxTokens: 2047 },
+    { maxCalls: 7 },
+    { reviewer: -1 },
+    { reviewer: 3 },
+    { lead: '1' },
+    { lead: 3.1 },
+    { ids: ['', 'api:A'] },
+    { ids: ['api:A', 'api:A'] },
+  ])
+    await assert.rejects(apiTask({ ...team, ...change }, forbidden))
+  assert.equal(sent, 0)
+  assert.equal(planTask(team).apiCalls, 8)
+  assert.equal(budgetError({ ...team, maxCalls: 8, maxTokens: 2048 }), '')
+  assert.match(budgetError({ ...team, maxCalls: 7 }), /8 API calls/)
+  assert.match(budgetError({ ...team, maxTokens: 2047 }), /2048/)
+})
+
+test('parallel API calls reserve the entire output budget before dispatch and account for actual usage', async () => {
+  const gates = routes.map(() => Promise.withResolvers())
+  const pending = [],
+    ticks = [],
+    output = []
+  const spec = { ...parallel, maxTokens: 1000, maxCalls: 3 }
+  const task = apiTask(
+    spec,
+    async (step, opts) => {
+      pending.push([step.id, opts.maxTokens, opts.onDelta])
+      opts.onDelta('part ' + step.index)
+      return gates[step.index].promise
+    },
+    { onUsage: (u) => ticks.push(u), onDelta: (s, v) => output.push([s.id, v]) },
+  )
+  // The shared scheduler adapts to available CPUs. Release two requests
+  // before waiting for the third so this also runs on a single core.
+  await tick()
+  assert.ok(pending.length >= 2)
+  gates[1].resolve({ text: 'second', inputTokens: 7, outputTokens: 4, cost: 0.25 })
+  gates[0].resolve({ text: 'first', inputTokens: 3, outputTokens: 6, cost: 0 })
+  gates[2].resolve({ text: 'third', inputTokens: 9, outputTokens: 2, cost: 0.25 })
+  assert.equal(await task, undefined)
+  assert.deepEqual(
+    pending.map(([, n]) => n),
+    [333, 333, 333],
+  )
+  assert.deepEqual(ticks.at(-1), { calls: 3, input: 19, output: 12, cost: 0.5, estimated: false })
+  for (const [, , late] of pending) late('late')
+  assert.deepEqual(
+    output,
+    routes.map((id, i) => [id, 'part ' + i]),
+  )
+})
+
+test('team lead, simultaneous isolated first drafts, one cross-review and a separately selected reviewer', async () => {
+  const turns = []
+  const usage = []
+  const gate = Promise.withResolvers()
+  const answer = apiTask(
+    team,
+    async (step) => {
+      turns.push(step)
+      if (step.stage === 'lead')
+        return { text: JSON.stringify({ tasks: routes.map((_, i) => ({ id: i + 1, task: 'angle' + i })) }) }
+      if (step.stage === 'review') return { text: 'Conclusion\n<concentus-review>[]</concentus-review>' }
+      if (step.index === 2) await gate.promise
+      return { text: 'note-' + step.index }
+    },
+    { onUsage: (x) => usage.push(x) },
+  )
+  await tick()
+  assert.equal(turns[0].id, routes[1])
+  assert.ok(turns.length >= 3 && turns.length <= 4)
+  gate.resolve()
+  assert.equal(await answer, 'Conclusion')
+  const drafts = turns.filter((step) => step.stage === 'member' && !step.cross)
+  assert.equal(drafts.length, 3)
+  for (const step of drafts) assert.doesNotMatch(step.prompt, /angle[0-9]|note-[0-9]/)
+  const checks = turns.filter((step) => step.cross)
+  assert.equal(checks.length, 3)
+  for (const step of checks) {
+    assert.match(step.prompt, /angle2/)
+    for (const i of [1, 2, 3]) assert.ok(step.prompt.includes('note-' + i))
+    assert.doesNotMatch(step.prompt, /note-[456]/)
+  }
+  assert.equal(turns.at(-1).id, routes[2])
+  assert.equal(turns.at(-1).stage, 'review')
+  assert.equal(usage.at(-1).calls, 8)
+  assert.ok(usage.at(-1).estimated && usage.at(-1).output > 0 && usage.at(-1).input > 0)
+  assert.equal(usage.at(-1).cost, undefined)
+})
+
+test('relay reserves capped steps, respects measured thresholds, joins cutoffs and never invents completion', async () => {
+  const spec = { ...parallel, mode: 'relay', maxTokens: 900 }
+  const seen = []
+  const result = await apiTask(spec, async (step, { maxTokens }) => {
+    assert.equal(maxTokens, 300)
+    assert.match(step.prompt, /300 tokens/)
+    seen.push(step)
+    if (step.index === 0) return { text: 'first ', limited: true, outputTokens: 300 }
+    if (step.index === 1) return { text: handoff, outputTokens: 255 }
+    return { text: 'End.' }
+  })
+  assert.match(seen[1].prompt, /first/)
+  assert.match(seen[2].prompt, /Set a date/)
+  assert.match(result, /Part one\n\nEnd\./)
+  let sent = 0
+  await apiTask(spec, async () => {
+    sent++
+    return { text: handoff, outputTokens: 200 }
+  })
+  assert.equal(sent, 1)
+  await assert.rejects(apiTask(spec, async () => ({ text: 'partial', limited: true })))
+  await assert.rejects(
+    apiTask(spec, async () => ({ text: 'excess', outputTokens: 301 })),
+    /above/,
+  )
+  await assert.rejects(
+    apiTask(parallel, async () => ({ text: 'partial', limited: true })),
+    /cut off/,
+  )
+})
+
+test('manual relay forwarding requires approval of the exact answer and all potential API recipients', async () => {
+  const spec = { ...relay, ids: [ids[0], routes[0], routes[1]] }
+  const seen = []
+  const call = async (step) => {
+    seen.push(step)
+    return { text: 'End.' }
+  }
+  for (const confirmManual of [undefined, () => false, () => 1]) {
+    await assert.rejects(
+      apiTask(spec, call, { confirmManual }, async () => handoff),
+      /not approved/,
+    )
+  }
+  assert.equal(seen.length, 0)
+  const approved = []
+  const result = await apiTask(
+    spec,
+    call,
+    {
+      confirmManual: async (step, text, to) => {
+        approved.push([step.forward, text, to])
+        return true
+      },
+    },
+    async () => handoff,
+  )
+  assert.deepEqual(approved, [[true, handoff, routes.slice(0, 2)]])
+  assert.equal(result, 'Part one\n\nEnd.')
+  assert.equal(seen.length, 1)
+  assert.match(seen[0].prompt, /Set a date/)
+  await apiTask({ ...spec, mode: 'compare' }, call, {}, async (step) => {
+    assert.equal(step.forward, undefined)
+    return 'Independent'
+  })
+  assert.ok(seen.every((s) => !s.prompt.includes('Independent')))
+})
+
+test('shared notes are read per step, gated for secrets and rechecked before disclosing device details', async () => {
+  const spec = { ...relay, ids: [ids[0], routes[0]] }
+  let note = ''
+  const seen = []
+  const call = async (step) => {
+    seen.push(step)
+    return { text: 'Done.' }
+  }
+  const hooks = { confirmManual: () => true, notes: () => note }
+  for (const [value, error] of [
+    [secret, /credentials/],
+    ['UTC+08:00', /device information/],
+    ['x'.repeat(12001), /12,000/],
+  ]) {
+    note = ''
+    await assert.rejects(
+      apiTask(spec, call, hooks, async (step) => {
+        assert.doesNotMatch(step.prompt, /board notes/)
+        note = value
+        return handoff
+      }),
+      error,
+    )
+  }
+  assert.equal(seen.length, 0)
+  note = ''
+  await apiTask(
+    spec,
+    call,
+    { ...hooks, confirmPrivate: (step) => step.prompt.includes('UTC+08:00') },
+    async () => {
+      note = 'New board note UTC+08:00'
+      return handoff
+    },
+  )
+  assert.equal(seen.length, 1)
+  assert.match(seen[0].prompt, /New board note/)
+  await assert.rejects(
+    apiTask(team, async () => ({ text: secret })),
+    /credentials/,
+  )
+})
+
+test('no retries, abort pending siblings, serialize one model across tasks and ignore late stream events', async () => {
+  const spec = { ...single, ids: [routes[0]] }
+  const ac = new AbortController()
+  const seconds = new AbortController()
+  const gate = Promise.withResolvers()
+  const deltas = []
+  const calls = []
+  const first = apiTask(
+    spec,
+    async (step, opts) => {
+      calls.push(opts)
+      return gate.promise
+    },
+    { onDelta: (_, text) => deltas.push(text) },
+    assert.fail,
+    ac,
+  )
+  const queued = apiTask(spec, async () => assert.fail('Queued call ran'), {}, assert.fail, seconds)
+  const next = apiTask(spec, async () => ({ text: 'Next' }))
+  await tick()
+  assert.equal(calls.length, 1)
+  seconds.abort()
+  await assert.rejects(queued, { name: 'AbortError' })
+  ac.abort()
+  await assert.rejects(first, { name: 'AbortError' })
+  assert.equal(calls[0].signal.aborted, true)
+  assert.equal(await next, 'Next')
+  calls[0].onDelta('late')
+  gate.resolve({ text: 'late answer' })
+  assert.deepEqual(deltas, [])
+  const aborted = []
+  let sent = 0
+  await assert.rejects(
+    apiTask(parallel, async (step, opts) => {
+      aborted.push(opts.signal)
+      sent++
+      if (step.index === 1) throw Error('failed')
+      return new Promise(() => {})
+    }),
+    /failed/,
+  )
+  assert.ok(aborted.every((s) => s.aborted))
+  assert.ok(sent >= 2 && sent <= 3)
+})
+
+test('live credentials stay out of the task, notes and automatic handoff, including an echoed value', async (t) => {
+  const key = 'ExampleDisposableGatewayValue'
+  const client = createConnection({
+    kind: 'gateway',
+    baseURL: 'https://public.invalid/v1',
+    key,
+    models: routes,
+    lang: 'en',
+  })
+  t.after(() => client.dispose())
+  const pending = { ...parallel, mode: 'relay' }
+  const calls = []
+  const deltas = []
+  const received = []
+  const invoke = (step, options) => client.chat({ model: step.id, prompt: step.prompt, ...options })
+  const network = t.mock.method(globalThis, 'fetch', async (url, { body, headers }) => {
+    assert.equal(String(url), 'https://public.invalid/v1/chat/completions')
+    assert.equal(headers.Authorization, 'Bearer ' + key)
+    const params = JSON.parse(body)
+    assert.equal(body.includes(key), false)
+    calls.push(params)
+    const closed = calls.length > 1
+    const stream =
+      [
+        {
+          choices: [
+            { delta: { content: closed ? 'ending' : 'Opening ' }, finish_reason: closed ? 'stop' : 'length' },
+          ],
+        },
+        { choices: [], usage: { prompt_tokens: 22, completion_tokens: closed ? 5 : 256, cost: 0.0001 } },
+      ]
+        .map((row) => 'data: ' + JSON.stringify(row) + '\n\n')
+        .join('') + 'data: [DONE]\n\n'
+    return new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } })
+  })
+  assert.equal(inspect('Sensitive text ' + key), 'secret')
+  await assert.rejects(apiTask({ ...pending, prompt: key }, invoke), /credentials/)
+  await assert.rejects(apiTask(pending, invoke, { notes: () => key }), /credentials/)
+  await assert.rejects(
+    apiTask(pending, async () => ({ text: key, limited: true })),
+    /credentials/,
+  )
+  assert.equal(network.mock.callCount(), 0)
+  const result = await apiTask({ ...pending, maxTokens: 768 }, invoke, {
+    onDelta: (_, x) => deltas.push(x),
+    onUsage: (data) => received.push(data),
+  })
+  assert.equal(result, 'Opening ending')
+  assert.equal(calls.length, 2)
+  assert.deepEqual(
+    calls.map((call) => call.max_tokens),
+    [256, 256],
+  )
+  assert.deepEqual(
+    calls.map((call) => call.model),
+    routes.slice(0, 2),
+  )
+  assert.match(calls[1].messages[0].content, /Opening/)
+  assert.equal(deltas.join(''), result)
+  assert.deepEqual(received.at(-1), { input: 44, output: 261, calls: 2, cost: 0.0002, estimated: false })
+  client.dispose()
+  assert.equal(inspect(key), '')
 })

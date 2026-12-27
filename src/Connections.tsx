@@ -32,7 +32,7 @@ type ConnectionProps = {
   refresh: (reason?: 'return' | 'manual', client?: Provider) => Promise<void>
   loading: boolean
   use: (id: Provider) => void
-  webGroup: (mode: 'parallel' | 'relay') => void
+  webGroup: React.ComponentProps<typeof WebAccounts>['webGroup']
   useRanked: (steps: Step[], mode: Mode) => void
   update: (client: Client) => void
   demo: () => void

@@ -4,6 +4,26 @@
 
 This guide covers the main branch. Check the [release notes](https://github.com/Riro-deddo/Concentus/releases/latest) to see what ships in your download.
 
+<a id="pages"></a>
+
+## Hosted web app (v0.33.17)
+
+[Open the web app](https://riro-deddo.github.io/Concentus/) and select **Models & APIs**. Try two models with “What three costs are easiest to overlook in this proposal?” Choose **Compare** for independent answers or **Team** for peer review and a final synthesis.
+
+### Connect a service
+
+- **OpenRouter**. Allow the popup, check the spending limit on OpenRouter and approve access. Keep the original tab open. You can also enter a dedicated spending-limited key. Search or refresh your account’s model directory. Providers determine access and billing.
+- **Custom gateway**. Use a trusted HTTPS [personal gateway](../gateway/README.md#personal-gateway) that permits cross-origin requests from the app. Enter its base URL including the version path and a gateway token. Keep long-lived provider keys on the server. Enter comma-separated model IDs or leave the field blank to load the directory. Manual IDs do not verify access.
+- **Website steps**. Start a new chat on DeepSeek, Doubao or Kimi, send the prompt and paste the reply back. You can mix these steps with API models. Each website step needs your input. Enter passwords only on the provider’s own site.
+
+### Run and save a task
+
+1. Pick a mode. **Auto** chooses a single answer or a team from your selection based on task complexity. **Relay** can pass unfinished work along at the output limit or on a handoff marker. It cannot read remaining website quotas.
+2. Set call and total output limits in **Budget & notes**. All participants see the shared note. Text attachments go into the prompt. Select **Review input**, check recipients and endpoints, then **Confirm and run**. Team and Relay can share previous replies or excerpts with later participants. Input may also be billed. Website budgets are advisory.
+3. Switch or stop tasks under **This session**. Stopping cannot recall sent content or reverse charges. By default tasks last for this page session. Before reloading, export plain-text Markdown or open **Presets & history** to create an encrypted local library with a separate passphrase of at least 12 characters. Auto-save only lasts until the library locks. Lost passphrases cannot be recovered.
+
+**Privacy boundaries.** GitHub Pages hosts the app. The OpenRouter callback includes a one-time code that the page clears from the address bar. Connection keys stay in page memory. Reconnect after reloading. Services contacted directly can see your IP and the page origin. Keep secrets out of tasks and attachments. Use the desktop app for proxy controls, privacy checks, local clients and project workspaces. The following sections cover the desktop and local browser apps.
+
 ## Running multiple tasks (v0.33.16)
 
 ### Switch between conversations
@@ -13,6 +33,8 @@ This guide covers the main branch. Check the [release notes](https://github.com/
 3. Use the square on a row to **Stop task** or **Cancel queued task**. Other tasks continue. A queued task may have completed earlier steps, and providers may still charge for requests already sent. If you submitted a request on a provider’s website, return to that site to stop it.
 
 The desk lists active tasks in this window and up to four recently finished regular tasks. **Hide finished tasks** clears those shortcuts and keeps your history. Find temporary answers in **Pending work** before closing the window. They disappear when the window closes.
+
+With the sidebar hidden, select the task count at the top to see **Needs input** first. Returning to a conversation restores your reading position. After a brief interruption, Concentus retries reading missing output up to four times without resubmitting the task. Choose **Reconnect** to refresh the status once the local service is back. Reloading or closing the page still interrupts tasks.
 
 ### Set concurrency and recover progress
 
@@ -361,6 +383,8 @@ In **My models → Clients**, inspect detected CLI sources and versions. If a sy
 
 - **[Clients](#local-clients)** detects Codex, Antigravity, Claude Code, Gemini CLI, Qwen Code and Ollama.
 - **Web** opens official websites such as DeepSeek, Doubao and Kimi in the desktop side browser or your current browser. Sign in there, send the prompt and paste the full response back. Concentus does not read browser cookies or automate web chats.
+  - In **My models → Web**, use one site or select two or three in **Web group**. Use the arrows to change the order. **Compare** accepts replies in any order. **Relay** moves to the next site only when the previous step hands off unfinished work.
+  - Select a site above the conversation to jump to its step. If the pop-up is blocked, choose **Open website**. If clipboard access is denied, manually copy the reviewed text and paste the reply. Each task keeps its own reply drafts and edited copies while you switch tasks. Reloading or closing the page clears these unsent changes.
 - **API** accepts provider keys for automatic calls. The local service holds keys in memory. Disconnect or stop the service to clear them.
 - **Accounts** supports local Open WebUI and Huawei Cloud Pangu IAM sign-in. Do not enter passwords for unrelated services.
 

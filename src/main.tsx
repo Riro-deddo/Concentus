@@ -472,14 +472,14 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   const [storageOpen, setStorageOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   useEffect(() => {
-    if (!unsaved || desktop) return
+    if (desktop || !(unsaved || executing || workspaceBusy || workspacePending)) return
     function protect(event: BeforeUnloadEvent) {
       event.preventDefault()
       event.returnValue = true
     }
     window.addEventListener('beforeunload', protect)
     return () => window.removeEventListener('beforeunload', protect)
-  }, [unsaved, desktop])
+  }, [unsaved, executing, workspaceBusy, workspacePending, desktop])
   const notify = useCallback((msg: string) => {
     setUndo(undefined)
     setMessage(systemText(msg))
@@ -900,17 +900,20 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     }
     const id = window.setInterval(check, settingUp ? 1200 : watching ? 5000 : 20000)
     window.addEventListener('focus', onReturn)
+    window.addEventListener('online', onReturn)
     document.addEventListener('visibilitychange', onReturn)
     return () => {
       disposed = true
       window.clearInterval(id)
       window.clearTimeout(focusTimer)
       window.removeEventListener('focus', onReturn)
+      window.removeEventListener('online', onReturn)
       document.removeEventListener('visibilitychange', onReturn)
     }
   }, [refresh, watching, settingUp])
 
   function useClient(provider: Provider) {
+    if (isWeb(provider)) return useRanked([{ provider, model: '', instruction: '' }], 'single')
     const c = clients.find((item) => item.id === provider)!
     const existing = draft.slots.find(
       (s) =>
@@ -934,7 +937,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         )
       )
     })
-    const ids = draft.mode === 'single' || isWeb(provider) ? [s.id] : [...selected, s.id]
+    const ids = draft.mode === 'single' ? [s.id] : [...selected, s.id]
     patch({
       slots: existing ? draft.slots : [...draft.slots, s],
       selected: ids,
@@ -966,22 +969,16 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     })
     nav('compose')
   }
-  function webGroup(mode: 'parallel' | 'relay') {
+  function webGroup(mode: 'parallel' | 'relay', providers: typeof webIds) {
     useRanked(
-      webIds.map((provider) => ({ provider, model: '', instruction: '' })),
+      providers.map((provider) => ({ provider, model: '', instruction: '' })),
       mode,
-      true,
+      mode === 'parallel',
     )
     notify(
       mode === 'parallel'
-        ? t(
-            '已选择三个网页版，分别回填即可对比。',
-            'Three web providers selected. Paste their replies here to compare.',
-          )
-        : t(
-            '已安排三棒，回填未完成的交接内容后继续。',
-            'Three relay steps selected. Paste each unfinished response to continue.',
-          ),
+        ? t('已选择网页版，分别回填即可对比。', 'Paste each website reply to compare them.')
+        : t('已按所选顺序安排接力。', 'The relay will follow the selected order.'),
     )
   }
   function demo() {
@@ -2833,6 +2830,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           }}
           desktop={desktop}
           drafts={draftReplies}
+          lifetime={selectedTask?.cancel}
           setDraft={(index, value) => {
             draftChanged()
             const live = desk.jobs.current.get(result.id)
@@ -3002,6 +3000,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       toggleMenu={() => setMenu(!menu)}
       dark={dark}
       online={online}
+      reconnect={() => refresh('change')}
       failedScan={failedScan}
       desktop={desktop}
       desktopUpdates={desktopUpdates}

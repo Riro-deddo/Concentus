@@ -197,6 +197,111 @@ async function main() {
     await eventually(() => stopped.includes('old-reply'))
     assert.equal(started.length, before + 1)
     console.log('PASS a prior service returns an NDJSON stream, stop cancels provider, one dispatch only')
+    // Lose responses *after* the service has accepted the poll. Only these
+    // polls may be replayed. Other endpoints and old servers are never retried.
+    const beforeLoss = started.length
+    await page.evaluate(() => {
+      const real = window.fetch
+      window.restore = () => {
+        window.fetch = real
+      }
+      const map = new Map()
+      window.loss = {}
+      window.changes = []
+      const overlap = Promise.withResolvers()
+      addEventListener('concentus:task-retry', ({ detail }) => {
+        if (Object.keys(detail).join() !== 'count') throw Error('unexpected event data')
+        changes.push(detail.count)
+        if (detail.count === 2) {
+          records.TASK201.controller.abort()
+          overlap.resolve()
+        }
+      })
+      window.fetch = async (url, init) => {
+        if (url !== '/api/run' && url !== '/api/task-events') return real(url, init)
+        const body = JSON.parse(init.body)
+        if (url === '/api/run') {
+          const n = Number(body.prompt.slice(4))
+          if (loss[n]) throw Error('duplicate registration')
+          const reply = await real(url, init)
+          if (!reply.ok) throw Error('unexpected failure')
+          map.set(body.taskChannel, n)
+          loss[n] = { reads: 0, finals: 0 }
+          if (n === 202) return Response.json({ accepted: true })
+          if (n === 203) {
+            // The replacement service knows nothing about this channel.
+            await real('/api/task-cancel', { ...init, body: JSON.stringify({ channel: body.taskChannel }) })
+          }
+          if (n === 205) return new Response('')
+          return reply
+        }
+        const n = map.get(body.channel)
+        if (!n) return real(url, init)
+        const row = loss[n]
+        row.reads++
+        if (n === 200 && row.reads === 2) await overlap.promise
+        const reply = await real(url, init)
+        if (n === 203) return reply
+        if (n === 204 || row.reads === 1) {
+          await reply.text()
+          throw new TypeError('lost response')
+        }
+        if (n === 200) {
+          const batch = await reply.clone().json()
+          if (batch.acknowledged) row.retired = true
+          if (batch.finished) {
+            row.finals++
+            if (row.finals === 1) return new Response('{')
+            if (row.finals === 2) return Response.json(row.first)
+            if (row.finals === 3) return Response.json({ ...batch, lines: '' })
+          }
+          if (batch.cursor) {
+            row.first ??= batch
+            row.expected = (row.expected ?? '') + batch.lines
+          }
+        }
+        return reply
+      }
+      void test(200)
+      void test(201)
+    })
+    await page.waitForFunction(() => records.TASK200.log.length && records.TASK201.done)
+    await eventually(() => stopped.includes('TASK201'))
+    assert.deepEqual(await page.evaluate(() => changes), [1, 2, 1, 0])
+    assert.equal(started.length, beforeLoss + 2)
+    assert(!stopped.includes('TASK200'))
+    pending.get('TASK200')('one final answer')
+    await page.waitForFunction(() => records.TASK200.done && loss[200].retired)
+    const result = await page.evaluate(() => ({
+      record: records.TASK200,
+      observations: loss[200],
+      counts: changes,
+    }))
+    assert.equal(result.record.error, undefined)
+    assert.equal(result.observations.finals, 4)
+    assert.equal(result.record.output, result.observations.expected)
+    assert.equal(result.record.output.split('one final answer').length, 2)
+    assert.deepEqual(result.counts, [1, 2, 1, 0, 1, 0])
+    console.log(
+      'PASS transient read loss, replayed terminal batch, cancellation during backoff, aggregate recovery count',
+    )
+    await page.evaluate(() => Promise.all([202, 203, 204, 205].map(test)))
+    const failures = await page.evaluate(() => {
+      restore()
+      return {
+        reads: [202, 203, 204, 205].map((n) => loss[n].reads),
+        errors: [202, 203, 204, 205].map((n) => records['TASK' + n].error),
+        counts: changes,
+      }
+    })
+    assert.deepEqual(failures.reads, [1, 1, 5, 0])
+    assert.ok(failures.errors.every(Boolean))
+    assert.deepEqual(failures.counts, [1, 2, 1, 0, 1, 0, 1, 0])
+    await eventually(async () => (await get('concurrency')).total === 0)
+    assert.deepEqual(started.slice(beforeLoss).sort(), ['TASK200', 'TASK201', 'TASK202', 'TASK204'])
+    console.log(
+      'PASS bounded outage, missing channel, old polling service and interrupted registration, no resubmission',
+    )
     root = await realpath(await mkdtemp(join(tmpdir(), 'Concentus browser queue ')))
     await writeFile(join(root, 'index.js'), 'export const original = true')
     const plans = []

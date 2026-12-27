@@ -13,6 +13,9 @@ permissions:
   contents: read
 
 jobs:
+  pages:
+    uses: ./.github/workflows/check-pages.yml
+
   # Exercise a candidate on an isolated branch, without release credentials.
   # Normal pull requests keep the lightweight workbench check.
   macos:
@@ -58,7 +61,7 @@ jobs:
 
   workbench:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -77,6 +80,8 @@ jobs:
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-task-desk.cjs
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-workspace-tabs.cjs
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-task-transport.cjs
+          NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-chat-position.cjs
+          NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-web-workbench.cjs
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-browser-home.cjs
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-recovery.cjs
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-history.cjs

@@ -22,18 +22,21 @@ export function taskStreams(pool, { firstMs = 15_000, idleMs = 90_000 } = {}) {
     let job,
       timer,
       wake,
-      reading = false,
+      reading,
+      retained,
+      replay,
+      sequence = 0,
       done = false,
       closed = false
     let lines = [],
       size = 0
     let offer,
-      sequence = 0
+      promotion = 0
     // A queued task may be cancelled at the same instant a different tab
     // releases its slot. An old in-flight poll cannot authorize its promotion.
     function resume() {
       signal.throwIfAborted()
-      if (!offer) offer = { ...Promise.withResolvers(), id: ++sequence }
+      if (!offer) offer = { ...Promise.withResolvers(), id: ++promotion }
       wake?.()
       return offer.promise
     }
@@ -44,12 +47,11 @@ export function taskStreams(pool, { firstMs = 15_000, idleMs = 90_000 } = {}) {
     function release() {
       for (const key of owners) claims.delete(key)
     }
-    function take() {
-      const batch = lines.join('')
-      lines = []
-      buffered -= size
-      size = 0
-      return batch
+    // Retain only the last unacknowledged batch. Its memory counts against
+    // both limits even while the model keeps writing the next batch.
+    function releaseBatch() {
+      if (retained) buffered -= retained.bytes
+      retained = undefined
     }
     function close() {
       if (closed) return
@@ -60,14 +62,21 @@ export function taskStreams(pool, { firstMs = 15_000, idleMs = 90_000 } = {}) {
       offer?.reject(signal.reason)
       offer = undefined
       if (!job) release()
-      take()
+      releaseBatch()
+      buffered -= size
+      lines = []
+      size = 0
       wake?.()
     }
     function emit(event) {
       if (closed) return
       const line = JSON.stringify(event) + '\n'
       const bytes = Buffer.byteLength(line)
-      if (size + bytes > 24 * MiB || buffered + bytes > 64 * MiB || lines.length >= 100_000) {
+      if (
+        size + bytes + (retained?.bytes ?? 0) > 24 * MiB ||
+        buffered + bytes > 64 * MiB ||
+        lines.length + (retained?.count ?? 0) >= 100_000
+      ) {
         // A suspended or disconnected window must not accumulate unlimited
         // output or keep launching new calls while no one reads the results.
         close()
@@ -83,7 +92,7 @@ export function taskStreams(pool, { firstMs = 15_000, idleMs = 90_000 } = {}) {
       try {
         const final = await job.run(() => run({ signal, emit, job }))
         // A workspace reader returns as soon as it sees the final result.
-        // Deliver that event and release the channel in the same response.
+        // Deliver that event and the completion marker in the same response.
         if (final) emit(final)
         emit({ finished: true })
       } catch {
@@ -96,35 +105,70 @@ export function taskStreams(pool, { firstMs = 15_000, idleMs = 90_000 } = {}) {
         wake?.()
       }
     }
-    async function read(received) {
-      if (closed || reading) return
-      reading = true
-      renew(idleMs)
-      try {
-        // Do not spend a call until the requesting page actually accepts
-        // the channel. An interrupted registration times out without dispatch.
-        if (!job) void start()
-        if (offer && received === offer.id) {
-          offer.resolve()
-          offer = undefined
-        }
-        if (!lines.length && !closed && !done && !offer) {
-          await new Promise((resolve) => {
-            const timeout = setTimeout(resolve, 100)
-            wake = () => {
-              clearTimeout(timeout)
-              resolve()
-            }
-          })
-          wake = undefined
-        }
-        if (closed) return
-        const batch = { lines: take(), scheduling: job.status(), finished: done, offer: offer?.id }
-        if (done) close()
-        return batch
-      } finally {
-        reading = false
+    async function read(received, cursor) {
+      if (closed) return
+      // A reader opts in on its first poll. Older readers keep destructive
+      // reads and immediate final cleanup for the lifetime of the channel.
+      if (replay === undefined) {
+        if (cursor !== undefined && cursor !== 0) return
+        replay = cursor === 0
       }
+      if (replay !== (cursor !== undefined)) return
+      if (reading) {
+        // The prior request may have been lost while still waiting here.
+        if (replay && cursor === reading.cursor && received === reading.received) return reading.page
+        return
+      }
+      if (replay) {
+        if (retained && cursor === sequence - 1) return retained.batch
+        if (cursor !== sequence) return
+        if (retained?.batch.finished) {
+          close()
+          return { acknowledged: true }
+        }
+        // Only a fresh poll acknowledging a *delivered* promotion may
+        // authorize queued work. Retransmission never advances an offer.
+        if (received !== retained?.batch.offer) received = undefined
+        releaseBatch()
+      }
+      renew(idleMs)
+      reading = { cursor, received, page: next(received) }
+      try {
+        return await reading.page
+      } finally {
+        reading = undefined
+      }
+    }
+    async function next(received) {
+      // Do not spend a call until the requesting page actually accepts
+      // the channel. An interrupted registration times out without dispatch.
+      if (!job) void start()
+      if (offer && received === offer.id) {
+        offer.resolve()
+        offer = undefined
+      }
+      if (!lines.length && !closed && !done && !offer) {
+        await new Promise((resolve) => {
+          const timeout = setTimeout(resolve, 100)
+          wake = () => {
+            clearTimeout(timeout)
+            resolve()
+          }
+        })
+        wake = undefined
+      }
+      if (closed) return
+      const batch = { lines: lines.join(''), scheduling: job.status(), finished: done, offer: offer?.id }
+      if (replay) {
+        batch.cursor = ++sequence
+        batch.length = batch.lines.length
+        retained = { bytes: size, count: lines.length, batch }
+        if (done) renew(Math.min(idleMs, 20_000))
+      } else buffered -= size
+      lines = []
+      size = 0
+      if (done && !replay) close()
+      return batch
     }
 
     streams.set(channel, { close, read })
@@ -134,7 +178,7 @@ export function taskStreams(pool, { firstMs = 15_000, idleMs = 90_000 } = {}) {
 
   return {
     open,
-    read: (channel, received) => streams.get(channel)?.read(received),
+    read: (channel, received, cursor) => streams.get(channel)?.read(received, cursor),
     cancel: (channel) => streams.get(channel)?.close(),
     busy: () => claims.size !== 0 || streams.size !== 0,
     close() {

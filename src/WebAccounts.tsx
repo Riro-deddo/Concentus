@@ -1,20 +1,107 @@
 import { t } from './i18n'
 import { useState } from 'react'
-import { ArrowUpRight, KeyRound, Globe, ShieldCheck, Split, Terminal, Workflow } from 'lucide-react'
+import {
+  ArrowUpRight,
+  KeyRound,
+  ChevronLeft,
+  Plus,
+  ShieldCheck,
+  Split,
+  Terminal,
+  Workflow,
+} from 'lucide-react'
 import { AuthForm } from './Accounts'
 import { Logo } from './ui'
+import './webGroup.css'
 import { available, cloud, sideBrowser, web, webIds, type Client, type Provider } from './data'
 
 type Props = {
   desktop: boolean
   clients: Client[]
   use: (id: Provider) => void
-  webGroup: (mode: 'parallel' | 'relay') => void
+  webGroup: (mode: 'parallel' | 'relay', providers: typeof webIds) => void
   update: (client: Client) => void
   refresh: () => void
   notify: (msg: string) => void
 }
 const linkProps = { target: '_blank', rel: 'noopener noreferrer' }
+// The order shown on screen is the order supplied to the relay.
+function WebGroup({ webGroup }: Pick<Props, 'webGroup'>) {
+  const [chosen, set] = useState(webIds)
+  const disabled = chosen.length < 2
+  function earlier(index: number) {
+    const next = [...chosen]
+    const [id] = next.splice(index, 1)
+    next.splice(index - 1, 0, id)
+    set(next)
+  }
+  return (
+    <section className="web-builder" aria-label={t('网页组合', 'Web group')}>
+      <div className="web-builder-title">
+        <h3>{t('网页组合', 'Web group')}</h3>
+        <small role="status">
+          {disabled
+            ? t('至少选两家', 'Choose at least two')
+            : t('接力按编号顺序进行', 'Relay follows the numbered order')}
+        </small>
+      </div>
+      <div className="web-builder-line">
+        <div className="web-group-order">
+          {[...chosen, ...webIds.filter((id) => !chosen.includes(id))].map((id) => {
+            const index = chosen.indexOf(id)
+            const name = cloud[web[id].api].name
+            const label = t('将' + name + '前移一位', 'Move ' + name + ' earlier')
+            return (
+              <div className="web-choice" key={id}>
+                <button
+                  type="button"
+                  aria-pressed={index >= 0}
+                  aria-label={name}
+                  onClick={() => set(index < 0 ? [...chosen, id] : chosen.filter((item) => item !== id))}
+                >
+                  {index < 0 ? <Plus aria-hidden /> : <b aria-hidden>{index + 1}</b>}
+                  {name}
+                </button>
+                {index > 0 && (
+                  <button
+                    type="button"
+                    className="web-earlier"
+                    title={label}
+                    aria-label={label}
+                    onClick={() => earlier(index)}
+                  >
+                    <ChevronLeft aria-hidden />
+                  </button>
+                )}
+              </div>
+            )
+          })}
+        </div>
+        <div className="web-build-actions">
+          <button
+            type="button"
+            className="outline"
+            disabled={disabled}
+            onClick={() => webGroup('parallel', chosen)}
+          >
+            <Split />
+            {t('并行对比', 'Compare')}
+          </button>
+          <button
+            type="button"
+            className="outline"
+            disabled={disabled}
+            onClick={() => webGroup('relay', chosen)}
+          >
+            <Workflow />
+            {t('按序接力', 'Relay')}
+          </button>
+        </div>
+      </div>
+    </section>
+  )
+}
+
 export function WebAccounts(p: Props) {
   const [editing, edit] = useState<Client | null>(null)
   return (
@@ -30,6 +117,7 @@ export function WebAccounts(p: Props) {
               'Sign in on the official website in this browser. You can reuse that session until it expires. No API key needed.',
             )}
       </p>
+      <WebGroup webGroup={p.webGroup} />
       <div className="provider-grid web-grid">
         {webIds.map((id) => {
           const { api, url } = web[id]
@@ -74,19 +162,6 @@ export function WebAccounts(p: Props) {
             </article>
           )
         })}
-      </div>
-      <div className="web-group">
-        <span>
-          <Globe /> {t('同时选用三个网页版', 'Use all three web apps')}
-        </span>
-        <button className="outline" onClick={() => p.webGroup('parallel')}>
-          <Split />
-          {t('三家并行对比', 'Compare all three')}
-        </button>
-        <button className="outline" onClick={() => p.webGroup('relay')}>
-          <Workflow />
-          {t('三家接力', 'Relay across all three')}
-        </button>
       </div>
       <div className="web-help">
         <h3>{t('网页版如何参与任务', 'How to use web models')}</h3>

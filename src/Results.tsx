@@ -15,6 +15,8 @@ import {
 } from 'lucide-react'
 import {
   display,
+  web,
+  cloud,
   exportStage,
   fallback,
   isWeb,
@@ -408,7 +410,11 @@ function Turn({ run, index, step, active, replies }: TurnProps) {
   const legacy = run.mode === 'relay' && !run.tokenLimit
   const next = item.continued && run.steps[index + 1]
   return (
-    <article className={'turn' + (item.final ? ' final-answer' : '') + (speaking ? ' speaking' : '')}>
+    <article
+      data-reply-step={active && isWeb(step.provider) ? index : undefined}
+      tabIndex={active && isWeb(step.provider) ? -1 : undefined}
+      className={'turn' + (item.final ? ' final-answer' : '') + (speaking ? ' speaking' : '')}
+    >
       <div className="line turn-head">
         <div className="name">
           {!(run.team?.auto && index === 0) && <ModelLogo model={step} />}
@@ -854,6 +860,14 @@ export function Results({
   const trio = rows.length === 3 && rows.every((s) => isWeb(s.provider) && s.provider !== 'museManual')
   const final = run.results.findIndex((r) => r.final && r.status === 'done')
   const waiting = run.results.some((r) => r.status === 'handoff')
+  const webSteps =
+    active && waiting && !run.team
+      ? rows.flatMap(({ provider }, index) =>
+          isWeb(provider) && run.results[index]
+            ? [{ provider, index, status: run.results[index].status }]
+            : [],
+        )
+      : []
   const count = run.results.filter((r) => r.status === 'done').length
   const inFlight =
     active && run.mode === 'parallel' ? run.results.filter((r) => r.status === 'running').length : 0
@@ -879,6 +893,39 @@ export function Results({
   const decision = !active && reviewDecision(run)
   return (
     <div className={'conversation' + (compare ? ' compare' : '') + (run.mode === 'single' ? ' solo' : '')}>
+      {webSteps.length > 1 && (
+        <nav className="reply-jump" aria-label={t('网页回填进度', 'Website replies')}>
+          {webSteps.map(({ provider, index, status }) => {
+            const note =
+              status === 'handoff' && replies.drafts[index]?.trim()
+                ? t('已草拟', 'Draft')
+                : stateNames[status]
+            const label = provider === 'museManual' ? modelName(rows[index]) : cloud[web[provider].api].name
+            return (
+              <button
+                key={index}
+                type="button"
+                data-status={status}
+                title={label + ' · ' + note}
+                onClick={(event) => {
+                  const target = event.currentTarget
+                    .closest('.conversation')
+                    ?.querySelector<HTMLElement>('.chat-latest [data-reply-step="' + index + '"]')
+                  if (!target) return
+                  const log = target.closest<HTMLDetailsElement>('details.exchange')
+                  if (log) log.open = true
+                  target.focus({ preventScroll: true })
+                  target.scrollIntoView({ block: 'start', inline: 'nearest' })
+                }}
+              >
+                <ModelLogo model={rows[index]} />
+                <span>{label}</span>
+                <small>{status === 'done' ? <Check aria-label={note} /> : note}</small>
+              </button>
+            )
+          })}
+        </nav>
+      )}
       <ChatStream id={run.id} active={active} origin={entryPoint} composer={followUp}>
         <EarlierTurns run={run} active={active} parent={entryPoint?.parent} />
         <section key={run.id} className="chat-latest" aria-label={t('当前问答', 'Current exchange')}>

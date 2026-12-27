@@ -1,0 +1,118 @@
+.web-builder {
+  padding: 1.05em 1.15em 1.15em;
+  margin: 0.9em 0 0.6em;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--tint);
+  container: web-builder / inline-size;
+}
+.web-builder-title,
+.web-builder-line,
+.web-group-order,
+.web-choice,
+.web-build-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.55em;
+}
+.web-builder-title {
+  gap: 0.35em 0.9em;
+  margin-bottom: 0.8em;
+}
+.web-builder-title h3 {
+  font-size: 1em;
+}
+.web-builder-title small {
+  color: var(--muted);
+  font-size: 0.84em;
+}
+.web-builder-line {
+  justify-content: space-between;
+  gap: 1em;
+}
+.web-choice {
+  flex-wrap: nowrap;
+  border: 1px solid var(--border);
+  background: var(--paper);
+  border-radius: 9px;
+  gap: 0;
+  color: var(--sub);
+}
+.web-choice:has([aria-pressed='true']) {
+  border-color: color-mix(in srgb, var(--blue) 24%, var(--line));
+  color: var(--blue);
+}
+.web-choice button {
+  min-height: 2.6em;
+  padding: 0 0.8em;
+  border-radius: 8px;
+  gap: 0.5em;
+  color: inherit;
+  font-size: 0.91em;
+  font-weight: 550;
+}
+.web-choice button:hover {
+  background: var(--select);
+}
+.web-choice b,
+.web-choice svg {
+  display: grid;
+  place-items: center;
+  width: 1.2em;
+  height: 1.2em;
+}
+.web-choice b {
+  border-radius: 50%;
+  background: var(--select);
+  font-size: 0.89em;
+  width: 1.5em;
+  height: 1.5em;
+  font-variant-numeric: tabular-nums;
+}
+.web-choice .web-earlier {
+  border-radius: 0 8px 8px 0;
+  border-left: 1px solid var(--line);
+  padding: 0 0.58em;
+}
+.web-build-actions .outline {
+  min-height: 2.75em;
+  padding: 0.42em 0.95em;
+  font-size: 0.91em;
+}
+@container web-builder (max-width: 745px) {
+  .web-build-actions {
+    width: 100%;
+  }
+  .web-build-actions .outline {
+    flex: 1;
+    gap: 0.5em;
+  }
+  .web-choice button {
+    min-height: 2.9em;
+  }
+}
+@container web-builder (max-width: 435px) {
+  .web-group-order {
+    width: 100%;
+    gap: 0.45em;
+  }
+  .web-choice {
+    width: 100%;
+  }
+  .web-choice button:first-child {
+    flex: 1;
+    justify-content: flex-start;
+  }
+  .web-choice .web-earlier {
+    width: 3.4em;
+  }
+  .web-earlier svg {
+    transform: rotate(90deg);
+  }
+  .web-build-actions .outline {
+    padding: 0.5em 0.3em;
+    font-size: 0.87em;
+    min-height: 3.1em;
+  }
+}

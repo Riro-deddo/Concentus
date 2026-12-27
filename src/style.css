@@ -874,3 +874,49 @@ dialog select {
     opacity: 0;
   }
 }
+
+.service.retrying i {
+  background: #e1a531;
+}
+.service.disconnected i {
+  background: var(--red);
+}
+.service .reconnect {
+  font-weight: 600;
+  color: var(--blue);
+  padding: 0.3em 0.4em;
+  min-height: 2.7em;
+}
+.service .reconnect:hover {
+  background: var(--select);
+  border-radius: 6px;
+}
+@media (max-width: 680px) {
+  header .service.retrying span,
+  header .service.disconnected span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  header .service.retrying i {
+    box-shadow: 0 0 0 4px color-mix(in srgb, #e1a531 25%, transparent);
+  }
+  header .service:is(.disconnected, .retrying) {
+    gap: 0.25em;
+    padding-right: 0.3em;
+  }
+}
+@media (max-width: 440px) {
+  header:has(.task-switch) .language-switch,
+  header:has(.reconnect) .language-switch {
+    font-size: 0;
+    width: 32px;
+    height: 36px;
+  }
+  header .language-switch svg {
+    width: 18px;
+    height: 18px;
+  }
+}

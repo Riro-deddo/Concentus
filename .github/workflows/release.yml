@@ -14,6 +14,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  pages:
+    uses: ./.github/workflows/check-pages.yml
+
   prepare:
     if: github.event_name != 'push' || !github.event.deleted
     runs-on: ubuntu-latest
@@ -118,7 +121,7 @@ jobs:
   browser:
     needs: prepare
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -137,6 +140,8 @@ jobs:
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-task-desk.cjs
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-workspace-tabs.cjs
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-task-transport.cjs
+          NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-chat-position.cjs
+          NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-web-workbench.cjs
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-browser-home.cjs
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-planning.cjs
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-board.cjs
@@ -195,7 +200,7 @@ jobs:
 
   publish:
     if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
-    needs: [prepare, macos, install, browser]
+    needs: [prepare, macos, install, browser, pages]
     environment: concentus-updates
     runs-on: ubuntu-latest
     timeout-minutes: 12
