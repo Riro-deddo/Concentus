@@ -4,13 +4,13 @@
 
 Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://github.com/RS0077) · [Simplified Chinese](README.md#chinese) · [User guide](docs/guide.en.md) · [Release notes](https://github.com/Riro-deddo/Concentus/releases/latest)
 
-**v0.33.15 · Keep both drafts, select turns and check each requirement**
+**v0.33.16 · Task desk**
 
-- **Recover both versions.** When two tabs edit the same saved draft, compare both copies in **Pending work**. Check which materials need to be added again before closing.
-- **Decide what to share.** In a comparison follow-up, **Only this author across turns** also filters earlier replies. Choose individual turns and see what each recipient will receive for the first time.
-- **Review before continuing.** Recheck changes to prices and output caps. Opt in to directed material when retrying an original relay step. A review that fixes formatting but leaves a previous failure unresolved still needs your explicit acceptance.
+- **Run separate conversations.** Ask one model to check a report, then click **New task** to have a team draft an outline. The sidebar shows running and queued tasks as well as those that need your input. Open any row to switch conversations. Background results stay out of your way.
+- **Set a shared limit.** Open **Concurrency settings** beside Task desk. Automatic mode uses CPU and available memory to run 1–4 tasks. You can choose 1–8 instead. Resource pressure and connection limits may reduce actual concurrency. Each task keeps its own budget.
+- **Review project changes separately.** Open up to eight workspace tabs. Each proposal uses its own file snapshot and can be tested in a temporary project copy. Concentus rechecks files and selected dependencies before applying changes so stale proposals cannot overwrite an earlier edit.
 
-[Release notes](docs/releases/v0.33.15.md#english) · [Previous release](docs/releases/v0.33.14.md#english) · [Evaluation](docs/quality.md)
+[Release notes](docs/releases/v0.33.16.md#english) · [Previous release](docs/releases/v0.33.15.md#english) · [Evaluation](docs/quality.md)
 
 ![Concentus task editor with model selection, lead and reviewer roles, discussion options and a call budget](docs/workbench-en.png)
 
@@ -25,6 +25,10 @@ Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://gi
 Desktop apps include Node.js. Windows binaries are unsigned. The Mac app has an ad hoc signature and has not been notarized. Check the [SHA-256 file](https://github.com/Riro-deddo/Concentus/releases/latest/download/SHA256SUMS.txt) for your release. Version 0.23.0 and later support in-app updates from Settings.
 
 Choose **My models → Offline demo → Start demo** to explore with sample data. No account or model calls are needed. For a real task, choose a connected model, write a prompt and check the participants and estimated call count before sending.
+
+## Switching between tasks
+
+Keep the window open while work is queued. Cancel a queued task or stop an active one individually. Reloading or quitting never resends requests automatically. Review saved checkpoints in History before resuming. Temporary tasks stay out of History. A request already sent may still incur charges.
 
 ## Five ways to run a task
 

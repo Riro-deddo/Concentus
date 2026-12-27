@@ -1,0 +1,52 @@
+.ws-tasks,
+.ws-task-list,
+.ws-task-select,
+.ws-task-new,
+.ws-task-close {
+  display: flex;
+  align-items: center;
+  gap: 0.45em;
+  min-width: 0;
+}
+.ws-tasks {
+  padding-bottom: 0.6em;
+  margin-bottom: 1em;
+  border-bottom: 1px solid var(--border);
+}
+.ws-task-list {
+  overflow-x: auto;
+  scrollbar-width: thin;
+  padding: 0.15em;
+}
+.ws-tasks button {
+  flex: none;
+  white-space: nowrap;
+  font-size: 0.9em;
+  padding: 0.44em 0.62em;
+  border-radius: 0.6em;
+}
+.ws-task-select {
+  color: var(--muted);
+  max-width: min(22em, 42vw);
+}
+.ws-task-select span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ws-task-select[aria-pressed='true'],
+.ws-task-select:hover {
+  background: var(--tint);
+  color: var(--blue);
+}
+.ws-task-select[aria-pressed='true'] {
+  font-weight: 600;
+}
+.ws-task-select small {
+  font-size: 0.84em;
+  color: var(--blue);
+}
+.ws-tasks svg {
+  width: 1.1em;
+  height: 1.1em;
+}

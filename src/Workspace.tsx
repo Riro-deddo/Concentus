@@ -49,6 +49,7 @@ import { WorkspaceSteps, WorkspaceSuggestions, type Suggestions } from './Worksp
 import type { BudgetLimits, BudgetSummary } from '../shared/budget-controls.mjs'
 import { normalizeContext, type ContextOptions } from '../shared/context-plan.mjs'
 import './workspace.css'
+import { WorkspaceTabs, type PanelProps } from './WorkspaceTabs'
 import { onDemand } from './onDemand'
 
 const Board = onDemand(() => import('./Board').then((m) => m.Board))
@@ -59,7 +60,8 @@ declare global {
   }
 }
 
-type Props = {
+export type WorkspaceProps = {
+  multitask?: boolean
   locateFile?: React.RefObject<((path: string, revision: string, all: boolean) => boolean) | null>
   entry?: { id: string; prompt: string; pick: boolean; decision?: boolean }
   onEntry?: (id: string) => void
@@ -75,6 +77,7 @@ type Props = {
   onPending?: (pending: boolean) => void
   onDraft?: (work?: WorkspaceWork) => void
 }
+type Props = WorkspaceProps
 type Folder = {
   exports?: WorkspaceExport[]
   smartFiles?: boolean
@@ -107,7 +110,6 @@ type Recovery = {
   conflict: boolean
   parked?: boolean
 }
-const reviewKey = 'concentus:review'
 type ReviewRef = { id: string; token: string; receiptId?: string; progressTime?: number; operation?: string }
 type RecoveredOperation = {
   operation: 'undo' | 'snapshot-restore' | 'snapshot-delete' | 'discard'
@@ -115,7 +117,7 @@ type RecoveredOperation = {
   stats?: TaskStats
   count?: number
 }
-function activeReview(): ReviewRef | undefined {
+function activeReview(reviewKey: string): ReviewRef | undefined {
   try {
     const value = JSON.parse(sessionStorage.getItem(reviewKey) || 'null')
     if (typeof value?.id === 'string' && typeof value?.token === 'string') return value
@@ -214,7 +216,16 @@ function Changes({ changes }: { changes: Change[] }) {
   ))
 }
 
-export default function Workspace({
+export default function Workspace(props: Props) {
+  return <WorkspaceTabs Panel={WorkspacePanel} {...props} />
+}
+
+function WorkspacePanel({
+  multitask,
+  slot,
+  start,
+  reviewKey,
+  onState,
   locateFile,
   entry,
   onEntry,
@@ -229,7 +240,9 @@ export default function Workspace({
   onDraft,
   items,
   previewSupported,
-}: Props) {
+}: PanelProps) {
+  const suffix = slot === 1 ? '' : ':' + slot
+  const storage = (kind: 'workspace' | 'proposal', project?: string) => kind + ':' + project + suffix
   const [folder, setFolder] = useState<Folder>()
   const [suggestions, setSuggestions] = useState<Suggestions>()
   const [carry, setCarry] = useState<Props['entry']>()
@@ -247,27 +260,28 @@ export default function Workspace({
       onBusy?.(false)
     }
   }, [pageVisible, boardOpen, boardBusy, onBusy])
-  const [path, setPath] = useState('')
+  const [path, setPath] = useState(start?.root ?? '')
   const [editing, setEditing] = useState(false)
   const [selected, setSelected] = useState<string[]>([])
   const [approvedFiles, setApprovedFiles] = useState<{ stamp: string; paths: string[] }>()
   const [context, setContext] = useState<ContextOptions>({ mode: 'smart' })
   const [limits, setLimits] = useState<BudgetLimits>()
   const [exposure, setExposure] = useState<BudgetSummary>()
+  const [queuePosition, setQueuePosition] = useState(0)
   const [query, setQuery] = useState('')
   const [preview, setPreview] = useState<{ path: string; content: string }>()
   const [prompt, setPrompt] = useState('')
   const drafts = useDraftPreference()
   const [ticket, setTicket] = useState<string>()
   const [conflict, setConflict] = useState(false)
-  const [restoring, setRestoring] = useState(activeReview)
+  const [restoring, setRestoring] = useState(() => activeReview(reviewKey))
   const [unavailable, setUnavailable] = useState<ReviewRef>()
   const restored = useRef(false)
   function changePrompt(next: string, projectKey = folder?.projectKey) {
     draftChanged()
     setPrompt(next)
     if (!projectKey || !drafts) return
-    const key = 'workspace:' + projectKey
+    const key = storage('workspace', projectKey)
     if (!next) releaseDraft(key)
     else void saveCheckedDraft(key, next)
   }
@@ -321,6 +335,11 @@ export default function Workspace({
   const pending = result?.status === 'pending'
   const expired = pending && expiry === 'expired'
   const locked = !!operation || busy || !!restoring || !!unavailable?.receiptId
+  const closeLocked = locked || pending || boardBusy || memory.checking
+  const hasResult = !!(result || undo || output || carry)
+  useLayoutEffect(() => {
+    onState({ folder, locked: closeLocked, boardBusy, hasResult })
+  }, [folder, closeLocked, boardBusy, hasResult, onState])
   const taskDraft = !!prompt.trim() || selected.length > 0
   const noteDraft = memory.draft?.notes !== memory.draft?.previous
   const [notesBlocked, blockNotes] = useState(false)
@@ -353,6 +372,7 @@ export default function Workspace({
     if (taskDraft || noteDraft) draftChanged()
     onDraft?.({
       key: folder?.projectKey,
+      draftId: folder?.projectKey ? storage('workspace', folder.projectKey) : undefined,
       files: selected.length,
       task: taskDraft,
       memory: noteDraft,
@@ -451,7 +471,8 @@ export default function Workspace({
   const reviewerReady = !!team && !!steps[team.reviewer] && !models.missing.includes(steps[team.reviewer])
   const confirmReady = confirm?.reviewOnly ? reviewerReady : ready
   const preflight = useWorkspacePlan(
-    previewSupported &&
+    pageVisible &&
+      previewSupported &&
       folder &&
       (ready || reviewerReady) &&
       !locked &&
@@ -672,7 +693,7 @@ export default function Workspace({
       setReconciling(false)
       if (!pausedLookup.current)
         try {
-          if (activeReview()?.receiptId === requestId) {
+          if (activeReview(reviewKey)?.receiptId === requestId) {
             if (previous) sessionStorage.setItem(reviewKey, previous)
             else sessionStorage.removeItem(reviewKey)
           }
@@ -725,9 +746,9 @@ export default function Workspace({
     setFolder(next)
     memory.load(next.projectKey)
     setPath(next.root)
-    const text = next.projectKey ? readLocalDraft<string>('workspace:' + next.projectKey) : undefined
+    const text = next.projectKey ? readLocalDraft<string>(storage('workspace', next.projectKey)) : undefined
     setPrompt(typeof text === 'string' ? text.slice(0, 12000) : '')
-    setTicket(next.canPark ? readLocalDraft<string>('proposal:' + next.projectKey) : undefined)
+    setTicket(next.canPark ? readLocalDraft<string>(storage('proposal', next.projectKey)) : undefined)
     setConflict(false)
     setTestAfterApply(false)
     setSuggestions(undefined)
@@ -754,7 +775,7 @@ export default function Workspace({
       memory.reconcile(saved.folder.projectKey, ref.progressTime, saved.result.stats, saved.result.status)
     }
     if (saved.savedTicket) {
-      const key = 'proposal:' + saved.folder.projectKey
+      const key = storage('proposal', saved.folder.projectKey)
       const existing = readLocalDraft<string>(key)
       if (
         drafts &&
@@ -810,7 +831,7 @@ export default function Workspace({
   useEffect(() => {
     if (!restoring || busy) return
     let live = true
-    if (restoring.receiptId) onPending?.(true)
+    onPending?.(true)
     // Only read the receipt. Storage is untrusted and cannot override the
     // request action or supply additional arguments to a workspace operation.
     const { id, token, receiptId } = restoring
@@ -859,10 +880,15 @@ export default function Workspace({
   useEffect(() => {
     const clear = () => setTicket(undefined)
     const focus = () => {
+      if (!pageVisible) return
       setEditing(false)
       setConfirm(undefined)
       setPreview(undefined)
-      requestAnimationFrame(() => document.querySelector('.ws-result')?.scrollIntoView({ block: 'center' }))
+      requestAnimationFrame(() =>
+        document
+          .querySelector('[data-workspace-slot="' + slot + '"] .ws-result')
+          ?.scrollIntoView({ block: 'center' }),
+      )
     }
     window.addEventListener('concentus:drafts-cleared', clear)
     window.addEventListener('concentus:review-open', focus)
@@ -870,7 +896,7 @@ export default function Workspace({
       window.removeEventListener('concentus:drafts-cleared', clear)
       window.removeEventListener('concentus:review-open', focus)
     }
-  }, [])
+  }, [pageVisible, slot])
   function park() {
     if (!folder?.canPark || !pending || !drafts || ticket) return
     setConfirm({
@@ -883,7 +909,7 @@ export default function Workspace({
       details: [folder.root, ...result.changes.map((c) => c.path)],
       accept: () =>
         void perform('park', async () => {
-          const key = 'proposal:' + folder.projectKey
+          const key = storage('proposal', folder.projectKey)
           if (readLocalDraft(key))
             throw Error(t('已有暂存方案，请先处理。', 'Resolve the existing saved review first.'))
           const saved = await request<{ ticket: string }>('park', { token: result.token })
@@ -899,7 +925,7 @@ export default function Workspace({
   }
   async function forget() {
     if (!ticket || !folder) return
-    const key = 'proposal:' + folder.projectKey
+    const key = storage('proposal', folder.projectKey)
     await request('forget', { ticket }).catch(() => {})
     if (readLocalDraft(key) === ticket) dropLocalDraft(key)
     setTicket(undefined)
@@ -907,7 +933,7 @@ export default function Workspace({
   function returnToSaved() {
     if (!pending || !ticket || !restored.current) return
     void perform('discard', async () => {
-      if (readLocalDraft('proposal:' + folder?.projectKey) !== ticket) {
+      if (readLocalDraft(storage('proposal', folder?.projectKey)) !== ticket) {
         setTicket(undefined)
         throw Error(t('暂存方案已失效，请重新暂存。', 'Saved review expired. Save it again.'))
       }
@@ -944,7 +970,14 @@ export default function Workspace({
       accept,
     })
   }
-  function open(pick: boolean, reopen = false, incoming = carry) {
+  const opened = useRef(false)
+  useEffect(() => {
+    if (start && !opened.current && !folder && !locked && pageVisible) {
+      opened.current = true
+      open(false, false, undefined, start.projectKey)
+    }
+  }, [start, folder, locked, pageVisible])
+  function open(pick: boolean, reopen = false, incoming = carry, projectKey?: string) {
     if (pending && !expired) return
     void perform('open', async () => {
       const root = reopen
@@ -959,6 +992,7 @@ export default function Workspace({
         path: root,
         replace: !!folder,
         keepIfSame: refreshOnly,
+        ...(projectKey && { requireProject: projectKey }),
         ...(noteDraft && { requireProject: folder?.projectKey, checkIdentity: true }),
       })
       if ('differentProject' in next || (noteDraft && next.projectKey !== folder?.projectKey))
@@ -1098,6 +1132,7 @@ export default function Workspace({
         memory.progress(stats, 'started')
         const stream = workspaceProgress()
         setProgress(stream)
+        setQueuePosition(0)
         setExposure(undefined)
         setTestAfterApply(false)
         setResult(undefined)
@@ -1116,6 +1151,7 @@ export default function Workspace({
             signal,
             stream.update,
             setExposure,
+            multitask ? setQueuePosition : undefined,
           ),
         ).catch((error) => {
           if (!pausedLookup.current) memory.progress(stats, 'stopped')
@@ -1194,6 +1230,12 @@ export default function Workspace({
         } catch (error) {
           if (action === 'apply' && (target.verification || restored.current))
             showResult({ ...target, verification: { status: 'interrupted' } })
+          // A sibling task may have committed after preview. Recheck only
+          // the existing review, never repeat a write or a model call.
+          if (action === 'apply' && !pausedLookup.current) {
+            const saved = await request<Recovery>('recover', { token: target.token }).catch(() => undefined)
+            if (saved?.conflict) setConflict(true)
+          }
           throw error
         }
         if (action !== 'undo' && restored.current) {
@@ -1412,7 +1454,9 @@ export default function Workspace({
                   'Save, apply or discard the current review before switching folders.',
                 ),
               )
-              document.querySelector('.ws-result')?.scrollIntoView({ block: 'center' })
+              document
+                .querySelector('[data-workspace-slot="' + slot + '"] .ws-result')
+                ?.scrollIntoView({ block: 'center' })
               return
             }
             setBoardOpen(false)
@@ -1969,6 +2013,7 @@ export default function Workspace({
             {operation === 'run' ? (
               <ModelProgress
                 steps={steps}
+                queuePosition={queuePosition}
                 progress={progress}
                 calls={retryingReview ? 1 : policy.calls}
                 stop={stop}
@@ -2271,7 +2316,7 @@ export default function Workspace({
             }}
           />
         )}
-        {editing && (
+        {editing && pageVisible && (
           <Modal
             title={t('切换目录', 'Switch folder')}
             close={() => {
@@ -2287,7 +2332,7 @@ export default function Workspace({
             {openForm}
           </Modal>
         )}
-        {preview && (
+        {preview && pageVisible && (
           <Modal title={t('文件预览', 'File preview')} close={() => setPreview(undefined)}>
             <p>{preview.path}</p>
             <pre className="ws-code">{preview.content || t('空文件', 'Empty file')}</pre>

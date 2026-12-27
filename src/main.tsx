@@ -1,4 +1,5 @@
 import { routingContext } from './modelProfiles'
+import { useTaskSessions } from './taskSessions'
 import { useExportScope } from './ExportScope'
 import { useBoardDrafts, readBoardDraft, writeBoardDraft } from './boardDraftState'
 import { useWorkNumbers, type WorkspaceWork, type WorkItem } from './pendingWork'
@@ -17,7 +18,6 @@ import {
   UnsupportedRefresh,
   type LastScan,
 } from './clientRefresh'
-import { carriedResults } from '../shared/relay-checkpoint.mjs'
 import {
   comparisonPlan,
   comparisonRequest,
@@ -64,7 +64,6 @@ import {
 import { builtins, withAccounts, policyLabels, inactive, type Catalog } from './catalog'
 import {
   api,
-  continuationTotals,
   defaultRounds,
   display,
   fromList,
@@ -74,7 +73,6 @@ import {
   webIds,
   category,
   initialSlots,
-  runRows,
   reconcileSlots,
   routeAvailable,
   setupBusy,
@@ -83,7 +81,6 @@ import {
   type Client,
   type Provider,
   type Run,
-  type Result,
   type Step,
   type Mode,
   type Spec,
@@ -100,6 +97,7 @@ import {
   flushHistory,
   discardUnsavedHistory,
   withRunLock,
+  withTaskLock,
   watchHistory,
   unreadableHistory,
   historyCleanupVerified,
@@ -235,9 +233,27 @@ declare global {
 class StaleCheckpoint extends HistoryConflict {}
 class CheckpointLimit extends HistoryConflict {}
 
+function emptyComposer(draft: Draft): Draft {
+  return {
+    ...draft,
+    missingCards: undefined,
+    materials: undefined,
+    prompt: '',
+    turns: undefined,
+    answerSelection: undefined,
+    excludedRounds: undefined,
+    keepShared: undefined,
+    shareAnswers: undefined,
+    demo: false,
+    slots: draft.slots.map((s) => ({ ...s, instruction: '' })),
+  }
+}
+
 function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   const uiLanguage = useLanguage()
   const [view, show] = useState<View>('compose')
+  const visiblePage = useRef(view)
+  visiblePage.current = view
   const [visitedWorkspace, setVisitedWorkspace] = useState(reviewOpen)
   const [workspaceBusy, setWorkspaceBusy] = useState(false)
   const [workspacePending, setWorkspacePending] = useState(false)
@@ -377,9 +393,12 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     previousHistory.current = history
   }, [history])
   const [entryPoint, setEntryPoint] = useState<import('./ChatStream').SendOrigin>()
-  const [active, setActive] = useState<Run | null>(null)
-  const [draftReplies, setReplies] = useState<Record<number, string>>({})
-  const pendingReplies = useRef(new Map<number, (value: string | null) => void>())
+  const [multitask, setMultitask] = useState(false)
+  const desk = useTaskSessions()
+  const selectedTask = desk.current
+  const active = selectedTask?.run ?? null
+  const executing = desk.rows.length > 0
+  const draftReplies = selectedTask?.replies ?? {}
   const [message, setMessage] = useState('')
   useEffect(() => {
     setMessage('')
@@ -387,7 +406,12 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   const [review, setReview] = useState<Spec | null>(null)
   const confirmation = useRef<Spec | null>(null)
   confirmation.current = retry?.spec ?? review
-  const finalizeSaved = useRef<(() => void) | undefined>(undefined)
+  const awaitingSave = useRef(new Map<string, { run: Run; finish: () => void }>())
+  function nextUnsaved(remove?: string) {
+    if (remove) awaitingSave.current.delete(remove)
+    unwritten.current = awaitingSave.current.values().next().value?.run
+    setUnsaved(unwritten.current)
+  }
   const viewing = useRef(0)
   // The confirmation can belong to New task or to a follow-up below a result.
   const [allowCorrection, setAllowCorrection] = useState(true)
@@ -404,13 +428,17 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     | undefined
   >(undefined)
   const timer = useRef(0)
-  const controller = useRef<AbortController | null>(null)
-  const running = useRef<Promise<void> | undefined>(undefined)
+  const running = useRef(new Map<string, { cancel: AbortController; done: Promise<void> }>())
+  const starting = useRef<string | undefined>(undefined)
+  const exiting = useRef(false)
   useEffect(() => {
-    window.concentusFlushHistory = async (exiting = false) => {
-      if (exiting) {
-        controller.current?.abort()
-        await running.current
+    window.concentusFlushHistory = async (closing = false) => {
+      if (closing) {
+        exiting.current = true
+        const all = [...running.current.values()]
+        for (const job of all) job.cancel.abort()
+        await Promise.allSettled(all.map((job) => job.done))
+        exiting.current = false
       }
       await flushDrafts()
       return (await flushHistory()) && !unwritten.current
@@ -436,10 +464,11 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   const [flowId, setFlowId] = useState<string>()
   const [undo, setUndo] = useState<ParkedDraft>()
   const [pendingFlow, setPendingFlow] = useState<SavedFlow>()
-  const [unsaved, setUnsaved] = useState<Run>()
+  const [firstUnsaved, setUnsaved] = useState<Run>()
+  const unsaved = (current && awaitingSave.current.get(current.id)?.run) || firstUnsaved
   const unsavedExport = useExportScope(unsaved)
   const unwritten = useRef<Run | undefined>(undefined)
-  const [discardAnswer, askDiscardAnswer] = useState(false)
+  const [discardAnswer, askDiscardAnswer] = useState<Run>()
   const [storageOpen, setStorageOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   useEffect(() => {
@@ -463,7 +492,8 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   const library = useFlowLibrary(notify, clients, draft.slots)
   // Close obsolete details and follow-ups when another window removes a run.
   useEffect(() => {
-    if (!current || active || unsaved?.id === current.id || transient.current.has(current.id)) return
+    if (!current || active || awaitingSave.current.has(current.id) || transient.current.has(current.id))
+      return
     const next = history.find((item) => item.id === current.id)
     if (next) {
       if (sameRun(next, current) || view !== 'results') return
@@ -477,7 +507,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       let disposed = false
       void changeHistory(undefined, false, [next.id]).then(
         (rows) => {
-          if (disposed || ticket !== viewing.current || controller.current) return
+          if (disposed || ticket !== viewing.current) return
           setHistory(rows)
           const row = rows.find((item) => item.id === next.id)
           if (row && !isSummary(row)) setCurrent(row)
@@ -589,7 +619,6 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     setBoardOpen(undefined)
     if (page !== 'workspace') setProjectFiles(undefined)
     if (page === 'workspace') setVisitedWorkspace(true)
-    if (page === 'results' && active) setCurrent(null)
     show(page)
     if (narrow()) setMenu(false)
     if (page !== 'results') window.scrollTo(0, 0)
@@ -677,6 +706,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         setSupportsDiscussions(data.discussions === true)
         setSupportsResume(data.resumeRelay === true)
         setSupportsTeamResume(data.resumeTeam === true)
+        setMultitask(data.taskConcurrency === true)
         setIndependent(data.independent === true)
         setSupportsBlind(data.blindReview === true)
         setAdaptive(data.adaptiveDiscussion === true)
@@ -1063,13 +1093,13 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       )
     }
     if (removal.kind === 'recent') return void removeStoredTask()
-    if (controller.current) return busy()
+    if (running.current.size) return busy()
     void withRunLock(removeStoredTask).catch(busy)
   }
   async function removeStoredTask() {
     if (!removal) return
     askRemoval(undefined)
-    if (unsaved && removal.kind === 'history' && (!removal.run || removal.run.id === unsaved.id))
+    if (unsaved && removal.kind === 'history' && (!removal.run || awaitingSave.current.has(removal.run.id)))
       return notify(t('请先保存或放弃未保存的结果。', 'Save or discard the unsaved result first.'))
     let next: Run[]
     let reopened: Run | undefined
@@ -1163,9 +1193,9 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         t('附件连接已变化，请刷新并重新核对。', 'Attachment routes changed. Refresh and review again.'),
       )
     }
-    if (boardBusy || workspaceBusy)
+    if (!multitask && (boardBusy || workspaceBusy))
       return notify(t('请等待工作区任务结束。', 'Wait for the workspace task to finish.'))
-    if (controller.current) return
+    if (starting.current || exiting.current || (!multitask && running.current.size)) return
     const approvedStamp = spec.limits ? budgetPlan.plan?.stamp : undefined
     if (spec.limits) {
       if (!budgetSupported)
@@ -1188,85 +1218,63 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       return notify(t('连接已变化，请重新核对。', 'Connection changed. Review again.'))
     setRetry(undefined)
     setReview(null)
-    const start = () => {
-      if (controller.current || unwritten.current) return
-      const job = dispatchTask(spec, source, approvedStamp, source ? undefined : backup, pins)
-      running.current = job
-      return job.finally(() => {
-        if (running.current === job) running.current = undefined
-      })
+    if (starting.current || exiting.current || unwritten.current || (!multitask && running.current.size))
+      return
+    if (source && desk.jobs.current.has(source.id)) return
+    const id = crypto.randomUUID()
+    starting.current = id
+    const cancel = new AbortController()
+    const ticket = viewing.current
+    const start = async () => {
+      try {
+        if (cancel.signal.aborted || ticket !== viewing.current) return
+        await dispatchTask(spec, id, cancel, source, approvedStamp, source ? undefined : backup, pins)
+      } finally {
+        if (desk.jobs.current.has(id) && desk.finish(id)) setCurrent(null)
+      }
     }
     try {
-      await withRunLock(start)
+      const done = multitask ? withTaskLock(id, source?.id, start) : withRunLock(start)
+      running.current.set(id, { cancel, done })
+      await done
     } catch (error) {
       notify(
         error instanceof HistoryConflict
           ? t('另一窗口正在执行任务，请稍后再试。', 'A task is running in another window. Try again later.')
           : t('无法确认任务状态，请检查本机存储。', 'Could not verify the task state. Check local storage.'),
       )
+    } finally {
+      running.current.delete(id)
+      if (starting.current === id) starting.current = undefined
     }
   }
   async function dispatchTask(
     spec: Spec,
+    id: string,
+    cancel: AbortController,
     source?: Run,
     approvedStamp?: string,
     backup?: Step,
     pins?: Record<string, string>,
   ) {
-    if (controller.current) return
     const followId = !source && view === 'results' ? current?.id : undefined
     const ephemeral = !source && (followId ? transient.current.has(followId) : temporary)
     const submitted = revisionDraft.current
     setUndo(undefined)
     setMessage('')
-    const cancel = new AbortController()
-    controller.current = cancel
-    setReplies({})
+    const originalFollow = followId ? followDrafts.current.get(followId) : undefined
+    const transport = multitask
+      ? {
+          id,
+          schedule: (schedule: import('./taskSessions').Schedule) => desk.update(id, { schedule }),
+        }
+      : undefined
     const { resume, resumeTeam, thread = source?.thread, ...base } = spec
     // Earlier turns are already in the prompt. Keep the display copy in this browser.
     const { materialCounts, ...wire } = base
     const request: Spec = { ...wire, ...(resume && { resume }), ...(resumeTeam && { resumeTeam }) }
     const comparison = source && comparisonPlan(source)
-    const carried: (Result | undefined)[] = resume
-      ? carriedResults(resume, spec.language)
-      : (comparison?.carried ?? [])
-    if (source && resumeTeam) {
-      for (const { index } of [...resumeTeam.rows, ...(resumeTeam.quiet ?? [])]) {
-        const { inputTokens, outputTokens, ...row } = source.results[index]
-        carried[index] = { ...row, carried: true }
-      }
-    }
-    // Candidate routes stay local. The request above contains only approved participants.
-    const pool = spec.automatic
-      ? source
-        ? source.autoPool
-        : reviewed.current && autoPool(reviewed.current.draft)
-      : undefined
-    // A standalone review retry has one recipient. Keep its correction request
-    // on the wire and the original question in the conversation and history.
-    const reviewRetry =
-      source?.automatic &&
-      source.mode === 'single' &&
-      source.steps.length === 2 &&
-      !spec.automatic &&
-      spec.mode === 'single' &&
-      spec.steps.length === 1 &&
-      spec.steps[0].provider === source.steps[1].provider &&
-      spec.steps[0].model === source.steps[1].model
-    let task: Run = {
-      ...base,
-      ...(reviewRetry && {
-        prompt: source.prompt,
-        correctionChecks: source.correctionChecks,
-        reviewInput: spec.prompt === source.prompt ? 'original' : 'guided',
-      }),
-      ...(pool && { autoPool: pool }),
-      ...(source && { prior: continuationTotals(source) }),
-      ...(thread && { thread: followId ? { ...thread, parentId: followId } : thread }),
-      time: Date.now(),
-      id: crypto.randomUUID(),
-      results: runRows(spec).map((_, i) => carried[i] ?? { status: 'waiting' }),
-    }
+    let task: Run
     const priorRoom =
       followId && !thread
         ? undefined
@@ -1279,6 +1287,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     const submittedPlan = reviewed.current
     try {
       ;[execution] = await Promise.all([import('./taskExecution'), Results.prepare()])
+      task = execution.initialTask(spec, id, submittedPlan?.draft, source, followId)
       const selection = source
         ? source.selection
         : !spec.demo && submittedPlan
@@ -1286,7 +1295,6 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           : undefined
       if (selection?.length === task.steps.length) task.selection = selection
     } catch {
-      controller.current = null
       notify(
         t(
           '对话加载失败，任务未发送。请检查本地服务并刷新。',
@@ -1307,7 +1315,6 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
             cancel.signal,
           )
         } catch (error) {
-          controller.current = null
           return notify((error as Error).message)
         }
       }
@@ -1316,7 +1323,6 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     try {
       privacy = await import('./privacyGate')
       if (!(await privacy.safeToStore(JSON.stringify(task)))) {
-        controller.current = null
         if (!ephemeral) void import('./privacyEvents').then((m) => m.recordPrivacyEvent('blocked'))
         notify(privacy.blockMessage())
         return
@@ -1326,7 +1332,6 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         await prepareHistory()
       }
     } catch {
-      controller.current = null
       notify(
         t(
           '无法打开本地任务记录，任务未发送。请检查本机存储后重试。',
@@ -1336,11 +1341,9 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       return
     }
     if (!spec.demo && privacyRevision() !== routeStamp) {
-      controller.current = null
       return notify(t('连接已变化，请重新核对。', 'Connection changed. Review again.'))
     }
     if (viewing.current !== ticket || cancel.signal.aborted) {
-      controller.current = null
       return
     }
     if (ephemeral) transient.current.add(task.id)
@@ -1351,7 +1354,8 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       : undefined
     setEntryPoint({ id: task.id, parent: followId, box, questionTop })
     setCurrent(null)
-    setActive(task)
+    const pendingReplies = desk.start(task, cancel, ephemeral)
+    const publish = (run: Run) => desk.update(id, { run })
     nav('results')
     // Never dispatch a continuation until its source and the new run ID
     // have been committed together. Also protects clients without Web Locks.
@@ -1374,12 +1378,13 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     try {
       if (!ephemeral) await persist(taskSnapshot(task), true)
     } catch (error) {
-      controller.current = null
-      setActive(null)
+      const foreground = desk.finish(id)
       const saved = readHistory()
       setHistory(saved)
-      setCurrent(source ?? current)
-      nav(view)
+      if (foreground && (viewing.current === ticket + 1 || visiblePage.current === 'results')) {
+        setCurrent(source ?? current)
+        nav(view)
+      }
       if (error instanceof CheckpointLimit)
         return notify(
           t(
@@ -1400,207 +1405,96 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       )
       return
     }
+    starting.current = undefined
     const retire =
       !ephemeral && (source || submitted === revisionDraft.current)
         ? submittedDraft(followId ? 'follow:' + followId : 'compose', task.id, source?.id)
         : undefined
-    // Paint partial text at most once per frame. Never put stream fragments
-    // into the history, even while waiting for an earlier disk commit.
-    let frame = 0
-    let warned = false
-    const protect = privacy.guardReplies()
-    let writing = Promise.resolve()
-    function checkpoint(snapshot: Run) {
-      if (ephemeral) return Promise.resolve(history)
-      // Preserve commit order even when two privacy checks take different times.
-      const saved = writing.then(async () => persist(await protect(snapshot)))
-      writing = saved.then(
-        () => {},
-        () => {},
-      )
-      return saved.catch(() => {
-        if (!warned)
-          notify(t('断点保存失败，请导出重要结果。', 'Checkpoint unavailable. Export any important results.'))
-        warned = true
-        return undefined
-      })
+    const submittedComposer = multitask && !source && !followId && submitted === revisionDraft.current
+    // After checkpointing, New task must never reopen the submitted text or its attachments.
+    if (submittedComposer) {
+      unsent.current = false
+      room.current = ''
+      composeSource.current = undefined
+      setFlowId(undefined)
+      setDraft(emptyComposer)
     }
-    function update(index: number, result: Result) {
-      if (controller.current !== cancel || cancel.signal.aborted || !task.results[index]) return
-      if (result.apiCalls) {
-        const { apiCalls, ...row } = result
-        task = { ...task, apiCalls }
-        result = row
-      }
-      if (result.budget) {
-        const { budget, ...row } = result
-        task = { ...task, budget }
-        result = row
-      }
-      const old = task.results[index]
-      if (result.delta !== undefined) {
-        if (old.status !== 'running' || typeof result.delta !== 'string') return
-        if (!spec.team?.live && (spec.team || spec.mode === 'relay')) return
-        const output = (old.output ?? '') + result.delta
-        task = { ...task, results: task.results.map((r, i) => (i === index ? { ...old, output } : r)) }
-        if (!frame)
-          frame = requestAnimationFrame(() => {
-            frame = 0
-            if (controller.current === cancel && !cancel.signal.aborted) setActive(task)
-          })
+    const outcome = await execution.executeJob({
+      spec,
+      request,
+      task,
+      comparison,
+      cancel,
+      backup,
+      ephemeral,
+      notify,
+      persist,
+      publish,
+      pendingReplies,
+      approvedStamp,
+      materialKey,
+      approval,
+      routeStamp,
+      pins,
+      transport,
+      englishService,
+      discussion: spec.team?.blind
+        ? supportsBlind
+        : adaptive || (!spec.team?.live && supportsDiscussions && !exceedsLegacyCapacity(spec)),
+    })
+    task = outcome.task
+    const { recorded } = outcome
+    if (recorded && !ephemeral) setHistory(recorded)
+    const finishDraft = () => {
+      execution.rememberTask(task)
+      if (task.interrupted) return
+      if (source) {
+        const restored = retire?.()
+        if (restored?.startsWith('compose:')) setParked((all) => all.filter((p) => p.key !== restored))
+        if (restored?.startsWith('follow:')) followDrafts.current.delete(restored.slice(7))
+        if (restored === 'compose') unsent.current = false
         return
       }
-      // Accounting frames update an admitted call without replacing its draft.
-      if (result.status === 'running' && old.status === 'running') result = { ...old, ...result }
-      // A large continuation only transports the excerpts the reviewer sees.
-      // The full source was checked under the history lock before dispatch.
-      if (result.carried && old.carried && result.status === 'done' && old.output !== undefined)
-        result = { ...result, output: old.output }
-      task = { ...task, results: task.results.map((r, i) => (i === index ? result : r)) }
-      setActive(task)
-      if (
-        !result.carried &&
-        (result.status === 'done' ||
-          result.status === 'error' ||
-          // A provider can bill an uncapped request before any answer arrives.
-          // Dispatch and accounting updates are durable, never streaming deltas.
-          (result.status === 'running' && !task.demo) ||
-          (result.status === 'skipped' && result.attempted))
-      )
-        void checkpoint(taskSnapshot(task))
-    }
-    function handoff(index: number, webPrompt: string) {
-      return new Promise<string | null>((resolve, reject) => {
-        const { signal } = cancel
-        signal.throwIfAborted()
-        function abort() {
-          pendingReplies.current.delete(index)
-          reject(signal.reason)
-        }
-        signal.addEventListener('abort', abort, { once: true })
-        pendingReplies.current.set(index, (value) => {
-          pendingReplies.current.delete(index)
-          signal.removeEventListener('abort', abort)
-          resolve(value)
-        })
-        update(index, { ...task.results[index], status: 'handoff', webPrompt })
-      })
-    }
-    try {
-      const originalIndex = (i: number) => comparison?.remaining[i] ?? i
-      await execution.runMixed(
-        comparison ? comparisonRequest(spec, comparison.remaining) : request,
-        cancel.signal,
-        (index, row) => update(originalIndex(index), row),
-        (s, signal, update, reply) =>
-          execution.stream(s, signal, update, reply, approvedStamp, materialKey, approval, routeStamp, pins),
-        (index, prompt) => handoff(originalIndex(index), prompt),
-        spec.team?.blind
-          ? supportsBlind
-          : adaptive || (!spec.team?.live && supportsDiscussions && !exceedsLegacyCapacity(spec)),
-        englishService,
-      )
-      const correction = execution.correctionRequest(spec, task.results[0], backup)
-      if (correction && !cancel.signal.aborted) {
-        // Keep both calls and both usage records. Only the new, independently
-        // constructed single request leaves this browser. No recursive retry.
-        const first = task.results[0]
-        task = {
-          ...task,
-          correctionChecks: execution.checkAnswer(spec.prompt, first.output ?? '').failed,
-          reviewInput: correction.prompt === spec.prompt ? 'original' : 'guided',
-          steps: [...task.steps, ...correction.steps],
-          results: [first, { status: 'waiting' }],
-        }
-        setActive(task)
-        if (!(await checkpoint(taskSnapshot(task))))
-          throw Error(
-            t('无法保存复核记录，未发起额外调用。', 'Could not save the review. No extra call was made.'),
-          )
-        cancel.signal.throwIfAborted()
-        await execution.stream(
-          correction,
-          cancel.signal,
-          (_, row) => update(1, row),
-          undefined,
-          undefined,
-          undefined,
-          approval,
-          routeStamp,
-          pins,
-        )
+      if (followId) {
+        if (followDrafts.current.get(followId) === originalFollow) forgetFollowUp(followId, true)
+      } else if (submitted === revisionDraft.current) {
+        unsent.current = false
+        releaseDraft('compose')
       }
-    } catch (e) {
-      const error = cancel.signal.aborted ? t('已手动停止。', 'Stopped manually.') : (e as Error).message
-      task = {
-        ...task,
-        results: taskSnapshot(task).results.map((r, i) =>
-          ['running', 'waiting', 'handoff'].includes(task.results[i].status)
-            ? {
-                ...r,
-                status: cancel.signal.aborted ? 'stopped' : 'error',
-                ...(task.results[i].output &&
-                  isCloud(runRows(task)[i].provider) && { output: task.results[i].output }),
-                error,
-              }
-            : r,
-        ),
-      }
-    } finally {
-      if (frame) cancelAnimationFrame(frame)
-      cancel.abort()
-      pendingReplies.current.clear()
-      setReplies({})
-      await writing
-      task = ephemeral ? taskSnapshot(task) : await protect(taskSnapshot(task))
-      execution.recordDispatch(task)
-      const recorded = await checkpoint(task)
-      controller.current = null
-      if (recorded && !ephemeral) setHistory(recorded)
-      unwritten.current = recorded ? undefined : await protect(task)
-      setUnsaved(unwritten.current)
-      const finishDraft = () => {
-        execution.rememberTask(task)
-        if (task.interrupted) return
-        if (source) {
-          const restored = retire?.()
-          if (restored?.startsWith('compose:')) setParked((all) => all.filter((p) => p.key !== restored))
-          if (restored?.startsWith('follow:')) followDrafts.current.delete(restored.slice(7))
-          if (restored === 'compose') unsent.current = false
-          return
-        }
-        if (followId) forgetFollowUp(followId, true)
-        else if (submitted === revisionDraft.current) {
-          unsent.current = false
-          releaseDraft('compose')
-        }
-      }
-      if (ephemeral) {
-        setTemporaryRuns((old) => [...old, task])
-        if (followId) followDrafts.current.delete(followId)
-        else if (submitted === revisionDraft.current) {
-          unsent.current = false
-          setDraft((old) => ({
-            ...old,
-            prompt: '',
-            materials: undefined,
-            turns: undefined,
-            answerSelection: undefined,
-            excludedRounds: undefined,
-            keepShared: undefined,
-            shareAnswers: undefined,
-          }))
-        }
-      } else if (recorded) finishDraft()
-      finalizeSaved.current = recorded ? undefined : finishDraft
-      setCurrent(task)
-      setActive(null)
-      if (!spec.demo && spec.steps.some((s) => category(s.provider) !== '本机客户端')) void refresh()
     }
+    if (ephemeral) {
+      setTemporaryRuns((old) => [...old, task])
+      if (followId) {
+        if (followDrafts.current.get(followId) === originalFollow) followDrafts.current.delete(followId)
+      } else if (!submittedComposer && submitted === revisionDraft.current) {
+        unsent.current = false
+        setDraft((old) => ({
+          ...old,
+          prompt: '',
+          materials: undefined,
+          turns: undefined,
+          answerSelection: undefined,
+          excludedRounds: undefined,
+          keepShared: undefined,
+          shareAnswers: undefined,
+        }))
+      }
+    } else if (recorded) finishDraft()
+    else {
+      awaitingSave.current.set(id, { run: task, finish: finishDraft })
+      nextUnsaved()
+    }
+    if (desk.finish(id, !ephemeral)) setCurrent(task)
+    if (!spec.demo && spec.steps.some((s) => category(s.provider) !== '本机客户端')) void refresh()
   }
   function start(draft: Draft, patch: (change: Partial<Draft>) => void, copy?: Spec) {
     if (unwritten.current) return notify(t('请先处理未保存的回答。', 'Resolve the unsaved answer first.'))
-    if (controller.current || (!copy && (review || document.querySelector('dialog[open]')))) return
+    if (
+      starting.current ||
+      (!multitask && running.current.size) ||
+      (!copy && (review || document.querySelector('dialog[open]')))
+    )
+      return
     const previous = copy ? reviewed.current : undefined
     if (copy && draft.materials?.length && previewKey.current !== currentKey.current) {
       setReview(null)
@@ -2034,7 +1928,15 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     () => (!active && current && view === 'results' ? continueThread(current, display, t) : undefined),
     [active, current, uiLanguage, view],
   )
-  const interrupted = history.find((task) => task.interrupted && !task.resumedBy)
+  const liveIds = multitask ? desk.rows.map((job) => job.run.id).join(',') : ''
+  const hiddenRuns = useMemo(() => new Set(liveIds.split(',').filter(Boolean)), [liveIds])
+  const pastRuns = useMemo(
+    () => (hiddenRuns.size ? history.filter((r) => !hiddenRuns.has(r.id)) : history),
+    [history, hiddenRuns],
+  )
+  const interrupted = history.find(
+    (task) => !desk.jobs.current.has(task.id) && task.interrupted && !task.resumedBy,
+  )
   const only = review?.steps.filter((s) => !missing.includes(s)) || []
   function useOnlineMembers(replacement = 0) {
     const source = reviewed.current
@@ -2131,7 +2033,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     </p>
   ) : null
   async function acceptReview(run: Run) {
-    if (controller.current || current !== run || run.resumedBy || run.id === unsaved?.id) return
+    if (active || current !== run || run.resumedBy || awaitingSave.current.has(run.id)) return
     const accepted: Run = { ...run, acceptedReview: true }
     if (transient.current.has(run.id)) {
       setTemporaryRuns((rows) => rows.map((r) => (r === run ? accepted : r)))
@@ -2157,9 +2059,17 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     }
     setCurrent((shown) => (shown === run ? accepted : shown))
   }
+  function openLive(id: string) {
+    if (!desk.jobs.current.has(id)) return
+    desk.show(id)
+    setEntryPoint(undefined)
+    setCurrent(null)
+    nav('results')
+  }
   async function openRun(run: Run) {
-    if (run.id === unsaved?.id) run = unsaved
-    if (active)
+    if (desk.jobs.current.has(run.id)) return openLive(run.id)
+    run = awaitingSave.current.get(run.id)?.run ?? run
+    if (!multitask && active)
       return notify(
         t(
           '任务执行中，结束后可查看历史详情。',
@@ -2170,7 +2080,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       const ticket = ++viewing.current
       try {
         const loaded = await changeHistory(undefined, false, [run.id])
-        if (viewing.current !== ticket || controller.current) return
+        if (viewing.current !== ticket) return
         setHistory(loaded)
         const item = loaded.find((r) => r.id === run.id)
         if (!item || !sameRun(item, run)) throw new HistoryConflict()
@@ -2188,6 +2098,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       const saved = portableDraft(readLocalDraft('follow:' + run.id), sources)
       if (saved?.prompt.trim()) followDrafts.current.set(run.id, saved)
     }
+    desk.show()
     setCurrent(run)
     nav('results')
   }
@@ -2263,31 +2174,23 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
             (flow.id.startsWith('recent:') ? systemText(flow.name) : flow.name) +
             t('」', '”'),
     )
-    setUndo(previous)
+    setUndo(!multitask || hasContent(previous.draft) ? previous : undefined)
   }
   function newTask() {
     if (
       view !== 'compose' &&
-      (unsent.current || view === 'guide' || view === 'connect' || view === 'workspace')
+      (unsent.current || (!multitask && (view === 'guide' || view === 'connect' || view === 'workspace')))
     )
       return nav('compose')
     const roomId = room.current
+    const undoable = !multitask || unsent.current || !!roomId
     const previous = parkCurrent()
     setComposerKey('compose:' + crypto.randomUUID())
-    replaceDraft({
-      ...draft,
-      missingCards: undefined,
-      materials: undefined,
-      prompt: '',
-      turns: undefined,
-      answerSelection: undefined,
-      excludedRounds: undefined,
-      keepShared: undefined,
-      shareAnswers: undefined,
-      demo: false,
-      slots: draft.slots.map((s) => ({ ...s, instruction: '' })),
-    })
-    if (draft.prompt || draft.demo || draft.turns || draft.materials?.length || flowId || roomId) {
+    replaceDraft(emptyComposer(draft))
+    if (
+      undoable &&
+      (draft.prompt || draft.demo || draft.turns || draft.materials?.length || flowId || roomId)
+    ) {
       notify(t('已新建任务', 'New task created'))
       setUndo(previous)
     } else if (undo) {
@@ -2304,10 +2207,8 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         return retainedHistory(recordTask(all, unsaved))
       })
       setHistory(saved)
-      unwritten.current = undefined
-      finalizeSaved.current?.()
-      finalizeSaved.current = undefined
-      setUnsaved(undefined)
+      awaitingSave.current.get(unsaved.id)?.finish()
+      nextUnsaved(unsaved.id)
       notify(t('回答已保存，未重新调用模型。', 'Answer saved without another model call.'))
     } catch (error) {
       notify(
@@ -2345,7 +2246,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   }
   function project(pick: boolean, decision?: string) {
     if (transientView) return privateBoundary()
-    if (active || workspaceBusy || workspacePending || boardBusy || !hasWorkspace)
+    if ((!multitask && (executing || workspaceBusy || boardBusy)) || workspacePending || !hasWorkspace)
       return notify(
         t(
           '请先连接工作区并处理正在运行或待确认的任务。',
@@ -2391,14 +2292,16 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     )
   }
   const items: WorkItem[] = []
-  const disabled = !!(active || workspaceBusy || boardBusy)
+  const disabled = !!(!multitask && (executing || workspaceBusy || boardBusy))
   const ordinaryFollow = [...followDrafts.current].filter(
     ([id, d]) => !transient.current.has(id) && hasContent(d),
   )
   const liveTemporary = temporaryRuns.find((x) => current?.id === x.id) ?? temporaryRuns.at(-1)
   const composing = !!(temporary || unsent.current) && hasContent(draft)
-  const activeInput = Object.values(draftReplies).some((text) => text.trim())
-  const previousRun = activeInput && active
+  const manual = desk.rows.filter((job) =>
+    Object.entries(job.replies).some(([index, text]) => job.pending.has(Number(index)) && text.trim()),
+  )
+  const activeInput = manual.length > 0
   function go(page: View) {
     nav(page)
   }
@@ -2441,17 +2344,24 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         }
       },
     })
-  if (unsaved)
+  for (const { run: unsaved } of awaitingSave.current.values())
     items.push({
       key: 'unsaved:' + unsaved.id,
       label: t('未保存的回答', 'Unsaved result'),
       run: unsaved,
       disabled,
       open: () => void openRun(unsaved),
-      discard: () => askDiscardAnswer(true),
+      discard: () => askDiscardAnswer(unsaved),
     })
-  if (previousRun)
-    items.push({ key: 'manual', label: t('待回填回复', 'Manual reply'), open: () => go('results') })
+  for (const job of manual)
+    items.push({
+      key: 'manual:' + job.run.id,
+      label: t('待回填回复', 'Manual reply'),
+      open: () => {
+        setPendingOpen(false)
+        openLive(job.run.id)
+      },
+    })
   for (const run of temporaryRuns) {
     items.push({
       key: 'temporary:' + run.id,
@@ -2501,36 +2411,52 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       },
     })
   }
-  if (workspacePending)
+  const tabs = workspaceDraft?.tabs
+  if (workspacePending && !tabs?.some((tab) => tab.pending))
     items.push({
       key: 'proposal',
       label: t('工作区待审方案', 'Workspace review'),
       open: () => go('workspace'),
     })
-  if (workspaceDraft)
-    for (const type of ['task', 'memory'] as const) {
-      if (!workspaceDraft[type]) continue
+  for (const work of tabs ?? (workspaceDraft ? [workspaceDraft] : [])) {
+    const tab = tabs?.find((item) => item === work)
+    const suffix = tab && tabs!.length > 1 ? ' · ' + tab.slot : ''
+    const pending = tab?.pending ?? workspacePending
+    if (tab?.pending)
       items.push({
-        key: 'workspace:' + type,
-        label:
-          type === 'task'
-            ? t('工作区输入与文件选择', 'Workspace input and files')
-            : t('项目记忆草稿', 'Project notes'),
+        key: 'proposal:' + tab.slot,
+        label: t('工作区待审方案', 'Workspace review') + suffix,
         open: () => {
+          tab.activate()
           go('workspace')
-          workspaceDraft.open(type)
+        },
+      })
+    for (const type of ['task', 'memory'] as const) {
+      if (!work[type]) continue
+      items.push({
+        key: 'workspace:' + type + (tab ? ':' + tab.slot : ''),
+        label:
+          (type === 'task'
+            ? t('工作区输入与文件选择', 'Workspace input and files')
+            : t('项目记忆草稿', 'Project notes')) + suffix,
+        open: () => {
+          tab?.activate()
+          go('workspace')
+          work.open(type)
         },
         disabled,
-        text: () => workspaceDraft.text(type),
+        text: () => work.text(type),
         recovery:
-          type === 'task' ? { id: 'workspace:' + workspaceDraft.key, materials: workspaceDraft.files } : {},
-        discard: workspacePending ? undefined : () => workspaceDraft.remove(type),
+          type === 'task' ? { id: work.draftId ?? 'workspace:' + work.key, materials: work.files } : {},
+        discard: pending ? undefined : () => work.remove(type),
       })
     }
+  }
   for (const key of boardKeys) {
     const task = key.startsWith('task:')
     const roomKey = task ? key.slice(5) : undefined
-    const attached = !task && key === workspaceDraft?.key
+    const tab = tabs?.find((item) => item.key === key)
+    const attached = !task && (!!tab || key === workspaceDraft?.key)
     items.push({
       key: 'board:' + key,
       label: task ? t('任务留言', 'Task board draft') : t('项目留言', 'Project board draft'),
@@ -2556,7 +2482,9 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         : attached
           ? () => {
               go('workspace')
-              workspaceDraft?.open('board')
+              tab?.activate()
+              if (tab) tab.open('board')
+              else workspaceDraft?.open('board')
             }
           : undefined,
       discard: () => writeBoardDraft(key),
@@ -2566,7 +2494,11 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   for (const key of savedKeys) {
     if (known.has(key) || key === composerKey) continue
     if (key.startsWith('workspace:conflict:')) {
-      if (workspaceDraft?.key && key.startsWith('workspace:conflict:' + workspaceDraft.key + ':'))
+      if (
+        (tabs ?? (workspaceDraft ? [workspaceDraft] : [])).some(
+          (work) => work.key && key.startsWith('workspace:conflict:' + work.key + ':'),
+        )
+      )
         items.push({ key, label: t('工作区草稿副本', 'Workspace draft copy'), stored: true })
       continue
     }
@@ -2656,7 +2588,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
             'Original board reopened without linking the current task.',
           )}
           draft=""
-          busy={!!active || workspaceBusy || workspacePending}
+          busy={(!multitask && (executing || workspaceBusy)) || workspacePending}
           onBusy={setBoardBusy}
           onUse={() => {}}
           close={() => setPreviousBoard(undefined)}
@@ -2680,7 +2612,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
               : undefined
           }
           draft={boardDraft.prompt}
-          busy={!!active || workspaceBusy || workspacePending}
+          busy={(!multitask && (executing || workspaceBusy)) || workspacePending}
           onBusy={setBoardBusy}
           onUse={useNote}
           onDecision={(text) => project(false, text)}
@@ -2705,6 +2637,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           <strong>{t('最新进度未能保存', 'Latest result not saved')}</strong>
           <button className="text" onClick={() => openRun(unsaved)}>
             {t('查看', 'View')}
+            {awaitingSave.current.size > 1 && ' · ' + question(unsaved).slice(0, 24)}
           </button>
           <button className="text" disabled={saving} onClick={() => void saveAgain()}>
             {t('重试保存', 'Retry save')}
@@ -2725,15 +2658,15 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           <button className="text" onClick={() => setStorageOpen(true)}>
             {t('管理存储', 'Manage storage')}
           </button>
-          <button className="text" disabled={saving} onClick={() => askDiscardAnswer(true)}>
+          <button className="text" disabled={saving} onClick={() => askDiscardAnswer(unsaved)}>
             {t('放弃', 'Discard')}
           </button>
         </section>
       )}
-      {discardAnswer && unsaved && (
+      {discardAnswer && (
         <Modal
           title={t('放弃未保存的回答？', 'Discard unsaved answer?')}
-          close={() => askDiscardAnswer(false)}
+          close={() => askDiscardAnswer(undefined)}
         >
           <p>
             {t(
@@ -2742,18 +2675,16 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
             )}
           </p>
           <div className="actions">
-            <button className="outline" onClick={() => askDiscardAnswer(false)}>
+            <button className="outline" onClick={() => askDiscardAnswer(undefined)}>
               {t('取消', 'Cancel')}
             </button>
             <button
               className="danger"
               onClick={() => {
-                askDiscardAnswer(false)
-                unwritten.current = undefined
-                discardUnsavedHistory()
-                finalizeSaved.current = undefined
-                setUnsaved(undefined)
-                if (current?.id === unsaved.id) {
+                askDiscardAnswer(undefined)
+                nextUnsaved(discardAnswer.id)
+                if (!awaitingSave.current.size) discardUnsavedHistory()
+                if (current?.id === discardAnswer.id) {
                   setCurrent(null)
                   nav('history')
                 }
@@ -2769,7 +2700,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           <LocalStoragePanel
             runs={history}
             changed={setHistory}
-            busy={!!active || saving}
+            busy={executing || saving || awaitingSave.current.size > 1}
             protectedId={unsaved?.id}
           />
         </Modal>
@@ -2796,7 +2727,8 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
               clients={clients}
               items={catalog?.items}
               previewSupported={previewSupported && budgetSupported}
-              busy={!!active}
+              multitask={multitask}
+              busy={!multitask && executing}
               onBusy={setWorkspaceBusy}
               onPending={setWorkspacePending}
               onDraft={setWorkspaceDraft}
@@ -2842,7 +2774,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           start={() => start(draft, patch)}
           saveFlow={() => library.saveFlow(draft, selectedFlow, (f) => setFlowId(f.id))}
           connect={connect}
-          busy={!!active || workspaceBusy}
+          busy={!multitask && (executing || workspaceBusy)}
           notify={notify}
           outdated={!!online && !supportsWorkflows}
         />
@@ -2872,7 +2804,8 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       {view === 'guide' && <Guide connect={() => connect()} demo={demo} />}
       {view === 'history' && (
         <History
-          runs={history}
+          runs={pastRuns}
+          hidden={hiddenRuns}
           remove={(run) => askRemoval({ kind: 'history', run })}
           create={newTask}
           select={openRun}
@@ -2883,7 +2816,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           entryPoint={entryPoint?.id === result.id ? entryPoint : undefined}
           run={result}
           temporary={transientView}
-          unsaved={result.id === unsaved?.id}
+          unsaved={awaitingSave.current.has(result.id)}
           resumeProps={{
             clients,
             native: supportsResume,
@@ -2902,9 +2835,19 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           drafts={draftReplies}
           setDraft={(index, value) => {
             draftChanged()
-            setReplies((old) => ({ ...old, [index]: value }))
+            const live = desk.jobs.current.get(result.id)
+            if (live) desk.update(result.id, { replies: { ...live.replies, [index]: value } })
           }}
-          submit={(index, value) => pendingReplies.current.get(index)?.(value)}
+          submit={(index, value) => {
+            const job = desk.jobs.current.get(result.id)
+            const send = job?.pending.get(index)
+            if (!job || !send) return
+            const replies = { ...job.replies }
+            delete replies[index]
+            send(value)
+            desk.update(result.id, { replies })
+          }}
+          queued={selectedTask?.schedule?.state === 'queued' ? selectedTask.schedule.position : undefined}
           active={!!active}
           acceptReview={() => void acceptReview(result)}
           edit={() => edit(result)}
@@ -2919,7 +2862,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
               <FollowUp
                 turns={nextTurns}
                 onPending={setPendingFollowUp}
-                stop={active ? () => controller.current?.abort() : undefined}
+                stop={active ? () => desk.stop(result.id) : undefined}
                 key={'follow-' + result.id + '-' + followRefresh}
                 openBoard={showBoard}
                 openProject={(pick) => project(pick)}
@@ -2942,7 +2885,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
                 start={start}
                 saveFlow={(next) => (transientView ? privateBoundary() : library.saveFlow(next))}
                 connect={connect}
-                busy={!!active || workspaceBusy}
+                busy={!!active || (!multitask && workspaceBusy)}
                 notify={notify}
                 outdated={!!online && !supportsWorkflows}
               />
@@ -3089,6 +3032,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       }
       temporaryDraft={
         !!(
+          desk.rows.some((job) => job.temporary) ||
           (composing && temporary) ||
           (pendingFollowUp && transientView) ||
           parked.some((p) => p.temporary) ||
@@ -3097,7 +3041,22 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       }
       manageStorage={() => setStorageOpen(true)}
       workspacePending={workspacePending}
-      active={!!active}
+      active={executing}
+      taskDesk={
+        multitask
+          ? {
+              rows: desk.rows,
+              selected: view === 'results' ? result?.id : undefined,
+              recent: desk.recent.flatMap((id) => {
+                const row = awaitingSave.current.get(id)?.run ?? history.find((r) => r.id === id)
+                return row ? [row] : []
+              }),
+              clear: desk.clear,
+              open: openRun,
+              stop: desk.stop,
+            }
+          : undefined
+      }
       workspaceBusy={workspaceBusy || boardBusy}
       toggle={() => {
         try {
@@ -3110,7 +3069,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       nav={(page) =>
         page === 'connect' ? connect(undefined, true) : page === 'compose' ? newTask() : nav(page)
       }
-      history={history}
+      history={pastRuns}
       openRun={openRun}
       removeRun={(run) => askRemoval({ kind: 'history', run })}
       removeRecent={(flow) => askRemoval({ kind: 'recent', flow })}

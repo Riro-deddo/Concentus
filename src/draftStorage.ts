@@ -265,7 +265,7 @@ export function useDraftPreference() {
 }
 export function reviewOpen() {
   try {
-    return !!sessionStorage.getItem('concentus:review')
+    return Object.keys(sessionStorage).some((key) => /^concentus:review(?::[2-8])?$/.test(key))
   } catch {
     return false
   }

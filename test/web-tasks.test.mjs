@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { execute, validate } from '../server/engine.mjs'
 import { runMixed } from '../shared/web-tasks.mjs'
+import { manualReply } from '../shared/live-policy.mjs'
 
 const spec = (mode, ...providers) => ({
   mode,
@@ -11,6 +12,22 @@ const spec = (mode, ...providers) => ({
 })
 const done = (output) => ({ status: 'done', output })
 const blocked = () => assert.fail('Unexpected dispatch')
+
+test('manual discussion checks the submitted reply after trimming while retaining inner code indentation', () => {
+  const run = {
+    team: { live: true, rounds: 1, independent: true, callBudget: 6 },
+    steps: [{}, {}],
+    results: [done('agenda'), done('建议周五发布'), done('if ok:\n  run()')],
+  }
+  for (const raw of ['  建议周五发布', '建议周五发布\n', '\n建议周五发布。  ']) {
+    assert.equal(manualReply(raw, run, 4).repeated, true)
+    assert.equal(manualReply(raw, run, 2).repeated, false)
+    assert.equal(manualReply(raw, run, 5).repeated, false)
+  }
+  assert.equal(manualReply(' if ok:\r\n  run()\n', run, 4).repeated, true)
+  assert.equal(manualReply('if ok:\n    run()', run, 4).repeated, false)
+  assert.equal(manualReply('  新发言  ', run, 4).text, '新发言')
+})
 
 function start(task, stream = blocked, handoff = blocked, supportsDiscussions) {
   const controller = new AbortController()

@@ -2,6 +2,8 @@ import { createServer } from 'node:http'
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { execute, validate } from './engine.mjs'
+import { createTaskPool } from './task-pool.mjs'
+import { taskStreams } from './task-streams.mjs'
 import { catalogOffer, createTaskBudget, prepareTaskBudget, reviewedQuote } from './task-budget.mjs'
 import { maxTeamBytes } from '../shared/team-checkpoint.mjs'
 import { createConnections } from './connections.mjs'
@@ -114,10 +116,14 @@ export function createApp(
   const prepareAttempt = apiAttempts(clients)
   const pending = new Map()
   const workspace = createWorkspace(clients, resources, dataDir, { canPark: !!desktopKey })
-  let busy = false,
+  const pool = createTaskPool({ resources, dataDir })
+  const streams = taskStreams(pool)
+  let exclusive = false,
+    workspaceCount = 0,
     probing,
     forcing,
     lastLogin = 0
+  const busy = () => exclusive || workspaceCount > 0 || streams.busy() || pool.busy()
   const boards =
     dataDir &&
     createBoardService({
@@ -125,15 +131,15 @@ export function createApp(
       dataDir,
       resolve: workspace.boardProject,
       acquire() {
-        if (busy || updates?.installing() || setup?.busy() || clients.loginPending?.()) return
-        busy = true
+        if (busy() || updates?.installing() || setup?.busy() || clients.loginPending?.()) return
+        exclusive = true
         return () => {
-          busy = false
+          exclusive = false
         }
       },
     })
   async function snapshot(force = false, manual = false, progress, only) {
-    if (!busy && !manual && !updates?.installing()) clients.retryLogin?.()
+    if (!busy() && !manual && !updates?.installing()) clients.retryLogin?.()
     const read = async () => {
       const refresh =
         !only && manual && library?.discoverAccounts?.()
@@ -142,7 +148,7 @@ export function createApp(
       if (refresh && !clients.supportsScanProgress) await refresh()
       return clients.discover(
         force,
-        manual && !busy,
+        manual && !busy(),
         progress,
         clients.supportsScanProgress ? refresh : undefined,
         only,
@@ -200,6 +206,7 @@ export function createApp(
     ...(desktopKey && { desktop: true }),
     ...(updates && { desktopUpdates: true }),
     workflows: true,
+    taskConcurrency: true,
     workspace: true,
     workspaceTeam: true,
     workspaceSpeed: true,
@@ -302,6 +309,7 @@ export function createApp(
     if (desktopKey && method === 'GET' && url === '/api/health')
       return json(200, { desktop: true, status: 'ok' })
     if (method === 'GET' && url === '/api/status') return json(200, { status: 'ok' })
+    if (method === 'GET' && url === '/api/concurrency') return json(200, pool.snapshot())
     if (library && method === 'GET' && url === '/api/publisher-icons') return json(200, library.images())
     if (library && method === 'GET' && url === '/api/catalog') return json(200, library.snapshot())
     if (method === 'GET' && url === '/api/network-activity') {
@@ -334,6 +342,9 @@ export function createApp(
       method !== 'POST' ||
       ![
         ...taskPaths,
+        '/api/concurrency',
+        '/api/task-events',
+        '/api/task-cancel',
         '/api/reply',
         '/api/connection-plan',
         '/api/privacy-check',
@@ -355,9 +366,28 @@ export function createApp(
     if (headers.origin !== 'http://' + host || headers['content-type']?.split(';')[0] !== 'application/json')
       return json(403, { error: '来源或内容类型不正确。' })
 
-    let body, spec, budget, checkMaterials, attempt
+    let body, spec, budget, checkMaterials, checkCatalog, attempt
     try {
       body = await readBody(req, url)
+      if (url === '/api/task-events' || url === '/api/task-cancel') {
+        const key = body?.channel
+        if (url === '/api/task-cancel') {
+          streams.cancel(key)
+          return json(200, { ok: true })
+        }
+        if (res.destroyed) return
+        const batch = await streams.read(key, body?.received)
+        if (res.destroyed) return
+        return batch ? json(200, batch) : json(409, { error: '任务已结束，请检查执行记录。' })
+      }
+      if (url === '/api/concurrency') {
+        if (updates?.installing()) return json(409, { error: 'Concentus is restarting.' })
+        try {
+          return json(200, pool.configure(body))
+        } catch {
+          return json(400, { error: '无法保存并发上限，请刷新后重试。' })
+        }
+      }
       if (url === '/api/connection-plan') {
         // Only route metadata is needed here. No prompt, saved replies or materials.
         const { steps, language, limits, tokenLimit, apiApproval } = body
@@ -481,9 +511,12 @@ export function createApp(
         } else {
           if (body.catalogPins) {
             const check = reviewedQuote(clients.quote, body.catalogPins, spec.language)
-            for (const step of spec.steps.slice(spec.resume?.length ?? 0))
-              if (step.provider === 'openrouter' && Object.hasOwn(body.catalogPins, step.model))
-                check(step.model)
+            checkCatalog = () => {
+              for (const step of spec.steps.slice(spec.resume?.length ?? 0))
+                if (step.provider === 'openrouter' && Object.hasOwn(body.catalogPins, step.model))
+                  check(step.model)
+            }
+            checkCatalog()
           }
           if ((url === '/api/resume-relay') !== !!spec.resume) throw Error('请指定待恢复的接力。')
           if ((url === '/api/resume-team') !== !!spec.resumeTeam)
@@ -501,9 +534,9 @@ export function createApp(
     }
     if (updates && url === '/api/updates') {
       try {
-        const review = !busy && workspace.hasPending()
+        const review = !busy() && workspace.hasPending()
         const signingIn = clients.loginPending?.()
-        const status = updates.request(body, busy || review || !!setup?.busy() || signingIn)
+        const status = updates.request(body, busy() || review || !!setup?.busy() || signingIn)
         const reason = review ? 'review' : signingIn ? 'login' : undefined
         return json(200, reason && status.error === 'busy' ? { ...status, error: reason } : status)
       } catch {
@@ -520,7 +553,7 @@ export function createApp(
         const reply = await clients.configureApi(
           networkId,
           body,
-          busy || updates?.installing(),
+          busy() || updates?.installing(),
           controller.signal,
         )
         if (res.destroyed) return
@@ -574,7 +607,7 @@ export function createApp(
     if (url === '/api/clients/setup') {
       try {
         const code =
-          (busy || clients.loginPending?.()) && body?.action !== 'cancel'
+          (busy() || clients.loginPending?.()) && body?.action !== 'cancel'
             ? 409
             : await setup.request(body, (force) => clients.discover(force))
         if (code === 200) return json(code, { ok: true })
@@ -586,8 +619,8 @@ export function createApp(
     if (url === '/api/qwen-login' || url === '/api/browser-login') {
       const browser = url === '/api/browser-login'
       const switching = browser || body?.action !== 'open'
-      if (switching && busy) return json(409, { error: '本机正在处理其他请求，请稍后再试。' })
-      if (switching) busy = true
+      if (switching && busy()) return json(409, { error: '本机正在处理其他请求，请稍后再试。' })
+      if (switching) exclusive = true
       try {
         const code = await (browser ? clients.browserLogin(body) : clients.qwenLogin(body)).catch(() => 503)
         if (code === 409) return json(code, { error: '本机正在处理其他请求，请稍后再试。' })
@@ -597,23 +630,23 @@ export function createApp(
           code === 200 ? { ok: true } : { error: '无法启动登录，请检查客户端和终端是否可用。' },
         )
       } finally {
-        if (switching) busy = false
+        if (switching) exclusive = false
       }
     }
     if (url === '/api/login') {
-      if (busy) return json(409, { error: '本机正在处理其他请求，请稍后再试。' })
+      if (busy()) return json(409, { error: '本机正在处理其他请求，请稍后再试。' })
       if (typeof body?.provider !== 'string' || Object.keys(body).length !== 1)
         return json(400, { error: '此来源不支持客户端登录。' })
       if (Date.now() - lastLogin < 3000) return json(429, { error: '请稍后再试。' })
       lastLogin = Date.now()
-      busy = true
+      exclusive = true
       try {
         const target = await clients.openLogin(body?.provider)
         return json(200, { ok: true, ...(target === 'terminal' && { terminal: true }) })
       } catch {
         return json(400, { error: '无法启动登录，请检查客户端和终端是否可用。' })
       } finally {
-        busy = false
+        exclusive = false
       }
     }
 
@@ -634,16 +667,44 @@ export function createApp(
         return json(400, { error: e instanceof ConnectionError ? e.message : '无法更新模型库。' })
       }
     }
-    if (busy) return json(409, { error: '本机正在处理其他请求，请稍后再试。' })
+    const channel = body?.taskRunId !== undefined || body?.taskChannel !== undefined
+    const concurrent = spec && channel
+    if (exclusive || (!concurrent && url !== '/api/workspace' && busy()))
+      return json(409, { error: '本机正在处理其他请求，请稍后再试。' })
+    function register(run) {
+      const status = streams.open(body, run)
+      if (status !== 200)
+        return json(status, {
+          error:
+            body.language === 'en'
+              ? 'This task is already active or the queue is full. Try again later.'
+              : '任务已在运行或队列已满，请稍后重试。',
+        })
+      return json(200, { accepted: true })
+    }
     if (url === '/api/workspace') {
+      const stream = ['develop', 'develop-v2'].includes(body?.action) && body.stream === true
+      if (stream && channel) {
+        // Use short reads here too. Six long workspace connections could
+        // otherwise block Stop, reconciliation and ordinary task updates.
+        const { taskRunId, taskChannel, ...request } = body
+        return register(async ({ signal, emit }) => {
+          try {
+            const result = await workspace.handle(request, signal, (progress) => emit({ progress }))
+            return { result }
+          } catch (error) {
+            return { error: workspace.message(error, request.language) }
+          }
+        })
+      }
       // Warming local weights does not take the task lock or delay Run.
       const warm = body?.action === 'warm' || body?.action === 'preview'
-      if (!warm) busy = true
+      if (!warm) workspaceCount++
       const controller = new AbortController()
       const cancel = () => controller.abort()
       res.once('close', cancel)
       server.once('shutdown', cancel)
-      const stream = ['develop', 'develop-v2'].includes(body?.action) && body.stream === true
+      const job = ['run', 'develop', 'develop-v2'].includes(body?.action) && pool.open(controller.signal)
       function send(status, event) {
         if (res.destroyed) return
         if (!res.headersSent) return json(status, event)
@@ -658,25 +719,29 @@ export function createApp(
         const signal = warm
           ? AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)])
           : controller.signal
-        const result = await workspace.handle(body, signal, stream ? progress : undefined)
+        const run = () => workspace.handle(body, signal, stream ? progress : undefined)
+        const result = await (job ? job.run(run) : run())
         send(200, stream ? { result } : result)
       } catch (error) {
-        send(body?.action === 'preview' ? 200 : 400, { error: workspace.message(error, body?.language) })
+        send(error?.status === 409 ? 409 : body?.action === 'preview' ? 200 : 400, {
+          error: workspace.message(error, body?.language),
+        })
       } finally {
         res.off('close', cancel)
         server.off('shutdown', cancel)
-        if (!warm) busy = false
+        if (job) job.close()
+        if (!warm) workspaceCount--
       }
       return
     }
     if (url === '/api/catalog') {
-      busy = true
+      exclusive = true
       try {
         return json(200, await library.action(body))
       } catch (e) {
         return json(400, { error: e instanceof ConnectionError ? e.message : '无法更新模型库。' })
       } finally {
-        busy = false
+        exclusive = false
       }
     }
     if (url === '/api/connect' || url === '/api/disconnect') {
@@ -686,7 +751,7 @@ export function createApp(
           return json(429, { error: '登录尝试过于频繁，请等几秒后重试。' })
         attempts.set(provider, Date.now())
       }
-      busy = true
+      exclusive = true
       try {
         const client =
           url === '/api/connect' ? await clients.connect(body) : await clients.disconnect(provider)
@@ -699,40 +764,81 @@ export function createApp(
           ...(error instanceof ConnectionError && error.reviewKey && { reviewKey: error.reviewKey }),
         })
       } finally {
-        busy = false
+        exclusive = false
       }
     }
-    busy = true
-    attempt?.commit?.()
+    if (concurrent) {
+      // A second participant can go stale while the first waits. Recheck the
+      // entire approved plan once at admission, before spending on *any* step.
+      // The original per-call ledger stays in force throughout the task.
+      if (attempt || budget || checkCatalog) {
+        const verifyMaterials = checkMaterials
+        let admitted = false,
+          refused
+        checkMaterials = () => {
+          verifyMaterials?.()
+          if (admitted) return
+          if (refused) throw refused
+          try {
+            attempt?.verifyRoutes()
+            checkCatalog?.()
+            const revised = prepareTaskBudget(spec, clients, attempt?.dispatch)
+            if (revised?.stamp !== budget?.stamp)
+              throw Error(
+                spec.language === 'en'
+                  ? 'Prices, limits or connections changed in the queue. Review this task again.'
+                  : '排队期间报价、限额或连接已变化，请重新确认任务。',
+              )
+            admitted = true
+          } catch (error) {
+            refused = error
+            throw error
+          }
+        }
+      }
+      return register(run)
+    }
+    // Old clients use a single stream without a job handle. Keep their
+    // original disconnect, exclusion and retry behaviour unchanged.
+    exclusive = true
     const controller = new AbortController()
     const cancel = () => controller.abort()
-    const emit = (event) =>
-      res.write(
-        JSON.stringify(
-          attempt?.used && event.delta === undefined ? { ...event, apiCalls: attempt.used } : event,
-        ) + '\n',
-      )
-    // Only the browser that received this one-use ticket may complete a manual step.
-    const manual = async (index, webPrompt) => {
-      const { signal } = controller
-      signal.throwIfAborted()
-      const ticket = randomUUID()
-      const { promise, resolve, reject } = Promise.withResolvers()
-      const abort = () => reject(signal.reason)
-      signal.addEventListener('abort', abort, { once: true })
-      pending.set(ticket, resolve)
-      try {
-        emit({ index, status: 'handoff', webPrompt, ticket })
-        return await promise
-      } finally {
-        pending.delete(ticket)
-        signal.removeEventListener('abort', abort)
-      }
-    }
     res.on('close', cancel)
     server.once('shutdown', cancel)
     res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8' })
     try {
+      await run({ signal: controller.signal, emit: (event) => res.write(JSON.stringify(event) + '\n') })
+      res.end('{"finished":true}\n')
+    } catch {
+      if (!res.destroyed) res.destroy()
+    } finally {
+      controller.abort()
+      server.off('shutdown', cancel)
+      exclusive = false
+    }
+
+    async function run({ signal, emit: send, job }) {
+      attempt?.commit?.()
+      const emit = (event) =>
+        send(attempt?.used && event.delta === undefined ? { ...event, apiCalls: attempt.used } : event)
+      // Only the browser that received this one-use ticket may complete a manual step.
+      const manual = async (index, webPrompt) => {
+        signal.throwIfAborted()
+        const ticket = randomUUID()
+        const { promise, resolve, reject } = Promise.withResolvers()
+        const abort = () => reject(signal.reason)
+        signal.addEventListener('abort', abort, { once: true })
+        pending.set(ticket, resolve)
+        if (job) job.manual++
+        try {
+          emit({ index, status: 'handoff', webPrompt, ticket })
+          return await promise
+        } finally {
+          pending.delete(ticket)
+          if (job) job.manual--
+          signal.removeEventListener('abort', abort)
+        }
+      }
       await execute(spec, {
         apiDispatch: attempt?.dispatch,
         checkMaterials,
@@ -746,21 +852,15 @@ export function createApp(
         invoke: clients.invoke,
         quote: reviewedQuote(clients.quote, body.catalogPins, spec.language),
         budget,
-        signal: controller.signal,
+        signal,
         emit,
         manual,
         resources,
       })
-      res.end('{"finished":true}\n')
-    } catch {
-      if (!res.destroyed) res.destroy()
-    } finally {
-      controller.abort()
-      server.off('shutdown', cancel)
-      busy = false
     }
   })
   server.once('shutdown', () => {
+    streams.close()
     void setup?.close()
     updates?.close()
     boards?.close()

@@ -18,15 +18,20 @@ export function apiAttempts(clients) {
     function reject() {
       throw apiError('stale', language)
     }
-    for (const id of ids) {
-      const status = clients.apiSettings(id).settings
-      // An outdated tab cannot silently start using a newly enabled proxy.
-      if (
-        input ? input.routes?.[id] !== status.revision : status.enabled || status.maxCalls || status.maxOutput
-      )
-        reject()
+    function verifyRoutes() {
+      for (const id of ids) {
+        const status = clients.apiSettings(id).settings
+        // An outdated tab cannot silently start using a newly enabled proxy.
+        if (
+          input
+            ? input.routes?.[id] !== status.revision
+            : status.enabled || status.maxCalls || status.maxOutput
+        )
+          reject()
+      }
     }
-    if (!input) return { dispatch: createApiDispatch(clients, { steps, language }) }
+    verifyRoutes()
+    if (!input) return { verifyRoutes, dispatch: createApiDispatch(clients, { steps, language }) }
     const { taskId, attemptId, part, prior } = input
     if (
       !valid(taskId) ||
@@ -44,6 +49,7 @@ export function apiAttempts(clients) {
     const used = { ...record.used }
     for (const [id, value] of Object.entries(prior)) used[id] = Math.max(used[id] ?? 0, value)
     return {
+      verifyRoutes,
       dispatch: createApiDispatch(clients, {
         steps,
         language,
@@ -53,7 +59,7 @@ export function apiAttempts(clients) {
         },
       }),
       used,
-      // Call only after all validation and the process-wide task lock.
+      // Only the accepted owner of this task may commit this attempt.
       commit() {
         record.parts.set(attemptId, part)
         record.used = used

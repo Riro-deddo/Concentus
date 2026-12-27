@@ -10,11 +10,13 @@ import './history.css'
 
 export function History({
   runs,
+  hidden,
   select,
   remove,
   create,
 }: {
   runs: Run[]
+  hidden: ReadonlySet<string>
   select: (r: Run) => void
   remove: (run?: Run) => void
   create: () => void
@@ -52,8 +54,9 @@ export function History({
       void changeHistory(undefined, false, 'all').then(
         (rows) => {
           if (!disposed) {
-            setFailed(!sameHistory(runs, rows))
-            setLoaded(rows)
+            const visible = hidden.size ? rows.filter((row) => !hidden.has(row.id)) : rows
+            setFailed(!sameHistory(runs, visible))
+            setLoaded(visible)
           }
         },
         () => {
@@ -65,7 +68,7 @@ export function History({
       disposed = true
       clearTimeout(timer)
     }
-  }, [needsBody, runs, full])
+  }, [needsBody, runs, full, hidden])
   const searchable = full ?? runs
   const lang = locale()
   const { matches, excerpts } = useMemo(

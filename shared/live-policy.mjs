@@ -4,6 +4,22 @@ import { maxCalls } from './budget.mjs'
 import { contentKey, quietReply } from './discussion-stop.mjs'
 export { contentKey, quietReply } from './discussion-stop.mjs'
 
+// Manual handoffs submit trimmed text. Check the exact payload before
+// sending it, without collapsing whitespace or indentation inside the reply.
+export function manualReply(raw, { team, steps, results }, index) {
+  const text = raw.trim()
+  const opinion = index > 0 && index <= steps.length * ((team?.rounds ?? 0) + 1)
+  const key = text && team?.live && team.callBudget && opinion ? contentKey(text) : ''
+  const repeated =
+    !!key &&
+    !(team?.independent && index <= steps.length) &&
+    results.some(
+      (row, i) =>
+        i > 0 && i !== index && row.status === 'done' && !!row.output && contentKey(row.output) === key,
+    )
+  return { text, repeated, opinion }
+}
+
 const agree = '<concentus-agree/>'
 const pass = '<concentus-pass/>'
 
@@ -125,9 +141,13 @@ export function livePolicy(team, count, prompt, language) {
             ` Occupied ${calls} of ${budget} discussion slots including reused steps.`,
           )
         : t(`已占用 ${calls} / ${budget} 个讨论步骤。`, ` Occupied ${calls} of ${budget} discussion slots.`)
-      const limit = ceiling < budget
-        ? t(`按回应轮次，可执行上限 ${ceiling} 次。`, ` Effective limit ${ceiling} calls under the reply cap.`)
-        : ''
+      const limit =
+        ceiling < budget
+          ? t(
+              `按回应轮次，可执行上限 ${ceiling} 次。`,
+              ` Effective limit ${ceiling} calls under the reply cap.`,
+            )
+          : ''
       return reason + slots + limit
     },
   }

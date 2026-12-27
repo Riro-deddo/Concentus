@@ -1,3 +1,12 @@
+import { carriedResults } from '../shared/relay-checkpoint.mjs'
+import { comparisonPlan, comparisonRequest, taskSnapshot } from '../shared/task-checkpoint.mjs'
+import { autoPool } from '../shared/saved-flows.mjs'
+import { continuationTotals, runRows } from './data'
+import { guardReplies } from './privacyGate'
+import { runMixed } from '../shared/web-tasks.mjs'
+import { correctionRequest } from '../shared/answer-review.mjs'
+import { checkAnswer } from '../shared/answer-checks.mjs'
+import { recordDispatch } from './dispatchScope'
 import { rankModels, type RoutingContext } from '../shared/model-performance.mjs'
 import type { autoPlan } from '../shared/auto-plan.mjs'
 import type { Draft } from './Composer'
@@ -6,11 +15,6 @@ import { connectionPlan } from '../shared/connection-plan.mjs'
 import { t } from './i18n'
 import { readProfiles, profileKey } from './modelProfiles'
 import { learnTask } from '../shared/answer-review.mjs'
-
-export { checkAnswer } from '../shared/answer-checks.mjs'
-export { correctionRequest } from '../shared/answer-review.mjs'
-export { runMixed } from '../shared/web-tasks.mjs'
-export { recordDispatch } from './dispatchScope'
 
 export async function stream(
   spec: Spec,
@@ -28,6 +32,7 @@ export async function stream(
   },
   routeStamp?: string,
   catalogPins?: Record<string, string>,
+  transport?: { id: string; schedule: (value: import('./taskSessions').Schedule) => void },
 ) {
   // An older server must reject the new route instead of silently running independent calls.
   const path = spec.limits
@@ -47,23 +52,25 @@ export async function stream(
                 : spec.team || spec.tokenLimit
                   ? 'workflow'
                   : 'run'
-  const response = await api(
-    spec.team?.independent ? 'independent/' + path : path,
-    {
-      ...spec,
-      ...(approval &&
-        spec.steps.some((s) => isCloud(s.provider)) && {
-          apiApproval: { ...approval, part: approval.part++ },
-        }),
-      ...(materialKey && (spec.sharedMaterial || spec.steps.some((s) => s.material)) && { materialKey }),
-      ...(routeStamp && !spec.demo && { routeStamp }),
-      executionDetails: true,
-      ...(!spec.demo && !spec.team && spec.mode !== 'relay' && { streamAnswers: true }),
-      ...(spec.limits && { budgetStamp }),
-      ...(!spec.limits && catalogPins && { catalogPins }),
-    },
-    signal,
-  )
+  const endpoint = spec.team?.independent ? 'independent/' + path : path
+  const body = {
+    ...spec,
+    ...(approval &&
+      spec.steps.some((s) => isCloud(s.provider)) && {
+        apiApproval: { ...approval, part: approval.part++ },
+      }),
+    ...(materialKey && (spec.sharedMaterial || spec.steps.some((s) => s.material)) && { materialKey }),
+    ...(routeStamp && !spec.demo && { routeStamp }),
+    executionDetails: true,
+    ...(!spec.demo && !spec.team && spec.mode !== 'relay' && { streamAnswers: true }),
+    ...(spec.limits && { budgetStamp }),
+    ...(!spec.limits && catalogPins && { catalogPins }),
+  }
+  const response = transport
+    ? await (
+        await import('./taskTransport')
+      ).taskTransport(endpoint, body, signal, transport.id, transport.schedule)
+    : await api(endpoint, body, signal)
   const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader()
   let replyError: unknown
   let buffer = ''
@@ -172,4 +179,244 @@ export function rememberTask(run: Run) {
   } catch {
     // A full or unavailable profile store must never prevent saving an answer.
   }
+}
+
+export function initialTask(spec: Spec, id: string, draft?: Draft, source?: Run, followId?: string) {
+  const { resume, resumeTeam, thread = source?.thread, ...base } = spec
+  const comparison = source && comparisonPlan(source)
+  const carried: (Result | undefined)[] = resume
+    ? carriedResults(resume, spec.language)
+    : (comparison?.carried ?? [])
+  if (source && resumeTeam) {
+    for (const { index } of [...resumeTeam.rows, ...(resumeTeam.quiet ?? [])]) {
+      const { inputTokens, outputTokens, ...row } = source.results[index]
+      carried[index] = { ...row, carried: true }
+    }
+  }
+  // Candidate routes stay local. The request above contains only approved participants.
+  const pool = spec.automatic ? (source ? source.autoPool : draft && autoPool(draft)) : undefined
+  // A standalone review retry has one recipient. Keep its correction request
+  // on the wire and the original question in the conversation and history.
+  const reviewRetry =
+    source?.automatic &&
+    source.mode === 'single' &&
+    source.steps.length === 2 &&
+    !spec.automatic &&
+    spec.mode === 'single' &&
+    spec.steps.length === 1 &&
+    spec.steps[0].provider === source.steps[1].provider &&
+    spec.steps[0].model === source.steps[1].model
+  let task: Run = {
+    ...base,
+    ...(reviewRetry && {
+      prompt: source.prompt,
+      correctionChecks: source.correctionChecks,
+      reviewInput: spec.prompt === source.prompt ? 'original' : 'guided',
+    }),
+    ...(pool && { autoPool: pool }),
+    ...(source && { prior: continuationTotals(source) }),
+    ...(thread && { thread: followId ? { ...thread, parentId: followId } : thread }),
+    time: Date.now(),
+    id,
+    results: runRows(spec).map((_, i) => carried[i] ?? { status: 'waiting' }),
+  }
+
+  return task
+}
+
+// This closure owns every mutable field for one approved task. It can finish
+// offscreen without changing the selected conversation or another task's draft.
+export async function executeJob({
+  spec,
+  request,
+  task,
+  comparison,
+  cancel,
+  backup,
+  ephemeral,
+  notify,
+  persist,
+  publish,
+  pendingReplies,
+  approvedStamp,
+  materialKey,
+  approval,
+  routeStamp,
+  pins,
+  transport,
+  discussion,
+  englishService,
+}: {
+  spec: Spec
+  request: Spec
+  task: Run
+  comparison: ReturnType<typeof comparisonPlan>
+  cancel: AbortController
+  backup?: Step
+  ephemeral: boolean
+  notify: (message: string) => void
+  persist: (snapshot: Run) => Promise<Run[]>
+  publish: (run: Run) => void
+  pendingReplies: import('./taskSessions').LiveTask['pending']
+  approvedStamp?: string
+  materialKey?: string
+  approval: ReturnType<typeof apiApproval>
+  routeStamp?: string
+  pins?: Record<string, string>
+  transport?: Parameters<typeof stream>[9]
+  discussion: boolean
+  englishService: boolean
+}) {
+  // Paint partial text at most once per frame. Never put stream fragments
+  // into the history, even while waiting for an earlier disk commit.
+  let frame = 0
+  let warned = false
+  const protect = guardReplies()
+  let writing = Promise.resolve()
+  function checkpoint(snapshot: Run) {
+    if (ephemeral) return Promise.resolve([] as Run[])
+    // Preserve commit order even when two privacy checks take different times.
+    const saved = writing.then(async () => persist(await protect(snapshot)))
+    writing = saved.then(
+      () => {},
+      () => {},
+    )
+    return saved.catch(() => {
+      if (!warned)
+        notify(t('断点保存失败，请导出重要结果。', 'Checkpoint unavailable. Export any important results.'))
+      warned = true
+      return undefined
+    })
+  }
+  function update(index: number, result: Result) {
+    if (cancel.signal.aborted || !task.results[index]) return
+    if (result.apiCalls) {
+      const { apiCalls, ...row } = result
+      task = { ...task, apiCalls }
+      result = row
+    }
+    if (result.budget) {
+      const { budget, ...row } = result
+      task = { ...task, budget }
+      result = row
+    }
+    const old = task.results[index]
+    if (result.delta !== undefined) {
+      if (old.status !== 'running' || typeof result.delta !== 'string') return
+      if (!spec.team?.live && (spec.team || spec.mode === 'relay')) return
+      const output = (old.output ?? '') + result.delta
+      task = { ...task, results: task.results.map((r, i) => (i === index ? { ...old, output } : r)) }
+      if (!frame)
+        frame = requestAnimationFrame(() => {
+          frame = 0
+          if (!cancel.signal.aborted) publish(task)
+        })
+      return
+    }
+    // Accounting frames update an admitted call without replacing its draft.
+    if (result.status === 'running' && old.status === 'running') result = { ...old, ...result }
+    // A large continuation only transports the excerpts the reviewer sees.
+    // The full source was checked under the history lock before dispatch.
+    if (result.carried && old.carried && result.status === 'done' && old.output !== undefined)
+      result = { ...result, output: old.output }
+    task = { ...task, results: task.results.map((r, i) => (i === index ? result : r)) }
+    publish(task)
+    if (
+      !result.carried &&
+      (result.status === 'done' ||
+        result.status === 'error' ||
+        // A provider can bill an uncapped request before any answer arrives.
+        // Dispatch and accounting updates are durable, never streaming deltas.
+        (result.status === 'running' && !task.demo) ||
+        (result.status === 'skipped' && result.attempted))
+    )
+      void checkpoint(taskSnapshot(task))
+  }
+  function handoff(index: number, webPrompt: string) {
+    return new Promise<string | null>((resolve, reject) => {
+      const { signal } = cancel
+      signal.throwIfAborted()
+      function abort() {
+        pendingReplies.delete(index)
+        reject(signal.reason)
+      }
+      signal.addEventListener('abort', abort, { once: true })
+      pendingReplies.set(index, (value) => {
+        pendingReplies.delete(index)
+        signal.removeEventListener('abort', abort)
+        resolve(value)
+      })
+      update(index, { ...task.results[index], status: 'handoff', webPrompt })
+    })
+  }
+  try {
+    const originalIndex = (i: number) => comparison?.remaining[i] ?? i
+    await runMixed(
+      comparison ? comparisonRequest(spec, comparison.remaining) : request,
+      cancel.signal,
+      (index, row) => update(originalIndex(index), row),
+      (s, signal, update, reply) =>
+        stream(s, signal, update, reply, approvedStamp, materialKey, approval, routeStamp, pins, transport),
+      (index, prompt) => handoff(originalIndex(index), prompt),
+      discussion,
+      englishService,
+    )
+    const correction = correctionRequest(spec, task.results[0], backup)
+    if (correction && !cancel.signal.aborted) {
+      // Keep both calls and both usage records. Only the new, independently
+      // constructed single request leaves this browser. No recursive retry.
+      const first = task.results[0]
+      task = {
+        ...task,
+        correctionChecks: checkAnswer(spec.prompt, first.output ?? '').failed,
+        reviewInput: correction.prompt === spec.prompt ? 'original' : 'guided',
+        steps: [...task.steps, ...correction.steps],
+        results: [first, { status: 'waiting' }],
+      }
+      publish(task)
+      if (!(await checkpoint(taskSnapshot(task))))
+        throw Error(
+          t('无法保存复核记录，未发起额外调用。', 'Could not save the review. No extra call was made.'),
+        )
+      cancel.signal.throwIfAborted()
+      await stream(
+        correction,
+        cancel.signal,
+        (_, row) => update(1, row),
+        undefined,
+        undefined,
+        undefined,
+        approval,
+        routeStamp,
+        pins,
+        transport,
+      )
+    }
+  } catch (e) {
+    const error = cancel.signal.aborted ? t('已手动停止。', 'Stopped manually.') : (e as Error).message
+    task = {
+      ...task,
+      results: taskSnapshot(task).results.map((r, i) =>
+        ['running', 'waiting', 'handoff'].includes(task.results[i].status)
+          ? {
+              ...r,
+              status: cancel.signal.aborted ? 'stopped' : 'error',
+              ...(task.results[i].output &&
+                isCloud(runRows(task)[i].provider) && { output: task.results[i].output }),
+              error,
+            }
+          : r,
+      ),
+    }
+  } finally {
+    if (frame) cancelAnimationFrame(frame)
+    cancel.abort()
+    pendingReplies.clear()
+  }
+  await writing
+  task = ephemeral ? taskSnapshot(task) : await protect(taskSnapshot(task))
+  recordDispatch(task)
+  const recorded = await checkpoint(task)
+
+  return { task, recorded }
 }

@@ -60,7 +60,7 @@ resources="$app/Contents/Resources/app"
 mkdir "$stage/test" "$stage/scripts"
 cp scripts/update-feed.mjs "$stage/scripts/"
 cp test/api-*.test.mjs test/board*.test.mjs test/workspace*.test.mjs test/*budget*.test.mjs test/cli-verified.test.mjs test/update-resume.test.mjs \
-  test/ip-*.test.mjs test/privacy-review.test.mjs test/browser-quote.test.mjs test/task-materials.test.mjs test/draft-cache.test.mjs test/desktop-updates.test.mjs test/review-trace.test.mjs \
+  test/ip-*.test.mjs test/privacy-review.test.mjs test/browser-quote.test.mjs test/task-materials.test.mjs test/task-concurrency.test.mjs test/draft-cache.test.mjs test/desktop-updates.test.mjs test/review-trace.test.mjs \
   test/history-retention.test.mjs test/history-archive.test.mjs test/release-health.test.mjs test/client-diagnostics.test.mjs test/client-refresh.test.mjs test/client-setup.test.mjs \
   test/team-checkpoint.test.mjs test/relay-checkpoint.test.mjs "$stage/test/"
 ln -s "$resources/server" "$stage/server"
@@ -143,8 +143,9 @@ previous_release 0.33.11 10436bd7b6cf86ee3cd2efa4b58932db466789fa0ae08eaf7f21bb8
 previous_release 0.33.12 98cad85590bb3ef7b19e4fb2118a0ed6f96f7be1092a5e9a620096928816fc1d
 previous_release 0.33.13 cfd279ae057f26d5f4a760a52b24c3b2546f884267d3f87d2c82a88ed325b1ab
 previous_release 0.33.14 ab08d48496d22f3630881a413518bb697a08f27b912fc230f8d5c90c0cdbf92f
+previous_release 0.33.15 0153f14bb7f3116660ed06c26fd985e464a790fa89182874db3d982f9cedba40
 round=0
-for previous in 0.0.1 0.0.1 0.31.1 0.33.11 0.33.12 0.33.13 0.33.14; do
+for previous in 0.0.1 0.0.1 0.31.1 0.33.11 0.33.12 0.33.13 0.33.14 0.33.15; do
   round=$((round + 1))
   python3 - "$out/../desktop/macos/test-update.sh" "$stage" "$version" "$saved" "$round" "$previous" <<'PY'
 import os, signal, subprocess, sys

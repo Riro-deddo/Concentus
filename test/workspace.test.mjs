@@ -74,6 +74,204 @@ test('workspace uses the local origin gate, a per-project ticket and a verified 
   assert.equal(loggedOut.clients.invoke.mock.callCount(), 0)
 })
 
+test(
+  'two task copies run together, with distinct plans and at most one conflicting approval',
+  { timeout: 10000 },
+  async (t) => {
+    const both = Promise.withResolvers()
+    const release = Promise.withResolvers()
+    const received = []
+    const { root, clients } = await project(t, async ({ prompt }) => {
+      received.push(prompt)
+      if (received.length === 2) both.resolve()
+      await release.promise
+      return answer([{ path: file, content: prompt.includes('ALPHA') ? 'first edit' : 'second edit' }])
+    })
+    const ws = createWorkspace(clients)
+    t.after(() => ws.close())
+    const request = (action, data) =>
+      ws.handle({ language: 'en', action, ...data }, new AbortController().signal)
+    const plans = await Promise.all(
+      ['ALPHA', 'BETA'].map(async (prompt) => {
+        const { id } = await request('open', { path: root })
+        const task = {
+          id,
+          prompt,
+          paths: [file],
+          mode: 'review',
+          steps: [{ provider: 'codex', model: 'verified' }],
+          context: { mode: 'smart' },
+          limits: { calls: 1 },
+        }
+        const preview = await request('preview', task)
+        return { ...task, stamp: preview.stamp }
+      }),
+    )
+    await assert.rejects(request('develop-v2', { ...plans[1], stamp: plans[0].stamp }))
+    await assert.rejects(request('develop-v2', { ...plans[0], limits: { calls: 2 } }))
+    assert.equal(received.length, 0)
+    const running = plans.map((plan) => request('develop-v2', plan))
+    try {
+      await both.promise
+      for (const prompt of received) assert.ok(prompt.includes('original'))
+      await assert.rejects(request('develop-v2', plans[0]), { status: 409 })
+      await assert.rejects(request('open', { id: plans[0].id, path: root, replace: true }), { status: 409 })
+      assert.equal(await readFile(join(root, file), 'utf8'), source)
+    } finally {
+      release.resolve()
+    }
+    const results = await Promise.all(running)
+    for (const result of results) {
+      assert.equal(result.status, 'pending')
+      assert.equal(result.budget.calls, 1)
+    }
+    const tickets = results.map(({ token }, i) => ({ id: plans[i].id, token }))
+    await assert.rejects(request('apply', { ...tickets[0], token: tickets[1].token }))
+    const applied = await Promise.allSettled(tickets.map((ticket) => request('apply', ticket)))
+    assert.equal(applied.filter((x) => x.status === 'fulfilled').length, 1)
+    const winner = applied.findIndex((x) => x.status === 'fulfilled')
+    const loser = tickets[1 - winner]
+    assert.equal(await readFile(join(root, file), 'utf8'), winner ? 'second edit' : 'first edit')
+    assert.equal((await request('recover', loser)).conflict, true)
+    assert.equal(ws.hasPending(), true)
+    await assert.rejects(request('close', { id: loser.id }))
+    await request('discard', loser)
+    await request('close', { id: loser.id })
+    await request('undo', tickets[winner])
+    assert.equal(await readFile(join(root, file), 'utf8'), source)
+    assert.equal(received.length, 2)
+  },
+)
+
+test(
+  'concurrent automatic changes revalidate every dependency before either commit',
+  { timeout: 10000 },
+  async (t) => {
+    const both = Promise.withResolvers()
+    let calls = 0
+    const { root, clients } = await project(t, async ({ prompt }) => {
+      if (++calls === 2) both.resolve()
+      await both.promise
+      const path = prompt.includes('LEFT') ? file : 'other.mjs'
+      return answer([{ path, content: 'edited' }])
+    })
+    await writeFile(join(root, 'other.mjs'), source)
+    const workspace = createWorkspace(clients)
+    t.after(() => workspace.close())
+    const call = (action, data) =>
+      workspace.handle({ language: 'en', action, ...data }, new AbortController().signal)
+    const runs = await Promise.allSettled(
+      ['LEFT', 'RIGHT'].map(async (prompt) => {
+        const { id } = await call('open', { path: root })
+        return call('run', { ...spec, id, mode: 'auto', prompt, paths: [file, 'other.mjs'] })
+      }),
+    )
+    assert.equal(runs.filter((x) => x.status === 'fulfilled' && x.value.status === 'applied').length, 1)
+    assert.equal(runs.filter((x) => x.status === 'rejected').length, 1)
+    const updated = await Promise.all([file, 'other.mjs'].map((name) => readFile(join(root, name), 'utf8')))
+    assert.deepEqual(updated.sort(), ['edited', source].sort())
+    assert.equal(calls, 2)
+  },
+)
+
+test('parallel verification uses separate candidate files and isolated approvals for the same path', async (t) => {
+  const { root, clients } = await project(t, async ({ prompt }) =>
+    answer([
+      {
+        path: file,
+        content: prompt.includes('VALID_ONLY') ? 'export const value = 1' : 'export const value =',
+      },
+    ]),
+  )
+  const workspace = createWorkspace(clients)
+  t.after(() => workspace.close())
+  const call = (action, data) =>
+    workspace.handle({ action, language: 'en', ...data }, new AbortController().signal)
+  const reviews = await Promise.all(
+    ['VALID_ONLY', 'INCOMPLETE'].map(async (prompt) => {
+      const { id } = await call('open', { path: root })
+      const { token } = await call('run', { ...spec, prompt, id })
+      return { id, token }
+    }),
+  )
+  const checks = await Promise.all(
+    reviews.map((ticket) =>
+      call('verify', { ...ticket, confirm: true, checks: [{ kind: 'check', path: file }] }),
+    ),
+  )
+  assert.deepEqual(
+    checks.map((c) => c.status),
+    ['passed', 'failed'],
+  )
+  assert.equal(await readFile(join(root, file), 'utf8'), source)
+  await assert.rejects(call('apply', reviews[1]))
+  await call('apply', reviews[0])
+  assert.equal(await readFile(join(root, file), 'utf8'), 'export const value = 1')
+  assert.deepEqual((await readdir(root)).sort(), [file, 'unselected.txt'])
+})
+
+test('non-overlapping changes on a shared project both apply and can be undone independently', async (t) => {
+  const { root, clients } = await project(t, async ({ prompt }) => {
+    const first = prompt.includes('ALPHA')
+    return answer([{ path: first ? file : 'other.mjs', content: first ? 'a' : 'b' }])
+  })
+  await writeFile(join(root, 'other.mjs'), source)
+  const workspace = createWorkspace(clients)
+  t.after(() => workspace.close())
+  const call = (action, data) =>
+    workspace.handle({ action, language: 'en', ...data }, new AbortController().signal)
+  const paths = [file, 'other.mjs']
+  const files = () => Promise.all(paths.map((path) => readFile(join(root, path), 'utf8')))
+  const edits = await Promise.all(
+    ['ALPHA', 'BETA'].map(async (prompt, i) => {
+      const { id } = await call('open', { path: root })
+      const { token } = await call('run', { ...spec, mode: 'auto', prompt, id, paths: [paths[i]] })
+      return { id, token }
+    }),
+  )
+  assert.deepEqual(await files(), ['a', 'b'])
+  await call('undo', edits[1])
+  assert.deepEqual(await files(), ['a', source])
+  await call('undo', edits[0])
+  assert.deepEqual(await files(), [source, source])
+})
+
+test(
+  'workspace capacity cannot evict a running task or any of seven pending proposals',
+  { timeout: 10000 },
+  async (t) => {
+    const start = Promise.withResolvers()
+    const finish = Promise.withResolvers()
+    const { root, clients } = await project(t, async ({ prompt }) => {
+      if (prompt.includes('SLOW')) {
+        start.resolve()
+        await finish.promise
+      }
+      return answer()
+    })
+    const workspace = createWorkspace(clients)
+    t.after(() => workspace.close())
+    const call = (action, data) =>
+      workspace.handle({ language: 'en', action, ...data }, new AbortController().signal)
+    const { id } = await call('open', { path: root })
+    const first = call('run', { ...spec, id, prompt: 'SLOW' })
+    const proposals = []
+    try {
+      await start.promise
+      for (let i = 0; i < 7; i++) {
+        const { id } = await call('open', { path: root })
+        const { token } = await call('run', { ...spec, id })
+        proposals.push({ id, token })
+      }
+      await assert.rejects(call('open', { path: root }))
+    } finally {
+      finish.resolve()
+    }
+    proposals.push({ id, token: (await first).token })
+    for (const ticket of proposals) assert.equal((await call('recover', ticket)).conflict, false)
+  },
+)
+
 test('read mode sends only selected text and ignores any proposed changes or tools', async (t) => {
   const { post, read, root } = await setup(t, async ({ provider, model, prompt, onUsage }) => {
     assert.equal(provider, 'codex')

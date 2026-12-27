@@ -233,6 +233,11 @@ export function threadPrompt(text, turns, t, selection, scope = {}) {
   const invalid = (error) => ({ error, prompt: '', shortened: false, history: [], answers: [], local: [] })
   if (selection && !currentOptions)
     return invalid(t('引用来源已变化，请重新选择。', 'The source changed. Select the answers again.'))
+  // Resolve the audience before dividing the budget. Excluded rounds and
+  // other authors' excerpts need no space. Keep at least 70% for the newest
+  // response when the complete history cannot fit, never a fixed ceiling.
+  const eligible = []
+  let reserved = 0
   for (let i = turns.length - 1; i >= 0; i--) {
     const current = i === turns.length - 1
     const source = turns[i]
@@ -240,13 +245,9 @@ export function threadPrompt(text, turns, t, selection, scope = {}) {
       filtered = true
       continue
     }
-    const share = current && i > 0 ? Math.floor(room * 0.7) : room
-    const { question, answer } = source
     const options = current ? currentOptions : optionsOf(source)
-    let turn = { question, answer }
-    const info = source.round ? { round: source.round } : {}
+    let selected
     if (options) {
-      let selected
       if (current) {
         const ids = selection && new Set(selection)
         selected = ids ? options.filter((a) => ids.has(a.id)) : options
@@ -264,6 +265,24 @@ export function threadPrompt(text, turns, t, selection, scope = {}) {
         }
         filtered ||= selected.length !== options.length
       }
+    } else if (
+      !current &&
+      (source.ownOnly || (restrictEarlier && !(known(source.author) && authors.has(owner(source.author)))))
+    ) {
+      filtered = true
+      continue
+    }
+    if (!current && reserved < room * 0.3) {
+      reserved += cost({ question: source.question, answer: selected ? format(selected) : source.answer })
+    }
+    eligible.push({ source, current, selected })
+  }
+  for (const { source, current, selected } of eligible) {
+    const { question, answer } = source
+    const share = current ? Math.max(Math.floor(room * 0.7), room - reserved) : room
+    let turn = { question, answer }
+    const info = source.round ? { round: source.round } : {}
+    if (selected) {
       const result =
         comparisonTurn(question, selected, share, t) ??
         (current ? comparisonTurn(question, selected, room, t) : undefined)
@@ -301,20 +320,13 @@ export function threadPrompt(text, turns, t, selection, scope = {}) {
       shortened ||= result.shortened
     } else {
       const own = known(source.author) && authors.has(owner(source.author))
-      if (!current && ((restrictEarlier && !own) || source.ownOnly)) {
-        filtered = true
-        continue
-      }
       if (source.references) info.references = source.references
       if (cost(turn) > share) {
         shortened = true
         if (share < minimum) break
-        const asked = excerpt(turn.question, Math.floor(share / 4), t)
-        let limit = share - asked.length
-        do {
-          turn = { question: asked, answer: excerpt(turns[i].answer, limit, t) }
-          limit = Math.floor(limit * 0.9)
-        } while (cost(turn) > share && limit > 0)
+        const available = share - cost({ question: '', answer: '' })
+        const asked = fit(question, Math.max(Math.floor(available / 4), available - encoded(answer)), t)
+        turn = { question: asked, answer: fit(answer, available - encoded(asked), t) }
         if (cost(turn) > share) break
         // A shortened, already joined response cannot be attributed precisely.
         if (info.references?.length) info.references = []

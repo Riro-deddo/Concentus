@@ -86,19 +86,23 @@ export async function runWorkspace(
   signal: AbortSignal,
   onProgress: (event: Update) => void,
   onBudget: (summary: BudgetSummary) => void,
+  onQueue?: (position: number) => void,
 ): Promise<WorkspaceResult> {
   const start = performance.now()
   // An old single-Codex server must reject this action, never reinterpret the selection.
-  const response = await api(
-    'workspace',
-    {
-      ...body,
-      action: body.context || body.limits ? 'develop-v2' : 'develop',
-      language: language(),
-      stream: true,
-    },
-    signal,
-  )
+  const request = {
+    ...body,
+    action: body.context || body.limits ? 'develop-v2' : 'develop',
+    language: language(),
+    stream: true,
+  }
+  const response = onQueue
+    ? await (
+        await import('./taskTransport')
+      ).taskTransport('workspace', request, signal, body.requestId ?? crypto.randomUUID(), ({ position }) =>
+        onQueue(position),
+      )
+    : await api('workspace', request, signal)
   const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader()
   let buffer = ''
   try {

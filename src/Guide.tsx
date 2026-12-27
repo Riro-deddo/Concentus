@@ -342,8 +342,8 @@ export function Guide({ connect, demo }: { connect: () => void; demo: () => void
       </p>
       <p>
         {t(
-          '本机同一时间运行一个任务。手动步骤会等待你回填，每次自动调用最长等待 5 分钟。在执行页点停止，或关闭、刷新页面即可中止任务。已发出的内容无法撤回。最近记录与未完成断点各保留最多 20 条，受本机空间限制。',
-          'The local service runs one task at a time. Manual steps wait for a reply. Each automatic call times out after five minutes. Stop the task from Results, or close or refresh the page. Content already sent cannot be recalled. History keeps up to 20 recent tasks and 20 open checkpoints, subject to available storage.',
+          '在侧栏「任务工作台」设置并发上限，超出的任务自动排队。等待网页回复时可继续其他任务，每次自动调用最长等待 5 分钟。在执行页点停止，或关闭、刷新页面即可中止任务。已发出的内容无法撤回。最近记录与未完成断点各保留最多 20 条，受本机空间限制。',
+          'Set concurrency in the sidebar Task desk. Extra tasks queue automatically. Other tasks can run while you enter a web reply. Each automatic call times out after five minutes. Stop the task from Results, or close or refresh the page. Content already sent cannot be recalled. History keeps up to 20 recent tasks and 20 open checkpoints, subject to available storage.',
         )}
       </p>
       <p>

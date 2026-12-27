@@ -1,4 +1,5 @@
 import { workspacePolicy } from '../shared/workspace-speed.mjs'
+import { scheduleCall } from './task-pool.mjs'
 import { createTimings, routeWork } from './workspace-routing.mjs'
 import { checkContribution } from './workspace-edits.mjs'
 import { availableParallelism, freemem } from 'node:os'
@@ -365,6 +366,9 @@ export async function runModels(
   let remaining = 256 * 1024
 
   async function call(phase, index, context) {
+    return scheduleCall(steps[index].provider, () => invoke(phase, index, context), combined)
+  }
+  async function invoke(phase, index, context) {
     const step = steps[index]
     const entry = calls.find((c) => c.phase === phase && c.index === index)
     if (!entry || entry.provider !== step.provider || entry.model !== step.model) invalidContext()

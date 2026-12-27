@@ -78,6 +78,33 @@ test('short history is sent in full, long history always fits the service limit'
     }
 })
 
+test('a short or excluded previous turn never costs a complete recent reply its middle', () => {
+  const text = '甲'.repeat(2900) + '活动正式日期为五月二日。' + '乙'.repeat(6100)
+  const latest = { round: 2, question: '项目资料如下。', answer: text }
+  const input = '请根据第二轮的约定给出准确日期。'
+  for (const translate of [t, (_, en) => en]) {
+    for (const omitted of [true, false]) {
+      const old = { round: 1, question: '第一轮', answer: omitted ? 'A'.repeat(9000) : 'A' }
+      const result = threadPrompt(input, [old, latest], translate, undefined, {
+        excludedRounds: omitted ? [1] : [],
+      })
+      assert.equal(result.shortened, false)
+      assert.equal(result.prompt.length <= maxPrompt, true)
+      assert.equal(read(result).length, omitted ? 1 : 2)
+      assert.equal(read(result).at(-1).answer, text)
+      assert.equal(result.filtered, omitted)
+      const compare = comparison([text, 'additional'])
+      const shared = threadPrompt(input, [old, ...compare], translate, [1], { excludedRounds: [1] })
+      assert.equal(shared.answers[0].text, text)
+      assert.equal(shared.shortened, false)
+      const filtered = threadPrompt(input, [old, ...compare], translate, [1])
+      assert.equal(filtered.answers[0].text, text)
+      assert.equal(filtered.filtered, true)
+      assert.equal(filtered.shortened, false)
+    }
+  }
+})
+
 test('history shows and searches the follow-up question, not the quoted context', () => {
   const run = { prompt: 'Q2\n\nquoted secret', thread: { question: 'Q2', turns: [] }, steps: [], results: [] }
   assert.equal(question(run), 'Q2')

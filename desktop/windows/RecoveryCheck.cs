@@ -18,6 +18,56 @@ static class RecoveryCheck
 
     static object Field(object item, string name) { return item.GetType().GetField(name, flags).GetValue(item); }
 
+    // Inspect the real one-tab toolbar and its menu without popping it up in CI.
+    static void CheckNavigation(Form form, Control pane)
+    {
+        var split = (SplitContainer)Field(form, "split");
+        var original = split.SplitterDistance;
+        var language = (bool)Field(pane, "english");
+        var theme = pane.GetType().GetMethod("SetTheme", flags);
+        var hints = (ToolTip)Field(pane, "hints");
+        var quote = (Control)Field(pane, "quote");
+        var back = (Control)Field(pane, "back");
+        var forward = (Control)Field(pane, "forward");
+        try
+        {
+            foreach (bool en in new[] { true, false })
+            {
+                theme.Invoke(pane, new object[] { false, en });
+                if ((string)Field(quote, "Glyph") != (en ? "Quote" : "引用") ||
+                    quote.AccessibleName != (en ? "Quote selection" : "引用选中文字") ||
+                    hints.GetToolTip(quote) != quote.AccessibleName ||
+                    back.AccessibleName != (en ? "Back" : "后退") ||
+                    forward.AccessibleName != (en ? "Forward" : "前进") ||
+                    ((Control)Field(Field(pane, "current"), "Close")).AccessibleName != (en ? "Close tab" : "关闭标签页"))
+                    throw new InvalidDataException("Browser controls did not follow the workspace language.");
+                foreach (int width in new[] { 200, 220, 240, 243, 320 })
+                {
+                    split.SplitterDistance = split.Width - split.SplitterWidth - width;
+                    pane.GetType().GetMethod("Arrange", flags).Invoke(pane, null);
+                    if (pane.Width != width || back.Visible != (width >= 244) || forward.Visible != back.Visible)
+                        throw new InvalidDataException("Unexpected one-tab layout at " + width);
+                    if (back.Visible) continue;
+                    if (!((Control)Field(pane, "more")).Visible)
+                        throw new InvalidDataException("Missing navigation menu at " + width);
+                    using (var menu = (ContextMenuStrip)pane.GetType().GetMethod("TabMenu", flags).Invoke(pane, null))
+                    foreach (var command in new[] { back, forward })
+                    {
+                        bool found = false;
+                        foreach (ToolStripItem item in menu.Items)
+                            if (item.Text == command.AccessibleName && item.Enabled == command.Enabled) found = true;
+                        if (!found) throw new InvalidDataException("Missing menu command: " + command.AccessibleName);
+                    }
+                }
+            }
+        }
+        finally
+        {
+            split.SplitterDistance = original;
+            theme.Invoke(pane, new object[] { false, language });
+        }
+    }
+
     // Check the actual controls after layout, not only the divider arithmetic.
     static void CheckCompactBrowser(Form form, Control pane)
     {
@@ -26,6 +76,12 @@ static class RecoveryCheck
         var previous = form.ClientSize;
         try
         {
+            // This harness also exercises old binaries during upgrade checks.
+            if (form.GetType().Assembly.GetName().Version.CompareTo(new Version(0, 33, 16, 0)) >= 0)
+            {
+                dpi.SetValue(form, 96);
+                CheckNavigation(form, pane);
+            }
             foreach (int scale in new[] { 288, 144, 96 })
             foreach (int width in new[] { 700, 350, 550, 1300 })
             {

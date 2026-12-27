@@ -211,8 +211,9 @@ function Test-ConcentusPreviousUpdate {
         Test-ConcentusPinnedUpdate @target -From '0.33.11' -Digest '726f0417755758a1e347e983ed3a18eb045cde362477417f58f11eb78a3565c0'
         Test-ConcentusPinnedUpdate @target -From '0.33.12' -Digest '559ee5533f4d92a9114ed967f275619cbe112432f2479cd497fbe37a226c1960'
         Test-ConcentusPinnedUpdate @target -From '0.33.13' -Digest '8c286b16b278726cfca048645d5ef9ecc0aeb4d834d2fa290664f70d7acb8d2c'
+        Test-ConcentusPinnedUpdate @target -From '0.33.14' -Digest '3fa8534b671a1295a3bf80c7113d688b2bacf58aae96862c8415bf2b11351b38'
     }
-    Test-ConcentusPinnedUpdate @target -From '0.33.14' -Digest '3fa8534b671a1295a3bf80c7113d688b2bacf58aae96862c8415bf2b11351b38' -Archive $Archive
+    Test-ConcentusPinnedUpdate @target -From '0.33.15' -Digest '8b945ef750acd45983dc7d9f5d30904e4fe51022e4805d967dbdc8cc91102f2f' -Archive $Archive
 }
 
 function Test-ConcentusPinnedUpdate {

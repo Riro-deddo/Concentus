@@ -8,13 +8,13 @@
 
 共同开发者 [Riro-deddo](https://github.com/Riro-deddo) & [RS0077](https://github.com/RS0077) · [下载](#download) · [使用手册](docs/guide.md) · [所有版本](https://github.com/Riro-deddo/Concentus/releases)
 
-**v0.33.15 · 草稿分开保留，历史按轮选择，答案逐项验收**
+**v0.33.16 · 多任务工作台**
 
-- **找回不同版本。** 两个页面修改了同一份本机草稿，可以从「待处理内容」对照两份文字。重开前请确认哪些资料需要重新添加。
-- **选择发给谁。** 对比追问时，点「仅引用该模型的回答」可同时筛选历史。逐轮勾选早期内容，发送前查看每位接收者将新增哪些片段。
-- **核对后再继续。** 报价或输出上限变化时，重新核对预算。仅重试原接力步骤可选用原定向资料。复核稿即使格式正确，原失败项仍未核验时也需你明确采用。
+- **同时做几件事。** 先让一个模型检查报告，再点「新建任务」请另一组模型写提纲。侧栏「任务工作台」会显示哪些在运行、哪些在排队、哪些等你回填。点一行切回对话，完成的任务不会抢走焦点。
+- **按电脑和连接安排任务。** 打开工作台右侧的「并发设置」。自动模式根据处理器和可用内存安排 1–4 个任务，也可指定 1–8 个。资源紧张或某个连接限流时，实际数量可能更低。每项任务分别核对预算。
+- **分开检查项目改动。** 工作区可同时打开 8 个标签。每份方案使用独立文件快照，可在临时项目副本中验证。应用前会复查文件和依赖，避免后提交的方案覆盖先前的修改。
 
-[本版更新说明](docs/releases/v0.33.15.md) · [上一版](docs/releases/v0.33.14.md) · [质量评测](docs/quality.md)
+[本版更新说明](docs/releases/v0.33.16.md) · [上一版](docs/releases/v0.33.15.md) · [质量评测](docs/quality.md)
 
 ![和声工作台，可选择模型、分工与调用预算](docs/workbench.png)
 
@@ -37,6 +37,10 @@ node server/index.mjs --open
 **先试用，无需账号。** 点 **我的模型 → 离线演练 → 开始演练**。演练使用内置示例，不会调用模型。
 
 **开始真实任务。** 在「我的模型」选用已连接的模型。新建任务，点「＋」添加文件或引用。确认发送前，核对参与模型、共享内容和预计调用次数。
+
+## 多个任务怎么切换
+
+排队时请保持窗口打开。可单独取消排队或停止运行中的任务。刷新或退出后不会自动重发，有断点的普通任务可从历史记录确认续跑。临时任务不写入历史，已经发出的请求即使停止也可能计费。
 
 ## 同一个问题，五种做法
 
@@ -193,13 +197,13 @@ Copyright © 2026 [Riro-deddo](https://github.com/Riro-deddo)
 
 Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://github.com/RS0077) · [Chinese](#chinese) · [User guide](docs/guide.en.md) · [Release notes](https://github.com/Riro-deddo/Concentus/releases/latest)
 
-**v0.33.15 · Keep both drafts, select turns and check each requirement**
+**v0.33.16 · Task desk**
 
-- **Recover both versions.** When two tabs edit the same saved draft, compare both copies in **Pending work**. Check which materials need to be added again before closing.
-- **Decide what to share.** In a comparison follow-up, **Only this author across turns** also filters earlier replies. Choose individual turns and see what each recipient will receive for the first time.
-- **Review before continuing.** Recheck changes to prices and output caps. Opt in to directed material when retrying an original relay step. A review that fixes formatting but leaves a previous failure unresolved still needs your explicit acceptance.
+- **Run separate conversations.** Ask one model to check a report, then click **New task** to have a team draft an outline. The sidebar shows running and queued tasks as well as those that need your input. Open any row to switch conversations. Background results stay out of your way.
+- **Set a shared limit.** Open **Concurrency settings** beside Task desk. Automatic mode uses CPU and available memory to run 1–4 tasks. You can choose 1–8 instead. Resource pressure and connection limits may reduce actual concurrency. Each task keeps its own budget.
+- **Review project changes separately.** Open up to eight workspace tabs. Each proposal uses its own file snapshot and can be tested in a temporary project copy. Concentus rechecks files and selected dependencies before applying changes so stale proposals cannot overwrite an earlier edit.
 
-[Release notes](docs/releases/v0.33.15.md#english) · [Previous release](docs/releases/v0.33.14.md#english) · [Evaluation](docs/quality.md)
+[Release notes](docs/releases/v0.33.16.md#english) · [Previous release](docs/releases/v0.33.15.md#english) · [Evaluation](docs/quality.md)
 
 ![Concentus task editor with model selection, lead and reviewer roles, discussion options and a call budget](docs/workbench-en.png)
 
@@ -214,6 +218,10 @@ Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://gi
 Desktop apps include Node.js. Windows binaries are unsigned. The Mac app has an ad hoc signature and has not been notarized. Check the [SHA-256 file](https://github.com/Riro-deddo/Concentus/releases/latest/download/SHA256SUMS.txt) for your release. Version 0.23.0 and later support in-app updates from Settings.
 
 Choose **My models → Offline demo → Start demo** to explore with sample data. No account or model calls are needed. For a real task, choose a connected model, write a prompt and check the participants and estimated call count before sending.
+
+## Switching between tasks
+
+Keep the window open while work is queued. Cancel a queued task or stop an active one individually. Reloading or quitting never resends requests automatically. Review saved checkpoints in History before resuming. Temporary tasks stay out of History. A request already sent may still incur charges.
 
 ## Five ways to run a task
 

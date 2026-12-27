@@ -45,7 +45,7 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
     var onHome: ((String, String, String) -> Void)?
     var onFiles: ((String, @escaping (String, [String], Bool) -> Void) -> Void)?
     private let servicePort: Int
-    private let translate: (String, String) -> String
+    private func translate(_ zh: String, _ en: String) -> String { english ? en : zh }
     private let tabs = NSStackView()
     private let content = NSView()
     private let header = NSView()
@@ -56,7 +56,8 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
     private var homeReady = false
     private var english = false
     private var fileRequest: UUID?
-    private var listedFiles: Set<String> = []
+    // Match the launcher's one active file list, including its owner and revision.
+    private var listing: (key: String, revision: String, paths: Set<String>)?
     private let hint = NSTextField(labelWithString: "")
     private let address = NSTextField()
     private let notice = NSTextField(labelWithString: "")
@@ -66,23 +67,23 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
     private var reload: NSButton!
     private var quote: NSButton!
     private var list: NSButton!
+    private var add: NSButton!
+    private var hide: NSButton!
     private var pages: [Page] = []
     private weak var current: WKWebView?
 
-    init(translate: @escaping (String, String) -> String, servicePort: Int) {
-        self.translate = translate
+    init(english: Bool, servicePort: Int) {
         self.servicePort = servicePort
-        english = translate("zh", "en") == "en"
+        self.english = english
         super.init(frame: .zero)
-        back = button("chevron.left", translate("后退", "Back"), #selector(goBack))
-        forward = button("chevron.right", translate("前进", "Forward"), #selector(goForward))
-        reload = button("arrow.clockwise", translate("刷新", "Reload"), #selector(reloadPage))
-        quote = button("text.quote", translate("引用选中文字", "Quote selection"), #selector(quoteSelection))
-        list = button("chevron.down", translate("所有标签页", "All tabs"), #selector(showTabs))
-        let hide = button("sidebar.right", translate("隐藏浏览器", "Hide browser"), #selector(hidePane))
-        let add = button("plus", translate("新标签页", "New tab"), #selector(newTab))
-        address.placeholderString = translate("搜索或输入网址", "Search or enter address")
-        address.setAccessibilityLabel(address.placeholderString)
+        back = button("chevron.left", #selector(goBack))
+        forward = button("chevron.right", #selector(goForward))
+        reload = button("arrow.clockwise", #selector(reloadPage))
+        quote = button("text.quote", #selector(quoteSelection))
+        list = button("chevron.down", #selector(showTabs))
+        hide = button("sidebar.right", #selector(hidePane))
+        add = button("plus", #selector(newTab))
+        localize()
         address.lineBreakMode = .byTruncatingTail
         address.usesSingleLineMode = true
         address.bezelStyle = .roundedBezel
@@ -194,22 +195,24 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
         launcher = nil
         homeReady = false
         fileRequest = nil
-        listedFiles.removeAll()
+        listing = nil
     }
 
     private func leaveHome(_ page: Page) {
         guard let key = page.homeKey else { return }
         page.homeKey = nil
-        if current === page.view {
-            fileRequest = nil
-            listedFiles.removeAll()
-        }
+        if current === page.view { fileRequest = nil }
+        if listing?.key == key { listing = nil }
         launcher?.callAsyncJavaScript("window.homeDrop?.(key)", arguments: ["key": key],
                                       in: nil, in: .page, completionHandler: nil)
     }
 
     func syncHome(english: Bool, focus: Bool = false) {
-        self.english = english
+        if self.english != english {
+            self.english = english
+            localize()
+            refresh()
+        }
         guard !isHidden, homeReady, let web = launcher, let key = homeKey else { return }
         let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         if focus { window?.makeFirstResponder(web) }
@@ -241,22 +244,27 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
         case "files":
             let request = UUID()
             fileRequest = request
-            onFiles?(revision) { [weak self, weak web] stamp, names, truncated in
+            // The page can still hold a revision after switching tabs. Only
+            // negotiate an incremental response if we can validate that list.
+            let known = listing?.key == key && listing?.revision == revision ? revision : ""
+            onFiles?(known) { [weak self, weak web] stamp, names, truncated in
                 guard let self, let web, self.launcher === web, !self.isHidden,
                       self.fileRequest == request, self.homeKey == key,
-                      stamp != revision, stamp.utf16.count <= 80 else { return }
+                      (stamp != revision || known != revision), stamp.utf16.count <= 80 else { return }
                 let paths = names.prefix(500).filter { path in
                     !path.isEmpty && path.utf16.count <= 240 && !path.hasPrefix("/") &&
                     !path.contains("\\") && !path.contains(":") && !path.split(separator: "/").contains("..")
                 }
-                self.listedFiles = Set(paths)
+                self.listing = (key, stamp, Set(paths))
                 web.callAsyncJavaScript("window.homeFiles({revision, paths, truncated}, key)",
                                         arguments: ["revision": stamp, "paths": paths, "truncated": truncated, "key": key],
                                         in: nil, in: .page, completionHandler: nil)
             }
         case "chat", "workspace", "search": onHome?(action, value, "")
-        case "file" where !revision.isEmpty && listedFiles.contains(value): onHome?(action, value, revision)
-        case "matches" where !revision.isEmpty && !value.isEmpty: onHome?(action, value, revision)
+        case "file", "matches":
+            guard let listing, listing.key == key, !revision.isEmpty, listing.revision == revision,
+                  !value.isEmpty, action == "matches" || listing.paths.contains(value) else { return }
+            onHome?(action, value, revision)
         default: break
         }
     }
@@ -270,8 +278,8 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
         }
     }
 
-    private func button(_ symbol: String, _ label: String, _ action: Selector) -> NSButton {
-        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: label) ?? NSImage()
+    private func button(_ symbol: String, _ action: Selector) -> NSButton {
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage()
         let button = NSButton(image: image, target: self, action: action)
         button.isBordered = false
         button.contentTintColor = .secondaryLabelColor
@@ -279,9 +287,25 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
         if symbol == "xmark" { button.symbolConfiguration = .init(pointSize: 9, weight: .semibold) }
         button.widthAnchor.constraint(equalToConstant: size).isActive = true
         button.heightAnchor.constraint(equalToConstant: size).isActive = true
+        return button
+    }
+
+    private func describe(_ button: NSButton, _ label: String) {
+        guard button.toolTip != label else { return }
         button.toolTip = label
         button.setAccessibilityLabel(label)
-        return button
+    }
+
+    private func localize() {
+        describe(back, translate("后退", "Back"))
+        describe(forward, translate("前进", "Forward"))
+        describe(quote, translate("引用选中文字", "Quote selection"))
+        describe(hide, translate("收起浏览器，保留标签页", "Hide browser and keep tabs"))
+        describe(add, translate("新标签页", "New tab"))
+        address.placeholderString = translate("搜索或输入网址", "Search or enter address")
+        address.setAccessibilityLabel(address.placeholderString)
+        notice.isHidden = true
+        for page in pages { describe(page.close, translate("关闭标签页", "Close tab")) }
     }
 
     private static func isLocal(_ host: String) -> Bool {
@@ -406,7 +430,8 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
         tab.lineBreakMode = .byTruncatingTail
         tab.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         tab.widthAnchor.constraint(lessThanOrEqualToConstant: 160).isActive = true
-        let page = Page(view: view, tab: tab, close: button("xmark", translate("关闭标签页", "Close tab"), #selector(closeTab(_:))))
+        let page = Page(view: view, tab: tab, close: button("xmark", #selector(closeTab(_:))))
+        describe(page.close, translate("关闭标签页", "Close tab"))
         if fresh { page.homeKey = UUID().uuidString }
         // WebKit delivers these changes on the main thread.
         let update: @Sendable () -> Void = { [weak self] in MainActor.assumeIsolated { self?.refresh() } }
@@ -426,7 +451,9 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
 
     private func select(_ view: WKWebView) {
         fileRequest = nil
-        listedFiles.removeAll()
+        // A website does not change the launcher's selected home key.
+        // Keep its validated paths for a same-key return or a repeated click.
+        if let key = pages.first(where: { $0.view === view })?.homeKey, key != listing?.key { listing = nil }
         current = view
         notice.isHidden = true
         for page in pages { page.view.isHidden = page.view !== view }
@@ -462,25 +489,45 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
 
     private func arrangeTabs() {
         guard let selected = pages.firstIndex(where: { $0.view === current }) else { return }
-        back.isHidden = bounds.width < 244
-        forward.isHidden = bounds.width < 244
-        let capacity = max(1, Int((bounds.width - 122) / 98))
+        arrangeTabs(width: bounds.width, selected: selected)
+    }
+
+    private func arrangeTabs(width: CGFloat, selected: Int) {
+        back.isHidden = width < 244
+        forward.isHidden = width < 244
+        let capacity = max(1, Int((width - 122) / 98))
         let first = max(0, min(pages.count - capacity, selected - capacity / 2))
         for (index, page) in pages.enumerated() {
             page.item.isHidden = index < first || index >= first + capacity
         }
-        list.isHidden = pages.count <= capacity
+        let navigation = back.isHidden && !bar.isHidden
+        list.isHidden = !navigation && pages.count <= capacity
+        describe(list, navigation ? translate("标签页与导航", "Tabs and navigation") : translate("所有标签页", "All tabs"))
     }
 
-    @objc private func showTabs() {
+    private func tabMenu() -> NSMenu {
         let menu = NSMenu()
+        menu.autoenablesItems = false
+        if back.isHidden && !bar.isHidden {
+            let actions: [NSButton] = [back, forward]
+            for control in actions {
+                let item = menu.addItem(withTitle: control.toolTip ?? "", action: control.action, keyEquivalent: "")
+                item.target = self
+                item.isEnabled = control.isEnabled
+            }
+            menu.addItem(.separator())
+        }
         for (index, page) in pages.enumerated() {
             let item = menu.addItem(withTitle: String(page.tab.title.prefix(72)), action: #selector(choose(_:)), keyEquivalent: "")
             item.target = self
             item.tag = index
             if page.view === current { item.state = .on }
         }
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: list.bounds.minY), in: list)
+        return menu
+    }
+
+    @objc private func showTabs() {
+        tabMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: list.bounds.minY), in: list)
     }
 
     @objc private func choose(_ item: NSMenuItem) {
@@ -488,7 +535,6 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
     }
 
     private func refresh() {
-        arrangeTabs()
         for page in pages {
             let blank = page.view.url == nil || page.view.url?.absoluteString == "about:blank"
             let title = blank || page.view.title?.isEmpty != false ? translate("新标签页", "New tab") : page.view.title!
@@ -512,6 +558,7 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
         let showingHome = unused && homeReady && homeKey != nil
         launcher?.isHidden = !showingHome
         bar.isHidden = showingHome
+        arrangeTabs()
         linePosition.constant = showingHome ? 0 : 46
         hint.stringValue = current?.isLoading == true ? translate("正在打开…", "Opening…")
             : translate("在上方搜索或输入网址", "Search or enter an address above")
@@ -737,7 +784,7 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
     // Only run in the disposable offline smoke profile, using the loopback
     // fixture from check.sh. The file lookup fixture never opens a user file.
     func verifySelection(_ port: Int, workspace: WKWebView) async throws {
-        enum Failure: Error { case policy, startPage, preview, selection, draft }
+        enum Failure: Error { case policy, startPage, reselect, preview, controls, selection, draft }
         func run(_ script: String, in web: WKWebView) async throws -> Bool {
             try await withCheckedThrowingContinuation { continuation in
                 web.callAsyncJavaScript(script, arguments: [:], in: nil, in: .page) { result in
@@ -759,9 +806,26 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
         else { throw Failure.startPage }
         syncHome(english: english, focus: true)
         guard try await run(recoveryCheck + "\nreturn installLauncherFixture()", in: workspace),
+              try await run("window.homeFocus(); return true", in: web)
+        else { throw Failure.startPage }
+        for _ in 0..<80 {
+            if listing?.revision == "first:list" { break }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        guard let page = pages.first(where: { $0.view === view }), listing?.revision == "first:list"
+        else { throw Failure.reselect }
+        // A repeated click and a return from a non-launcher tab keep the
+        // same JS key. The real file click below must still reach the workspace.
+        selectTab(page.tab)
+        let transient = WKWebViewConfiguration()
+        transient.websiteDataStore = .nonPersistent()
+        let other = create(transient)
+        selectTab(page.tab)
+        remove(other)
+        guard current === view, listing?.key == page.homeKey,
               try await run(recoveryCheck + "\nreturn await checkLauncher()", in: web),
               try await run(recoveryCheck + "\nreturn finishLauncherFixture()", in: workspace)
-        else { throw Failure.startPage }
+        else { throw Failure.reselect }
         let launch = """
         const query = document.querySelector('#query'), form = document.querySelector('#lookup')
         if (!query || !form || !document.querySelector('[data-action="chat"]') ||
@@ -780,6 +844,26 @@ final class BrowserPane: NSView, WKNavigationDelegate, WKUIDelegate {
               web.isHidden, !bar.isHidden, homeKey == nil,
               permitted(addressURL, in: view),
               !permitted(URL(string: "http://localhost:\(port)/")!, in: view) else { throw Failure.preview }
+        let original = english
+        for en in [true, false] {
+            syncHome(english: en)
+            arrangeTabs(width: 240, selected: 0)
+            let menu = tabMenu()
+            guard back.isHidden, forward.isHidden, !list.isHidden,
+                  menu.items.count >= 2,
+                  menu.items[0].title == (en ? "Back" : "后退"),
+                  menu.items[1].title == (en ? "Forward" : "前进"),
+                  menu.items[0].action == #selector(goBack), menu.items[1].action == #selector(goForward),
+                  menu.items[0].isEnabled == view.canGoBack, menu.items[1].isEnabled == view.canGoForward,
+                  quote.toolTip == (en ? "Quote selection" : "引用选中文字"),
+                  page.close.toolTip == (en ? "Close tab" : "关闭标签页"),
+                  address.placeholderString == (en ? "Search or enter address" : "搜索或输入网址")
+            else { throw Failure.controls }
+            arrangeTabs(width: 244, selected: 0)
+            guard !back.isHidden, !forward.isHidden, list.isHidden else { throw Failure.controls }
+        }
+        syncHome(english: original)
+        arrangeTabs()
         let select = """
         if (window.webkit?.messageHandlers?.home) return false
         const selection = getSelection()

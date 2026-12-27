@@ -24,6 +24,7 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
     private var workspaceWidth: NSLayoutConstraint?
     private var browserWidth: NSLayoutConstraint?
     private var browser: BrowserPane?
+    private var workspaceTitle: NSKeyValueObservation?
     private var home: URL?
     private var ready = false
     private var quitRequest: UUID?
@@ -57,6 +58,11 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
         view = WKWebView(frame: bounds, configuration: configuration)
         view.navigationDelegate = self
         view.uiDelegate = self
+        // The workspace updates its document title and lang together. Sync
+        // an open pane even when the pointer never crosses the divider.
+        workspaceTitle = view.observe(\.title) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.syncTheme() }
+        }
         split.isVertical = true
         split.dividerStyle = .thin
         split.addArrangedSubview(view)
@@ -253,7 +259,7 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
         if let browser = browser, !browser.isHidden { return }
         guard let port = home?.port else { return }
         let first = browser == nil
-        let pane = browser ?? BrowserPane(translate: t, servicePort: port)
+        let pane = browser ?? BrowserPane(english: t("zh", "en") == "en", servicePort: port)
         if first {
             browser = pane
             pane.onHide = { [weak self] in self?.hideBrowser() }
@@ -590,6 +596,7 @@ final class Workspace: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
             window.contentView = nil
             browser?.shutdown()
             browser = nil
+            workspaceTitle = nil
             view = nil
             try? input.fileHandleForWriting.write(contentsOf: Data("UPDATE_STAGE restart\n".utf8))
             guard stopService() else {

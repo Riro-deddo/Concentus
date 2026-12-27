@@ -176,35 +176,70 @@ async function check() {
       errors.push('Unexpected external request')
       return route.abort()
     })
+    // Legacy clients receive NDJSON directly. With short polling the first
+    // reply just registers a channel. Only its final batch can lose a result.
+    async function interruptDevelopment(tab, { enabled = () => true, committed, keepProgress = false }) {
+      const channels = new Set()
+      const forward = (route) =>
+        route.fetch({ headers: { ...route.request().headers(), 'x-concentus-desktop': desktopSecret } })
+      function drop(route, response, lines, batch) {
+        const events = lines
+          .split('\n')
+          .filter(Boolean)
+          .map((line) => JSON.parse(line))
+        const results = events.filter((e) => e.result)
+        assert.equal(results.length, 1)
+        committed(results[0].result)
+        if (!keepProgress) return route.fulfill({ response, body: '' })
+        const kept = events
+          .filter((e) => !e.result)
+          .map((e) => JSON.stringify(e) + '\n')
+          .join('')
+        return route.fulfill({ response, body: batch ? JSON.stringify({ ...batch, lines: kept }) : kept })
+      }
+      await tab.route(url + 'api/workspace', async (route) => {
+        const { action, taskChannel } = route.request().postDataJSON()
+        if (action !== 'develop-v2' || !enabled()) return route.fallback()
+        const response = await forward(route)
+        assert.ok(response.ok())
+        if (response.headers()['content-type']?.includes('application/x-ndjson'))
+          return drop(route, response, await response.text())
+        assert.equal((await response.json()).accepted, true)
+        assert.ok(taskChannel)
+        channels.add(taskChannel)
+        return route.fulfill({ response })
+      })
+      await tab.route(url + 'api/task-events', async (route) => {
+        const { channel } = route.request().postDataJSON()
+        if (!channels.has(channel)) return route.fallback()
+        const response = await forward(route)
+        assert.ok(response.ok())
+        const batch = await response.json()
+        if (!batch.finished) return route.fulfill({ response })
+        channels.delete(channel)
+        return drop(route, response, batch.lines, batch)
+      })
+    }
     // Simulate a connection closing after the service committed the result.
     // Keep every progress frame and remove only the receipt. No request
     // may invoke a model twice or repeat the write after a lost response.
-    await page.route('**/api/workspace', async (route) => {
+    await interruptDevelopment(page, {
+      enabled: () => dropFrame,
+      committed: () => {
+        dropFrame = false
+      },
+      keepProgress: true,
+    })
+    await page.route(url + 'api/workspace', async (route) => {
       const request = route.request()
       const { action } = request.postDataJSON()
-      if (!((action === 'develop-v2' && dropFrame) || (action === 'apply' && dropApply)))
-        return route.fallback()
+      if (action !== 'apply' || !dropApply) return route.fallback()
       const response = await route.fetch({
         headers: { ...request.headers(), 'x-concentus-desktop': desktopSecret },
       })
-      if (action === 'apply') {
-        assert.equal((await response.json()).ok, true)
-        dropApply = false
-        return route.fulfill({ response, body: '{' })
-      }
-      const events = (await response.text())
-        .split('\n')
-        .filter(Boolean)
-        .map((line) => JSON.parse(line))
-      assert.ok(events.some((e) => e.result))
-      dropFrame = false
-      return route.fulfill({
-        response,
-        body: events
-          .filter((e) => !e.result)
-          .map((e) => JSON.stringify(e) + '\n')
-          .join(''),
-      })
+      assert.equal((await response.json()).ok, true)
+      dropApply = false
+      return route.fulfill({ response, body: '{' })
     })
     const l = (s) => page.locator(s)
     const button = (name) => page.getByRole('button', { name, exact: true })
@@ -534,16 +569,11 @@ async function check() {
         const press = (name) => fresh.getByRole('button', { name, exact: true }).click()
         const before = calls.length
         let hold = true
-        await fresh.route('**/api/workspace', async (route) => {
-          const request = route.request()
-          const { action } = request.postDataJSON()
+        await interruptDevelopment(fresh, { committed: (result) => assert.equal(result.status, 'pending') })
+        await fresh.route(url + 'api/workspace', async (route) => {
+          const { action } = route.request().postDataJSON()
           if (action === 'receipt' && hold) return route.fulfill({ json: { status: 'running' } })
-          if (action !== 'develop-v2') return route.fallback()
-          const reply = await route.fetch({
-            headers: { ...request.headers(), 'x-concentus-desktop': desktopSecret },
-          })
-          assert.match(await reply.text(), /"status":"pending"/)
-          return route.fulfill({ response: reply, body: '' })
+          return route.fallback()
         })
         await fresh.goto(url)
         await press('工作区')
@@ -584,17 +614,24 @@ async function check() {
         const before = calls.length
         let drop = automatic ? 'develop-v2' : 'apply'
         const writes = []
-        await fresh.route('**/api/workspace', async (route) => {
+        await interruptDevelopment(fresh, {
+          enabled: () => drop === 'develop-v2',
+          committed: (result) => {
+            assert.equal(result.status, 'applied')
+            writes.push('develop-v2')
+          },
+        })
+        await fresh.route(url + 'api/workspace', async (route) => {
           const request = route.request()
           const { action } = request.postDataJSON()
           if (action === 'receipt') return route.fulfill({ json: { status: 'running' } })
-          if (action !== drop) return route.fallback()
+          if (action === 'develop-v2' || action !== drop) return route.fallback()
           writes.push(action)
           const reply = await route.fetch({
             headers: { ...request.headers(), 'x-concentus-desktop': desktopSecret },
           })
           assert.ok(reply.ok())
-          return route.fulfill({ response: reply, body: action === 'develop-v2' ? '' : '{' })
+          return route.fulfill({ response: reply, body: '{' })
         })
         await fresh.goto(url)
         await press('工作区')

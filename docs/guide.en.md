@@ -4,7 +4,31 @@
 
 This guide covers the main branch. Check the [release notes](https://github.com/Riro-deddo/Concentus/releases/latest) to see what ships in your download.
 
-## Finding the v0.33.15 controls
+## Running multiple tasks (v0.33.16)
+
+### Switch between conversations
+
+1. Submit a task, then choose **New task** in the sidebar to start another. For example, ask one model to summarize meeting notes while a team compares two proposals. Choose the mode, models and budget for each task separately.
+2. In **Task desk**, select a title to check progress. Other tasks keep running. When a task shows **Needs input**, open it, check the step and submit the web reply. A task waiting solely for your reply frees a slot for other work.
+3. Use the square on a row to **Stop task** or **Cancel queued task**. Other tasks continue. A queued task may have completed earlier steps, and providers may still charge for requests already sent. If you submitted a request on a provider’s website, return to that site to stop it.
+
+The desk lists active tasks in this window and up to four recently finished regular tasks. **Hide finished tasks** clears those shortcuts and keeps your history. Find temporary answers in **Pending work** before closing the window. They disappear when the window closes.
+
+### Set concurrency and recover progress
+
+Open **Task desk → Concurrency settings**. **Automatic** allows 1–4 tasks based on available processors and free memory. You can choose 1–8 manually. Set the limit to 1 to let tasks take turns using models. Multiple models within one task can still work in parallel.
+
+All windows and workspaces connected to the same local service share the limit. Check **Capacity** for the current ceiling. Resource constraints or provider rate limits can leave some calls queued even with a free slot. Lowering the limit delays subsequent work and lets active calls finish. Each task has its own budget and usage totals.
+
+Keep the window open while tasks run or wait. Refreshing or closing it interrupts its tasks and loses queue positions and unsubmitted web replies. After reopening, find an unfinished regular task in **History**, choose **Resume task**, check the saved steps and new budget, then choose **Confirm and resume**. Incomplete steps may require new calls. If you see **Latest result not saved**, try **Retry save** first. This retries only the local write.
+
+### Work on projects in parallel
+
+At the top of **Workspace**, choose **+ New task**. Switch between up to eight numbered tabs. Each new tab tries to open the current project. Use **Switch folder** to work elsewhere. Select files, choose models and review changes separately in each tab. Tabs for the same folder share files on disk. If two proposals edit the same file, check the second against the latest version after applying the first. If changes conflict, refresh the files and generate a new proposal.
+
+To stop a project task, return to its tab and choose **Stop**. Resolve pending edits before closing the tab. On desktop, enable local drafts and choose **Save review locally** when available. Reopen the same folder in the matching numbered tab to resume review. Closing a tab clears its input, file selection, unsaved notes and undo history. Files already written stay on disk.
+
+## Drafts, sharing and review
 
 Compare conflicting saved drafts in **Pending work**. Text inserted into the prompt stays with the draft. Add separate cards and choose recipients again after reopening.
 
@@ -100,6 +124,8 @@ Open the browser at the top right of the desktop app or click **+** in the tab s
 - **Side chat** returns to your task or follow-up draft. Use **…** to search task history.
 - **Workspace** opens your project. Once you have chosen a folder, search its file names or relative paths in a new tab. Choosing a match focuses its preview button without selecting or sending the file.
 - **Open file** previews a local UTF-8 text file up to 2 MB or a PNG, JPEG or WebP image up to 10 MB. Press Esc to return. HTML and source files appear as plain text.
+
+On Windows and macOS, a narrow side panel moves Back and Forward into **Tabs and navigation** in the tab strip, even with a single tab. Widen the panel to bring the buttons back. Browser controls, tooltips and accessibility labels follow the app language. On Mac, you can select the search tab again or return from a website and still click an existing result to locate a file in the current project.
 
 On a website, select up to 4,000 characters of page text and choose **Quote selection**. Check the excerpt, add a comment and choose **Add to draft** for a new task, follow-up or workspace task. The source label usually includes the domain. It omits the address bar path, query, IP addresses, single-label hosts and common intranet names. Concentus checks the name locally without a DNS lookup. Check the selected text for addresses, personal details and secrets.
 
@@ -435,7 +461,7 @@ The service listens on the local loopback address. Task attachments go directly 
 
 History is stored as plain text in the current browser. It keeps up to 20 recent entries and 20 open checkpoints, subject to available storage. You can delete individual tasks or clear history. Clearing history clears Recent and keeps presets. Export important results before deleting them.
 
-One task runs at a time. Concurrency adjusts to available processors, free memory and provider feedback. The task prompt limit is 12,000 characters. Automated calls time out after five minutes. Manual steps wait for your reply.
+Adjust concurrency in **Task desk**. The task prompt limit is 12,000 characters. Each assignment from the lead model can contain up to 1,000 characters. Automated calls time out after five minutes. Client output is limited to 1 MiB. Stopping affects the selected task. Refreshing or closing a window interrupts its tasks. Manual steps wait for your reply.
 
 ## Build from source
 

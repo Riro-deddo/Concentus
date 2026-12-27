@@ -279,12 +279,13 @@ const LiveCall = memo(function LiveCall({ call, member }: { call: WorkspaceProgr
 
 type ProgressProps = {
   steps: Member[]
+  queuePosition?: number
   progress: ReturnType<typeof workspaceProgress>
   calls: number
   stop: ReactNode
 }
 
-export function ModelProgress({ steps, progress, calls, stop }: ProgressProps) {
+export function ModelProgress({ steps, progress, calls, stop, queuePosition }: ProgressProps) {
   const events = useSyncExternalStore(progress.subscribe, progress.snapshot)
   const last = events.at(-1)
   const final = (last?.phase === 'review' || last?.phase === 'single') && last.status === 'done'
@@ -294,11 +295,13 @@ export function ModelProgress({ steps, progress, calls, stop }: ProgressProps) {
       <div role="status" className="ws-row">
         <i className="spinner" />
         <div className="ws-progress">
-          {!last || last.local
-            ? t('正在准备任务…', 'Preparing task…')
-            : final
-              ? t('正在核对最终结果…', 'Checking the final result…')
-              : phaseLabel(last.phase)}
+          {queuePosition
+            ? t('排队中 · 第 ' + queuePosition + ' 位', 'Queued · Position ' + queuePosition)
+            : !last || last.local
+              ? t('正在准备任务…', 'Preparing task…')
+              : final
+                ? t('正在核对最终结果…', 'Checking the final result…')
+                : phaseLabel(last.phase)}
           {steps.length > 1 && ' · ' + done + ' / ' + calls}
         </div>
         {!final && stop}

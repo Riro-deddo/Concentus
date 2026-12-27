@@ -81,6 +81,7 @@ export type ShellProps = {
   online: boolean | undefined
   failedScan?: import('./clientRefresh').LastScan
   active: boolean
+  taskDesk?: import('./TaskDesk').TaskDeskProps
   unsaved: boolean
   temporaryResult?: Run
   temporaryDraft: boolean
@@ -109,6 +110,7 @@ export type ShellProps = {
   addFlow: (recent?: SavedFlow) => void
   children: ReactNode
 }
+const TaskDesk = onDemand(() => import('./TaskDesk').then((m) => m.default))
 const SidebarHistory = onDemand(() => import('./SidebarHistory').then((m) => m.default))
 
 export function Shell(p: ShellProps) {
@@ -208,7 +210,7 @@ export function Shell(p: ShellProps) {
             <LayoutGrid />
             {t('我的模型', 'My models')}
           </button>
-          {p.active && p.view !== 'results' && (
+          {!p.taskDesk && p.active && p.view !== 'results' && (
             <button className="active" onClick={() => p.nav('results')}>
               <i className="spinner" />
               {t('执行中', 'Running')}
@@ -216,6 +218,7 @@ export function Shell(p: ShellProps) {
           )}
         </nav>
         <div className="side-scroll">
+          {p.taskDesk && <TaskDesk {...p.taskDesk} />}
           <nav aria-label={t('常用组合', 'Presets')}>
             <div className="combo-heading">
               {p.flows.length > 0 ? (

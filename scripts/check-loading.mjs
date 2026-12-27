@@ -63,6 +63,7 @@ const views = [
   'QuoteDialog',
   'TaskDialogs',
   'SidebarHistory',
+  'TaskDesk',
 ]
 for (const view of views) {
   const chunk = chunks.find((item) => item.isDynamicEntry && basename(item.facadeModuleId) === view + '.tsx')

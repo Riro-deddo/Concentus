@@ -1,0 +1,138 @@
+.task-desk {
+  padding: 0.65em 0;
+  border-bottom: 1px solid var(--border);
+}
+.desk-head,
+.desk-item,
+.desk-settings label {
+  flex-wrap: wrap;
+  gap: 0.5em;
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+.desk-head .nav-label {
+  flex: 1;
+  white-space: nowrap;
+}
+.desk-head .flow-more {
+  flex: 0 0 2.4em;
+}
+.side-scroll .desk-clear {
+  width: fit-content;
+  max-width: 93%;
+  padding: 0 0.4em;
+}
+.desk-item .desk-open svg {
+  color: inherit;
+}
+.desk-head .nav-label b {
+  font-size: 0.86em;
+  color: var(--blue);
+}
+.desk-item {
+  color: var(--muted);
+  border-radius: 10px;
+  margin-block: 2px;
+}
+.desk-item[data-selected='true'] {
+  background: color-mix(in srgb, var(--blue) 9%, transparent);
+}
+.desk-item[data-phase='running'],
+.desk-item[data-phase='queued'] {
+  color: var(--blue);
+}
+.desk-item[data-phase='waiting'] {
+  color: light-dark(#935600, #ffcb78);
+}
+.desk-item[data-phase='done'] {
+  color: light-dark(#157251, #7adab4);
+}
+.desk-item[data-phase='failed'] {
+  color: light-dark(#bb3640, #ff99a1);
+}
+.side-scroll .desk-item .desk-open {
+  flex: 1;
+  display: grid;
+  align-items: center;
+  gap: 0.18em 0.62em;
+  padding: 0.5em 0.6em;
+  grid-template-columns: 1.05em minmax(0, 1fr);
+  text-align: left;
+  color: inherit;
+}
+.desk-item .desk-open span {
+  color: var(--ink);
+  font-weight: 500;
+}
+.desk-item .desk-open small {
+  grid-column: 2;
+  color: inherit;
+  font-size: 0.85em;
+  line-height: 1.25;
+}
+.desk-item .desk-open svg,
+.desk-item .spinner {
+  width: 1em;
+  height: 1em;
+}
+.side-scroll .desk-stop {
+  width: 2.2em;
+  padding: 0;
+  justify-content: center;
+  color: var(--muted);
+}
+.side-scroll .desk-stop svg {
+  width: 0.9em;
+  height: 0.9em;
+  fill: currentColor;
+}
+.side-scroll .desk-clear {
+  font-size: 0.79em;
+  color: var(--muted);
+  margin-left: 1.4em;
+}
+.desk-settings {
+  display: grid;
+  gap: 1em;
+  line-height: 1.6;
+  max-width: 30em;
+  padding-block: 0.4em;
+}
+.desk-settings p {
+  font-size: 0.9em;
+  color: var(--muted);
+}
+.desk-settings label {
+  justify-content: space-between;
+  font-weight: 600;
+}
+.desk-settings select {
+  width: auto;
+  flex: 0 0 auto;
+  max-width: 55%;
+  padding: 0.4em 0.8em;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+}
+.desk-settings option {
+  color: var(--ink);
+  background: var(--paper);
+}
+.desk-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  text-align: center;
+  padding: 1em 0;
+  border-block: 1px solid var(--border);
+}
+.desk-metrics b {
+  display: block;
+  font-size: 1.4em;
+  font-variant-numeric: tabular-nums;
+}
+.desk-metrics small {
+  color: var(--muted);
+}

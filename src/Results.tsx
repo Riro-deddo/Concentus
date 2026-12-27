@@ -814,6 +814,7 @@ export function Results({
   unsaved,
   temporary,
   active,
+  queued,
   entryPoint,
   acceptReview,
   edit,
@@ -828,6 +829,7 @@ export function Results({
   temporary?: boolean
   run: Run
   active: boolean
+  queued?: number
   acceptReview: () => void
   edit: () => void
   saveFlow: () => void
@@ -998,16 +1000,18 @@ export function Results({
             )}
             <div className="result-summary">
               <div className="conversation-state" role="status">
-                {active
-                  ? waiting
-                    ? t('等待回填回复', 'Awaiting your reply')
-                    : phase(run) +
-                      (limit || run.mode === 'single'
-                        ? ''
-                        : t(' · 已完成 ', ' · Completed ') + count + ' / ' + rows.length)
-                  : run.mode === 'single' && count === 1 && !run.demo
-                    ? null
-                    : completionLabel(run)}
+                {queued !== undefined
+                  ? t('排队中', 'Queued') + (queued ? ' · ' + queued : '')
+                  : active
+                    ? waiting
+                      ? t('等待回填回复', 'Awaiting your reply')
+                      : phase(run) +
+                        (limit || run.mode === 'single'
+                          ? ''
+                          : t(' · 已完成 ', ' · Completed ') + count + ' / ' + rows.length)
+                    : run.mode === 'single' && count === 1 && !run.demo
+                      ? null
+                      : completionLabel(run)}
                 {limit &&
                   ' · ' +
                     (run.demo ? t('模拟 ', 'Simulated ') : t('讨论进度 ', 'Discussion slots ')) +

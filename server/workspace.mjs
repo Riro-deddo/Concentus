@@ -163,7 +163,7 @@ function reviewTotals(prior, current, readings, durationMs, failure) {
   }
 }
 
-async function ask(clients, session, body, signal, emit, resources, timings, commit) {
+async function ask(clients, session, body, signal, emit, resources, timings, commit, withProject) {
   const started = performance.now()
   const { mode, paths, prompt } = body
   if (
@@ -180,7 +180,9 @@ async function ask(clients, session, body, signal, emit, resources, timings, com
   const preview = body.action === 'preview'
   const planned = preview || body.action === 'develop-v2'
   if (planned ? !body.context : 'context' in body || 'limits' in body || 'stamp' in body) invalid()
-  const snapshots = await snapshotFiles(session.root, workspacePaths(body))
+  // Each task owns only the files in its approved plan. Capture them as one
+  // read across our commits, then release the project while models run.
+  const snapshots = await withProject(signal, () => snapshotFiles(session.root, workspacePaths(body)))
   if (snapshots.some((f) => f.content === null)) stale()
   if (body.memory !== undefined) {
     const { projectKey, notes } = body.memory ?? {}
@@ -458,7 +460,9 @@ async function ask(clients, session, body, signal, emit, resources, timings, com
   let completed
   if (auto) {
     if ((await identity(session.root)) !== session.projectKey) expired()
-    await commit(edit.changes, 'auto', signal, () => checkInputs(session.root, inputs))
+    await withProject(signal, () =>
+      commit(edit.changes, 'auto', signal, () => checkInputs(session.root, inputs)),
+    )
     completed = activity()
     session.undo = { ...edit, ...scope, stats, summary: plan.summary, activity: completed }
   } else {
@@ -477,14 +481,42 @@ async function ask(clients, session, body, signal, emit, resources, timings, com
 }
 
 const lifetime = 2 * 60 * 60 * 1000
+
+// Parent and child workspaces can target the same file even when their
+// project keys differ. Order mutations across overlapping canonical roots.
+// Unrelated roots, model calls and checks on private copies stay concurrent.
+function projectQueue() {
+  const actions = new Set()
+  const inside = (parent, child) => {
+    const path = relative(parent, child)
+    return !isAbsolute(path) && path !== '..' && !path.startsWith('..' + sep)
+  }
+  return async (root, signal, operation) => {
+    const previous = [...actions].filter((a) => inside(a.root, root) || inside(root, a.root))
+    const slot = { root, ...Promise.withResolvers() }
+    actions.add(slot)
+    try {
+      await Promise.all(previous.map((a) => a.promise))
+      signal.throwIfAborted()
+      return await operation()
+    } finally {
+      actions.delete(slot)
+      slot.resolve()
+    }
+  }
+}
+
 export function createWorkspace(clients, resources, dataDir, { canPark = !!dataDir } = {}) {
   // File contents stay out of browser storage, task history and logs.
   const sessions = new Map()
+  const occupied = new Set()
+  const access = projectQueue()
   const listFolder = (path, signal) => openFolder(path, undefined, signal, clients.privacyRisk)
   const timings = createTimings()
   function prune() {
     const now = Date.now()
     for (const [id, item] of sessions) {
+      if (occupied.has(item)) continue
       if (now - item.used >= lifetime) sessions.delete(id)
       if (item.retryReview?.expires <= now) item.retryReview = undefined
     }
@@ -539,12 +571,12 @@ export function createWorkspace(clients, resources, dataDir, { canPark = !!dataD
         sessions.delete(body.id)
       }
       if (sessions.size >= 8) {
-        const available = [...sessions].filter(([, item]) => !item.pending)
+        const available = [...sessions].filter(([, item]) => !item.pending && !occupied.has(item))
         const oldest = available.find(([, item]) => !item.undo) ?? available[0]
         if (!oldest)
           fail(
-            '已有 8 个工作区等待确认，请先应用或放弃其中一份修改。',
-            'Eight workspaces have pending reviews. Apply or discard one proposal first.',
+            '已有 8 个工作区正在执行或等待确认，请先完成其中一项。',
+            'Eight workspaces are running or awaiting review. Finish one first.',
           )
         sessions.delete(oldest[0])
       }
@@ -565,11 +597,26 @@ export function createWorkspace(clients, resources, dataDir, { canPark = !!dataD
     session.used = Date.now()
     const { root } = session
     if (action !== 'discard' && (await identity(root)) !== session.projectKey) expired()
-    const commit = (changes, kind, writeSignal = signal, validate) =>
-      writeWithSnapshot(dataDir, session, changes, kind, writeSignal, async () => {
+    if (action === 'close') {
+      if (session.pending) stale()
+      sessions.delete(body.id)
+      return { ok: true }
+    }
+    const withProject = (signal, operation) => access(root, signal, operation)
+    const commit = async (changes, kind, writeSignal = signal, validate) => {
+      // Check before creating a snapshot, so a queued stale task cannot
+      // produce a restore point for changes it never made.
+      if ((await identity(root)) !== session.projectKey) expired()
+      await checkInputs(
+        root,
+        changes.map(({ path, before }) => ({ path, content: before })),
+      )
+      await validate?.()
+      return writeWithSnapshot(dataDir, session, changes, kind, writeSignal, async () => {
         if ((await identity(root)) !== session.projectKey) expired()
         await validate?.()
       })
+    }
     if (['snapshots', 'snapshot-diff', 'snapshot-restore', 'snapshot-delete'].includes(action)) {
       if (!dataDir) invalid()
       return snapshotAction(dataDir, session, body, commit)
@@ -581,7 +628,9 @@ export function createWorkspace(clients, resources, dataDir, { canPark = !!dataD
       return verifyWorkspace(session, body, signal, identity, async (record) => {
         if (!ticket) return
         record.attempt = randomUUID()
-        await requireReviewCheck(dataDir, session.projectKey, ticket, record.attempt, record.plan)
+        await withProject(signal, () =>
+          requireReviewCheck(dataDir, session.projectKey, ticket, record.attempt, record.plan),
+        )
       })
     }
     if (action === 'park') {
@@ -764,6 +813,7 @@ export function createWorkspace(clients, resources, dataDir, { canPark = !!dataD
         resources,
         timings,
         commit,
+        withProject,
       )
     }
     if (action === 'terminal') return runTerminal(root, body, signal)
@@ -810,9 +860,9 @@ export function createWorkspace(clients, resources, dataDir, { canPark = !!dataD
   // Losing the final frame must never cause a second paid call or disk write.
   // Receipts are short-lived and in memory only. Even after the result has
   // been evicted, a repeated ID cannot execute again within this session.
-  async function handle(body, signal, emit) {
+  async function tracked(body, signal, run) {
     const { requestId, action, id } = body ?? {}
-    if (requestId === undefined && action !== 'receipt') return execute(body, signal, emit)
+    if (requestId === undefined && action !== 'receipt') return run()
     signal.throwIfAborted()
     if (
       typeof requestId !== 'string' ||
@@ -822,9 +872,12 @@ export function createWorkspace(clients, resources, dataDir, { canPark = !!dataD
       invalid()
     prune()
     const session = sessions.get(id)
-    if (!session || (action !== 'discard' && (await identity(session.root)) !== session.projectKey)) expired()
+    if (!session) expired()
     const receipts = (session.receipts ??= new Map())
-    if (action === 'receipt') return receipts.get(requestId) ?? { status: 'unknown' }
+    if (action === 'receipt') {
+      if ((await identity(session.root)) !== session.projectKey) expired()
+      return receipts.get(requestId) ?? { status: 'unknown' }
+    }
     if (
       ![
         'develop-v2',
@@ -846,7 +899,7 @@ export function createWorkspace(clients, resources, dataDir, { canPark = !!dataD
     const stats =
       action === 'undo' ? session.undo?.stats : action === 'discard' ? session.pending?.stats : undefined
     try {
-      const result = await execute(body, signal, emit)
+      const result = await run()
       session.lastReceipt = requestId
       receipts.set(requestId, {
         status: 'confirmed',
@@ -862,6 +915,43 @@ export function createWorkspace(clients, resources, dataDir, { canPark = !!dataD
       throw error
     }
   }
+  async function handle(body, signal, emit) {
+    signal.throwIfAborted()
+    prune()
+    const { action, id, replace } = body ?? {}
+    const session = sessions.get(id)
+    const run = () => execute(body, signal, emit)
+    if (
+      !session ||
+      action === 'pick' ||
+      (action === 'open' && replace !== true) ||
+      ['receipt', 'review-time', 'warm', 'preview'].includes(action)
+    )
+      return tracked(body, signal, run)
+    // A session owns one retry token, review and undo stack. Never queue
+    // duplicate clicks to run later against a different state.
+    if (occupied.has(session)) {
+      if (action === 'recover' && session.receipts?.get(body.receiptId)?.status === 'running')
+        return { operation: 'running' }
+      const error = new WorkspaceFileError(
+        '此工作区有操作正在进行，请在其他任务中运行或稍后再试。',
+        'This workspace is busy. Open a separate task or try again later.',
+      )
+      error.status = 409
+      throw error
+    }
+    occupied.add(session)
+    try {
+      // Register a receipt before waiting for earlier project writes, so
+      // disconnects can still be reconciled without resubmitting a task.
+      const privateCopy = ['run', 'develop', 'develop-v2', 'verify'].includes(action)
+      return await tracked(body, signal, privateCopy ? run : () => access(session.root, signal, run))
+    } finally {
+      session.used = Date.now()
+      occupied.delete(session)
+    }
+  }
+
   function message(error, language) {
     if (error instanceof BudgetError) return error.message
     if (error instanceof WorkspaceFileError) return language === 'en' ? error.en : error.message

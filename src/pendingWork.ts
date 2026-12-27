@@ -39,6 +39,8 @@ export function useWorkNumbers(items: WorkItem[]): NumberedItem[] {
 }
 export type WorkspaceWork = {
   key?: string
+  draftId?: string
+  tabs?: (WorkspaceWork & { slot: number; pending: boolean; activate: () => void })[]
   task: boolean
   memory: boolean
   files?: number

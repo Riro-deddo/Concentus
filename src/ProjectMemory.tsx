@@ -67,10 +67,17 @@ export function useProjectMemory(projectKey: string | undefined, recipients: rea
     function sync(event: StorageEvent) {
       if (event.key === null || event.key === key) load(projectKey)
     }
+    // Local storage's storage event only reaches other windows. A sibling
+    // workspace can also edit a shared project note in this same window.
+    function sibling(event: Event) {
+      if ((event as CustomEvent).detail === key) load(projectKey)
+    }
     window.addEventListener('storage', sync)
+    window.addEventListener('concentus:project-note', sibling)
     return () => {
       sequence.current++
       window.removeEventListener('storage', sync)
+      window.removeEventListener('concentus:project-note', sibling)
     }
   }, [projectKey])
 
@@ -86,7 +93,10 @@ export function useProjectMemory(projectKey: string | undefined, recipients: rea
         localStorage.removeItem(memoryKey(projectKey))
         setRecord({ notes: '' })
       } else setRecord(saveMemory(localStorage, projectKey, change))
-      if (!change || 'notes' in change) edit(undefined)
+      if (!change || 'notes' in change) {
+        edit(undefined)
+        window.dispatchEvent(new CustomEvent('concentus:project-note', { detail: memoryKey(projectKey) }))
+      }
       setIssue(undefined)
       approve(undefined)
     } catch {

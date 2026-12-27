@@ -11,6 +11,7 @@ import web from '../shared/web.json' with { type: 'json' }
 import { validateRounds, workflow } from '../shared/workflow.mjs'
 import { validateBlind } from '../shared/blind-review.mjs'
 import { createScheduler } from '../shared/concurrency.mjs'
+import { scheduleCall } from './task-pool.mjs'
 import { validateBudget } from '../shared/budget.mjs'
 import {
   BudgetError,
@@ -220,7 +221,13 @@ export async function execute(
 ) {
   const t = translator(spec.language)
   const language = spec.language === 'en' ? { language: 'en' } : {}
-  const schedule = createScheduler({ steps: spec.steps, signal, demo: spec.demo, resources })
+  const local = createScheduler({ steps: spec.steps, signal, demo: spec.demo, resources })
+  function schedule(index, run) {
+    const provider = spec.demo ? 'demo' : spec.steps[index].provider
+    // Manual steps carry their own reply ticket, never a model slot. Acquire
+    // before reading the latest discussion, starting a timeout or reserving cost.
+    return local(index, () => (Object.hasOwn(web, provider) ? run() : scheduleCall(provider, run, signal)))
+  }
 
   // Keep usage out of prompts and provider output. Persist acknowledged
   // counters while a provider may still be holding the stream open.

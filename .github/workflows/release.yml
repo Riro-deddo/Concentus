@@ -134,6 +134,9 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/qa" --ignore-scripts --no-audit --no-fund playwright-core@1.62.1
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-first-screen.cjs
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-workbench.cjs
+          NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-task-desk.cjs
+          NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-workspace-tabs.cjs
+          NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-task-transport.cjs
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-browser-home.cjs
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-planning.cjs
           NODE_PATH="$RUNNER_TEMP/qa/node_modules" node scripts/check-board.cjs

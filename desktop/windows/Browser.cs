@@ -187,18 +187,16 @@ namespace Concentus
             sendQuote = onQuote;
             homeAction = onHome;
             Font = SystemFonts.MessageBoxFont;
-            back = Icon("\uE72B", Desktop.T("后退", "Back"), delegate { Run(core => core.GoBack()); });
-            forward = Icon("\uE72A", Desktop.T("前进", "Forward"), delegate { Run(core => core.GoForward()); });
-            reload = Icon("\uE72C", Desktop.T("刷新", "Reload"), delegate {
+            back = Icon("\uE72B", delegate { Run(core => core.GoBack()); });
+            forward = Icon("\uE72A", delegate { Run(core => core.GoForward()); });
+            reload = Icon("\uE72C", delegate {
                 Run(core => { if (current.Loading) core.Stop(); else core.Reload(); });
             });
-            add = Icon("\uE710", Desktop.T("新标签页", "New tab") + " (Ctrl+T)", delegate { Open(null); });
-            more = Icon("\uE70D", Desktop.T("所有标签页", "All tabs"), ShowTabs);
-            hide = Icon("\uE974", Desktop.T("收起浏览器，保留标签页", "Hide browser and keep tabs"), RequestHide);
-            quote = Icon(Desktop.T("引用", "Quote"), Desktop.T("引用选中文字", "Quote selection"), QuoteSelection);
+            add = Icon("\uE710", delegate { Open(null); });
+            more = Icon("\uE70D", ShowTabs);
+            hide = Icon("\uE974", RequestHide);
+            quote = Icon("", QuoteSelection);
             quote.Font = Font;
-            address.AccessibleName = Desktop.T("搜索或输入网址", "Search or enter address");
-            hints.SetToolTip(address, address.AccessibleName + " (Ctrl+L)");
             address.KeyDown += (sender, e) => {
                 if (e.KeyCode != Keys.Enter && e.KeyCode != Keys.Escape) return;
                 e.SuppressKeyPress = true;
@@ -224,19 +222,48 @@ namespace Concentus
             };
             tabs.MouseEnter += RequestStyle;
             bar.MouseEnter += RequestStyle;
-            SetTheme(false, Desktop.T("zh", "en") == "en");
+            english = Desktop.T("zh", "en") == "en";
+            Localize();
+            SetTheme(false, english);
             Refresh(null);
         }
 
         internal bool Ready { get { return current != null && current.View.CoreWebView2 != null; } }
         internal bool Empty { get { return pages.Count == 0; } }
 
-        FlatButton Icon(string glyph, string label, EventHandler click)
+        FlatButton Icon(string glyph, EventHandler click)
         {
-            var button = new FlatButton { Glyph = glyph, Font = icons, AccessibleName = label, Theme = theme };
-            hints.SetToolTip(button, label);
+            var button = new FlatButton { Glyph = glyph, Font = icons, Theme = theme };
             button.Click += click;
             return button;
+        }
+
+        string T(string zh, string en) { return english ? en : zh; }
+
+        void Describe(Control button, string label)
+        {
+            if (button.AccessibleName == label) return;
+            button.AccessibleName = label;
+            hints.SetToolTip(button, label);
+        }
+
+        void Localize()
+        {
+            Describe(back, T("后退", "Back"));
+            Describe(forward, T("前进", "Forward"));
+            Describe(add, T("新标签页", "New tab") + " (Ctrl+T)");
+            Describe(hide, T("收起浏览器，保留标签页", "Hide browser and keep tabs"));
+            Describe(quote, T("引用选中文字", "Quote selection"));
+            quote.Glyph = T("引用", "Quote");
+            address.AccessibleName = T("搜索或输入网址", "Search or enter address");
+            hints.SetToolTip(address, address.AccessibleName + " (Ctrl+L)");
+            foreach (var page in pages)
+            {
+                Describe(page.Close, T("关闭标签页", "Close tab"));
+                Refresh(page);
+            }
+            if (pages.Count == 0) Refresh(null);
+            Arrange();
         }
 
         int Scaled(int value) { return WindowLayout.Pixels(value, Workspace.DpiFor(this)); }
@@ -249,7 +276,8 @@ namespace Concentus
 
         internal void SetTheme(bool dark, bool en)
         {
-            bool changed = english != en || dark != (theme == Theme.Dark);
+            bool languageChanged = english != en;
+            bool changed = languageChanged || dark != (theme == Theme.Dark);
             english = en;
             theme = dark ? Theme.Dark : Theme.Light;
             BackColor = content.BackColor = blank.BackColor = bar.BackColor = theme.Paper;
@@ -258,6 +286,7 @@ namespace Concentus
             address.ForeColor = theme.Ink;
             foreach (var button in new[] { back, forward, reload, add, more, hide, quote }) button.Theme = theme;
             foreach (var page in pages) Dress(page);
+            if (languageChanged) Localize();
             if (home != null) home.DefaultBackgroundColor = theme.Paper;
             if (changed && shownHome != null) SetupHome(false);
             Invalidate(true);
@@ -287,7 +316,8 @@ namespace Concentus
             bool compact = tabs.Width < 2 * pad + 3 * (side + gap) + Scaled(24) + gap || !showReload;
             bool showAdd = tabs.Width >= 2 * pad + 3 * side + 2 * gap;
             int room = tabs.Width - pad * 2 - (side + gap) * 2;
-            bool overflow = compact || room < pages.Count * (Scaled(80) + gap);
+            // A single tab can fit even when its navigation buttons do not.
+            bool overflow = compact || !showHistory || room < pages.Count * (Scaled(80) + gap);
             if (overflow) room -= side + gap;
             int visible = compact ? 0 : overflow ? Math.Max(1, room / (Scaled(80) + gap)) : pages.Count;
             int first = Math.Max(0, pages.IndexOf(current) - visible + 1);
@@ -311,6 +341,7 @@ namespace Concentus
             add.SetBounds(x, top, side, side);
             hide.SetBounds(tabs.Width - icon - edge, top, icon, side);
             more.Visible = overflow;
+            Describe(more, showHistory ? T("所有标签页", "All tabs") : T("标签页与导航", "Tabs and navigation"));
             more.SetBounds(hide.Left - icon - gap, top, icon, side);
             top = (bar.Height - side) / 2;
             x = pad;
@@ -331,7 +362,7 @@ namespace Concentus
             bar.Invalidate();
         }
 
-        void ShowTabs(object sender, EventArgs e)
+        ContextMenuStrip TabMenu()
         {
             var menu = new ContextMenuStrip { ShowImageMargin = false, ShowCheckMargin = true };
             foreach (var button in new[] { add, back, forward, reload, quote })
@@ -342,7 +373,7 @@ namespace Concentus
                 item.Click += delegate { button.InvokeFromMenu(); };
             }
             if (current != null && !current.Close.Visible)
-                menu.Items.Add(Desktop.T("关闭当前标签页", "Close current tab"), null,
+                menu.Items.Add(T("关闭当前标签页", "Close current tab"), null,
                     delegate { if (current != null) Defer(current); });
             if (menu.Items.Count > 0) menu.Items.Add(new ToolStripSeparator());
             foreach (var page in pages)
@@ -353,6 +384,12 @@ namespace Concentus
                 item.Click += delegate { if (!page.Closed) Select(page); };
                 menu.Items.Add(item);
             }
+            return menu;
+        }
+
+        void ShowTabs(object sender, EventArgs e)
+        {
+            var menu = TabMenu();
             menu.Closed += delegate { menu.Dispose(); };
             menu.Show(more, new Point(0, more.Height));
         }
@@ -409,8 +446,8 @@ namespace Concentus
         {
             if (current != null && current.Fresh && !homeFailed) return;
             int middle = blank.Height * 2 / 5;
-            string text = current != null && current.Loading ? Desktop.T("正在打开…", "Opening…")
-                : Desktop.T("在上方搜索或输入网址", "Search or enter an address above");
+            string text = current != null && current.Loading ? T("正在打开…", "Opening…")
+                : T("在上方搜索或输入网址", "Search or enter an address above");
             using (var large = new Font(IconFont, 30))
                 TextRenderer.DrawText(e.Graphics, "\uE774", large, new Rectangle(0, middle - Scaled(64), blank.Width, Scaled(56)),
                     theme.Line, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
@@ -642,7 +679,7 @@ namespace Concentus
                 const string en = "Cannot open this address. Use a different preview port, e.g. localhost:5173.";
                 if (shownHome != null)
                     HomeScript("window.homeError(" + Json(english ? en : zh) + "," + Json(current.Key) + ")");
-                else Notice(address, Desktop.T(zh, en));
+                else Notice(address, T(zh, en));
                 return;
             }
             // Never grant a remote document or its blank popup access to a
@@ -690,18 +727,18 @@ namespace Concentus
                 var text = new JavaScriptSerializer().Deserialize<string>(result);
                 if (text == null || text.Length > 4000)
                 {
-                    Notice(quote, Desktop.T("请将选区缩短至 4000 字符以内。", "Select up to 4,000 characters."));
+                    Notice(quote, T("请将选区缩短至 4000 字符以内。", "Select up to 4,000 characters."));
                     return;
                 }
                 if (String.IsNullOrWhiteSpace(text))
                 {
-                    Notice(quote, Desktop.T("请先选中网页正文。", "Select text on the page first."));
+                    Notice(quote, T("请先选中网页正文。", "Select text on the page first."));
                     return;
                 }
                 if (await sendQuote(uri.Host, text)) return;
             }
             catch (Exception) { }
-            Notice(quote, Desktop.T("无法引用，请重试。", "Could not quote this selection. Try again."));
+            Notice(quote, T("无法引用，请重试。", "Could not quote this selection. Try again."));
         }
 
         static bool IsBlank(Page page)
@@ -725,13 +762,12 @@ namespace Concentus
         {
             var page = new Page { Fresh = fresh };
             page.Tab = new FlatButton { Tab = true, Font = Font };
-            page.Close = new FlatButton { Glyph = "\uE711", Font = small,
-                AccessibleName = Desktop.T("关闭标签页", "Close tab") };
+            page.Close = new FlatButton { Glyph = "\uE711", Font = small };
             page.Tab.Controls.Add(page.Close);
             page.Tab.Click += delegate { Select(page); };
             page.Tab.MouseUp += (sender, e) => { if (e.Button == MouseButtons.Middle) Defer(page); };
             page.Close.Click += delegate { Defer(page); };
-            hints.SetToolTip(page.Close, page.Close.AccessibleName);
+            Describe(page.Close, T("关闭标签页", "Close tab"));
             pages.Add(page);
             tabs.Controls.Add(page.Tab);
             content.Controls.Add(page.View);
@@ -870,7 +906,7 @@ namespace Concentus
             bool unused = page == null || IsBlank(page);
             if (page != null)
             {
-                string title = unused || core.DocumentTitle.Length == 0 ? Desktop.T("新标签页", "New tab") : core.DocumentTitle;
+                string title = unused || core.DocumentTitle.Length == 0 ? T("新标签页", "New tab") : core.DocumentTitle;
                 page.Tab.Text = page.Tab.AccessibleName = title;
                 hints.SetToolTip(page.Tab, title);
                 page.Tab.Invalidate();
@@ -881,8 +917,7 @@ namespace Concentus
             bool loading = page != null && page.Loading;
             reload.Enabled = !unused || loading;
             reload.Glyph = loading ? "\uE711" : "\uE72C";
-            reload.AccessibleName = loading ? Desktop.T("停止加载", "Stop loading") : Desktop.T("刷新", "Reload") + " (Ctrl+R)";
-            hints.SetToolTip(reload, reload.AccessibleName);
+            Describe(reload, loading ? T("停止加载", "Stop loading") : T("刷新", "Reload") + " (Ctrl+R)");
             reload.Invalidate();
             quote.Enabled = !unused && !loading && (core.Source.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
                 core.Source.StartsWith("https://", StringComparison.OrdinalIgnoreCase));

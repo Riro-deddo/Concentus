@@ -153,6 +153,48 @@ export async function withRunLock<T>(action: () => T | Promise<T>): Promise<T> {
   }
 }
 
+// Independent jobs can share the history guard. Deletion and cleanup still
+// require the exclusive guard. Claim both the checkpoint and its successor
+// before a second tab can offer to recover a live task.
+export async function withTaskLock(id: string, parent: string | undefined, run: () => Promise<void>) {
+  if (navigator.locks) {
+    const keys = [id, ...(parent ? [parent] : [])].sort()
+    const enter = (i: number): Promise<void> =>
+      navigator.locks.request('concentus:job:' + keys[i], { ifAvailable: true }, async (lock) => {
+        if (!lock) throw new HistoryConflict()
+        if (i + 1 < keys.length) await enter(i + 1)
+        else await run()
+      })
+    return navigator.locks.request('concentus:run', { ifAvailable: true, mode: 'shared' }, async (lock) => {
+      if (!lock) throw new HistoryConflict()
+      await enter(0)
+    })
+  }
+  // Older WebViews keep a single writer window. Hold its IndexedDB lease
+  // until the last local task has flushed, even if the first is stopped.
+  if (owned) return owned(run)
+  await withRunLock(async () => {
+    const pool = new Set<Promise<void>>()
+    const admit = async (task: () => Promise<void>) => {
+      const job = Promise.resolve().then(task)
+      pool.add(job)
+      try {
+        await job
+      } finally {
+        pool.delete(job)
+      }
+    }
+    owned = admit
+    try {
+      await admit(run)
+    } finally {
+      while (pool.size) await Promise.allSettled([...pool])
+      owned = undefined
+    }
+  })
+}
+let owned: ((job: () => Promise<void>) => Promise<void>) | undefined
+
 function unpack(raw: unknown) {
   if (typeof raw !== 'string') return decodeHistory(raw)
   try {

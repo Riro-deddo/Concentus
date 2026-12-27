@@ -55,7 +55,7 @@ export function ConflictCopy({
       const local = draftCache(localStorage)
       const copy = local.read(id) as Saved | undefined
       const key = workspace
-        ? 'workspace:' + id.split(':')[2]
+        ? 'workspace:' + id.split(':').slice(2, -1).join(':')
         : copy?.follow
           ? 'follow:' + copy.source
           : 'compose'
