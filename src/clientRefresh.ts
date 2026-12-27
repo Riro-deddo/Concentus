@@ -13,6 +13,18 @@ type Result = {
   retryCause?: Issue
 }
 type Scan = { id: number; reason: Reason; outcome: Outcome; elapsedMs: number; clients: Result[] }
+export type LastScan = { at?: number; clients: Pick<Result, 'id' | 'status'>[] }
+export function lastScan(rows: Client[]): LastScan {
+  return {
+    at: Date.now(),
+    clients: ids.flatMap((id) => {
+      const status = rows.find((c) => c.id === id)?.status
+      return status === 'ready' || status === 'login' || status === 'installed' || status === 'missing'
+        ? [{ id, status }]
+        : []
+    }),
+  }
+}
 const history: Scan[] = []
 const issue = (value: unknown) =>
   value === 'timeout' || value === 'unknown' || value === 'unavailable' ? value : undefined
@@ -61,13 +73,24 @@ export function startScan(id: number, reason: Reason) {
 }
 
 // Response negotiation keeps old local services and plain JSON clients working.
-export async function fetchClients(force: boolean, manual: boolean, progress: (row: Client) => void) {
+export class UnsupportedRefresh extends Error {}
+export class ScanFailed extends Error {}
+
+export async function fetchClients(
+  force: boolean,
+  manual: boolean,
+  progress: (row: Client) => void,
+  client?: Client['id'],
+) {
+  if (client && !force) throw new UnsupportedRefresh()
   const response = await fetch(force ? '/api/clients/refresh' : '/api/clients', {
     method: force ? 'POST' : 'GET',
     headers: { 'X-Local-Client': '1', 'Content-Type': 'application/json', Accept: 'application/x-ndjson' },
-    body: force ? JSON.stringify({ accounts: manual }) : undefined,
+    body: force ? JSON.stringify(client ? { client } : { accounts: manual }) : undefined,
     signal: AbortSignal.timeout(60000),
   })
+  if (force && [400, 404, 405].includes(response.status)) throw new UnsupportedRefresh()
+  if (response.status === 503) throw new ScanFailed()
   if (!response.ok) throw Error('Client scan unavailable')
   if (!response.headers.get('content-type')?.includes('ndjson')) return response.json()
   if (!response.body) throw Error('No scan result')
@@ -84,7 +107,7 @@ export async function fetchClients(force: boolean, manual: boolean, progress: (r
         if (!line) continue
         const event = JSON.parse(line)
         if (Array.isArray(event.clients)) return event
-        if (!event.client) throw Error('Client scan failed')
+        if (!event.client) throw new ScanFailed()
         progress(event.client)
       }
       if (done) throw Error('Scan interrupted')

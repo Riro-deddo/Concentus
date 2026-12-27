@@ -7,8 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Concentus;
 
-[assembly: AssemblyVersion("0.0.1.0")]
-
+// The test driver supplies the source version at compile time, as in build.ps1.
 static class UpdateCheck
 {
     static string Case { get { return Environment.GetEnvironmentVariable("CONCENTUS_TEST_CASE"); } }

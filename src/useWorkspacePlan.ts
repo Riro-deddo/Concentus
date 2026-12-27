@@ -12,7 +12,8 @@ import {
 
 export type WorkspaceExport = { path: string; kind: 'history' | 'isolated' | 'diagnostics' | 'task' }
 type Preview = {
-  retryReview?: { token: string; completed: number; budget: BudgetSummary }
+  retryReview?: { token: string; completed: number; budget: BudgetSummary; expiresAt?: number }
+  retryUnavailable?: string
   exports?: WorkspaceExport[]
   stamp: string
   context: ContextPlan
@@ -23,7 +24,14 @@ type Preview = {
 // Compare the complete request so a stale response can never enable Run for
 // another project, another lineup, or a changed file-sharing decision.
 export function useWorkspacePlan(input?: object) {
-  return usePlan<Preview>('workspace', input && { ...input, action: 'preview', language: language() })
+  const result = usePlan<Preview>('workspace', input && { ...input, action: 'preview', language: language() })
+  const expiry = result.plan?.retryReview?.expiresAt
+  useEffect(() => {
+    if (!expiry) return
+    const timer = window.setTimeout(result.retry, Math.max(0, expiry - Date.now()) + 100)
+    return () => window.clearTimeout(timer)
+  }, [expiry])
+  return result
 }
 
 export function useBudgetPlan(spec?: Spec | null) {

@@ -7,6 +7,7 @@ stage=$1
 version=$2
 port=$3
 round=$4
+previous=$5
 out="$PWD"
 probe="$out/../desktop/macos/update-probe.py"
 [[ "$stage" == "$RUNNER_TEMP"/concentus.* && -f Concentus-macOS.dmg ]]
@@ -17,11 +18,9 @@ mkdir "$stage"
 app="$stage/Update Fixture/Concentus.app"
 data="$HOME/Library/Application Support/Concentus/Data"
 mkdir "$stage/Update Fixture"
-previous=0.0.1
-if [[ $round == 3 ]]; then
-  previous=0.31.1
+if [[ $previous != 0.0.1 ]]; then
   mkdir "$stage/previous"
-  hdiutil attach -readonly -nobrowse -mountpoint "$stage/previous" "$out/previous.dmg"
+  hdiutil attach -readonly -nobrowse -mountpoint "$stage/previous" "$out/previous-$previous.dmg"
   trap 'hdiutil detach "$stage/previous" || true' EXIT
   codesign --verify --deep --strict --all-architectures "$stage/previous/Concentus.app"
   ditto "$stage/previous/Concentus.app" "$app"
@@ -32,7 +31,7 @@ else
 fi
 config="$app/Contents/Info.plist"
 resources="$app/Contents/Resources/app"
-if [[ $round == 3 ]]; then
+if [[ $previous != 0.0.1 ]]; then
   [[ $(plutil -extract CFBundleShortVersionString raw "$config") == "$previous" ]]
   [[ $("$node" -p 'require(process.argv[1]).version' "$resources/package.json") == "$previous" ]]
 else
@@ -146,6 +145,7 @@ console.log('Mac service startup receipt:', receipt.result)
 NODE
   fi
   [[ $(plutil -extract CFBundleShortVersionString raw "$config") == "$expected" ]]
+  [[ $("$node" -p 'require(process.argv[1]).version' "$resources/package.json") == "$expected" ]]
   [[ $(cat "$data/service-port") == "$port" ]]
   codesign --verify --deep --strict "$app"
   for _ in {1..30}; do

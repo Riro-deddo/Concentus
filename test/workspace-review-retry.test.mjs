@@ -105,3 +105,95 @@ test('workspace retry is bound to inputs, permissions, current connections and s
   await assert.rejects(run({ ...retry, stamp: fresh.stamp }))
   assert.equal(calls.length, 6)
 })
+
+for (const limit of [2, 3, 4, 5]) {
+  test(
+    'deep review checks fixed calls before sending and tracks earlier attempts at cap ' + limit,
+    async (t) => {
+      const root = await realpath(await mkdtemp(join(tmpdir(), 'retry-budget-')))
+      t.after(() => rm(root, { recursive: true, force: true, maxRetries: 3 }))
+      await writeFile(join(root, 'index.js'), 'first')
+      const model = 'deepseek-chat'
+      let count = 0
+      let available = true
+      const clients = {
+        discover: async () =>
+          available
+            ? [
+                { id: 'codex', status: 'ready', verifiedModels: [] },
+                { id: 'deepseek', status: 'ready', verifiedModels: [model] },
+              ]
+            : [],
+        apiLimits: () => ({ calls: limit }),
+        async invoke({ onUsage }) {
+          count++
+          if (limit !== 5 || count !== 6) {
+            onUsage({ inputTokens: 100, outputTokens: 20 })
+            onUsage({ inputTokens: 100, outputTokens: 50 })
+          }
+          if (count === 1) return '{"tasks":[{"id":1,"task":"read"},{"id":2,"task":"check"}]}'
+          if (count === 6 || (limit === 5 && count === 7)) throw Error('failed review')
+          return 'ready'
+        },
+      }
+      const app = createWorkspace(clients)
+      t.after(() => app.close())
+      const request = (action, data) =>
+        app.handle({ action, language: 'en', ...data }, AbortSignal.timeout(5000))
+      const { id } = await request('open', { path: root })
+      const spec = {
+        id,
+        mode: 'read',
+        speed: 'deep',
+        paths: ['index.js'],
+        prompt: 'read',
+        context: { mode: 'all' },
+        steps: [
+          { provider: 'codex', model: '' },
+          { provider: 'deepseek', model },
+        ],
+        team: { lead: 0, reviewer: 1 },
+      }
+      const preview = () => request('preview', spec)
+      if (limit === 2) {
+        await assert.rejects(preview(), /DeepSeek.*3.*2/)
+        assert.equal(count, 0)
+        return
+      }
+      const { stamp } = await preview()
+      const run = (retryReview) =>
+        request('develop-v2', { ...spec, stamp, retryReview, requestId: randomUUID() })
+      await assert.rejects(run(), { en: /failed/ })
+      assert.equal(count, 6)
+      const offered = await preview()
+      if (limit === 3) {
+        assert.equal(offered.retryReview, undefined)
+        assert.match(offered.retryUnavailable, /DeepSeek.*1.*0/)
+        assert.equal(count, 6)
+        return
+      }
+      assert.ok(offered.retryReview.expiresAt > Date.now())
+      assert.equal(offered.retryReview.budget.calls, 1)
+      let token = offered.retryReview.token
+      available = false
+      await assert.rejects(run(token))
+      assert.equal(count, 6)
+      available = true
+      assert.equal((await preview()).retryReview.token, token)
+      if (limit === 5) {
+        await assert.rejects(run(token), { en: /failed/ })
+        token = (await preview()).retryReview.token
+      }
+      const result = await run(token)
+      assert.equal(count, limit + 3)
+      assert.equal(result.budget.calls, 1)
+      assert.deepEqual(result.usage, { inputTokens: 100, outputTokens: 50 })
+      assert.equal(result.cumulative.budget.calls, count)
+      assert.equal(result.cumulative.failed, count - 6)
+      assert.equal(result.cumulative.unknownUsage, limit === 5 ? 1 : 0)
+      assert.equal(result.cumulative.knownTokens, 1050)
+      assert.equal(result.cumulative.budget.unpricedCalls, count)
+      assert.equal((await preview()).retryReview, undefined)
+    },
+  )
+}

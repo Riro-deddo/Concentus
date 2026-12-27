@@ -130,12 +130,20 @@ trap - EXIT
 unset CONCENTUS_PREVIEW_CHECK_PORT
 [[ -z $(find 'Project A' 'Project B' -mindepth 1 -print) ]]
 echo "Three native launches and shutdown checks passed on $(uname -m)."
-# Read-only previous release. Never launch an unverified download.
-curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 --max-time 100 \
-  https://github.com/Riro-deddo/Concentus/releases/download/v0.31.1/Concentus-macOS.dmg -o previous.dmg
-echo '159b50b689706437eb736d97cf7329f96d6b125f9ba467f33d7ce80e778ab32a  previous.dmg' | shasum -a 256 -c -
-for round in 1 2 3; do
-  python3 - "$out/../desktop/macos/test-update.sh" "$stage" "$version" "$saved" "$round" <<'PY'
+# Keep the older migration case and also exercise the immediately preceding
+# release. Pin both images before any mount. No test fixture goes into the DMG.
+previous_release() {
+  local tag=$1 digest=$2 image="previous-$1.dmg"
+  curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 --max-time 100 --retry-max-time 130 \
+    "https://github.com/Riro-deddo/Concentus/releases/download/v$tag/Concentus-macOS.dmg" -o "$image"
+  printf '%s  %s\n' "$digest" "$image" | shasum -a 256 -c -
+}
+previous_release 0.31.1 159b50b689706437eb736d97cf7329f96d6b125f9ba467f33d7ce80e778ab32a
+previous_release 0.33.11 10436bd7b6cf86ee3cd2efa4b58932db466789fa0ae08eaf7f21bb8c8e0cd279
+round=0
+for previous in 0.0.1 0.0.1 0.31.1 0.33.11; do
+  round=$((round + 1))
+  python3 - "$out/../desktop/macos/test-update.sh" "$stage" "$version" "$saved" "$round" "$previous" <<'PY'
 import os, signal, subprocess, sys
 check = subprocess.Popen(['bash', *sys.argv[1:]], start_new_session=True)
 try:

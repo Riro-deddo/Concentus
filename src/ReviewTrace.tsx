@@ -37,7 +37,10 @@ function metrics(report: Evidence, run: Run) {
   return [
     t('独立初稿 ', 'Independent drafts ') + report.drafts + ' / ' + run.steps.length,
     t('不同模型配置 ', 'Distinct model configurations ') + report.routes,
-    t('匹配资料 ', 'Matched materials ') + report.sources,
+    report.unknownSources
+      ? t('部分资料边界不明，来源数未知', 'Some attachment boundaries are missing. Source count unknown.')
+      : t('匹配资料 ', 'Matched materials ') + report.sources,
+    t('匹配片段 ', 'Distinct matched passages ') + report.passages,
   ]
 }
 function stageTitle(stage: Stage) {

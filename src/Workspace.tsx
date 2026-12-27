@@ -72,6 +72,7 @@ type Props = {
   connect: () => void
   onBusy?: (busy: boolean) => void
   onPending?: (pending: boolean) => void
+  onDraft?: (dirty: boolean) => void
 }
 type Folder = {
   exports?: WorkspaceExport[]
@@ -223,6 +224,7 @@ export default function Workspace({
   connect,
   onBusy,
   onPending,
+  onDraft,
   items,
   previewSupported,
 }: Props) {
@@ -273,6 +275,12 @@ export default function Workspace({
   const models = useWorkspaceModels(clients)
   const { steps, team, ready } = models
   const memory = useProjectMemory(folder?.projectKey, steps)
+  const hasDraft = !!prompt.trim() || selected.length > 0 || memory.draft?.notes !== memory.draft?.previous
+  useLayoutEffect(() => {
+    if (hasDraft) draftChanged()
+    onDraft?.(hasDraft)
+    return () => onDraft?.(false)
+  }, [hasDraft, onDraft])
   const overLimit = memory.shared && memory.record.notes.length + prompt.length > 12000
   const editor = useRef<HTMLTextAreaElement>(null)
   useQuoteTarget(editor, {
@@ -1810,18 +1818,29 @@ export default function Workspace({
                   onClick={() => run()}
                 >
                   <ArrowUp />
-                  {approved?.retryReview ? t('全部重跑', 'Run all again') : t('开始执行', 'Run task')}
+                  {approved?.retryReview || approved?.retryUnavailable
+                    ? t('全部重跑', 'Run all again')
+                    : t('开始执行', 'Run task')}
                 </button>
               </div>
+              {approved?.retryUnavailable && (
+                <small className="error" role="status">
+                  {t('无法单独重试终审。', 'Final review retry unavailable. ')}
+                  {approved.retryUnavailable}
+                </small>
+              )}
               {approved?.retryReview && team && (
                 <div className="ws-row" role="status">
                   <small>
                     {t(
-                      '可沿用 ' + approved.retryReview.completed + ' 步。仅在本机会话内保留 10 分钟。',
-                      'Reuse ' +
-                        approved.retryReview.completed +
-                        ' steps for up to 10 minutes in this local session.',
+                      '可沿用 ' + approved.retryReview.completed + ' 步，仅限本次会话。',
+                      'Reuse ' + approved.retryReview.completed + ' steps in this session.',
                     )}{' '}
+                    {approved.retryReview.expiresAt
+                      ? t('有效至 ', 'Available until ') +
+                        new Date(approved.retryReview.expiresAt).toLocaleTimeString()
+                      : t('最多保留 10 分钟。', 'Available for up to 10 minutes.')}
+                    {' · '}
                     {memberName(steps[team.reviewer])}
                   </small>
                   <button
@@ -1952,7 +1971,7 @@ export default function Workspace({
                           : t('执行结果', 'Result')}
                   </h3>
                   <small>
-                    {t('总耗时 ', 'Total ')}
+                    {result.cumulative ? t('本次重试 ', 'This retry ') : t('总耗时 ', 'Total ')}
                     {(result.durationMs / 1000).toFixed(1)} s
                     {result.usage?.inputTokens != null &&
                       result.usage.outputTokens != null &&
@@ -1961,6 +1980,30 @@ export default function Workspace({
                 </div>
                 <ModelReports reports={result.reports} />
                 {result.budget && <BudgetReport summary={result.budget} />}
+                {result.cumulative && (
+                  <details className="workspace-totals">
+                    <summary>
+                      {t('含之前尝试共 ', 'Across attempts · ')}
+                      {result.cumulative.budget.calls}
+                      {t(' 次调用，已知 ', ' calls · reported ')}
+                      {result.cumulative.knownTokens} Tokens
+                      {!!result.cumulative.unknownUsage &&
+                        t(
+                          '，另 ' + result.cumulative.unknownUsage + ' 次用量未知',
+                          ' · calls with unknown usage · ' + result.cumulative.unknownUsage,
+                        )}
+                    </summary>
+                    <small>
+                      {t('累计执行 ', 'Total execution ')}
+                      {(result.cumulative.durationMs / 1000).toFixed(1)} s{' · '}
+                      {t('失败 ', 'Failed attempts · ')}
+                      {result.cumulative.failed}
+                      {' · '}
+                      {t('沿用步骤不重复计入。', 'Reused steps count only once.')}
+                    </small>
+                    <BudgetReport summary={result.cumulative.budget} cumulative />
+                  </details>
+                )}
                 <pre>{result.summary}</pre>
                 {folder.projectKey && (
                   <button

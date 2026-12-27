@@ -123,11 +123,13 @@ export function NetworkOverview({ clients, catalog, changeCatalog }: NetworkProp
               ? t('暂停状态待核对', 'Pause status unknown')
               : policy.offline
                 ? t('离线模式', 'Offline mode')
-                : policy.auto || policy.accounts
-                  ? t('已开启自动同步', 'Automatic sync enabled')
-                  : allowed
-                    ? t('自动同步未生效', 'Automatic sync inactive')
-                    : t('自动同步已暂停', 'Automatic sync paused')}
+                : !policy.auto && policy.accounts && policy.eligibleAccounts === 0
+                  ? t('已开启账号同步 · 无可同步账号', 'Account sync enabled · No eligible accounts')
+                  : policy.auto || policy.accounts
+                    ? t('已开启自动同步', 'Automatic sync enabled')
+                    : allowed
+                      ? t('自动同步未生效', 'Automatic sync inactive')
+                      : t('自动同步已暂停', 'Automatic sync paused')}
           </strong>
           {snapshot && <SyncPermissions snapshot={snapshot} localIcons={localIcons} />}
           {policy?.policyBlocked && (
@@ -170,8 +172,14 @@ export function NetworkOverview({ clients, catalog, changeCatalog }: NetworkProp
           )}
           <small>
             {t(
-              '暂停将关闭以上三项并中止当前目录同步。已发出的请求可能完成。手动操作、任务、登录检查和应用更新仍可联网。可在模型库的同步设置中逐项恢复。',
-              'Pause disables all three permissions and stops the current catalog sync. Sent requests may finish. User actions, tasks, sign-in checks and app updates can still connect. Restore individual options in the model library’s sync settings.',
+              '暂停将关闭以上三项并中止当前目录同步。已发出的请求可能完成。手动操作、任务、登录检查、外部客户端和应用更新仍可联网。可在模型库的同步设置中逐项恢复。',
+              'Pause disables all three permissions and stops the current catalog sync. Sent requests may finish. User actions, tasks, sign-in checks, external clients and app updates can still connect. Restore individual options in the model library’s sync settings.',
+            )}
+          </small>
+          <small>
+            {t(
+              '按可自动查询列表的连接计数。处理中含排队，已结束含失败，仅统计本次服务保留的记录。',
+              'Eligibility counts connections that allow automatic listing. Active includes queued work. Ended includes failures. Counts cover retained activity this session.',
             )}
           </small>
           {issue && (

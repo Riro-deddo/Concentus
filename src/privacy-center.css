@@ -121,6 +121,17 @@ dialog:has(.privacy-center) {
 .network-permissions dd {
   display: grid;
   text-align: end;
+  gap: 0.18em;
+}
+@media (max-width: 440px) {
+  .network-permissions > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.25em;
+  }
+  .network-permissions dd {
+    margin: 0;
+    text-align: start;
+  }
 }
 .network-permissions small[data-active='true'] {
   color: var(--blue);

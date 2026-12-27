@@ -31,6 +31,8 @@ export type Evidence = {
   drafts: number
   routes: number
   sources: number
+  passages: number
+  unknownSources: boolean
   stages: Stage[]
   items: Citation[]
 }

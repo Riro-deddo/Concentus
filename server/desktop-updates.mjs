@@ -10,6 +10,7 @@ import {
   getFile,
   IntegrityError,
   origin,
+  pruneUpdateCache,
   savedBytes,
   savedPackage,
 } from './update-download.mjs'
@@ -70,6 +71,7 @@ export function createUpdates({
     }
   }
   async function check() {
+    if (state.canInstall) await pruneUpdateCache(dir).catch(() => {})
     const signal = AbortSignal.any([shutdown.signal, AbortSignal.timeout(20000)])
     const response = await getFile(origin + 'latest/download/' + feed, signal, fetchImpl)
     const manifest = await readFeed(response, key)

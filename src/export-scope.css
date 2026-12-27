@@ -1,0 +1,18 @@
+.export-scope {
+  width: auto;
+  min-width: 0;
+  max-width: min(100%, 15em);
+  color: var(--ink);
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 0.4em;
+  font: inherit;
+  font-size: 0.86em;
+}
+.update-panel .actions, .conversation-bar .tools:has(.export-scope) {
+  flex-wrap: wrap;
+}
+@media (max-width: 640px) {
+  .conversation-bar .export-scope { max-width: 9em; }
+}

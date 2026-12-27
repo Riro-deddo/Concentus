@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { generateKeyPairSync, createHash } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdtemp, readFile, writeFile, readdir, rm, utimes } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, writeFile, readdir, rm, utimes } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, dirname, extname } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -79,6 +79,28 @@ async function prepare(client) {
   client.request(download)
   return waitFor(client, 'ready')
 }
+
+test('a check alone expires previous packages and abandoned partials but preserves other files', async (t) => {
+  const { dataDir, client, sent } = await fixture(t)
+  const dir = join(dataDir, 'updates')
+  await mkdir(dir)
+  const age = new Date(Date.now() - 8 * 86400000)
+  const recent = 'resume-' + 'd'.repeat(32) + '.part'
+  for (const name of [
+    '11111111-2212-4aaa-8111-121212121212.zip',
+    'resume-' + 'c'.repeat(32) + '.part',
+    'personal.zip',
+    recent,
+  ]) {
+    const path = join(dir, name)
+    await writeFile(path, 'cached')
+    if (name !== recent) await utimes(path, age, age)
+  }
+  client.request(check)
+  await waitFor(client, 'available')
+  assert.deepEqual((await readdir(dir)).sort(), ['personal.zip', recent])
+  assert.equal(sent.length, 0)
+})
 
 test('an offline check preserves the local cache but cannot authorize a restart', async (t) => {
   let offline = false

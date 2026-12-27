@@ -203,6 +203,8 @@ test('a paused profile blocks Open WebUI during discovery and window return but 
     ['/api/v1/auths/signin', false],
     ['/api/models', true],
   ])
+  assert.equal((await (await request('network-activity')).json()).policy.eligibleAccounts, 1)
+  assert.deepEqual(calls, [])
   await library.action(pause)
   const now = Date.now()
   t.mock.method(Date, 'now', () => now + 62000)
@@ -212,6 +214,7 @@ test('a paused profile blocks Open WebUI during discovery and window return but 
   await request('clients/refresh', { accounts: true })
   assert.deepEqual(calls, [['/api/models', true]])
   const result = await (await request('network-activity')).json()
+  assert.equal(result.policy.eligibleAccounts, 0)
   assert.equal(result.rows.length, 2)
   assert.equal(result.rows[0].started, 2)
   assert.equal(result.rows[0].initiator, 'manual')
@@ -270,6 +273,109 @@ test('forced foreground checks keep their initiator distinct from a user refresh
   await request('clients/refresh', { accounts: false })
   await request('clients/refresh', { accounts: true })
   assert.deepEqual(origins, [false, true])
+})
+
+test('card checks probe only the selected CLI and do not refresh account lists or other clients', async (t) => {
+  const calls = []
+  let fail = false
+  const library = createCatalog({ file: null, fetchImpl: blocked })
+  const clients = createConnections({
+    fetchImpl: blocked,
+    discoverAccounts: library.discoverAccounts,
+    webui: {
+      refreshModels: () => calls.push('webui'),
+      info: () => ({ id: 'openwebui', status: 'login' }),
+      disconnect: () => {},
+    },
+    qwenLogin: {
+      revalidate: () => calls.push('qwen-check'),
+      decorate: (row) => row,
+      unavailable: () => calls.push('qwen-unavailable'),
+      cancel: () => {},
+      model: () => undefined,
+    },
+    native: {
+      probeClients: async (allowed, report, force, _current, _activity, manual, only) => {
+        calls.push([only, manual, allowed])
+        if (fail) throw Error('Client unavailable')
+        return (only ? [only] : ['codex', 'agy', 'qwencli']).map((id) => ({
+          id, status: only ? 'ready' : 'installed', models: [],
+          ...(id === 'codex' && { canDiscover: true }),
+        }))
+      },
+      probeOllama: async () => {
+        calls.push('ollama')
+        return { id: 'ollama', status: 'missing', models: [] }
+      },
+    },
+  })
+  t.after(() => clients.clear())
+  const request = await serve(t, clients, library)
+  // An isolated scan before the first full snapshot must not log out Qwen.
+  const early = await (await request('clients/refresh', { client: 'codex' })).json()
+  assert.deepEqual(calls.splice(0), [['codex', true, true]])
+  assert.equal(Object.hasOwn(early.clients.find((c) => c.id === 'codex'), 'canDiscover'), false)
+  const eligible = async () => (await (await request('network-activity')).json()).policy.eligibleAccounts
+  assert.equal(await eligible(), 1)
+  await request('clients')
+  t.mock.method(clients, 'refreshModels', async () => calls.push('all-accounts'))
+  calls.length = 0
+  const read = async (client) => {
+    const res = await request('clients/refresh', { client })
+    assert.equal(res.status, 200)
+    return (await res.json()).clients
+  }
+  const first = await read('codex')
+  assert.deepEqual(calls.splice(0), [['codex', true, true]])
+  assert.equal(first.find((c) => c.id === 'codex').status, 'ready')
+  assert.equal(first.find((c) => c.id === 'agy').status, 'installed')
+  const second = await read('qwencli')
+  assert.equal(second.find((c) => c.id === 'codex').status, 'ready')
+  assert.deepEqual(calls.filter(Array.isArray), [['qwencli', true, true]])
+  assert.deepEqual(calls.splice(0).filter((v) => typeof v === 'string'), ['qwen-check'])
+  await clients.discover(true, false, undefined, undefined, 'qwencli')
+  assert.deepEqual(calls.splice(0), [['qwencli', true, true]], 'busy tasks can defer revalidation only')
+  fail = true
+  assert.equal((await request('clients/refresh', { client: 'codex' })).status, 503)
+  assert.equal(await eligible(), 0)
+  assert.deepEqual(calls.splice(0), [['codex', true, true]])
+  fail = false
+  await library.action(pause)
+  await read('qwencli')
+  assert.deepEqual(calls.splice(0), [['qwencli', true, false]])
+  for (const body of [{ client: 'other' }, { client: 'agy', accounts: true }])
+    assert.equal((await request('clients/refresh', body)).status, 400)
+  assert.deepEqual(calls, [])
+})
+
+test('permission totals count only eligible connected lists and reading never initiates discovery', async (t) => {
+  const library = createCatalog({ file: null, fetchImpl: blocked })
+  const clients = createConnections({
+    native, fetchImpl: blocked, discoverAccounts: library.discoverAccounts,
+  })
+  t.after(() => clients.clear())
+  const request = await serve(t, clients, library)
+  const count = async () => {
+    const body = await (await request('network-activity')).json()
+    assert.deepEqual(body.rows, [])
+    assert.doesNotMatch(JSON.stringify(body), /fixture|deepseek-chat|accountLabel/)
+    return body.policy.eligibleAccounts
+  }
+  assert.equal(await count(), 0)
+  await clients.connect({ provider: 'deepseek', model: 'deepseek-chat', apiKey: 'fixture-key-example' })
+  assert.equal(await count(), 0)
+  await clients.configureApi('deepseek', {
+    action: 'save',
+    revision: clients.apiSettings('deepseek').settings.revision,
+    settings: { enabled: false, autoRefresh: true },
+  })
+  assert.equal(await count(), 1)
+  await library.action(pause)
+  assert.equal(await count(), 0)
+  await library.action({ action: 'settings', accounts: true })
+  assert.equal(await count(), 1)
+  await clients.disconnect('deepseek')
+  assert.equal(await count(), 0)
 })
 
 test('stopping a single manual sync preserves permissions and can never cancel a later sync', async (t) => {

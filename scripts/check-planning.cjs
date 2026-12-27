@@ -7,6 +7,113 @@ const { join } = require('node:path')
 const { tmpdir } = require('node:os')
 const { chromium } = require('playwright-core')
 
+async function checkReviewRetry(browser, createApp, root, desktopSecret, cap) {
+  const calls = []
+  const model = 'deepseek-chat'
+  const app = createApp(
+    {
+      discover: async () => [
+        { id: 'codex', status: 'ready', verifiedModels: [], models: [], detail: '' },
+        { id: 'deepseek', status: 'ready', verifiedModels: [model], models: [model], detail: '' },
+      ],
+      apiLimits: () => ({ calls: cap }),
+      invoke: async ({ provider, onUsage }) => {
+        calls.push(provider)
+        onUsage?.({ inputTokens: 100, outputTokens: 50 })
+        if (calls.length === 1) return '{"tasks":[{"id":1,"task":"read"},{"id":2,"task":"check"}]}'
+        if (calls.length === 6) throw Error('review failed')
+        return 'Review response'
+      },
+    },
+    undefined,
+    { desktopSecret },
+  )
+  const page = await browser.newPage({
+    locale: 'zh-CN',
+    reducedMotion: 'reduce',
+    serviceWorkers: 'block',
+    viewport: { width: 1366, height: 820 },
+  })
+  const errors = []
+  try {
+    app.listen(0, '127.0.0.1')
+    await once(app, 'listening')
+    const url = 'http://127.0.0.1:' + app.address().port + '/'
+    page.setDefaultTimeout(10000)
+    page.on('pageerror', (e) => errors.push(e.message))
+    page.on('console', (m) => {
+      if (['warning', 'error'].includes(m.type())) errors.push(m.text())
+    })
+    await page.route('**/*', (route) => {
+      if (route.request().url().startsWith(url))
+        return route.continue({
+          headers: { ...route.request().headers(), 'x-concentus-desktop': desktopSecret },
+        })
+      errors.push('Unexpected external request')
+      return route.abort()
+    })
+    await page.goto(url)
+    const button = (name) => page.getByRole('button', { name, exact: true })
+    const label = (name) => page.getByLabel(name, { exact: true })
+    const click = (name) => button(name).click()
+    await page.locator('.service .on').waitFor({ state: 'attached' })
+    await page.evaluate(() =>
+      window.dispatchEvent(new CustomEvent('concentus:home', { detail: { action: 'workspace' } })),
+    )
+    await label('工作目录').fill(root)
+    await click('打开')
+    await label('选择 sum.mjs').check()
+    await click('选择模型')
+    for (const input of await page.locator('.ws-options input').all()) await input.check()
+    await click('完成')
+    await label('检验模型').selectOption('1')
+    await label('执行权限').selectOption('read')
+    await label('速度策略').selectOption('deep')
+    await label('工作区任务').fill('检查 sum.mjs')
+    if (cap === 2) {
+      await page.getByText(/DeepSeek.*需要 3 次.*剩余 2 次/).waitFor()
+      assert.ok(await button('开始执行').isDisabled())
+      assert.equal(calls.length, 0)
+    } else {
+      await click('开始执行')
+      const retry = button('仅重试终审 · 1 次')
+      if (cap === 3) {
+        await page.getByText(/无法单独重试终审.*剩余 0 次/).waitFor()
+        assert.equal(await retry.count(), 0)
+        assert.equal(calls.length, 6)
+      } else {
+        await retry.click()
+        await click('取消')
+        assert.equal(calls.length, 6)
+        await retry.click()
+        await click('批准 1 次调用')
+        const totals = page.locator('.workspace-totals')
+        await totals.waitFor()
+        assert.match(await totals.innerText(), /7 次调用.*1050 Tokens/)
+        await totals.locator('summary').click()
+        await page.locator('.language-switch').click()
+        await totals.filter({ hasText: 'Across attempts' }).waitFor()
+        await page.setViewportSize({ width: 390, height: 844 })
+        await totals.scrollIntoViewIfNeeded()
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
+        assert.equal(calls.length, 7)
+        assert.equal(calls[6], 'deepseek')
+        assert.match(await totals.innerText(), /Cumulative calls · 7/)
+      }
+    }
+    assert.deepEqual(errors, [])
+    console.log('PASS deep workspace', cap)
+  } catch (e) {
+    console.error('Incomplete workspace retry check', cap, calls.length, errors)
+    throw e
+  } finally {
+    await page.close()
+    app.emit('shutdown')
+    app.closeAllConnections()
+    app.close()
+  }
+}
+
 async function check() {
   const { createApp } = await import('../server/http.mjs')
   const root = await realpath(await mkdtemp(join(tmpdir(), 'Concentus 项目 ')))
@@ -567,6 +674,7 @@ async function check() {
       await layout()
       assert.match(await l('.budget-report:visible').first().innerText(), /unknown cost/)
       assert.deepEqual(errors, [])
+      for (const cap of [2, 3, 4]) await checkReviewRetry(browser, createApp, root, desktopSecret, cap)
       console.log(
         'PASS workspace preview, file exclusion, budget, copy checks, apply, undo, saved reviews, expiry, receipt recovery, snapshots, cross-window notes and bilingual layouts',
       )

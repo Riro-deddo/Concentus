@@ -5,6 +5,7 @@ param(
     [Parameter(Mandatory)][ValidatePattern('\A[0-9]+\.[0-9]+\.[0-9]+\z')][string]$Version,
     [switch]$PortableOnly,
     [switch]$TestPortableUpdate,
+    [string]$PreviousArchive,
     [switch]$TestRecovery
 )
 
@@ -79,6 +80,12 @@ if (!$PortableOnly -or $TestPortableUpdate) {
     & "$portable\runtime\node.exe" --test --test-reporter=spec @tests
     if ($LASTEXITCODE) { throw 'Packaged workspace, draft or update tests failed.' }
     Test-ConcentusLongUpdate -Scratch $scratch -Package $zip -Version $Version
+    # CI always fetches the pinned release. Local checks may supply its verified archive offline.
+    if (!$PortableOnly) {
+        Test-ConcentusPreviousUpdate -Scratch $scratch -Portable $portable -Package $zip -Version $Version
+    } elseif ($PreviousArchive) {
+        Test-ConcentusPreviousUpdate -Scratch $scratch -Portable $portable -Package $zip -Version $Version -Archive $PreviousArchive
+    }
 }
 if (!$PortableOnly -or $TestRecovery) {
     . "$PSScriptRoot\recovery-check.ps1"

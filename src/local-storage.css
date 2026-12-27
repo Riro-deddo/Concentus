@@ -125,6 +125,24 @@
 .review-confirm p + p {
   margin-top: 0.55em;
 }
+.review-targets, .review-receipt {
+  margin: 0.75em 0;
+  padding: 0.75em;
+  background: var(--soft);
+  border-radius: var(--radius);
+  overflow-wrap: anywhere;
+}
+.review-targets {
+  list-style: none;
+  max-height: min(28vh, 14em);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.review-targets li + li {
+  margin-top: 0.4em;
+  border-top: 1px solid var(--line);
+  padding-top: 0.4em;
+}
 .profile-list {
   list-style: none;
   margin: 0;

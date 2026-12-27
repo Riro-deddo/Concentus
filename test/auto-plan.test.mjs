@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { autoPlan, autoDescription } from '../shared/auto-plan.mjs'
+import { taskKind } from '../shared/model-performance.mjs'
 import { allocateMaterials } from '../shared/materials.mjs'
 import { comboMode } from '../shared/combo-selection.mjs'
 import { autoPool, validPool, snapshotFlow, restoreFlow } from '../shared/saved-flows.mjs'
@@ -11,6 +12,30 @@ import { teamCheckpoint, teamRemaining } from '../shared/team-checkpoint.mjs'
 
 const selected = ['b', 'a', 'c', 'd']
 const plan = (prompt, materials) => autoPlan({ prompt, selected, materials })
+test('routing and profile selection agree on the requested transformation', () => {
+  for (const prompt of [
+    '翻译成英文：数据库迁移和回滚方案。',
+    '只翻译成英文：数据库迁移和回滚方案。',
+    '请仅将“数据库迁移方案”翻译成英文。',
+    '请将“数据库迁移方案”翻译成英文。',
+    '帮我把数据库迁移方案译为英文。',
+    'Please only translate into Italian: production rollback.',
+    'Just proofread the production migration plan.',
+    '请只翻译为英文，不需要分析和讨论：回滚计划',
+  ]) {
+    assert.equal(plan(prompt).maxCalls, 1, prompt)
+    assert.equal(taskKind(prompt), 'writing', prompt)
+  }
+  for (const prompt of [
+    'Rewrite and evaluate these production rollback risks.',
+    'Rewrite and assess these production rollback risks.',
+    'Translate the notes. Then review the production migration.',
+    '请帮我翻译，再核实数据库迁移方案。',
+  ]) {
+    assert.equal(plan(prompt).maxCalls, 7, prompt)
+    assert.notEqual(taskKind(prompt), 'writing', prompt)
+  }
+})
 test('quoted material and declined collaboration do not escalate a simple task', () => {
   for (const prompt of [
     '请将“数据库迁移”翻译成英文',

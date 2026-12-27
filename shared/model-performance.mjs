@@ -1,4 +1,5 @@
 import { validModel } from './model-id.mjs'
+import { taskIntent } from './task-intent.mjs'
 import web from './web.json' with { type: 'json' }
 
 // Profiles are local aggregates. A measurement describes an actual model call,
@@ -8,13 +9,9 @@ const maxRows = 256
 const maxAttempts = 1024
 const maxMs = 3_600_000
 
-export function taskKind(prompt) {
-  if (
-    /^(?:请|帮我|please\s+)*(?:用(?:英|中|日|法|德)文)?(?:翻译|译成|润色|改写|缩写|translate\b|proofread\b|rephrase\b|rewrite\b)/i.test(
-      prompt.trim(),
-    )
-  )
-    return 'writing'
+export function taskKind(input) {
+  const { text: prompt, writing } = taskIntent(input)
+  if (writing) return 'writing'
   if (/\b(?:jsonl?|csv|tsv|xml|yaml)\b|提取字段|结构化|抽取信息|\bstructured output\b/i.test(prompt))
     return 'structured'
   if (
@@ -30,7 +27,7 @@ export function taskKind(prompt) {
   )
     return 'math'
   if (
-    /分析|对比|比较|评[估审]|审[查核阅]|权衡|讨论|方案|风险|\b(?:analy[sz]e|analysis|compare|review|assess|debate|risks?)\b/i.test(
+    /分析|对比|比较|评[估审]|审[查核阅]|权衡|讨论|方案|风险|\b(?:analy[sz]e|analysis|compare|review|assess|evaluate|debate|risks?)\b/i.test(
       prompt,
     )
   )

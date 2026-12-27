@@ -35,7 +35,7 @@ Coming from v0.22.0 or earlier? Install v0.23.0 or later manually once. The Wind
 
 Confirm to download the matching package in the background. The client verifies the signed release metadata, version, file size and SHA-256. It waits for tasks and outstanding edit approvals before restarting. Save any unsubmitted work first. You can cancel, snooze or skip a version. If the new app fails to start, the updater attempts to restore the previous version. Keep your profile directory to retain local history and presets.
 
-Temporary drafts and replies pause automatic restart. Choose to wait, export the answer first or discard temporary work and restart. Verify the file was saved. Handle unsent drafts separately.
+While drafts, follow-ups, workspace inputs or temporary work remain open, the updater waits for restart confirmation even with draft saving off. Wait or remove the download separately. Checking for updates or starting a download clears expired update files. Choose **Answers only** or **Full record with history** when exporting. Answers can contain quotations. Save unsent text and attachments separately before restarting.
 
 Starting with v0.26.0, interrupted or stalled downloads and temporary server errors trigger up to three automatic retries. The update panel shows progress and a countdown. If the server ignores range requests, the app downloads a fresh copy. Verification failures stop the update and clear the damaged file.
 
@@ -67,7 +67,7 @@ Single and Compare show partial replies from providers that support streaming. S
 
 Ask another question below a result. Team and Relay use the final answer. Compare defaults to **Each model uses its own answers**. Open **Include answers** to select replies. Check the slot, provider, model and excerpts before sending. Unmatched participants receive only the current question and assigned materials. Ambiguous matches require a new selection. Older turns without clear authorship are omitted. Separate history and new material share a 12,000-character allowance.
 
-Choose **Share selected answers** or switch modes to share selected replies and quotations with all recipients. Review the context and confirm. **Only this one** selects a source, leaving the recipient list unchanged. Start a new task to exclude earlier content.
+**Quote only this answer** changes the source and keeps all recipients. **Ask only this model** switches to the original model alone and waits for confirmation. Sharing selected answers or switching to collaboration can send selected answers and quotations to all recipients. Check each recipient’s context and materials. Start a new task to exclude earlier content.
 
 A follow-up accepts 8,000 characters. The combined request fits within 12,000 characters, so older turns may be shortened or omitted. Each follow-up stores its own copy of earlier exchanges. Search matches the current question and results. Exports include context. Deleting the original entry leaves copies in later records.
 

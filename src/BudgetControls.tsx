@@ -226,13 +226,21 @@ export function RelayLimitPreview({ spec, budget, items = [] }: RelayPreviewProp
   )
 }
 
-export function BudgetReport({ summary, limits }: { summary?: BudgetSummary; limits?: BudgetLimits }) {
+export function BudgetReport({
+  summary,
+  limits,
+  cumulative,
+}: {
+  summary?: BudgetSummary
+  limits?: BudgetLimits
+  cumulative?: boolean
+}) {
   if (!summary) return null
   const { calls, reportedUsd, estimatedUsd, reservedUsd, exposureUsd, unpricedCalls } = summary
   return (
     <div className="budget-report">
       <strong>
-        {t('本次调用 ', 'Calls this run · ')}
+        {cumulative ? t('累计调用 ', 'Cumulative calls · ') : t('本次调用 ', 'Calls this run · ')}
         {calls}
       </strong>
       {limits?.calls !== undefined && (

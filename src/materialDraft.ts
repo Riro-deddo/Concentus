@@ -44,7 +44,8 @@ export function mergeDraft(draft: Draft, change: Partial<Draft>): Draft {
 }
 export function attachToSpec(draft: Draft, spec: Spec) {
   if (!draft.materials?.some((m) => m.to)) return
-  const { direct, sharedMaterial } = allocateMaterials(draft.materials, draft.selected)
+  const { direct, sharedMaterial, materialEnds } = allocateMaterials(draft.materials, draft.selected)
+  if (spec.team?.independent) spec.materialEnds = materialEnds
   if (sharedMaterial) spec.sharedMaterial = sharedMaterial
   spec.steps = spec.steps.map((s, i) => (direct[i] ? { ...s, material: direct[i] } : s))
 }

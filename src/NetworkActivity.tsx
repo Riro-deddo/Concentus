@@ -9,6 +9,7 @@ export type NetworkSnapshot = {
     saved?: Record<'auto' | 'accounts' | 'icons', boolean>
     auto: boolean
     accounts: boolean
+    eligibleAccounts?: number
     icons: boolean
     offline: boolean
     localOnly: boolean
@@ -77,11 +78,19 @@ export function SyncPermissions({
                   : id === 'icons' && !policy.auto
                     ? t('仅手动同步时', 'Manual sync only')
                     : ''
+        const eligible = id === 'accounts' && !reason
+          ? policy.eligibleAccounts === undefined
+            ? t('数量待核对', 'Count unavailable')
+            : policy.eligibleAccounts === 0
+              ? t('无可同步账号', 'No eligible accounts')
+              : t(policy.eligibleAccounts + ' 个连接可同步', policy.eligibleAccounts + ' eligible')
+          : ''
+        const group = rows.filter((r) => purposes.some((p) => p === r.purpose))
         const active = new Set(
-          rows
-            .filter((r) => (r.queued || r.inFlight) && purposes.some((p) => p === r.purpose))
-            .map((r) => initiatorLabel(r.initiator)),
+          group.filter((r) => r.queued || r.inFlight).map((r) => initiatorLabel(r.initiator)),
         )
+        const finished = group.reduce((sum, r) => sum + r.started - r.inFlight, 0)
+        const pending = group.reduce((sum, r) => sum + r.queued + r.inFlight, 0)
         if (id === 'auto' && policy.syncing && policy.syncSource)
           active.add(initiatorLabel(policy.syncSource))
         return (
@@ -89,15 +98,19 @@ export function SyncPermissions({
             <dt>{name}</dt>
             <dd>
               <span>
-                {allowed} · {reason || t('自动同步生效', 'Auto-sync on')}
+                {allowed} · {reason || eligible || t('自动同步生效', 'Auto-sync on')}
               </span>
               <small data-active={!!active.size}>
                 {active.size
                   ? (id === 'auto' && policy.stopping ? t('正在停止', 'Stopping') : t('处理中', 'Active')) +
-                    ' · ' +
+                    (pending ? ' ' + pending : '') + ' · ' +
                     [...active].join(t('、', ', '))
                   : t('空闲', 'Idle')}
+                {!!finished && ' · ' + t('已结束 ', 'Ended ') + finished}
               </small>
+              {group[0] && (
+                <small>{t('最近发起方 · ', 'Last activity · ') + initiatorLabel(group[0].initiator)}</small>
+              )}
             </dd>
           </div>
         )

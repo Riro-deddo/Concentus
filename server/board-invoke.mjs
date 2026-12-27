@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { turn, maxText } from '../shared/board-turn.mjs'
 import { excerpt } from '../shared/discussion-context.mjs'
 import { translator } from '../shared/language.mjs'
@@ -157,7 +158,13 @@ export function createBoardInvoker({ members, language, calls, usd, clients }) {
 
     // Reserve before the first await. Recheck shared funds and the quote
     // after persistence, just before the provider receives the prompt.
-    const entry = { reserved: plan.reserved, billed: step.provider === 'ollama' ? 0 : undefined }
+    const entry = {
+      reserved: plan.reserved,
+      billed: step.provider === 'ollama' ? 0 : undefined,
+      // Only this channel supplies a charge callback. An opaque marker lets
+      // an outstanding invoice settle without keeping provider metadata.
+      ticket: step.provider === 'openrouter' ? randomUUID() : undefined,
+    }
     charges.push(entry)
     let persisted = false,
       sent = false
@@ -179,8 +186,9 @@ export function createBoardInvoker({ members, language, calls, usd, clients }) {
           // An estimated cost is not a receipt. Keep the reservation for
           // missing bills, including failed or interrupted provider calls.
           if (reportedUsd === undefined) return
+          const first = entry.billed === undefined
           entry.billed = reportedUsd
-          onCharge(totals())
+          onCharge(totals(), first && { ticket: entry.ticket, reserved: entry.reserved, reportedUsd })
         },
       )
       deadline.throwIfAborted()
@@ -195,5 +203,13 @@ export function createBoardInvoker({ members, language, calls, usd, clients }) {
   }
   // Late receipts for earlier calls can arrive while a new reservation
   // is saving. Withdrawing that reservation must retain those receipts.
-  return { invoke, receipts: () => totals(true) }
+  return {
+    invoke,
+    receipts: () => totals(true),
+    projected: () => totals(),
+    unsettled: () =>
+      charges.flatMap((entry) =>
+        entry.sent && entry.ticket && entry.billed === undefined ? [entry.ticket] : [],
+      ),
+  }
 }

@@ -78,10 +78,12 @@ export function useDesktopUpdates(
   loginPending = false,
   unsaved = false,
   temporary = false,
+  openDraft = false,
 ) {
   const [browserOpen, setBrowserOpen] = useState(false)
   const otherBlock = pending || loginPending || unsaved || browserOpen
-  const blocked = otherBlock || temporary
+  const protectInput = temporary || openDraft
+  const blocked = otherBlock || protectInput
   const [status, setStatus] = useState<Status>()
   const [reminder, setReminder] = useState<Reminder>()
   const [open, setOpen] = useState(false)
@@ -282,11 +284,13 @@ export function useDesktopUpdates(
   return {
     status,
     temporary,
-    canDiscard: temporary && !otherBlock && !busy && !requesting && phase === 'ready' && status?.canInstall,
+    openDraft,
+    canDiscard:
+      protectInput && !otherBlock && !busy && !requesting && phase === 'ready' && status?.canInstall,
     discardAndInstall() {
       // A one-time explicit choice. Never queue consent for a future temporary result.
       if (
-        !temporary ||
+        !protectInput ||
         otherBlock ||
         busy ||
         requesting ||

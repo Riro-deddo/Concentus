@@ -19,6 +19,13 @@ type Update = Call & { status: 'running' | 'done'; delta?: string }
 export type WorkspaceProgress = Update & { started: number; text: string }
 export type WorkspaceReport = Call & Model & { summary: string; usage?: Usage }
 export type WorkspaceResult = {
+  cumulative?: {
+    budget: BudgetSummary
+    durationMs: number
+    failed: number
+    knownTokens: number
+    unknownUsage: number
+  }
   verification?: VerificationSummary
   verificationPlan?: VerificationPlan
   budget?: BudgetSummary

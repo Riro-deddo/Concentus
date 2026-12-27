@@ -267,7 +267,13 @@ async function probe(id, allowed, early, activity, manual) {
         const verifiedModels = allowed()
           ? await clientModels(id, command, chatgpt, allowed, activity, manual)
           : []
-        return { ...info, status: 'ready', detail: '已检测到客户端登录状态', verifiedModels }
+        return {
+          ...info,
+          status: 'ready',
+          detail: '已检测到客户端登录状态',
+          verifiedModels,
+          ...((id === 'agy' || (id === 'codex' && chatgpt)) && { canDiscover: true }),
+        }
       }
       if (code === 1) return { ...info, status: 'login', detail: '请在「模型连接」中登录 ' + name }
       info.probeReason = 'unknown'
@@ -446,10 +452,11 @@ export async function probeClients(
   stillAllowed = () => true,
   activity,
   manual = false,
+  only,
 ) {
   const allowed = () => discoverModels && stillAllowed()
   return scanClients(
-    Object.keys(clients),
+    only ? [only] : Object.keys(clients),
     (id, early) => probe(id, allowed, early, activity, manual),
     report,
     retry,

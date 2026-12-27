@@ -12,7 +12,7 @@ import { confirmedModels } from '../shared/policy.mjs'
 type Props = {
   clients: Client[]
   canLogin: boolean
-  refresh: (reason?: 'return' | 'manual') => Promise<void>
+  refresh: (reason?: 'return' | 'manual', client?: Provider) => Promise<void>
   use: (id: Provider) => void
   notify: (message: string) => void
 }

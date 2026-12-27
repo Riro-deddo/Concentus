@@ -16,6 +16,11 @@ const money = (n) =>
   n === undefined || (amount(n) && n >= 0.000001 && n <= 1000 && Math.round(n * 1e6) / 1e6 === n)
 const uuid = (s) => typeof s === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(s)
 const owned = new Set()
+const receiptLimit = 512
+const validTickets = (items, count) =>
+  items === undefined ||
+  (Array.isArray(items) && items.length <= count && items.every(uuid) && new Set(items).size === items.length)
+const displayMoney = (n) => Number(n.toPrecision(15))
 
 // Two local service instances can share application data. An interrupted
 // approval never authorizes work, and a live one cannot be replaced.
@@ -140,6 +145,8 @@ function validate(board, task = false) {
       !amount(run.spent) ||
       !amount(run.reserved) ||
       !integer(run.unknown) ||
+      !validTickets(run.awaiting, run.unknown) ||
+      !validTickets(run.earlier, Math.min(receiptLimit, previous?.unknown ?? 0)) ||
       !integer(run.silent ?? 0) ||
       (run.silent ?? 0) > run.calls ||
       run.unknown > run.calls ||
@@ -321,29 +328,42 @@ export function createBoardService({
       Math.max(1, Math.min(heartbeatMs, session.until - now())),
     ).unref()
   }
-  // Automated receipts can race a user intervention. Merge on the latest
-  // revision only if the approval is still current. A late bill may settle
-  // the same stopped run, without changing any messages or read cursors.
-  async function record(session, mutate, accounting) {
+  // A rolled-over approval accepts only its first outstanding bill. Consume
+  // the matching ticket in the same revision as the prior ledger change.
+  async function record(session, mutate, accounting, bill) {
     const receipt = accounting === 'receipt'
     const matches = (run) => run?.token === session.token && (receipt || run.status === 'active')
+    const outstanding = (run) => receipt && bill?.ticket && run?.earlier?.includes(bill.ticket)
     for (let n = 0; n < 8; n++) {
       const state = await store.read(session.project)
-      if (!matches(state.run)) throw conflict()
-      if (receipt) {
+      const rolled = !matches(state.run)
+      if (rolled && !outstanding(state.run)) throw conflict()
+      if (receipt && !rolled) {
         const due = session.invoker.receipts()
         if (state.run.calls !== session.sent || Object.keys(due).every((k) => state.run[k] === due[k])) return
       }
       try {
         const saved = await store.change(session.project, state.revision, (b) => {
+          if (rolled) {
+            if (!outstanding(b.run) || !b.previous?.unknown) throw conflict()
+            b.run.earlier = b.run.earlier.filter((ticket) => ticket !== bill.ticket)
+            b.previous.unknown--
+            b.previous.spent += bill.reportedUsd
+            b.previous.reserved = Math.max(0, Math.round(b.previous.reserved * 1e9) - bill.reserved) / 1e9
+            return
+          }
           if (!matches(b.run)) throw conflict()
           mutate(b, b.run)
+          const awaiting = session.invoker.unsettled()
+          if (awaiting.length) b.run.awaiting = awaiting
+          else delete b.run.awaiting
         })
         // Only consecutive accounting writes may be transparent to a
         // concurrent post. A message, pin or read cursor breaks the range.
-        if (accounting)
-          session.ledger = {
-            from: session.ledger?.to === state.revision ? session.ledger.from : state.revision,
+        const owner = rolled ? approvals.get(session.project) : session
+        if (accounting && owner?.token === saved.run.token)
+          owner.ledger = {
+            from: owner.ledger?.to === state.revision ? owner.ledger.from : state.revision,
             to: saved.revision,
           }
         return saved
@@ -428,8 +448,7 @@ export function createBoardService({
       s.current = id
       s.currentMessage = trigger.id
       s.waiting = undefined
-      let sent = false,
-        totals
+      let sent = false
       const reply = await s.invoker.invoke({
         member,
         read,
@@ -468,7 +487,7 @@ export function createBoardService({
               )
                 throw conflict()
               run.calls++
-              Object.assign(run, totals)
+              Object.assign(run, s.invoker.projected())
             },
             'reservation',
           )
@@ -481,12 +500,11 @@ export function createBoardService({
           s.sent++
           sent = true
         },
-        onCharge: (snapshot) => {
-          totals = snapshot
+        onCharge: (_, bill) => {
           if (sent && !closed) {
-            // A provider can report a charge while cancellation is in
-            // flight. Only update that same run's ledger, never its text.
-            void record(s, (_, run) => Object.assign(run, s.invoker.receipts()), 'receipt').catch(() => {})
+            void record(s, (_, run) => Object.assign(run, s.invoker.receipts()), 'receipt', bill).catch(
+              () => {},
+            )
           }
         },
       })
@@ -548,10 +566,14 @@ export function createBoardService({
       // Normalize floating-point display noise without rounding stored bills.
       board.totals = {
         ...sum,
-        spent: Number(sum.spent.toPrecision(15)),
-        reserved: Number(sum.reserved.toPrecision(15)),
+        spent: displayMoney(sum.spent),
+        reserved: displayMoney(sum.reserved),
       }
+      run.spent = displayMoney(run.spent)
+      run.reserved = displayMoney(run.reserved)
       delete board.previous
+      delete run.awaiting
+      delete run.earlier
       delete run.token
       delete run.pid
     }
@@ -700,9 +722,13 @@ export function createBoardService({
         const token = randomUUID()
         const board = await store.change(project, revision, (b) => {
           checkStart()
+          // Bound local identifiers independently of the cumulative amounts.
+          // Older unresolved charges remain unknown even after ticket expiry.
+          const earlier = [...(b.run?.earlier ?? []), ...(b.run?.awaiting ?? [])].slice(-receiptLimit)
           b.previous = totals(b)
           b.run = {
             token,
+            ...(earlier.length && { earlier }),
             pid: process.pid,
             status: 'active',
             limit: calls,

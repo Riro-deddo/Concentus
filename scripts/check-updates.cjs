@@ -2,7 +2,7 @@
 // transfer states. No update service, installer, model or account is contacted.
 const assert = require('node:assert/strict')
 const { once } = require('node:events')
-const { mkdtemp, rm } = require('node:fs/promises')
+const { mkdtemp, readFile, rm } = require('node:fs/promises')
 const { join } = require('node:path')
 const { tmpdir } = require('node:os')
 const { chromium } = require('playwright-core')
@@ -188,8 +188,11 @@ async function check() {
     assert.deepEqual(requests.splice(0), [{ action: 'discard', version }])
     await Promise.all([posted(), button('立即更新').click()])
     await button('取消更新').waitFor()
+    // The pending UI can render before the local service receives the request.
+    const installSent = posted()
     state = ready
     await panel.getByRole('status').filter({ hasText: '正在安装' }).waitFor()
+    assert.equal((await installSent).request().postDataJSON().action, 'install')
     assert.deepEqual(requests, [
       { action: 'download', version },
       { action: 'install', version },
@@ -210,6 +213,99 @@ async function check() {
     assert.equal(requests.filter((x) => x.action === 'install').length, 1)
     assert.equal(await button('安装并重启').count(), 0)
     await page.close()
+    // A visible follow-up can outlive its storage entry. Exercise restoration
+    // and the real preference switch before letting a download finish.
+    requests.length = 0
+    state = { ...offer, received: 0 }
+    const follow = await browser.newPage({
+      locale: 'zh-CN',
+      reducedMotion: 'reduce',
+      serviceWorkers: 'block',
+    })
+    follow.setDefaultTimeout(10000)
+    follow.on('pageerror', (e) => errors.push(e.message))
+    await follow.route('**/*', (route) =>
+      route.request().url().startsWith(url)
+        ? route.continue({ headers: { ...route.request().headers(), 'x-concentus-desktop': desktopSecret } })
+        : route.abort(),
+    )
+    await follow.route(
+      url + 'fixture',
+      (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html>' }),
+      { times: 1 },
+    )
+    await follow.goto(url + 'fixture')
+    await follow.evaluate(() => {
+      localStorage.setItem('concentus:keep-drafts:v1', 'yes')
+      localStorage.setItem(
+        'concentus:history:v1',
+        JSON.stringify([
+          {
+            id: 'qa',
+            demo: false,
+            time: Date.now(),
+            mode: 'single',
+            steps: [{ provider: 'codex', model: '' }],
+            prompt: 'Fixture task',
+            results: [{ status: 'done', output: 'Fixture result' }],
+          },
+        ]),
+      )
+    })
+    const openFollow = async () => {
+      await follow.goto(url)
+      await follow.locator('.service .on').waitFor({ state: 'attached' })
+      await follow.locator('.history-entry > button:first-child').first().click()
+      await follow.locator('.follow-up textarea').waitFor()
+    }
+    await openFollow()
+    const reply = follow.locator('.follow-up textarea')
+    await reply.fill('Unsent follow-up')
+    await follow.waitForFunction(() =>
+      localStorage.getItem('concentus:draft:v1:follow:qa')?.includes('Unsent follow-up'),
+    )
+    await openFollow()
+    assert.equal(await reply.inputValue(), 'Unsent follow-up')
+    await follow.locator('.update-notice').click()
+    await follow
+      .locator('.update-panel')
+      .getByText(/自动重启已暂停/)
+      .waitFor()
+    await follow.keyboard.press('Escape')
+    // A newer edit can miss the disk while a valid older revision exists.
+    // Failed persistence must never make a pending user edit look saved.
+    await follow.evaluate(() => {
+      const write = Storage.prototype.setItem
+      Storage.prototype.setItem = function (key, value) {
+        if (key === 'concentus:draft:v1:follow:qa') throw new DOMException('Full', 'QuotaExceededError')
+        return write.call(this, key, value)
+      }
+      window.addEventListener('concentus:draft-error', () => (window.failedFollowSave = true), { once: true })
+    })
+    await reply.fill('Newer unsaved follow-up')
+    await follow.waitForFunction(() => window.failedFollowSave)
+    await follow.locator('.update-notice').click()
+    await follow
+      .locator('.update-panel')
+      .getByText(/自动重启已暂停/)
+      .waitFor()
+    await follow.keyboard.press('Escape')
+    await follow.locator('aside .bottom > button').click()
+    await follow.locator('.draft-setting [role="switch"]').click()
+    await follow.getByRole('button', { name: '关闭并清除', exact: true }).click()
+    await follow.waitForFunction(() => !localStorage.getItem('concentus:draft:v1:follow:qa'))
+    await follow.keyboard.press('Escape')
+    assert.equal(await reply.inputValue(), 'Newer unsaved follow-up')
+    await follow.locator('.update-notice').click()
+    await follow.locator('.update-panel button.primary').click()
+    await follow.locator('.update-panel').getByRole('button', { name: '取消更新' }).waitFor()
+    state = ready
+    await follow.locator('.update-panel .clear-package').waitFor()
+    await follow.clock.install()
+    await follow.clock.fastForward(2000)
+    assert.deepEqual(requests, [{ action: 'download', version }])
+    await follow.close()
+    console.log('PASS restored follow-up pauses restart after a failed save and after disabling drafts')
     requests.length = 0
     state = { ...offer, received: 0 }
     const fresh = await browser.newPage({ locale: 'zh-CN', reducedMotion: 'reduce', serviceWorkers: 'block' })
@@ -224,6 +320,23 @@ async function check() {
     const l = (s) => fresh.locator(s)
     await l('.service .on').waitFor({ state: 'attached' })
     await l('.mode-switch button').filter({ hasText: '单模型' }).click()
+    await l('.composer textarea').fill('Unsent text')
+    await l('.update-notice').click()
+    await l('.update-panel button.primary').click()
+    await l('.update-panel').getByRole('button', { name: '取消更新' }).waitFor()
+    state = ready
+    await l('.update-panel .clear-package').waitFor({ timeout: 3500 })
+    await fresh.waitForTimeout(600)
+    assert.deepEqual(requests, [{ action: 'download', version }])
+    await l('.clear-package').click()
+    await l('.update-panel').getByRole('status').filter({ hasText: '清理' }).waitFor()
+    assert.equal(await l('.composer textarea').inputValue(), 'Unsent text')
+    assert.deepEqual(requests.splice(1), [{ action: 'discard', version }])
+    requests.length = 0
+    state = { ...offer, received: 0 }
+    await l('.update-panel button.primary').waitFor()
+    await fresh.keyboard.press('Escape')
+    await l('.composer textarea').fill('')
     await l('button.temporary-toggle').click()
     await l('.composer textarea').fill('Temporary test')
     await l('.update-notice').click()
@@ -244,11 +357,20 @@ async function check() {
     await l('.update-panel button.primary:disabled').waitFor()
     complete()
     await l('.update-panel .export-temporary').waitFor()
+    assert.equal(await l('.update-panel .clear-package').count(), 1)
     await fresh.clock.install()
     await fresh.clock.fastForward(2000)
     assert.deepEqual(requests, [{ action: 'download', version }])
     const [download] = await Promise.all([fresh.waitForEvent('download'), l('.export-temporary').click()])
     assert.equal(await download.failure(), null)
+    const answer = await readFile(await download.path(), 'utf8')
+    assert.match(answer, /Temporary result only/)
+    assert.doesNotMatch(answer, /Temporary test|执行记录/)
+    await l('.update-panel .export-scope').selectOption('full')
+    const [full] = await Promise.all([fresh.waitForEvent('download'), l('.export-temporary').click()])
+    const record = await readFile(await full.path(), 'utf8')
+    assert.match(record, /Temporary test/)
+    assert.match(record, /执行记录/)
     assert.match(await l('.discard-temporary').innerText(), /确认已保存/)
     assert.equal(
       await fresh.evaluate(() => JSON.parse(localStorage.getItem('concentus:history:v1') || '[]').length),

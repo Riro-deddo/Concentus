@@ -1,5 +1,8 @@
 import { policyLabels } from './catalog'
-import { question } from '../shared/conversation.mjs'
+import { question, finalAnswer } from '../shared/conversation.mjs'
+import type { Scope } from './ExportScope'
+import { usageMarkdown } from './UsageSummary'
+import { traceMarkdown } from './ReviewTrace'
 import { taskMarker } from '../shared/export-kind.mjs'
 import {
   called,
@@ -202,7 +205,14 @@ export function discussionLimit(run: Run) {
   return Math.min(policy - local, prior + (run.limits?.calls ?? Infinity))
 }
 
-export async function exportRun(run: Run, usage = '', trace = '') {
+export async function exportRun(run: Run, scope: Scope = 'full') {
+  if (scope === 'answer') {
+    const answer = !run.results.some((r) => r.privacyRemoved) && finalAnswer(run, display)
+    if (!answer) throw Error('No answer available')
+    return saveMarkdown(run, [taskMarker, answer].join('\n\n'))
+  }
+  const usage = usageMarkdown(run)
+  const trace = traceMarkdown(run)
   const rows = runRows(run)
   // Unused reply slots share the same stop reason as the review. Keep actual
   // votes, failed calls and the final row, without exporting placeholder turns.
@@ -284,6 +294,10 @@ export async function exportRun(run: Run, usage = '', trace = '') {
     ]
       .filter(Boolean)
       .join('\n\n')
+  return saveMarkdown(run, md)
+}
+
+async function saveMarkdown(run: Run, md: string) {
   const { checkExport } = await import('./retainedPrivacy')
   await checkExport([md])
   const a = document.createElement('a')

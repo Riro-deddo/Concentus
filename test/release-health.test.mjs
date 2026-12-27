@@ -29,8 +29,16 @@ test('shell health is desktop-only, verified before scanning clients, with setup
     const url = origin + '/api/health'
     const headers = { 'x-local-client': '1' }
     assert.equal((await fetch(url, { headers })).status, desktopSecret ? 403 : 404)
+    const status = origin + '/api/status'
+    if (desktopSecret) {
+      assert.equal((await fetch(status, { headers })).status, 403)
+      headers['x-concentus-desktop'] = key
+    }
+    const response = await fetch(status, { headers })
+    assert.equal(response.status, 200)
+    assert.deepEqual(await response.json(), { status: 'ok' })
+    assert.equal(scans, 0)
     if (!desktopSecret) continue
-    headers['x-concentus-desktop'] = key
     const reply = await fetch(url, { headers })
     assert.equal(reply.status, 200)
     assert.deepEqual(await reply.json(), { desktop: true, status: 'ok' })

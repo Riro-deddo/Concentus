@@ -20,12 +20,14 @@ const { setTimeout: delay } = require('node:timers/promises')
     batches = 0,
     probes = 0
   const releaseModels = Promise.withResolvers()
+  const targets = []
   const clients = createConnections({
     native: {
-      async probeClients(_models, report, force) {
+      async probeClients(_models, report, force, _allow, _activity, manual, only) {
+        if (only) targets.push([only, manual])
         batches++
         return scanClients(
-          ['agy', 'codex'],
+          only ? [only] : ['agy', 'codex'],
           async (id, early) => {
             if (id === 'codex') {
               return row(id, 'login')
@@ -110,6 +112,25 @@ const { setTimeout: delay } = require('node:timers/promises')
     await status('login')
     assert.equal((await settled()).status, 'login')
     assert.equal(probes, 0)
+    const card = page.locator(agy + ' .login-diagnostics')
+    await card.locator('summary').click()
+    await card.getByRole('button', { name: 'Refresh status' }).click()
+    await page.waitForFunction(() => {
+      const last = window.concentusScanTrace().at(-1)
+      return last.reason === 'manual' && last.outcome === 'applied' && last.clients.length === 1
+    })
+    assert.deepEqual(targets, [['agy', true]])
+    assert.equal(await page.locator('article[aria-label=Codex]').count(), 1)
+    const oldService = []
+    await page.route('**/api/clients/refresh', (r) => {
+      oldService.push(r.request().postDataJSON())
+      return r.fulfill({ status: 400, json: { error: 'Unsupported' } })
+    })
+    await card.getByRole('button', { name: 'Refresh status' }).click()
+    await page.locator('.toast').filter({ hasText: /Update the service/ }).waitFor()
+    assert.deepEqual(oldService, [{ client: 'agy' }])
+    assert.equal(await page.locator('.service .on').count(), 1)
+    assert.equal(await page.locator('article[aria-label=Codex]').count(), 1)
     assert.deepEqual(errors, [])
     await checkCatalog(browser, createApp)
     console.log(

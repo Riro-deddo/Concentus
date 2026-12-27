@@ -26,6 +26,10 @@ static class UpdateProbe
         string target = (string)getTarget.Invoke(null, new object[] { AppDomain.CurrentDomain.BaseDirectory });
         File.WriteAllText(status + ".view", "target=" + target);
         if (target != Environment.GetEnvironmentVariable("CONCENTUS_TEST_TARGET")) return 3;
+        // A local fixture in Documents can have a ShellLink relative to that
+        // known folder. Cache its mapping before redirecting USERPROFILE so
+        // Windows resolves the same test link. Do not access the folder.
+        Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments, Environment.SpecialFolderOption.DoNotVerify);
         foreach (string key in new[] { "USERPROFILE", "HOME", "APPDATA", "LOCALAPPDATA" })
             Environment.SetEnvironmentVariable(key, Path.GetDirectoryName(status));
         Application.EnableVisualStyles();

@@ -87,17 +87,19 @@ type ShellProps = {
   catalog?: Catalog
   changeCatalog: (snapshot: Catalog) => void
   watching: boolean
-  checkHealth: () => Promise<void>
+  checkHealth: () => Promise<boolean>
   view: View
   desktop: boolean
   desktopUpdates: boolean
   workspacePending: boolean
   dark: boolean
   online: boolean | undefined
+  failedScan?: import('./clientRefresh').LastScan
   active: boolean
   unsaved: boolean
   temporaryResult?: Run
   temporaryDraft: boolean
+  openDraft: boolean
   loginPending: boolean
   manageStorage: () => void
   workspaceBusy: boolean
@@ -264,6 +266,7 @@ export function Shell(p: ShellProps) {
     p.loginPending,
     p.unsaved,
     p.temporaryDraft || !!p.temporaryResult,
+    p.openDraft,
   )
   const [hideFlows, setHideFlows] = useState(false)
   const [hideRecent, setHideRecent] = useState(false)
@@ -277,7 +280,9 @@ export function Shell(p: ShellProps) {
     p.online === undefined
       ? t('正在连接', 'Connecting')
       : p.online
-        ? t('本地服务已连接', 'Connected locally')
+        ? p.failedScan
+          ? t('已连接 · 扫描待重试', 'Connected · Retry scan')
+          : t('本地服务已连接', 'Connected locally')
         : t('服务连接中断', 'Disconnected')
   return (
     <div
@@ -513,6 +518,7 @@ export function Shell(p: ShellProps) {
             watching={p.watching}
             desktop={p.desktop}
             online={p.online}
+            failedScan={p.failedScan}
             status={updates.status}
             onRefresh={p.checkHealth}
           />

@@ -25,21 +25,27 @@ export function materialName(name) {
 
 export function allocateMaterials(files, selected) {
   const direct = new Array(selected.length)
+  // UTF-16 offsets in the exact displayed strings. Group 0 is shared, then
+  // one group per recipient. Unassigned items never enter this index.
+  const materialEnds = Array.from({ length: selected.length + 1 }, () => [])
   let sharedMaterial
   for (const { name, text, to } of files ?? []) {
     if (!to) continue
     if (!text.trim()) throw Error('empty')
     const item = '[' + materialName(name) + ']\n' + text.trim()
-    if (to === '*') sharedMaterial = sharedMaterial ? sharedMaterial + '\n\n' + item : item
-    else {
+    if (to === '*') {
+      sharedMaterial = sharedMaterial ? sharedMaterial + '\n\n' + item : item
+      materialEnds[0].push(sharedMaterial.length)
+    } else {
       const index = selected.indexOf(to)
       if (index < 0) throw Error('recipient')
       direct[index] = direct[index] ? direct[index] + '\n\n' + item : item
+      materialEnds[index + 1].push(direct[index].length)
     }
   }
   const steps = direct.map((material) => ({ material }))
   if (!validMaterials({ sharedMaterial, steps })) throw Error('size')
-  return { sharedMaterial, direct }
+  return { sharedMaterial, direct, materialEnds }
 }
 
 export function materialPrompt(spec, index, prompt) {

@@ -31,6 +31,12 @@ assert.ok(
 )
 const initialBytes = initial.reduce((n, chunk) => n + Buffer.byteLength(chunk.code), 0)
 assert.ok(initialBytes < 450_000, `Initial JS is ${initialBytes} bytes including dependencies`)
+// Reused by the workflow editor and the composer. Budget validation and the
+// single-model description stay immediate, the collaboration form does not.
+for (const feature of ['TaskControls', 'FollowUpContext']) {
+  const chunk = chunks.find((item) => item.isDynamicEntry && basename(item.facadeModuleId) === feature + '.tsx')
+  assert.ok(chunk && !initial.includes(chunk), `${feature} should load on demand`)
+}
 const views = [
   'Connections',
   'ApiSettings',

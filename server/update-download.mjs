@@ -196,18 +196,26 @@ export async function discardPartial(asset) {
   if (await inspect(asset)) await unlink(asset.path)
 }
 
+// Called on the same queue as verification, transfer and discard. A check
+// should retire old versions even when no newer download is requested.
+export async function pruneUpdateCache(dir) {
+  const folder = await info(dir)
+  if (!folder?.isDirectory() || folder.isSymbolicLink()) return
+  const cutoff = Date.now() - 7 * day
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    if (!entry.isFile() || !(partial.test(entry.name) || complete.test(entry.name))) continue
+    const other = join(dir, entry.name)
+    const file = await info(other)
+    if (file?.isFile() && file.nlink === 1n && Number(file.mtimeMs) <= cutoff)
+      await unlink(other).catch(() => {})
+  }
+}
+
 async function openPartial(asset) {
   const { dir, path } = asset
   await mkdir(dir, { recursive: true, mode: 0o700 })
   await inspect(asset)
-  for (const entry of await readdir(dir, { withFileTypes: true })) {
-    if (!entry.isFile()) continue
-    const age = partial.test(entry.name) || complete.test(entry.name) ? 7 * day : 0
-    if (!age) continue
-    const other = join(dir, entry.name)
-    const file = await info(other)
-    if (file?.isFile() && Date.now() - Number(file.mtimeMs) >= age) await unlink(other).catch(() => {})
-  }
+  await pruneUpdateCache(dir)
   const prior = await inspect(asset)
   const handle = await open(path, prior ? 'r+' : 'wx+', 0o600)
   try {

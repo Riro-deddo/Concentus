@@ -23,6 +23,7 @@ import {
 import { locale, t } from './i18n'
 import { Logo, Modal } from './ui'
 import { useBoardFeed } from './boardFeed'
+import { setHasBoardDraft } from './boardDraftState'
 import { BoardReview } from './BoardReview'
 import { BoardDialog, type BoardDialogState } from './BoardDialog'
 import {
@@ -172,6 +173,7 @@ function ProjectBoard({ folder, choices, disabled, onUse, onDecision, draft, onB
   function remember(next: Draft) {
     if (next.text) drafts.set(folder.projectKey, next)
     else drafts.delete(folder.projectKey)
+    setHasBoardDraft(drafts.size > 0)
     setDraft(next)
   }
   // Keep the ID across navigation and retries, never across edited messages.

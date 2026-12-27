@@ -8,7 +8,7 @@ import './client-diagnostics.css'
 type Props = {
   client: Client
   notice?: LoginState
-  refresh: (reason: 'return' | 'manual') => Promise<void>
+  refresh: (reason: 'manual', client: Client['id']) => Promise<void>
   children?: ReactNode
 }
 
@@ -20,7 +20,7 @@ export function ClientDiagnostics({ client, notice, refresh, children }: Props) 
   async function check() {
     setChecking(true)
     try {
-      await refresh(client.id === 'qwencli' ? 'manual' : 'return')
+      await refresh('manual', client.id)
     } finally {
       setChecking(false)
     }
@@ -37,7 +37,12 @@ export function ClientDiagnostics({ client, notice, refresh, children }: Props) 
         ))}
       </dl>
       <div className="client-links">
-        <button className="text" disabled={checking} onClick={check}>
+        <button
+          className="text"
+          disabled={checking}
+          title={t('仅刷新此客户端', 'Refresh only this client')}
+          onClick={check}
+        >
           <RefreshCw className={checking ? 'spin' : ''} />
           {checking ? t('刷新中', 'Refreshing') : t('刷新状态', 'Refresh status')}
         </button>

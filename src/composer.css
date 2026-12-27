@@ -63,6 +63,21 @@
 .follow-context button:hover {
   text-decoration: underline;
 }
+.follow-context .context-targets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.25em;
+  padding-inline-start: 1.6em;
+}
+.follow-context .context-targets button {
+  margin: 0;
+  max-width: 100%;
+  white-space: normal;
+}
+.follow-context .context-scope-count {
+  color: var(--muted);
+  margin: 0.25rem 0 0.65rem;
+}
 .follow-context label {
   color: var(--ink);
   min-width: 0;

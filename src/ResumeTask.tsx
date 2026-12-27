@@ -8,7 +8,17 @@ import { teamCheckpoint, teamRemaining } from '../shared/team-checkpoint.mjs'
 import { maskCredentials, teamSources } from '../shared/privacy-review.mjs'
 import { comparisonPlan } from '../shared/task-checkpoint.mjs'
 import { relayParts } from '../shared/relay-checkpoint.mjs'
-import { display, isWeb, routeAvailable, runRows, sources, type Client, type Run, type Spec } from './data'
+import {
+  display,
+  isCloud,
+  isWeb,
+  routeAvailable,
+  runRows,
+  sources,
+  type Client,
+  type Run,
+  type Spec,
+} from './data'
 import { ResumeRelay } from './ResumeRelay'
 import { Modal } from './ui'
 import { t } from './i18n'
@@ -63,7 +73,7 @@ export function ResumeTask(props: Props) {
     )
   if (source.resumedBy || source.results.some((r) => r.final && r.status === 'done')) return null
   if (
-    source.apiTaskId &&
+    (source.apiTaskId || !source.steps.some(({ provider }) => isCloud(provider))) &&
     source.mode === 'single' &&
     source.automatic &&
     source.steps.length === 2 &&
@@ -142,6 +152,7 @@ export function ResumeTask(props: Props) {
     demo,
     tokenLimit,
     sharedMaterial: source.sharedMaterial,
+    ...(team && source.materialEnds && { materialEnds: source.materialEnds }),
     automatic: source.automatic,
     routing: source.routing,
   }

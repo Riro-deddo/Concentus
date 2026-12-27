@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { t, locale } from './i18n'
 import type { Run } from './data'
-import { draftCounts, composeKey, type DraftKind } from './cleanupDrafts'
+import { draftCounts, draftKind, composeKey, type DraftKind } from './cleanupDrafts'
 import { awaitingCleanup, awaitingLegacyHistory, sameHistory } from './historyStore'
 import {
   areas,
@@ -14,6 +14,10 @@ import {
   type Review,
 } from './localReview'
 import { usePrivacyRevision } from './privacySession'
+
+function focusReview(el: HTMLDivElement | null) {
+  el?.focus()
+}
 
 const toggle = <T,>(set: Set<T>, item: T) => {
   const next = new Set(set)
@@ -30,6 +34,7 @@ export function LocalPrivacyReview({ runs, changed, disabled, protectedId }: Pro
   const [linked, link] = useState(false)
   const [plan, setPlan] = useState<Removal>()
   const [message, notify] = useState('')
+  const [receiptNote, setReceiptNote] = useState('')
   const [busy, wait] = useState(false)
   const [progress, showProgress] = useState<{ index: number; bytes: number }>()
   const [keepRemainder, confirmKeep] = useState(false)
@@ -45,6 +50,7 @@ export function LocalPrivacyReview({ runs, changed, disabled, protectedId }: Pro
   const pending = !!receipt || !!orphans
   const locked = busy || disabled
   const reset = () => {
+    setReceiptNote('')
     showProgress(undefined)
     reveal(undefined)
     confirmKeep(false)
@@ -172,6 +178,24 @@ export function LocalPrivacyReview({ runs, changed, disabled, protectedId }: Pro
       reset()
       refresh((t) => t + 1)
       error(!!failed)
+      setReceiptNote(
+        [
+          failed
+            ? t('待核验 ', 'Pending verification · ') + failed
+            : plan.keep
+              ? t('上次操作仍未核验', 'Previous cleanup still unverified')
+              : t('已核验删除 ', 'Verified removed · ') + (plan.ids.size + totalDrafts),
+          !failed && plan.detach ? t('保留并解绑 1', 'Kept and detached · 1') : '',
+          t('未完整检查 ', 'Incomplete · ') + incomplete,
+          t('跳过文件 ', 'Skipped files · ') + plan.review.skipped,
+          t(
+            '未覆盖其他对话引文、编辑器、隔离记录和磁盘导出。',
+            'Other conversations’ quotes, editors, isolated records and files on disk are outside this cleanup.',
+          ),
+        ]
+          .filter(Boolean)
+          .join(' · '),
+      )
       notify(
         failed
           ? t(
@@ -226,7 +250,49 @@ export function LocalPrivacyReview({ runs, changed, disabled, protectedId }: Pro
     field.click()
   }
   const picks = review?.report.filter((_, i) => picked.has(i))
-  const failed = review?.report.filter((r) => r.incomplete).length ?? 0
+  const incomplete = review?.report.filter((r) => r.incomplete).length ?? 0
+  const stamp = (time: number) =>
+    new Date(time).toLocaleString(locale(), {
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    })
+  function labelAt(item: Review['report'][number], index: number) {
+    return [
+      item.group && t('对话 ', 'Conversation ') + item.group,
+      item.orphan && t('未关联追问', 'Unlinked follow-up'),
+      (item.draftKind ? draftLabels[item.draftKind] : labels[item.area]) +
+        ' #' +
+        (item.fileNumber ?? index + 1),
+      item.fileKind && fileLabels[item.fileKind],
+      item.time !== undefined && stamp(item.time),
+    ]
+      .filter(Boolean)
+      .join(' · ')
+  }
+  // Only transient labels from this review. Linked entries outside the scope
+  // must be visible too, without revealing their prompt, path or storage key.
+  const targets: string[] = []
+  if (plan && !stale) {
+    const linkedLabel = t('关联 · ', 'Linked · ')
+    const remaining = new Set(plan.ids)
+    const extra = new Set([...plan.drafts].filter(([, raw]) => raw !== null).map(([key]) => key))
+    if (plan.detach) extra.delete(composeKey)
+    plan.review.report.forEach((item, i) => {
+      if ((item.runId && remaining.delete(item.runId)) || (item.draftKey && extra.delete(item.draftKey)))
+        targets.push((picked.has(i) ? '' : linkedLabel) + labelAt(item, i))
+    })
+    for (const row of plan.review.rows)
+      if (remaining.has(row.id))
+        targets.push(linkedLabel + t('体检范围外 · ', 'Outside selection · ') + stamp(row.time))
+    for (const key of extra) {
+      const kind = draftKind(key)
+      targets.push(linkedLabel + (kind ? draftLabels[kind] : labels.draft))
+    }
+  }
   const count = review?.report.filter((r) => r.risks.length).length ?? 0
   const groups = new Set(review?.report.flatMap((r) => (r.group && r.risks.length ? [r.group] : []))).size
   const totalDrafts = plan
@@ -387,21 +453,26 @@ export function LocalPrivacyReview({ runs, changed, disabled, protectedId }: Pro
             {message}
           </p>
         )}
+        {receiptNote && (
+          <p className="review-receipt" role="status">
+            {receiptNote}
+          </p>
+        )}
         {review && !stale && !plan && (
           <>
-            <p className="review-count">
+            <p className="review-count" role="status" aria-atomic="true">
               {t('发现风险 ', 'Flagged · ')}
               {count}
               {t(' 项，已检查 ', ' / Checked · ')}
-              {review.report.length - failed - review.skipped}
+              {review.report.length - incomplete - review.skipped}
               {t('，未完整检查 ', ' / Incomplete · ')}
-              {failed}
+              {incomplete}
               {t('，跳过文件 ', ' / Files skipped · ')}
               {review.skipped}
               {t('，涉及对话 ', ' / Conversations flagged · ')}
               {groups}
             </p>
-            {!!(review.skipped + failed) && (
+            {!!(review.skipped + incomplete) && (
               <p role="alert" className="error">
                 {t(
                   '检查不完整，请检查权限、文件类型和大小。',
@@ -424,11 +495,7 @@ export function LocalPrivacyReview({ runs, changed, disabled, protectedId }: Pro
                       />
                     )}
                     <span>
-                      {r.group ? t('对话 ', 'Conversation ') + r.group + ' · ' : ''}
-                      {r.orphan ? t('未关联追问', 'Unlinked follow-up') + ' · ' : ''}
-                      {r.draftKind ? draftLabels[r.draftKind] : labels[r.area]} #{r.fileNumber ?? i + 1}
-                      {r.fileKind && ' · ' + fileLabels[r.fileKind]}
-                      {r.time !== undefined && ' · ' + new Date(r.time).toLocaleDateString(locale())}
+                      {labelAt(r, i)}
                       <small>
                         {r.skipped
                           ? skippedReasons[r.skipped]
@@ -492,7 +559,7 @@ export function LocalPrivacyReview({ runs, changed, disabled, protectedId }: Pro
           </>
         )}
         {plan && !stale && (
-          <div className="review-confirm">
+          <div className="review-confirm" tabIndex={-1} ref={focusReview}>
             <p>
               {t('将永久删除任务 ', 'Permanently remove tasks · ')}
               {plan.ids.size}
@@ -504,6 +571,13 @@ export function LocalPrivacyReview({ runs, changed, disabled, protectedId }: Pro
               {runs.length - plan.ids.size}
             </p>
             {byType && <p>{byType}</p>}
+            {targets.length > 0 && (
+              <ol className="review-targets" tabIndex={0} aria-label={t('将删除的条目', 'Items to delete')}>
+                {targets.map((label, i) => (
+                  <li key={i}>{label}</li>
+                ))}
+              </ol>
+            )}
             {(plan.reopened > 0 || plan.redirected > 0) && (
               <p>
                 {t('重新开放断点 ', 'Reopened checkpoints · ')}

@@ -286,11 +286,13 @@ export function createConnections({
     const prior = programs.get(row.id)
     return prior && (prior.source !== row.cliSource || prior.identity !== row.cliIdentity)
   }
-  function observePrograms(local) {
-    if (qwenLogin && !local.some((row) => row.id === 'qwencli')) void qwenLogin.unavailable()
+  function observePrograms(local, only) {
+    if ((!only || only === 'qwencli') && qwenLogin && !local.some((row) => row.id === 'qwencli'))
+      void qwenLogin.unavailable()
     const installed = new Map()
     for (const row of local) {
       const { id, status } = row
+      if (only && only !== id) continue
       if (id === 'ollama' || status === 'missing' || row.cliInstalled === false) continue
       installed.set(id, status)
       const prior = programs.get(id)
@@ -308,6 +310,7 @@ export function createConnections({
       programs.set(id, { source: row.cliSource, identity: row.cliIdentity, login })
     }
     for (const id of programs.keys()) {
+      if (only && only !== id) continue
       if (installed.has(id)) continue
       programs.delete(id)
       changed(id)
@@ -315,11 +318,13 @@ export function createConnections({
     }
     // Replace the set so a late answer cannot restore a previous session.
     for (const [id, confirmed] of cliConfirmed) {
+      if (only && only !== id) continue
       if (installed.get(id) !== 'installed') cliConfirmed.set(id, undefined)
       else if (!confirmed) cliConfirmed.set(id, new Set())
     }
   }
-  function decorateLocal(row) {
+  // Keep discovery eligibility local. The panel only receives the total.
+  function decorateLocal({ canDiscover: _eligible, ...row }) {
     const client =
       row.id === 'qwencli' && qwenLogin ? qwenLogin.decorate(row) : (browserLogin?.decorate(row) ?? row)
     if (client.id !== 'ollama' && (!discoverAccounts() || differentProgram(row))) {
@@ -380,8 +385,8 @@ export function createConnections({
     native.probeClients &&
     native.probeOllama &&
     createModelWatch({
-      probeClients: (force, report, manual = false) =>
-        native.probeClients(discoverAccounts(), report, force, discoverAccounts, activity, manual),
+      probeClients: (force, report, manual = false, only) =>
+        native.probeClients(discoverAccounts(), report, force, discoverAccounts, activity, manual, only),
       probeOllama: native.probeOllama,
     })
   const accounts = new Map([
@@ -426,20 +431,22 @@ export function createConnections({
       detail: !session ? '需要 API Key' : session.verified ? '已成功调用' : '首次执行时验证密钥',
     }
   }
+  // The panel and the scheduler share the same eligibility decision. This
+  // inspects local state only and never starts or refreshes a connection.
+  function automaticLists() {
+    if (closed || offline || !discoverAccounts()) return []
+    return [...sessions.keys()].filter((id) => {
+      if (!canDiscover(id)) return false
+      const status = networks.get(id).status()
+      return status.autoRefresh && !status.reason
+    })
+  }
   // The caller decides when catalog discovery is enabled. Never probe while
   // rendering the client list, and keep the result on the exact key's session.
   async function refreshModels(provider, force = false) {
     if (provider !== undefined && !canDiscover(provider))
       throw new ConnectionError('此来源不支持查询模型列表。')
-    const ids = provider
-      ? [provider]
-      : [...sessions.keys()].filter(
-          (id) =>
-            canDiscover(id) &&
-            discoverAccounts() &&
-            networks.get(id).status().autoRefresh &&
-            !networks.get(id).status().reason,
-        )
+    const ids = provider ? [provider] : automaticLists()
     await Promise.all(
       ids.map((id) => {
         const session = sessions.get(id)
@@ -744,6 +751,14 @@ export function createConnections({
       return result ?? { settings: network.snapshot(), client: info(id) }
     },
     supportsScanProgress: true,
+    eligibleAccounts() {
+      if (closed || offline || !discoverAccounts()) return 0
+      return (
+        automaticLists().length +
+        Number(!!webui.canRefresh?.()) +
+        latestScan.rows.filter((c) => c.canDiscover && c.status === 'ready').length
+      )
+    },
     loginPending: () => !!(browserLogin?.busy?.() || qwenLogin?.busy?.()),
     async clientChanged(id) {
       changed(id)
@@ -792,7 +807,7 @@ export function createConnections({
         ...Array.from(accounts.values(), (a) => a.disconnect(false)),
       ])
     },
-    async discover(force = false, manual = false, report, refreshAccounts) {
+    async discover(force = false, manual = false, report, refreshAccounts, only) {
       const number = ++scanNumber
       const progress =
         report &&
@@ -802,16 +817,28 @@ export function createConnections({
       // Register changes as soon as the local scan finishes. A slower account
       // query in another window cannot restore an earlier program or session.
       const observe = async () => {
-        const rows = await (watch ? watch.read(force, progress, manual) : native.discover())
+        if (only && !watch) throw new ConnectionError('当前服务不支持单独刷新。')
+        let rows
+        try {
+          // A card is always user-initiated. An active task can still defer
+          // subscription revalidation below without changing the scan source.
+          rows = await (watch ? watch.read(force, progress, manual || !!only, only) : native.discover())
+        } catch (error) {
+          if (only && number > latestScan.number) {
+            latestScan = { number, rows: latestScan.rows.filter((row) => row.id !== only) }
+            observePrograms([], only)
+          }
+          throw error
+        }
         if (number <= latestScan.number) return
         latestScan = { number, rows }
-        observePrograms(rows)
+        observePrograms(rows, only)
       }
       await Promise.all([
         observe(),
-        refreshAccounts?.(),
-        (manual || discoverAccounts()) && webui.refreshModels?.(force, manual),
-        manual && discoverAccounts() && qwenLogin?.revalidate(),
+        !only && refreshAccounts?.(),
+        !only && (manual || discoverAccounts()) && webui.refreshModels?.(force, manual),
+        (!only || only === 'qwencli') && manual && discoverAccounts() && qwenLogin?.revalidate(),
       ])
       return [
         ...latestScan.rows.map(decorateLocal),

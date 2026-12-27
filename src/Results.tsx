@@ -31,9 +31,10 @@ import {
 import { explainStep, discussionLimit, executionSummary, executionStep, exportRun } from './executionReport'
 import { question } from '../shared/conversation.mjs'
 import { ResumeTask } from './ResumeTask'
-import { UsageSummary, usageMarkdown } from './UsageSummary'
+import { UsageSummary } from './UsageSummary'
+import { useExportScope } from './ExportScope'
 import { BudgetReport } from './BudgetControls'
-import { ReviewTrace, traceMarkdown } from './ReviewTrace'
+import { ReviewTrace } from './ReviewTrace'
 import { AnswerBody } from './AnswerBody'
 import { completionLabel } from './completionLabel'
 import { onDemand } from './onDemand'
@@ -739,6 +740,7 @@ export function Results({
   const rows = runRows(run)
   const [diffRun, setDiffRun] = useState<string>()
   const [exportFailure, setExportFailure] = useState<string>()
+  const output = useExportScope(run, !!temporary || !!unsaved)
   const answers = !active && run.mode === 'parallel' ? comparableAnswers(run) : []
   const open = answers.length >= 2 && diffRun === run.id
   const collaborative = !!(run.team || run.tokenLimit)
@@ -833,15 +835,15 @@ export function Results({
                     <BookmarkPlus />
                     <span>{saveLabel}</span>
                   </button>
+                  {output.control}
                   <button
+                    disabled={output.blocked}
                     onClick={() => {
                       setExportFailure(undefined)
-                      void exportRun(run, usageMarkdown(run), traceMarkdown(run)).catch(() =>
-                        setExportFailure(run.id),
-                      )
+                      void exportRun(run, output.scope).catch(() => setExportFailure(run.id))
                     }}
                     aria-label={exportLabel}
-                    title={exportLabel}
+                    title={output.notice}
                   >
                     <Download />
                     <span>{exportLabel}</span>

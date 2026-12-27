@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { reviewInstructions, reviewResult, verifiedTrace } from '../shared/review-trace.mjs'
 import { evidenceReport } from '../shared/evidence.mjs'
+import { allocateMaterials } from '../shared/materials.mjs'
 import { translator } from '../shared/language.mjs'
 import { workflow } from '../shared/workflow.mjs'
 import { assignmentText, teamCheckpoint } from '../shared/team-checkpoint.mjs'
@@ -37,12 +38,41 @@ function record() {
 
 test('empty issue annotations are not presented as open disputes', () => {
   const run = record()
-  run.results[1].output = 'Yes\n未决：无。\nOpen issue: n/a'
+  run.results[1].output = 'Yes\n未决：无。\nOpen issue: n/a\n未决 ：暂无\nOpen issue: No unresolved questions.'
   run.results[2].output = 'Yes\nOpen issue: None.\n未决：时间未知'
   assert.deepEqual(
     evidenceReport(run).stages.flatMap((stage) => stage.notes.map((item) => item.text)),
     ['时间未知'],
   )
+})
+
+test('material boundaries come from assignment, not bracketed headings inside the source', () => {
+  const monthly = '[Orders]\n' + basis + '\n\n[Delivery]\n' + counter
+  for (const to of ['*', 'a']) {
+    const report = (texts, legacy = false, corrupt = false) => {
+      const run = record()
+      const allocation = allocateMaterials(
+        texts.map((text) => ({ text, name: 'report.md', to })),
+        ['a', 'b'],
+      )
+      run.sharedMaterial = allocation.sharedMaterial
+      run.steps[0].material = allocation.direct[0]
+      if (!legacy) run.materialEnds = corrupt ? [[2], [3], []] : allocation.materialEnds
+      run.results[1].output = 'Evidence: ' + basis + '\nEvidence: ' + counter
+      delete run.results.at(-1).trace
+      return evidenceReport(JSON.parse(JSON.stringify(run)))
+    }
+    const one = report([monthly])
+    assert.equal(one.sources, 1)
+    assert.equal(one.passages, 2)
+    assert.deepEqual(one.stages[0].excerpts.map((ref) => ref.id), [1, 1])
+    assert.equal(report([basis, counter]).sources, 2)
+    assert.equal(report([monthly, monthly]).sources, 1)
+    assert.equal(report([monthly], true).unknownSources, true)
+    assert.equal(report([monthly], false, true).unknownSources, true)
+    assert.equal(report([monthly], false, true).sources, 0)
+    assert.equal(report([basis], true).sources, 1)
+  }
 })
 for (const mode of ['initial', 'auto', 'resume', 'quiet', 'compact']) {
   test(mode + ' live evidence uses actual clipping after call limits and restored steps', async () => {

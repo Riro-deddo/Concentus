@@ -53,7 +53,9 @@ export function finalCheck(t) {
 // These signals only prioritize a check or withhold an unqualified vote.
 // No text heuristic can establish either truth or agreement.
 export function emptyIssue(line) {
-  return /^(?:未决[：:] *(?:无|没有)|open issues?[:：] *(?:none|n\/a)|no open issues)[。.!！]?$/iu.test(
+  // Only discard an entire empty declaration. “暂无依据…” and “None of
+  // the sources…” remain concerns, even when preceded by the same label.
+  return /^(?:未决\s*[:：]\s*(?:暂时?|目前)?(?:无|没有)(?:未决(?:问题|事项)?)?|(?:暂时?|目前)?(?:无|没有)未决(?:问题|事项)|(?:open issues?\s*[:：]\s*)?(?:i have |there are )?no (?:open|unresolved) (?:issues?|questions?)|open issues?\s*[:：]\s*(?:none|n\/a))\s*[。.!！]?$/iu.test(
     line.trim(),
   )
 }
@@ -87,7 +89,7 @@ function body(report) {
     .split('\n')
     .slice(1)
     .map((line) => line.trim())
-    .filter((line) => line && !/^(?:(?:依据|evidence)[:：] *)?["“「][^"“”「」]{12,180}["”」]$/iu.test(line))
+    .filter((line) => line && !emptyIssue(line) && !/^(?:(?:依据|evidence)[:：] *)?["“「][^"“”「」]{12,180}["”」]$/iu.test(line))
     .join('\n')
 }
 
@@ -114,7 +116,7 @@ export function focusDrafts(drafts, prompt, sharedMaterial) {
       .split(/\r?\n/)
       .slice(1)
       .map((line) => line.trim())
-      .filter(Boolean)
+      .filter((line) => line && !emptyIssue(line))
       .join('\n')
   const firstEvidence = evidence(drafts[0].report)
   const other = drafts.find((draft) => evidence(draft.report) !== firstEvidence)

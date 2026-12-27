@@ -40,6 +40,12 @@ test('examples, translation, negation and format questions never spend an extra 
     'The instructions say to write exactly 2 words.',
     'How do I output a single line?',
     '先返回一行摘要，再给出三个要点。',
+    '摘要不超过10字。正文详细展开。',
+    '摘要，10字以内。正文分两段。',
+    '输出一行或两行均可。',
+    '输出一行或者 2 行均可。',
+    'Write a summary of at most 5 words. Explain the method below.',
+    'Summary: up to 5 words. Include an explanation.',
     'First return a one line summary, then give three bullet points.',
     'What does “calculate” mean?',
   ]) {
@@ -62,6 +68,18 @@ test('examples, translation, negation and format questions never spend an extra 
     assert.ok(correctionRequest({ ...spec, prompt }, invalid, reserve), prompt)
     assert.equal(correctionRequest({ ...spec, prompt }, valid, reserve), undefined)
   }
+})
+
+test('arithmetic credit for direct questions requires a result tied to the requested expression', () => {
+  const problem = { ...spec, prompt: '请计算 2 + 2' }
+  const sample = (output) => learnTask([], { ...problem, results: [{ ...valid, output }] })[0]
+  for (const answer of ['2 + 3 = 5', '1 + 1 = 2\n3 + 4 = 7', 'The intermediate step is 8 + 1 = 9'])
+    assert.equal(sample(answer).passed, 0, answer)
+  for (const answer of ['4', '(2 + 2) = 4', '答案：2×2＝4。', 'Result: 2 + 2 = 4.'])
+    assert.equal(sample(answer).passed, 1, answer)
+  assert.equal(sample('1 + 1 = 2\n3 + 4 = 7').checks, 0)
+  for (const output of ['5', '2+2=5'])
+    assert.ok(correctionRequest(problem, { ...valid, output }, reserve))
 })
 
 test('a failed deterministic check can request exactly one new, independent answer', () => {

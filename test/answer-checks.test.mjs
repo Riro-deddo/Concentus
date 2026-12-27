@@ -22,6 +22,14 @@ test('partial requirements never score the entire reply or trigger correction', 
   }
 })
 
+test('a local length rule does not cancel an explicit final or total requirement', () => {
+  assert.deepEqual(checkInstructions('摘要不超过10字。全文不超过500字。'), ['length'])
+  assert.deepEqual(fails('摘要不超过10字。全文不超过500字。', '文'.repeat(501)), ['length'])
+  assert.deepEqual(checkInstructions('摘要不超过10字。最后返回合法 JSON。'), ['json'])
+  assert.deepEqual(checkInstructions('Summary: up to 5 words. Return valid JSON.'), ['json'])
+  assert.deepEqual(fails('全文限制在20字以内。', '文'.repeat(21)), ['length'])
+})
+
 test('only explicit reply constraints become routing hints', () => {
   for (const prompt of [
     'Compare two JSON parsers.',

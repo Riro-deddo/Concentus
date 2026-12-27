@@ -148,6 +148,37 @@ test('Auto skips peers only for matching quoted inputs, never declaring facts es
   }
 })
 
+test('empty issue variants agree across drafts while substantive concerns keep a review slot', async () => {
+  const input = { ...auto(), sharedMaterial: excerpt }
+  const draft = 'Use the east gate.\nEvidence: “' + excerpt + '”'
+  for (const line of [
+    '未决：暂无',
+    '未决 ：无。',
+    '无未决问题。',
+    '未决：无未决问题。',
+    'Open issue: No unresolved questions.',
+    'I have no open issues.',
+  ]) {
+    const { calls } = await run(input, ({ index }) =>
+      index === 1 ? draft : index === 2 ? draft + '\n' + line : pass,
+    )
+    assert.equal(calls.length, 3, line)
+  }
+  for (const line of ['未决：暂无依据证明交付', 'Open issue: None of these statements are verified.']) {
+    const { calls } = await run(input, ({ index }) => index <= 2 ? draft + '\n' + line : pass)
+    assert.equal(calls.length, 4, line)
+  }
+})
+
+test('manual budget larger than available turns also states the executable cap in both languages', async () => {
+  const input = spec(2, { live: true, rounds: 1, callBudget: 12 })
+  const { review } = await run(input, ({ index }) => 'Reply ' + index)
+  assert.match(review.stop, /Occupied 6 of 12 discussion slots.*Effective limit 6/)
+  const zh = runMessage(review.stop, 'zh')
+  assert.match(zh, /已占用 6 \/ 12 个讨论步骤。.*可执行上限 6/)
+  assert.equal(runMessage(zh, 'en'), review.stop)
+})
+
 test('different quotations under a common heading reserve a focused check when possible', async () => {
   for (const [a, b] of [
     ['本周六预约观众上午九点开始入场。', '本周六预约观众下午两点开始入场。'],

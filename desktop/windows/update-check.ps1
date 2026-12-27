@@ -1,8 +1,26 @@
+# Include the inventory itself and files unique to either release. Ignore only
+# the two unmanaged files that this test adds to a portable client.
+function Get-ConcentusUpdatePayload([string]$Root, [string]$Version) {
+    if ((Get-Item -LiteralPath "$Root\Concentus.exe").VersionInfo.FileVersion -ne "$Version.0" -or
+        (Get-Content -Raw -LiteralPath "$Root\app\package.json" | ConvertFrom-Json).version -ne $Version) {
+        throw "Expected Windows client and app version $Version."
+    }
+    $hashes = @{}
+    foreach ($file in Get-ChildItem -LiteralPath $Root -Recurse -File -Force) {
+        $relative = $file.FullName.Substring($Root.Length + 1)
+        if ($relative -notin 'UpdateProbe.exe','user-file.txt') {
+            $hashes.Add($relative, (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash)
+        }
+    }
+    return $hashes
+}
+
 # Called only from check.ps1 with a private temporary directory and freshly
 # extracted portable client. Installed checks run only on disposable CI hosts.
 function Test-ConcentusUpdates {
     param([string]$Scratch, [string]$Portable, [string]$Package, [string]$Version,
-          [string]$Installation, [string]$Installer, [switch]$LongPaths)
+          [string]$Installation, [string]$Installer, [switch]$LongPaths,
+          [string]$Previous, [ValidatePattern('\A\d+\.\d+\.\d+\z')][string]$From = '0.0.1')
     $fixture = Join-Path $Scratch 'fixture'
     [void](New-Item -ItemType Directory -Path $fixture)
     $source = Join-Path $PSScriptRoot 'Update.cs'
@@ -24,7 +42,9 @@ function Test-ConcentusUpdates {
     [void](New-Item -ItemType Directory -Path $updates -Force)
     $csc = "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
     $hostExe = Join-Path $fixture 'Concentus.exe'
-    & $csc /nologo /target:winexe /platform:x64 /codepage:65001 /warnaserror+ "/out:$hostExe" /r:System.IO.Compression.dll /r:System.Web.Extensions.dll "$source" "$PSScriptRoot\UpdateCheck.cs"
+    $metadata = '[assembly:System.Reflection.AssemblyVersion("' + $From + '.0")]'
+    [IO.File]::WriteAllText("$fixture\Version.cs", $metadata)
+    & $csc /nologo /target:winexe /platform:x64 /codepage:65001 /warnaserror+ "/out:$hostExe" /r:System.IO.Compression.dll /r:System.Web.Extensions.dll "$source" "$PSScriptRoot\UpdateCheck.cs" "$fixture\Version.cs"
     if ($LASTEXITCODE) { throw 'Failed to compile update fixture.' }
     if (!$LongPaths) {
         . "$PSScriptRoot\shortcut-check.ps1"
@@ -50,6 +70,14 @@ function Test-ConcentusUpdates {
         }
     }
     $clientKinds = @(@{ kind = 'portable'; path = $Portable; package = $Package })
+    if ($Previous) {
+        if ($Installation -or $LongPaths) { throw 'Expected a separate portable upgrade fixture.' }
+        $clientKinds[0].path = $Previous
+        $before = Get-ConcentusUpdatePayload $Previous $From
+        $after = Get-ConcentusUpdatePayload $Portable $Version
+        # Only the launcher is replaced by the version-matched test host.
+        $before['Concentus.exe'] = $oldHash
+    }
     if ($Installation) {
         $clientKinds += @{ kind = 'installed'; path = $Installation; package = $Installer }
     }
@@ -109,7 +137,7 @@ function Test-ConcentusUpdates {
                 $id = [guid]::NewGuid().ToString('D')
                 $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
                 $target = if ($kind.kind -eq 'installed') { 'windows-installer' } else { 'windows-portable' }
-                $pending = @{ id = $id; from = '0.0.1'; version = $Version; platform = $target; stage = 'restart'
+                $pending = @{ id = $id; from = $From; version = $Version; platform = $target; stage = 'restart'
                     result = 'pending'; start = $now; at = $now } | ConvertTo-Json -Compress
                 [IO.File]::WriteAllText($receipt, $pending)
             }
@@ -142,7 +170,8 @@ function Test-ConcentusUpdates {
             if ($receipt) {
                 $record = [IO.File]::ReadAllText($receipt) | ConvertFrom-Json
                 $expectedResult = if ($testCase -eq 'upgrade') { 'installed' } else { 'pending' }
-                if ($record.id -cne $id -or $record.result -cne $expectedResult) {
+                if ($record.id -cne $id -or $record.result -cne $expectedResult -or
+                    $record.from -cne $From -or $record.version -cne $Version -or $record.platform -cne $target) {
                     throw "Unexpected $($kind.kind) startup receipt for $testCase (same ID $($record.id -ceq $id), platform $($record.platform), result $($record.result), expected $expectedResult)."
                 }
                 Write-Host "Windows $($kind.kind) startup receipt: $expectedResult."
@@ -159,10 +188,40 @@ function Test-ConcentusUpdates {
                     throw "Wrong asset after long path $testCase."
                 }
             }
+            if ($Previous) {
+                $wanted = if ($testCase -eq 'upgrade') { $after } else { $before }
+                $release = if ($testCase -eq 'upgrade') { $Version } else { $From }
+                $files = Get-ConcentusUpdatePayload $folder $release
+                if ($files.Count -ne $wanted.Count) { throw "Unexpected file count after $testCase." }
+                foreach ($name in $wanted.Keys) {
+                    if ($files[$name] -cne $wanted[$name]) { throw "Wrong $name after $testCase." }
+                }
+                Write-Host "Verified Windows $release and all $($files.Count) package files after $testCase."
+            }
             Write-Host "Windows $($kind.kind) update test passed ($testCase)."
         }
         if (!$LongPaths) { Remove-Item -LiteralPath $runner }
     }
+}
+
+function Test-ConcentusPreviousUpdate {
+    param([string]$Scratch, [string]$Portable, [string]$Package, [string]$Version, [string]$Archive)
+    $from = '0.33.11'
+    $digest = '726f0417755758a1e347e983ed3a18eb045cde362477417f58f11eb78a3565c0'
+    if ([version]$Version -le [version]$from) { throw "Expected a newer release than $from." }
+    $work = (New-Item -ItemType Directory -Path "$Scratch\previous").FullName
+    if (!$Archive) {
+        $Archive = "$work\previous.zip"
+        $url = "https://github.com/Riro-deddo/Concentus/releases/download/v$from/Concentus-Windows-x64.zip"
+        & curl.exe --proto '=https' --proto-redir '=https' -fsSL --retry 2 --max-time 60 --retry-max-time 90 $url -o $Archive
+        if ($LASTEXITCODE) { throw "Failed to fetch Windows $from." }
+    }
+    if ((Get-FileHash -LiteralPath $Archive -Algorithm SHA256).Hash -ne $digest) {
+        throw "Wrong Windows $from SHA-256."
+    }
+    Write-Host "Windows portable update from pinned release $from to $Version."
+    Expand-Archive -LiteralPath $Archive -DestinationPath $work
+    Test-ConcentusUpdates -Scratch $work -Portable $Portable -Package $Package -Version $Version -Previous "$work\Concentus" -From $from
 }
 
 function Test-ConcentusUpdateRounds {

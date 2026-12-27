@@ -355,6 +355,7 @@ export type Spec = {
   automatic?: boolean
   routing?: 'direct' | 'review' | 'complex'
   sharedMaterial?: string
+  materialEnds?: number[][]
   limits?: import('../shared/budget-controls.mjs').BudgetLimits
   thread?: Thread
   resume?: import('../shared/relay-checkpoint.mjs').CheckpointPart[]

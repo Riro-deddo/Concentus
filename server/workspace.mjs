@@ -20,6 +20,7 @@ import { validModel } from '../shared/model-id.mjs'
 import { prepareWorkspace, runModels, workspacePaths } from './workspace-team.mjs'
 import { createTaskBudget, BudgetError } from './task-budget.mjs'
 import { createApiDispatch } from './api-dispatch.mjs'
+import { reportUsage } from './usage.mjs'
 import cloud from '../shared/cloud.json' with { type: 'json' }
 import { checkVerification, verificationSummary, verifyWorkspace } from './workspace-verify.mjs'
 import { runTerminal } from './workspace-terminal.mjs'
@@ -126,6 +127,42 @@ async function checkInputs(root, files) {
   if (current.some((f, i) => f.content !== files[i].content)) stale()
 }
 
+// Keep scalar totals with a failed final review. A failed provider call can
+// still have usage, while reusing a stored report never incurs a new call.
+function reviewTotals(prior, current, readings, durationMs, failure) {
+  const budget = { ...current }
+  if (prior) {
+    for (const key of [
+      'calls',
+      'unpricedCalls',
+      'reportedCalls',
+      'estimatedCalls',
+      'reportedUsd',
+      'estimatedUsd',
+      'reservedUsd',
+    ]) {
+      if (prior.budget[key] !== undefined) budget[key] = (current[key] ?? 0) + prior.budget[key]
+    }
+    if (current.exposureUsd !== undefined || prior.budget.exposureUsd !== undefined)
+      budget.exposureUsd =
+        (current.exposureUsd ?? current.reservedUsd) + (prior.budget.exposureUsd ?? prior.budget.reservedUsd)
+  }
+  let knownTokens = prior?.knownTokens ?? 0
+  let unknownUsage = prior?.unknownUsage ?? 0
+  for (const { inputTokens, outputTokens } of readings) {
+    const sum = knownTokens + inputTokens + outputTokens
+    if (Number.isSafeInteger(sum)) knownTokens = sum
+    else unknownUsage++
+  }
+  return {
+    budget,
+    knownTokens,
+    unknownUsage,
+    durationMs: (prior?.durationMs ?? 0) + durationMs,
+    failed: (prior?.failed ?? 0) + Number(failure),
+  }
+}
+
 async function ask(clients, session, body, signal, emit, resources, timings, commit) {
   const started = performance.now()
   const { mode, paths, prompt } = body
@@ -204,6 +241,16 @@ async function ask(clients, session, body, signal, emit, resources, timings, com
   if (retry && (body.action !== 'develop-v2' || typeof body.retryReview !== 'string')) invalid()
   const retained = session.retryReview
   const used = retry ? { ...retained?.used } : {}
+  const apiDispatch = createApiDispatch(clients, {
+    language,
+    steps,
+    used,
+    onReserve: (provider, total) => {
+      used[provider] = total
+    },
+  })
+  const finalCall = [prepared.calls.at(-1)]
+  if (!retry) apiDispatch.preflight(prepared.calls)
   const budget = createTaskBudget({
     limits,
     steps,
@@ -211,14 +258,7 @@ async function ask(clients, session, body, signal, emit, resources, timings, com
     invoke: clients.invoke,
     quote: clients.quote,
     connectionRevision: clients.connectionRevision,
-    apiDispatch: createApiDispatch(clients, {
-      language,
-      steps,
-      used,
-      onReserve: (provider, total) => {
-        used[provider] = total
-      },
-    }),
+    apiDispatch,
   })
   if (planned) {
     // Bind the preview to this session and the exact data used for execution.
@@ -255,7 +295,23 @@ async function ask(clients, session, body, signal, emit, resources, timings, com
     const canRetry = retained && retained.stamp === stamp && retained.expires > Date.now()
     if (retry && (!canRetry || body.retryReview !== retained.token))
       fail('终审记录已失效，请重新核对任务。', 'Review retry expired. Check the task again.')
+    if (retry) apiDispatch.preflight(finalCall)
     if (preview) {
+      let retryReview, retryUnavailable
+      if (canRetry) {
+        try {
+          apiDispatch.preflight(finalCall, retained.used)
+          retryReview = {
+            token: retained.token,
+            completed: retained.payload.reports.length,
+            budget: budget.preflight(finalCall),
+            expiresAt: retained.expires,
+          }
+        } catch (error) {
+          if (!(error instanceof BudgetError)) throw error
+          retryUnavailable = error.message
+        }
+      }
       // Never include snippets, matches or excluded files in the preview.
       const fileRisks = files.flatMap(({ path, content }) => {
         const risks = [...new Set([...scanPrivacy(path), ...scanPrivacy(content)])]
@@ -266,13 +322,8 @@ async function ask(clients, session, body, signal, emit, resources, timings, com
         context: prepared.context,
         budget: estimate,
         stamp,
-        ...(canRetry && {
-          retryReview: {
-            token: retained.token,
-            completed: retained.payload.reports.length,
-            budget: budget.preflight([prepared.calls.at(-1)]),
-          },
-        }),
+        ...(retryReview && { retryReview }),
+        ...(retryUnavailable && { retryUnavailable }),
         ...(fileRisks.length && { fileRisks }),
         ...(exports.length && { exports }),
       }
@@ -284,8 +335,18 @@ async function ask(clients, session, body, signal, emit, resources, timings, com
       )
   }
   signal.throwIfAborted()
-  // Consume the old offer synchronously. A new failure needs a new approval.
-  session.retryReview = undefined
+  // Consume a retry only when its single call is actually admitted. A failed
+  // client scan or local budget refusal must not discard reusable work.
+  if (!retry) session.retryReview = undefined
+  const readings = []
+  const cumulative = (failed) =>
+    reviewTotals(
+      retry ? retained.cumulative : undefined,
+      budget.summary(),
+      readings,
+      Math.round(performance.now() - started),
+      failed,
+    )
   let checkpoint
   async function invoke(step) {
     if (privacyRisk(step.prompt)) privateText()
@@ -298,7 +359,24 @@ async function ask(clients, session, body, signal, emit, resources, timings, com
       if (planned && !signal.aborted) emit?.({ budget: snapshot })
     }
     try {
-      const text = await budget.invoke(step, publish)
+      if (retry && (session.retryReview !== retained || retained.expires <= Date.now()))
+        fail('终审记录已失效，请重新核对任务。', 'Review retry expired. Check the task again.')
+      const reading = {}
+      const text = await budget.invoke(
+        {
+          ...step,
+          onUsage(counts) {
+            reportUsage((next) => Object.assign(reading, next), counts?.inputTokens, counts?.outputTokens)
+            step.onUsage?.(counts)
+          },
+        },
+        (snapshot) => {
+          // Synchronous after admission and before the provider is invoked.
+          if (retry) session.retryReview = undefined
+          readings.push(reading)
+          publish(snapshot)
+        },
+      )
       if (privacyRisk(text)) privateText()
       return text
     } finally {
@@ -309,12 +387,14 @@ async function ask(clients, session, body, signal, emit, resources, timings, com
   function rememberFailure(error) {
     if (
       checkpoint &&
+      (!retry || readings.length) &&
       !signal.aborted &&
       !(error instanceof BudgetError) &&
       !privacyRisk(JSON.stringify(checkpoint))
     ) {
       session.retryReview = {
         payload: checkpoint,
+        cumulative: cumulative(true),
         stamp: body.stamp,
         token: randomUUID(),
         used,
@@ -341,7 +421,9 @@ async function ask(clients, session, body, signal, emit, resources, timings, com
   ).catch(rememberFailure)
   signal.throwIfAborted()
   if ((await identity(session.root)) !== session.projectKey) expired()
-  const accounting = planned ? { budget: budget.summary() } : {}
+  const accounting = planned
+    ? { budget: budget.summary(), ...(retry && { cumulative: cumulative(false) }) }
+    : {}
   const scope = planned
     ? { paths, context: { ...context, memberKeys: steps.map(contextKey) }, limits }
     : { paths: prepared.context.paths }

@@ -347,11 +347,24 @@ test('approved and legacy workspaces use the same task cap for planning and impl
     team: { lead: 0, reviewer: 1 },
   }
   const context = { mode: 'all' }
-  const { stamp } = await workspace.handle({ ...body, action: 'preview', context }, signal())
-  assert.equal(sent.length, 0)
-  for (const req of [{ action: 'develop' }, { action: 'develop-v2', context, stamp }]) {
+  for (const req of [
+    { action: 'preview', context },
+    { action: 'develop' },
+    { action: 'develop-v2', context, stamp: 'stale' },
+  ]) {
     await assert.rejects(workspace.handle({ ...body, ...req }, signal()), /call limit/)
-    assert.equal(sent.length, 1)
-    assert.equal(sent.pop().outputLimit, 900)
+    assert.equal(sent.length, 0)
   }
+  clients.apiLimits = () => ({ calls: 4, outputTokens: 900 })
+  const { stamp } = await workspace.handle({ ...body, action: 'preview', context }, signal())
+  clients.apiLimits = () => ({ calls: 3, outputTokens: 900 })
+  await assert.rejects(
+    workspace.handle({ ...body, action: 'develop-v2', context, stamp }, signal()),
+    /call limit.*4.*3/,
+  )
+  assert.equal(sent.length, 0)
+  clients.apiLimits = () => ({ calls: 4, outputTokens: 900 })
+  await workspace.handle({ ...body, action: 'develop-v2', context, stamp }, signal())
+  assert.equal(sent.length, 4)
+  assert.ok(sent.every((request) => request.outputLimit === 900))
 })

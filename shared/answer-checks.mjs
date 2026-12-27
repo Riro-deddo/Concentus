@@ -9,10 +9,12 @@ const lengthRequest =
   /(不超过|不多于|至多|最多|限制在|上限为?|限|至少|不少于|不低于|恰好|正好|少于|小于|多于|超过|\b(?:at most|no more than|not more than|not exceeding|do not exceed|up to|within|maximum(?: of)?|max\.?|limit(?:ed)? to|at least|no fewer than|minimum(?: of)?|exactly|under|fewer than|less than|more than|over))\s*([1-9]\d{0,5})\s*(?:个)?(字符|字(?!节)|单词|characters?\b|chars?\b|words?\b)/i
 const lengthSuffix =
   /(?:^|[^\d.])([1-9]\d{0,5})\s*(?:个)?(字符|字(?!节)|单词|characters?\b|chars?\b|words?\b)\s*(以内|之内|以下|以上|or less\b|or fewer\b|max(?:imum)?\b)/i
+const partLabel =
+  /每|标题|摘要|概要|引言|小结|字段|正文|首段|第[一二三四五六七八九十\d]+段|\b(?:each|per|title|field|paragraph|heading|summary|abstract|introduction)\b/i
+const lineChoice =
+  /(?:单|一|1)\s*行?\s*(?:或(?:者)?|还是|至|到|[~～-])\s*(?:两|[二三四五六七八九十\d])\s*行/
 
 function lengthLimit(clause) {
-  // A limit on each title, field, etc. says nothing about total answer length.
-  if (/每|标题|字段|正文|\b(?:each|per|title|field|paragraph|heading)\b/i.test(clause)) return
   const prefix = lengthRequest.exec(clause)
   const match = prefix ?? lengthSuffix.exec(clause)
   if (!match) return
@@ -125,8 +127,18 @@ function arithmetic(prompt, answer, direct) {
     const number = normalized
       .replace(/^(?:答案|结果|answer|result)\s*(?:为|是|is|[:：])\s*/i, '')
       .replace(/[。.]$/, '')
-    const result = equality(direct, calculate(number))
-    if (result !== undefined) return result
+      .replace(/^\\\((.*)\\\)$/, '$1')
+    // A correct intermediate or unrelated equation doesn't answer a direct
+    // calculation. Only score a complete reply with the requested value.
+    const sides = number.split('=')
+    if (sides.length === 1) return equality(direct, calculate(number))
+    if (sides.length !== 2) return
+    const left = calculate(sides[0])
+    if (!left?.operations) return
+    const [a, b] = left.value
+    const [c, d] = direct.value
+    if (a * d !== b * c) return
+    return equality(direct, calculate(sides[1]))
   }
   // Ignore code and quotes. Verify only standalone equalities with a numeric RHS.
   if (!normalized.includes('=')) return
@@ -188,7 +200,12 @@ function instructions(prompt) {
       continue
     }
     if (fenced || /^\s*>/.test(line)) continue
-    for (const part of line.split(/(?<=[?？])|[。；，;！!]|[,.](?!\d)/)) {
+    // Keep a short local label attached to its limit, e.g. “摘要，10字以内”.
+    const labeled = line.replace(
+      /(摘要|概要|标题|字段|正文|\b(?:summary|title|abstract|heading))\s*[,，]\s*(?=\d|不超过|最多|限|at most|up to)/gi,
+      '$1 ',
+    )
+    for (const part of labeled.split(/(?<=[?？])|[。；，;！!]|[,.](?!\d)/)) {
       const clause = part.trim()
       if (literalTask.test(clause)) {
         literal = true
@@ -214,13 +231,11 @@ function instructions(prompt) {
           ))
       )
         keys.add('json')
-      if (
-        lineRequest.test(clause) &&
-        !/每|摘要|标题|字段|首段|第一段|\b(?:each|per|summary|title|heading|paragraph|field)\b/i.test(clause)
-      )
-        keys.add('line')
-      const limit = lengthLimit(clause)
-      if (limit) limits.push(limit)
+      if (!partLabel.test(clause)) {
+        if (lineRequest.test(clause) && !lineChoice.test(clause)) keys.add('line')
+        const limit = lengthLimit(clause)
+        if (limit) limits.push(limit)
+      }
       if (/算式|计算(?!机|器)|列式|求和|\b(?:calculate|compute|arithmetic|equation)\b/i.test(clause))
         keys.add('arithmetic')
     }

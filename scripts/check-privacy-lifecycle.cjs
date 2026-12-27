@@ -186,6 +186,28 @@ async function check(browser, locale, width, proxy, scenario) {
         assert.match(body, /Alpha excerpt/)
         assert.match(body, /Beta excerpt/)
       }
+      await follow.fill('Reply to one')
+      await l('.follow-context > details > summary').click()
+      await l('.context-item .only-quote').first().click({ timeout: 3000 })
+      assert.match(await l('.context-scope-count').innerText(), /2/)
+      await l('.context-item .only-ask').first().click()
+      await l('.follow-up .send-task').click()
+      await l('dialog .recipient-summary summary').click()
+      await l('dialog .recipient-summary > div').first().waitFor()
+      assert.equal(await l('dialog .recipient-summary > div').count(), 1)
+      assert.match(await l('dialog .recipient-summary').innerText(), /deepseek-chat/)
+      assert.equal(await l('dialog .material-consent').count(), 0)
+      await l('dialog .confirm-actions button.primary:enabled').waitFor()
+      await confirm.click()
+      await page.waitForFunction(
+        () =>
+          !document.querySelector('dialog[open]') &&
+          document.querySelector('.follow-up textarea')?.value === '',
+      )
+      await flush()
+      assert.equal(sent.length, 9)
+      assert.equal(JSON.parse(sent.at(-1).body).model, 'deepseek-chat')
+      assert.doesNotMatch(sent.at(-1).body, /Beta excerpt/)
     } else if (scenario === 'undo') {
       const toggle = l('button.temporary-toggle')
       await toggle.click()

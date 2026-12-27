@@ -291,5 +291,5 @@ export function createWebUI({
     return answer
   }
 
-  return { info, connect, disconnect, invoke, refreshModels }
+  return { info, connect, disconnect, invoke, refreshModels, canRefresh: () => !!session && session.until > Date.now() }
 }

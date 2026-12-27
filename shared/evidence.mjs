@@ -8,18 +8,46 @@ import { emptyIssue } from './deliberation.mjs'
 function materialsFor(run) {
   const bodies = new Map()
   const matched = new Map()
-  function parse(input) {
+  const passages = new Set()
+  const { materialEnds } = run
+  let unknownSources = false
+  const header = /^\[[^\[\]\r\n]{0,128}\]\n/u
+  function unverified() {
+    unknownSources = true
+    return []
+  }
+  function parse(input, slot) {
     if (!input) return []
-    return input.split(/\n\n(?=\[[^\[\]\r\n]{0,128}\]\n)/u).map((part) => {
-      const body = part.replace(/^\[[^\[\]\r\n]{0,128}\]\n/u, '').trim()
+    const parts = []
+    if (materialEnds === undefined) {
+      // Older runs don't distinguish an attachment separator from a
+      // bracketed section heading. Never guess multiple origins.
+      if (/\n\n\[[^\[\]\r\n]{0,128}\]\n/u.test(input)) return unverified()
+      parts.push(input)
+    } else {
+      if (!Array.isArray(materialEnds) || materialEnds.length !== run.steps.length + 1) return unverified()
+      const ends = materialEnds[slot]
+      if (!Array.isArray(ends) || ends.at(-1) !== input.length) return unverified()
+      let start = 0
+      for (const end of ends) {
+        if (!Number.isSafeInteger(end) || end <= start || end > input.length) return unverified()
+        if (start && input.slice(start - 2, start) !== '\n\n') return unverified()
+        const part = input.slice(start, end)
+        if (!header.test(part) || !part.replace(header, '').trim()) return unverified()
+        parts.push(part)
+        start = end + 2
+      }
+    }
+    return parts.map((part) => {
+      const body = part.replace(header, '').trim()
       const key = body.replace(/\s+/gu, ' ')
       if (!bodies.has(key)) bodies.set(key, bodies.size + 1)
       return { id: bodies.get(key), body }
     })
   }
   const valid = validMaterials(run)
-  const common = valid ? parse(run.sharedMaterial) : []
-  const privateInputs = run.steps.map((step) => (valid ? parse(step.material) : []))
+  const common = valid ? parse(run.sharedMaterial, 0) : []
+  const privateInputs = run.steps.map((step, i) => (valid ? parse(step.material, i + 1) : []))
   return {
     match(text, speaker) {
       if (
@@ -38,10 +66,11 @@ function materialsFor(run) {
       if (found.size !== 1) return
       const id = found.values().next().value
       if (!matched.has(id)) matched.set(id, matched.size + 1)
+      passages.add(text)
       return matched.get(id)
     },
-    get size() {
-      return matched.size
+    counts() {
+      return { sources: matched.size, passages: passages.size, unknownSources }
     },
   }
 }
@@ -154,6 +183,8 @@ export function evidenceReport(run) {
       drafts: 0,
       routes: 0,
       sources: 0,
+      passages: 0,
+      unknownSources: false,
     }
   }
   const sources = visibleSources(rows, run)
@@ -252,5 +283,5 @@ export function evidenceReport(run) {
       return JSON.stringify([step.provider, step.model])
     }),
   )
-  return { items, stages, drafts: drafts.length, routes: routes.size, sources: inputs.size }
+  return { items, stages, drafts: drafts.length, routes: routes.size, ...inputs.counts() }
 }

@@ -138,6 +138,20 @@ export function runMessage(value, language) {
       remaining = remaining.slice(slots[0].length).trimStart()
       continue
     }
+    const cap = remaining.match(
+      from === 0
+        ? /^按回应轮次，可执行上限 (\d+) 次。/
+        : /^Effective limit (\d+) calls under the reply cap\./,
+    )
+    if (cap) {
+      fragments.push(
+        to === 1
+          ? `Effective limit ${cap[1]} calls under the reply cap.`
+          : `按回应轮次，可执行上限 ${cap[1]} 次。`,
+      )
+      remaining = remaining.slice(cap[0].length).trimStart()
+      continue
+    }
     const usage = remaining.match(from === 0 ? /^共调用 (\d+) \/ (\d+) 次。/ : /^Used (\d+) of (\d+) calls\./)
     if (usage) {
       fragments.push(

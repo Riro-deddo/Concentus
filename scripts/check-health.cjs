@@ -8,6 +8,7 @@ const { version } = require('../package.json')
   const { createApp } = await import('../server/http.mjs')
   const errors = []
   let manual = 0
+  let failNext = false
   const privateData = {
     name: 'private-account@example.com',
     detail: 'C:/Users/private-account/run private-prompt',
@@ -20,6 +21,10 @@ const { version } = require('../package.json')
   const app = createApp({
     supportsScanProgress: true,
     discover: async (_force, accounts, progress) => {
+      if (failNext) {
+        failNext = false
+        throw Error('test scan failed')
+      }
       if (accounts) manual++
       const clients = [
         { ...privateData, id: 'codex', status: 'ready', cliSource: 'system' },
@@ -152,6 +157,31 @@ const { version } = require('../package.json')
       assert.equal(agy.elapsedMs, 8460)
       assert.equal(agy.retryCause, 'timeout')
       assert.deepEqual(posts, ['/api/clients/refresh'])
+      failNext = true
+      await panel.locator('.health-refresh').click()
+      await panel.locator('[data-scan-stale]').waitFor()
+      assert.equal(await panel.locator('[data-tone=online]').count(), 1)
+      assert.equal(await panel.locator('[data-client]').count(), 6)
+      assert.equal(await panel.locator('[data-status=ready]').count(), 0)
+      await panel.locator('.health-refresh').click()
+      await panel.locator('[data-client="agy"][data-status=ready]').waitFor()
+      assert.equal(manual, start + 2)
+      assert.equal(await panel.locator('[data-scan-stale]').count(), 0)
+      assert.deepEqual(posts, Array(3).fill('/api/clients/refresh'))
+      await page.route('**/api/clients/refresh', (r) => r.abort(), { times: 1 })
+      const heartbeat = page.waitForResponse(base + 'api/status')
+      await panel.locator('.health-refresh').click()
+      assert.equal((await heartbeat).status(), 200)
+      await panel.locator('[data-scan-stale]').waitFor()
+      assert.equal(await panel.locator('[data-tone=online]').count(), 1)
+      await panel.locator('.health-refresh').click()
+      await panel.locator('[data-client="agy"][data-status=ready]').waitFor()
+      assert.equal(manual, start + 3)
+      await page.route('**/api/clients/refresh', (r) => r.fulfill({ status: 404, json: {} }))
+      await panel.locator('.health-refresh').click()
+      await panel.locator('[data-limited-refresh]').waitFor()
+      assert.equal(await panel.locator('[data-tone=online]').count(), 1)
+      assert.equal(manual, start + 3)
       await context.close()
       console.log(
         'PASS',

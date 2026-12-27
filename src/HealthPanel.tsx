@@ -4,7 +4,7 @@ import { Database, Download, Monitor, RefreshCw, Server, Package } from 'lucide-
 import { version } from '../package.json'
 import { confirmedModels } from '../shared/policy.mjs'
 import { diagnostic, diagnosticLabel } from './setupDiagnostics'
-import { scanTrace } from './clientRefresh'
+import { scanTrace, type LastScan } from './clientRefresh'
 import { sources, type Client } from './data'
 import { t } from './i18n'
 import { storageHealth, type StorageHealth } from './storageHealth'
@@ -12,7 +12,7 @@ import './health.css'
 
 type Props = {
   clients: Client[]
-  onRefresh: () => Promise<void>
+  onRefresh: () => Promise<boolean>
   status?: {
     current: string
     phase: string
@@ -23,6 +23,7 @@ type Props = {
     canInstall: boolean
   }
   online?: boolean
+  failedScan?: LastScan
   watching: boolean
   desktop: boolean
 }
@@ -114,11 +115,12 @@ function download(report: unknown) {
   link.click()
   window.setTimeout(() => URL.revokeObjectURL(link.href), 30000)
 }
-export default function HealthPanel({ clients, onRefresh, status, online, watching, desktop }: Props) {
+export default function HealthPanel({ clients, onRefresh, status, online, watching, desktop, failedScan }: Props) {
   const [storage, setStorage] = useState<StorageHealth>()
   const [checking, setChecking] = useState(false)
+  const [limited, setLimited] = useState(false)
   const [error, setError] = useState('')
-  const local = summarize(clients)
+  const local = failedScan ? [] : summarize(clients)
   const ready = local.filter((c) => c.status === 'ready').length
   const needsCheck = local.some(
     (c) =>
@@ -147,7 +149,8 @@ export default function HealthPanel({ clients, onRefresh, status, online, watchi
     setChecking(true)
     setStorage(undefined)
     try {
-      await Promise.all([inspect().then(setStorage), onRefresh()])
+      const [, supported] = await Promise.all([inspect().then(setStorage), onRefresh()])
+      setLimited(!supported)
     } catch {
       setError(
         t('复查失败，请确认本地服务正在运行。', 'Recheck failed. Make sure the local service is running.'),
@@ -169,6 +172,7 @@ export default function HealthPanel({ clients, onRefresh, status, online, watchi
         platform: device,
         desktop: !!desktop,
         service,
+        ...(failedScan && { clientScan: 'failed' }),
         watching: !!watching,
         clients: local,
         ready,
@@ -228,8 +232,36 @@ export default function HealthPanel({ clients, onRefresh, status, online, watchi
         <h3>
           <Monitor />
           {t('本机客户端', 'Local clients')}
-          <span>{t(ready + ' 个就绪', ready + ' ready')}</span>
+          <span>{failedScan ? t('待复查', 'Recheck needed') : t(ready + ' 个就绪', ready + ' ready')}</span>
         </h3>
+        {limited && online && (
+          <p role="status" data-limited-refresh="" className="error">
+            {t(
+              '未能强制刷新，列表可能是缓存记录。请更新本地服务。',
+              'Could not force a refresh. The list may be cached. Update the local service.',
+            )}
+          </p>
+        )}
+        {failedScan && (
+          <p role="status" data-scan-stale="" className="error">
+            {t('扫描未完成，请重新检查。', 'Scan incomplete. Recheck clients.')}
+            {failedScan.at && t('以下仅为上次记录 · ', ' Last known results only · ') + new Date(failedScan.at).toLocaleTimeString()}
+          </p>
+        )}
+        {failedScan?.clients.map(({ id, status }) => (
+          <div key={id} data-client={id} data-status="unknown">
+            <strong>{sources[id].name}</strong>
+            <small>
+              {status === 'ready'
+                ? t('上次就绪', 'Previously ready')
+                : status === 'missing'
+                  ? t('上次未检测到', 'Previously missing')
+                  : status === 'login'
+                    ? t('上次待登录', 'Previously signed out')
+                    : t('上次已安装', 'Previously installed')}
+            </small>
+          </div>
+        ))}
         {local.map((c) => (
           <div key={c.id} data-client={c.id} data-status={c.status}>
             <strong>{sources[c.id].name}</strong>
@@ -254,7 +286,7 @@ export default function HealthPanel({ clients, onRefresh, status, online, watchi
           </div>
         ))}
         <p>
-          {!local.length
+          {failedScan ? null : !local.length
             ? t('暂未获取客户端信息。', 'No client information yet.')
             : needsCheck
               ? t(

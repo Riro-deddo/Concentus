@@ -39,6 +39,34 @@ export function createApiDispatch(clients, { steps, language, used = {}, onReser
     return Math.min(requested ?? fallback, max)
   }
   return {
+    // Only use this check for a fixed plan. Optional speakers and conditional
+    // reviews are still admitted at dispatch, not counted as required calls.
+    preflight(plan, prior = used) {
+      const required = new Map()
+      for (const { provider } of plan) {
+        if (routes.has(provider)) required.set(provider, (required.get(provider) ?? 0) + 1)
+      }
+      for (const [provider, count] of required) {
+        let cap
+        try {
+          cap = limits(provider).calls
+        } catch (error) {
+          const notice = apiNotice(error, language)
+          if (notice) throw new BudgetError(notice)
+          throw error
+        }
+        const spent = Object.hasOwn(prior, provider) ? prior[provider] : 0
+        const left = Math.max(0, (cap ?? Infinity) - spent)
+        if (left >= count && Number.isSafeInteger(spent) && spent >= 0) continue
+        const name = cloud[provider].name
+        throw new BudgetError(
+          t(
+            name + ' API 调用上限不足。需要 ' + count + ' 次，剩余 ' + left + ' 次。本次未发送任务。',
+            name + ' API call limit exceeded. Required ' + count + ', remaining ' + left + '. No calls sent.',
+          ),
+        )
+      }
+    },
     outputLimit(provider, requested) {
       if (!Object.hasOwn(cloud, provider)) return requested
       // Relay instructions are built before a step can report an error.

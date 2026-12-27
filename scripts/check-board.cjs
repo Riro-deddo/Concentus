@@ -24,6 +24,15 @@ async function check() {
   let stopped = false
   let connection = 1
   const retry = 'Please confirm this once.'
+  const desktopSecret = 'ab'.repeat(32)
+  const ready = {
+    phase: 'ready',
+    current: '1.0.0',
+    canInstall: true,
+    received: 100,
+    release: { version: '1.0.1', size: 100, notes: '' },
+  }
+  const updateActions = []
   const app = createApp(
     {
       connectionRevision: () => connection,
@@ -61,7 +70,19 @@ async function check() {
       },
     },
     undefined,
-    { dataDir },
+    {
+      dataDir,
+      desktopSecret,
+      updates: {
+        snapshot: () => ready,
+        request: ({ action }) => {
+          updateActions.push(action)
+          return ready
+        },
+        installing: () => false,
+        close() {},
+      },
+    },
   )
   let browser
   try {
@@ -76,6 +97,7 @@ async function check() {
       viewport: desktop,
       reducedMotion: 'reduce',
       serviceWorkers: 'block',
+      extraHTTPHeaders: { 'x-concentus-desktop': desktopSecret },
     })
     page.setDefaultTimeout(16000)
     const errors = []
@@ -225,6 +247,10 @@ async function check() {
       await member.click()
       await textarea.fill('private draft')
       await click('.ws-tab-task')
+      await click('.update-notice')
+      await el('.update-panel .discard-temporary').waitFor()
+      assert.doesNotMatch(await el('.update-panel').innerText(), /private draft/)
+      await page.keyboard.press('Escape')
       await click('.ws-tab-board')
       assert.equal(await textarea.inputValue(), 'private draft')
       assert.equal(await recipient.inputValue(), 'codex:')
@@ -233,6 +259,20 @@ async function check() {
       await page.getByRole('button', { name: '取消', exact: true }).click()
       assert.equal(await recipient.inputValue(), 'codex:')
       await textarea.fill('')
+      await click('.ws-tab-task')
+      await click('.ws-memory-toggle')
+      await page.evaluate(() => {
+        window.addEventListener('concentus:draft-change', () => (window.noteChanged = true), { once: true })
+      })
+      await el('.ws-memory-editor textarea').fill('unsaved project note')
+      assert.equal(await page.evaluate(() => window.noteChanged), true)
+      await click('.ws-memory-cancel')
+      await click('.update-notice')
+      await el('.update-panel button.primary:enabled').waitFor()
+      assert.equal(await el('.discard-temporary').count(), 0)
+      assert.ok(updateActions.every((action) => action === 'check'))
+      await page.keyboard.press('Escape')
+      await click('.ws-tab-board')
       await click('.board-pinned')
       assert.deepEqual(await el('.board-body').allTextContents(), [plan])
       await click('.board-pinned')

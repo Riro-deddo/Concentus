@@ -59,6 +59,10 @@ export function ApiSummary(props: Props) {
   if (spec.demo || !steps.length) return null
   const active = { ...spec, steps }
   const providers = steps.map((step) => step.provider)
+  const priorAnswers = spec.thread?.turns?.at(-1)?.answerOptions
+  const newcomers = priorAnswers?.length
+    ? steps.filter((s) => !priorAnswers.some((a) => a.provider === s.provider && a.model === s.model))
+    : []
   const note =
     spec.team || spec.mode === 'relay'
       ? t(
@@ -89,6 +93,18 @@ export function ApiSummary(props: Props) {
   return (
     <>
       <ConnectionDetails clients={clients} steps={steps} prior={prior} />
+      {!!newcomers.length && (
+        <p className="material-risk" role="status">
+          {t('未匹配到所选历史回答的接收人 · ', 'Recipients without a matching selected answer · ')}
+          {newcomers.map(display).join(', ')}
+          {spec.thread?.isolated
+            ? t(
+                '。仅接收本题和分配的资料。',
+                '. Only this question and their assigned material will be sent.',
+              )
+            : t('。确认后也将收到共享上文。', '. They will also receive the shared history if confirmed.')}
+        </p>
+      )}
       <details className="recipient-summary" onToggle={(e) => setExpanded(e.currentTarget.open)}>
         <summary>
           {t('接收范围', 'Recipients')} · {steps.length}{' '}

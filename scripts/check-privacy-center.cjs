@@ -75,6 +75,11 @@ async function permissions(browser, locale) {
     await stopped
     assert.ok(signal.aborted)
     await l('.stop-sync').waitFor({ state: 'detached' })
+    await panel
+      .locator('[data-permission=auto]')
+      .filter({ hasText: zh ? /已结束 1/ : /Ended 1/ })
+      .filter({ hasText: zh ? /最近发起方 · 用户操作/ : /Last activity · User action/ })
+      .waitFor()
     assert.equal(library.networkSummary().auto, false)
     await l('.explain-network').click()
     assert.match(await l('.network-activity').innerText(), /Open WebUI/)
@@ -189,6 +194,7 @@ async function verify(browser, locale) {
     await l('.service .on').waitFor({ state: 'attached' })
     if (!zh) await page.setViewportSize({ width: 1200, height: 800 })
     await open()
+    await l('[data-permission=accounts]').filter({ hasText: zh ? /无可同步账号/ : /No eligible accounts/ }).waitFor()
     const select = l('.privacy-center select')
     await select.selectOption('deepseek')
     const scanner = l('.privacy-center textarea')
@@ -291,6 +297,7 @@ async function verify(browser, locale) {
     await l('.network-pause [role=status]')
       .filter({ hasText: zh ? /已开启/ : /enabled/ })
       .waitFor()
+    await l('[data-permission=accounts]').filter({ hasText: zh ? /无可同步账号/ : /No eligible accounts/ }).waitFor()
     await l('.network-pause button').click()
     await l('.network-pause [role=status]')
       .filter({ hasText: zh ? /已暂停/ : /paused/ })

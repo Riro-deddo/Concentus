@@ -1,5 +1,6 @@
 import { notices } from './run-messages.mjs'
 import { translator } from './language.mjs'
+import { maxCalls } from './budget.mjs'
 import { contentKey, quietReply } from './discussion-stop.mjs'
 export { contentKey, quietReply } from './discussion-stop.mjs'
 
@@ -49,6 +50,7 @@ export function livePolicy(team, count, prompt, language) {
   // but is neither a call nor part of the user-visible budget.
   const local = team.auto ? 1 : 0
   const budget = team.callBudget - local
+  const ceiling = maxCalls(count, team.rounds) - local
   // Reserve every proposal, the opening and the final review before allowing
   // any paid responses. Reservations are never returned for failed attempts.
   let used = count + 2 - local
@@ -117,18 +119,16 @@ export function livePolicy(team, count, prompt, language) {
             ? t(...notices.budget)
             : stopped || (exhausted ? t(...notices.replyLimit) : t(...notices.quiet))
       const calls = review ? used : used - 1
-      if (resumed)
-        return (
-          reason +
-          t(
+      const slots = resumed
+        ? t(
             `已占用 ${calls} / ${budget} 个讨论步骤（含沿用）。`,
             ` Occupied ${calls} of ${budget} discussion slots including reused steps.`,
           )
-        )
-      return (
-        reason +
-        t(`已占用 ${calls} / ${budget} 个讨论步骤。`, ` Occupied ${calls} of ${budget} discussion slots.`)
-      )
+        : t(`已占用 ${calls} / ${budget} 个讨论步骤。`, ` Occupied ${calls} of ${budget} discussion slots.`)
+      const limit = ceiling < budget
+        ? t(`按回应轮次，可执行上限 ${ceiling} 次。`, ` Effective limit ${ceiling} calls under the reply cap.`)
+        : ''
+      return reason + slots + limit
     },
   }
 }

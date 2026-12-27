@@ -1,10 +1,19 @@
 import { routingContext } from './modelProfiles'
+import { useExportScope } from './ExportScope'
+import { useHasBoardDraft } from './boardDraftState'
 import { autoPlan, pickLead } from '../shared/auto-plan.mjs'
 import { language, systemText, t, useLanguage, languageReady } from './i18n'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
-import { fetchClients, startScan } from './clientRefresh'
+import {
+  fetchClients,
+  lastScan,
+  ScanFailed,
+  startScan,
+  UnsupportedRefresh,
+  type LastScan,
+} from './clientRefresh'
 import { carriedResults } from '../shared/relay-checkpoint.mjs'
 import {
   comparisonPlan,
@@ -203,6 +212,9 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   const [visitedWorkspace, setVisitedWorkspace] = useState(reviewOpen)
   const [workspaceBusy, setWorkspaceBusy] = useState(false)
   const [workspacePending, setWorkspacePending] = useState(false)
+  const [workspaceDraft, setWorkspaceDraft] = useState(false)
+  const [pendingFollowUp, setPendingFollowUp] = useState(false)
+  const boardDraftOpen = useHasBoardDraft()
   const [entry, setEntry] = useState<{ id: string; prompt: string; pick: boolean; decision?: boolean }>()
   const [projectFiles, setProjectFiles] = useState<{
     files: File[]
@@ -250,6 +262,9 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   const [desktop, setDesktop] = useState(false)
   const [desktopUpdates, setDesktopUpdates] = useState(false)
   const [online, setOnline] = useState<boolean>()
+  const lastSuccessful = useRef<LastScan>({ clients: [] })
+  const [failedScan, setFailedScan] = useState<LastScan>()
+  const canForceRefresh = useRef<boolean | undefined>(undefined)
   const [confirmStorage, setConfirmStorage] = useState(false)
   const [temporary, setTemporary] = useState(false)
   const transient = useRef(new Set<string>())
@@ -268,6 +283,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   useEffect(() => watchHistory(setHistory, () => unwritten.current?.id), [])
   const [current, setCurrent] = useState<Run | null>(null)
   const followDrafts = useRef(new Map<string, Draft>())
+  const [, syncDraftState] = useState(0)
   useEffect(() => {
     const cleared = () => {
       followDrafts.current.clear()
@@ -362,6 +378,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   }>()
   const [pendingFlow, setPendingFlow] = useState<SavedFlow>()
   const [unsaved, setUnsaved] = useState<Run>()
+  const unsavedExport = useExportScope(unsaved)
   const unwritten = useRef<Run | undefined>(undefined)
   const [discardAnswer, askDiscardAnswer] = useState(false)
   const [storageOpen, setStorageOpen] = useState(false)
@@ -523,7 +540,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     setDraft((old) => mergeDraft(old, change))
   }
   const refresh = useCallback(
-    async (reason: 'normal' | 'return' | 'manual' | 'change' = 'normal') => {
+    async (reason: 'normal' | 'return' | 'manual' | 'change' = 'normal', target?: Provider) => {
       const ticket = ++scan.current
       const catalogTicket = ++catalogRead.current
       const trace = startScan(ticket, reason)
@@ -532,20 +549,30 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       manualScan.current = manual
       if (manual || !seeded.current) setLoading(true)
       try {
-        const force = (manual || reason === 'return') && !!revision.current
-        const data = await fetchClients(force, manual, (row) => {
-          trace.record(row, true)
-          if (ticket !== scan.current) return
-          setClients((previous) => {
-            if (ticket !== scan.current) return previous
-            return previous.some((c) => c.id === row.id)
-              ? previous.map((c) => (c.id === row.id ? row : c))
-              : [...previous, row]
-          })
-        })
+        const force = manual
+          ? canForceRefresh.current !== false
+          : reason === 'return' && !!canForceRefresh.current
+        const data = await fetchClients(
+          force,
+          manual,
+          (row) => {
+            trace.record(row, true)
+            if (ticket !== scan.current) return
+            setClients((previous) => {
+              if (ticket !== scan.current) return previous
+              return previous.some((c) => c.id === row.id)
+                ? previous.map((c) => (c.id === row.id ? row : c))
+                : [...previous, row]
+            })
+          },
+          target,
+        )
         if (ticket !== scan.current) return trace.finish('stale')
-        for (const row of data.clients) trace.record(row)
+        for (const row of data.clients) if (!target || row.id === target) trace.record(row)
         trace.finish('applied')
+        canForceRefresh.current = !!data.revision
+        lastSuccessful.current = lastScan(data.clients)
+        setFailedScan(undefined)
         revision.current = data.revision
         setDesktop(data.desktop === true)
         setDesktopUpdates(data.desktop === true && data.desktopUpdates === true)
@@ -577,17 +604,30 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         if (catalogTicket === catalogRead.current) setCatalog(data.catalog)
         setLogin(data.canLogin)
         setOnline(true)
-        if (manual)
+        if (manual && !force)
+          notify(
+            t(
+              '仅重新读取列表，服务尚未确认支持强制刷新。',
+              'List reloaded. Forced refresh support is unconfirmed.',
+            ),
+          )
+        else if (manual)
           notify(
             list.some(
               (c: Client) =>
-                c.probeReason || c.discoveryError || c.qwenLogin === 'failed' || c.browserLogin === 'failed',
+                (!target || c.id === target) &&
+                (c.probeReason ||
+                  c.discoveryError ||
+                  c.qwenLogin === 'failed' ||
+                  c.browserLogin === 'failed'),
             )
               ? t(
                   '已刷新，部分账号清单暂时不可用。',
                   'Refreshed. Some account model lists are temporarily unavailable.',
                 )
-              : t('已刷新客户端和模型列表。', 'Clients and models refreshed.'),
+              : target
+                ? t('已单独刷新 ', 'Refreshed only ') + sources[target].name
+                : t('已刷新客户端和模型列表。', 'Clients and models refreshed.'),
           )
         const first = !seeded.current
         seeded.current = true
@@ -602,20 +642,47 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
             selected: slots.slice(0, d.mode === 'single' ? 1 : 2).map((s) => s.id),
           }
         })
-      } catch {
+      } catch (error) {
         if (ticket !== scan.current) return trace.finish('stale')
         trace.finish('failed')
+        if (error instanceof UnsupportedRefresh) {
+          if (!target) canForceRefresh.current = false
+          if (manual)
+            notify(
+              target
+                ? t(
+                    '本地服务不支持单独刷新，请更新服务或使用顶部刷新。',
+                    'Update the service or use Refresh at the top to check all clients.',
+                  )
+                : t('本地服务不支持强制刷新，请更新服务。', 'Update the local service to force a refresh.'),
+            )
+          return
+        }
+        const reachable =
+          error instanceof ScanFailed ||
+          (await api('status', undefined, AbortSignal.timeout(2500))
+            .then((r) => r.json())
+            .then((body) => body.status === 'ok')
+            .catch(() => false))
+        if (ticket !== scan.current) return
+        // Previous rows are diagnostic hints only, never valid execution routes.
         setPrivacyRevision('')
-        setOnline(false)
+        setOnline(reachable)
+        setFailedScan(lastSuccessful.current)
         setWatching(false)
         revision.current = undefined
         setClients([])
         if (reason !== 'change')
           notify(
-            t(
-              '无法连接本地服务，请检查启动窗口后刷新。',
-              'Cannot reach the local service. Check the launcher window and refresh.',
-            ),
+            reachable
+              ? t(
+                  '本地服务已连接，客户端扫描失败，请重新检查。',
+                  'Connected locally. Client scan failed. Recheck clients.',
+                )
+              : t(
+                  '无法连接本地服务，请检查启动窗口后刷新。',
+                  'Cannot reach the local service. Check the launcher window and refresh.',
+                ),
           )
       } finally {
         if (ticket === scan.current) {
@@ -1469,8 +1536,8 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     const separate =
       !plan &&
       !draft.demo &&
-      draft.mode === 'parallel' &&
-      draft.compare &&
+      ((draft.mode === 'parallel' && draft.compare) ||
+        (draft.mode === 'single' && draft.shareAnswers === false)) &&
       !draft.shareAnswers &&
       draft.turns?.at(-1)?.answerOptions?.length
     const context =
@@ -1478,6 +1545,25 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         ? threadPrompt(draft.prompt, draft.turns, t, draft.answerSelection)
         : undefined
     if (context?.error) return notify(context.error)
+    if (context?.answers.length) {
+      const previous = draft.turns?.at(-1)?.answerOptions ?? []
+      const added = selected.filter(
+        (step) =>
+          !previous.some(
+            (option) =>
+              option.provider === step.provider &&
+              option.model === step.model &&
+              context.answers.some((answer) => answer.id === option.id),
+          ),
+      )
+      if (added.length)
+        notes.push(
+          t(
+            '以下模型也将收到其他模型的回答与引文 · ',
+            'Additional recipients of other models’ answers and quotes · ',
+          ) + added.map(display).join(t('、', ', ')),
+        )
+    }
     if (context && plan && !draft.demo)
       notes.push(
         t('本次接收历史上下文的模型：', 'Recipients of prior context · ') +
@@ -2118,11 +2204,14 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           <button className="text" disabled={saving} onClick={() => void saveAgain()}>
             {t('重试保存', 'Retry save')}
           </button>
+          {unsavedExport.control}
           <button
             className="text"
+            disabled={unsavedExport.blocked}
+            title={unsavedExport.notice}
             onClick={() =>
               void import('./executionReport')
-                .then((m) => m.exportRun(unsaved))
+                .then((m) => m.exportRun(unsaved, unsavedExport.scope))
                 .catch(() => notify(t('未能导出，请重试。', 'Export failed. Try again.')))
             }
           >
@@ -2205,6 +2294,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
               busy={!!active}
               onBusy={setWorkspaceBusy}
               onPending={setWorkspacePending}
+              onDraft={setWorkspaceDraft}
               connect={() => connect()}
             />
           ) : (
@@ -2322,6 +2412,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
                   .map((c) => <ApiRunPause key={c.id} client={c} onUpdate={acceptClient} />)}
               <FollowUp
                 turns={nextTurns}
+                onPending={setPendingFollowUp}
                 stop={active ? () => controller.current?.abort() : undefined}
                 key={'follow-' + result.id + '-' + followRefresh}
                 openBoard={showBoard}
@@ -2329,7 +2420,9 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
                 remember={(draft) => {
                   draftChanged()
                   const { turns: _history, ...pending } = draft
+                  const before = followDrafts.current.get(result.id)
                   followDrafts.current.set(result.id, pending)
+                  if (!!(before && hasContent(before)) !== !!hasContent(pending)) syncDraftState((n) => n + 1)
                   if (rememberDrafts && !transientView) saveFollowUp(result.id, pending)
                 }}
                 initial={() => followUpDraft(result, nextTurns ?? [])}
@@ -2589,17 +2682,34 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       toggleMenu={() => setMenu(!menu)}
       dark={dark}
       online={online}
+      failedScan={failedScan}
       desktop={desktop}
       desktopUpdates={desktopUpdates}
       clients={clients}
       watching={watching}
-      checkHealth={() => refresh('manual')}
+      checkHealth={async () => {
+        const force = canForceRefresh.current !== false
+        await refresh('manual')
+        return force && canForceRefresh.current !== false
+      }}
       loginPending={loginPending}
       unsaved={!!unsaved}
       temporaryResult={result && transient.current.has(result.id) ? result : undefined}
+      openDraft={
+        !!(
+          workspaceDraft ||
+          boardDraftOpen ||
+          (pendingFollowUp && !transientView) ||
+          (unsent.current && !temporary && hasContent(draft)) ||
+          (undo && !undo.temporary && hasContent(undo.draft)) ||
+          Object.values(draftReplies).some((text) => text.trim()) ||
+          [...followDrafts.current].some(([id, d]) => !transient.current.has(id) && hasContent(d))
+        )
+      }
       temporaryDraft={
         !!(
           (temporary && hasContent(draft)) ||
+          (pendingFollowUp && transientView) ||
           (undo?.temporary && hasContent(undo.draft)) ||
           [...followDrafts.current].some(([id, draft]) => transient.current.has(id) && hasContent(draft))
         )

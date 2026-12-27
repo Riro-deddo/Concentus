@@ -3,6 +3,8 @@ import type { AnswerOption, threadPrompt } from '../shared/conversation.mjs'
 import { t } from './i18n'
 
 type Props = {
+  recipients: number
+  askOnly?: (option: AnswerOption) => void
   separate?: boolean
   share: (shared: boolean) => void
   options: AnswerOption[]
@@ -11,7 +13,16 @@ type Props = {
   change: (selection?: number[]) => void
 }
 
-export function FollowUpContext({ options, selection, context, change, separate, share }: Props) {
+export function FollowUpContext({
+  options,
+  selection,
+  context,
+  change,
+  separate,
+  share,
+  askOnly,
+  recipients,
+}: Props) {
   const ids = new Set(selection ?? options.map((option) => option.id))
   const previews = new Map(context.answers.map((answer) => [answer.id, answer.text]))
   function toggle(id: number) {
@@ -49,7 +60,13 @@ export function FollowUpContext({ options, selection, context, change, separate,
             {t('全选', 'Select all')}
           </button>
         </div>
-        {options.map(({ id, label, text }) => {
+        <p className="context-scope-count" role="status">
+          {t('已选模型 ', 'Selected models · ') +
+            recipients +
+            t(' 个。只引用不会减少接收人。', '. Quoting alone keeps the recipients unchanged.')}
+        </p>
+        {options.map((option) => {
+          const { id, label, text } = option
           const excerpt = previews.get(id)
           return (
             <div className="context-item" key={id}>
@@ -60,9 +77,16 @@ export function FollowUpContext({ options, selection, context, change, separate,
                     #{id} {label}
                   </span>
                 </label>
+              </div>
+              <div className="context-targets">
                 {options.length > 1 && (
-                  <button type="button" onClick={() => change([id])}>
-                    {t('只选这份', 'Only this one')}
+                  <button className="only-quote" type="button" onClick={() => change([id])}>
+                    {t('只引用这份', 'Quote only this answer')}
+                  </button>
+                )}
+                {askOnly && option.provider && option.model !== undefined && (
+                  <button className="only-ask" type="button" onClick={() => askOnly(option)}>
+                    {t('只追问该模型', 'Ask only this model')}
                   </button>
                 )}
               </div>

@@ -402,6 +402,9 @@ test('only signed-in clients with an account picker can add exact models, with n
   const disabled = await probeClients(false)
   assert.ok(!disabled.some((c) => c.verifiedModels?.length))
   assert.equal(calls.length, 8)
+  const card = await probeClients(true, undefined, true, () => true, activity, true, 'codex')
+  assert.deepEqual(card.map((c) => c.id), ['codex'])
+  assert.deepEqual(calls.slice(8).map((c) => c.id), ['codex', 'codex'])
   assert.ok(calls.every((c) => !c.args.includes('exec') && !c.args.includes('--prompt')))
 })
 

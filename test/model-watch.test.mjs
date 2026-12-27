@@ -101,6 +101,33 @@ test('failed or malformed probes clear stale permissions independently and can r
   assert.deepEqual(await watch.read(), [cli('ready'), ollama('local')])
 })
 
+test('a targeted refresh waits for the poll and keeps other permissions and their schedule', async (t) => {
+  let time = 0
+  const wait = Promise.withResolvers()
+  const other = { id: 'agy', status: 'ready', models: ['example'] }
+  const probeClients = t.mock.fn(async (_force, _report, _manual, only) => {
+    if (!only) return wait.promise
+    if (time === 11_000) throw Error('unavailable')
+    return [cli('login')]
+  })
+  const probeOllama = t.mock.fn(async () => ollama('local'))
+  const watch = createModelWatch({ probeClients, probeOllama, now: () => time })
+  const initial = watch.read()
+  time = 10_000
+  const targeted = watch.read(true, undefined, true, 'codex')
+  wait.resolve([cli('ready'), other])
+  await initial
+  assert.deepEqual(await targeted, [cli('login'), other, ollama('local')])
+  assert.deepEqual(probeClients.mock.calls[1].arguments, [true, undefined, true, 'codex'])
+  assert.equal(probeOllama.mock.callCount(), 1)
+  time = 11_000
+  await assert.rejects(watch.read(true, undefined, true, 'codex'), /Client check failed/)
+  assert.deepEqual(await watch.read(), [other, ollama('local')])
+  time = 20_000
+  assert.deepEqual(await watch.read(), [cli('ready'), other, ollama('local')])
+  assert.equal(probeClients.mock.callCount(), 4)
+})
+
 test('shutdown discards pending results and does not start new probes', async (t) => {
   const wait = Promise.withResolvers()
   const probeClients = t.mock.fn(() => wait.promise)

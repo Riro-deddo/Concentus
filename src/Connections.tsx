@@ -29,7 +29,7 @@ type ConnectionProps = {
   canLogin: boolean
   watching: boolean
   rescan: () => void
-  refresh: (reason?: 'return' | 'manual') => Promise<void>
+  refresh: (reason?: 'return' | 'manual', client?: Provider) => Promise<void>
   loading: boolean
   use: (id: Provider) => void
   webGroup: (mode: 'parallel' | 'relay') => void

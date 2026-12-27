@@ -1,12 +1,12 @@
 import { routingContext } from './modelProfiles'
-import { autoDescription, autoPlan, pickLead } from '../shared/auto-plan.mjs'
-import { locale, t, systemText } from './i18n'
+import { pickLead } from '../shared/auto-plan.mjs'
+import { locale, t } from './i18n'
 import { useId, useState } from 'react'
-import { maxCalls, validateBudget } from '../shared/budget.mjs'
+import { maxCalls } from '../shared/budget.mjs'
+import { callBudgetError, liveGroup } from './taskBudget'
 import { discussionChoice } from '../shared/combo-selection.mjs'
 import { ChevronDown } from 'lucide-react'
 import { defaultRounds, display, modelName, sources, type Slot } from './data'
-import { currentMode, executionModes } from './ModeSelect'
 import { ModelLogo } from './ModelLogo'
 import { Modal } from './ui'
 import type { Draft } from './Composer'
@@ -114,29 +114,6 @@ export function DiscussionSelect({
   )
 }
 
-function liveGroup(draft: Draft) {
-  return (
-    draft.mode === 'parallel' &&
-    !draft.compare &&
-    !draft.auto &&
-    draft.selected.length >= 2 &&
-    draft.live !== false &&
-    (draft.rounds ?? defaultRounds) > 0
-  )
-}
-
-export function callBudgetError(draft: Draft) {
-  if (!liveGroup(draft)) return
-  try {
-    validateBudget(
-      { live: true, rounds: draft.rounds ?? defaultRounds, callBudget: draft.callBudget },
-      draft.selected.length,
-    )
-  } catch (e) {
-    return systemText((e as Error).message)
-  }
-}
-
 export function CallBudget({ draft, patch }: { draft: Draft; patch: Patch }) {
   const help = useId()
   const [focused, setFocused] = useState(false)
@@ -196,7 +173,7 @@ export function tokensPerStep(limit: number) {
   return t(`每棒 ${formatted} Token`, `${formatted} tokens per step`)
 }
 
-export function Roles({
+export function AdvancedRoles({
   draft,
   steps,
   patch,
@@ -212,34 +189,6 @@ export function Roles({
   const rounds = draft.rounds ?? defaultRounds
   const [value, setValue] = useState(String(limit))
   const threshold = Math.floor(Number(value) * 0.85) || 0
-  const mode = currentMode(draft)
-  if (mode === 'auto') {
-    const plan = autoPlan(draft, routingContext(draft))
-    return (
-      <small className="mode-description" aria-live="polite">
-        {draft.prompt.trim() && steps.length
-          ? autoDescription(plan, t)
-          : t(
-              '根据任务和本机记录从候选中选择，发送前可核对。',
-              'Uses the task and local performance to choose among your candidates.',
-            )}
-      </small>
-    )
-  }
-  if (mode === 'single' || mode === 'compare') {
-    const hint = executionModes().find(([key]) => key === mode)![3]
-    return (
-      <small className="mode-description" aria-live="polite">
-        {hint}
-      </small>
-    )
-  }
-  if (steps.length < 2)
-    return (
-      <button className="text" onClick={choose}>
-        {t('请选择至少两个模型', 'Choose at least two models')}
-      </button>
-    )
   const lead = draft.mode === 'parallel' ? pickLead(draft, routingContext(draft)) : undefined
   if (draft.mode === 'parallel')
     return (

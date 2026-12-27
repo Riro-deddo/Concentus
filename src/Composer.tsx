@@ -2,7 +2,6 @@ import { t } from './i18n'
 import './privacy-task.css'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { maxPrompt, maxQuestion, threadPrompt, type ThreadTurn } from '../shared/conversation.mjs'
-import { FollowUpContext } from './FollowUpContext'
 import { comboMode } from '../shared/combo-selection.mjs'
 import { ArrowUp, BookmarkPlus, ChevronDown, MessagesSquare, Plus, Square } from 'lucide-react'
 import {
@@ -23,9 +22,11 @@ import { ModelLogo } from './ModelLogo'
 import { TokenEstimate } from './TokenEstimate'
 import { useQuoteTarget } from './BrowserQuote'
 import { HarmonyWave } from './HarmonyWave'
-import { callBudgetError, Roles } from './TaskControls'
+import { callBudgetError } from './taskBudget'
+import { Roles } from './TaskOptions'
 
 const ModelPicker = onDemand(() => import('./ModelPicker').then((m) => m.ModelPicker))
+const FollowUpContext = onDemand(() => import('./FollowUpContext').then((m) => m.FollowUpContext))
 const Materials = onDemand(() => import('./Materials').then((m) => m.default))
 const MaterialCards = onDemand(() => import('./Materials').then((m) => m.MaterialCards))
 export type Draft = {
@@ -202,8 +203,38 @@ export function Composer({
       {options && context && (
         <FollowUpContext
           options={options}
+          recipients={selected.length}
+          askOnly={
+            demo
+              ? undefined
+              : (answer) => {
+                  const slot = slots.find((s) => s.provider === answer.provider && s.model === answer.model)
+                  if (!slot || !answer.provider || answer.model === undefined) {
+                    notify(
+                      t(
+                        '无法确认原模型，请重新选择。',
+                        'Cannot identify the original model. Select it again.',
+                      ),
+                    )
+                    return
+                  }
+                  patch({
+                    selected: [slot.id],
+                    slots: slots.map((s) => (s.id === slot.id ? { ...s, policy: 'fixed' } : s)),
+                    mode: 'single',
+                    auto: false,
+                    compare: false,
+                    shareAnswers: false,
+                    answerSelection: [answer.id],
+                  })
+                }
+          }
           separate={
-            mode === 'parallel' && !!draft.compare && !draft.auto && !demo ? !draft.shareAnswers : undefined
+            !draft.auto &&
+            !demo &&
+            ((mode === 'parallel' && draft.compare) || (mode === 'single' && draft.shareAnswers === false))
+              ? !draft.shareAnswers
+              : undefined
           }
           share={(shareAnswers) => patch({ shareAnswers })}
           selection={draft.answerSelection}

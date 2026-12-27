@@ -1,4 +1,5 @@
 import { updateReceipt } from './updateReceipt'
+import { useExportScope } from './ExportScope'
 import { useState } from 'react'
 import type { Run } from './data'
 import { Download, RefreshCw } from 'lucide-react'
@@ -44,14 +45,16 @@ export default function UpdatePanel(props: UpdateControls & { temporaryResult?: 
   const [saving, setSaving] = useState(false)
   const [issue, setIssue] = useState(false)
   const result = props.temporaryResult
-  const savedResult = result && exported === result.id
+  const output = useExportScope(result)
+  const exportKey = result && result.id + ':' + output.scope
+  const savedResult = result && exported === exportKey
   async function exportBeforeRestart() {
     if (!result || saving || props.busy) return
     setIssue(false)
     setSaving(true)
     try {
-      await (await import('./executionReport')).exportRun(result)
-      setExported(result.id)
+      await (await import('./executionReport')).exportRun(result, output.scope)
+      setExported(exportKey)
     } catch {
       setIssue(true)
     } finally {
@@ -98,8 +101,8 @@ export default function UpdatePanel(props: UpdateControls & { temporaryResult?: 
                 : t('已是最新版本', 'Up to date')
   const restart = props.unsaved
     ? t(
-        '最新结果尚未保存。请先保存或导出，再手动安装。',
-        'Your latest result is unsaved. Save or export it before installing manually.',
+        '最新结果尚未保存。请重试保存，或先导出再明确放弃未保存的回答。',
+        'Retry saving the latest result, or export it and then explicitly discard the unsaved answer.',
       )
     : props.browserOpen
       ? t(
@@ -116,20 +119,25 @@ export default function UpdatePanel(props: UpdateControls & { temporaryResult?: 
               '请先在工作区暂存、应用或放弃修改，再手动安装。下载可继续。',
               'Save, apply or discard the pending review before installing manually. The download can continue.',
             )
-          : props.temporary
+          : props.openDraft
             ? t(
-                '临时内容只在当前窗口中。可先下载，之后由你决定是否重启。重启将丢弃所有临时回答和草稿。',
-                'Temporary content exists only in this window. Download now and choose when to restart. Restarting discards all temporary replies and drafts.',
+                '有尚未提交的输入或文件选择。可先下载，自动重启已暂停。请返回核对并另存所需内容，重启会丢弃未保存的输入和临时内容。',
+                'There are open drafts or file selections. You can download now. Automatic restart is paused. Save what you need first. Restart discards unsaved input and temporary content.',
               )
-            : busy || error === 'busy'
+            : props.temporary
               ? t(
-                  '当前任务结束后，客户端会自动重启。',
-                  'The app will restart after the current task finishes.',
+                  '临时内容只在当前窗口中。可先下载，之后由你决定是否重启。重启将丢弃所有临时回答和草稿。',
+                  'Temporary content exists only in this window. Download now and choose when to restart. Restarting discards all temporary replies and drafts.',
                 )
-              : t(
-                  '更新完成后将自动重启，请先保存草稿。',
-                  'The app will restart automatically. Save any drafts first.',
-                )
+              : busy || error === 'busy'
+                ? t(
+                    '当前任务结束后，客户端会自动重启。',
+                    'The app will restart after the current task finishes.',
+                  )
+                : t(
+                    '更新完成后将自动重启，请先保存草稿。',
+                    'The app will restart automatically. Save any drafts first.',
+                  )
 
   return (
     <div className="update-panel">
@@ -142,6 +150,9 @@ export default function UpdatePanel(props: UpdateControls & { temporaryResult?: 
               {t('当前版本 ', 'Current version ')}v{current}
               {release && retained && ' → v' + release.version}
               {release && (offer || saved) && ' · ' + size(release.size)}
+              {phase === 'ready' &&
+                !!status.received &&
+                t(' · 已缓存 ', ' · Cached ') + size(status.received)}
             </small>
           )}
         </div>
@@ -154,6 +165,12 @@ export default function UpdatePanel(props: UpdateControls & { temporaryResult?: 
             'Export requested. Check that the file was saved. Drafts are not included.',
           )}
         </p>
+      )}
+      {props.canDiscard && result && (
+        <div>
+          {output.control}
+          <p>{output.notice}</p>
+        </div>
       )}
       {props.canDiscard && issue && (
         <p role="alert" className="error">
@@ -242,8 +259,8 @@ export default function UpdatePanel(props: UpdateControls & { temporaryResult?: 
                       )
                     : phase === 'ready' && !queued
                       ? t(
-                          '安装包最多保留 7 天。自动重启已暂停，准备好后可手动安装。',
-                          'The download is kept for up to 7 days. Automatic restart is paused. Install when ready.',
+                          '下载缓存满 7 天后会在下次检查或下载时清理。自动重启已暂停。',
+                          'Cached downloads expire after 7 days and are cleaned up on the next check or download. Automatic restart is paused.',
                         )
                       : downloading && !queued
                         ? t('下载完成后可手动安装。', 'Install manually when the download finishes.')
@@ -299,13 +316,16 @@ export default function UpdatePanel(props: UpdateControls & { temporaryResult?: 
           ) : offer && status.canInstall ? (
             props.canDiscard ? (
               <>
+                <button className="left clear-package" disabled={saving} onClick={cancel}>
+                  {t('清除安装包', 'Remove download')}
+                </button>
                 <button className="outline" onClick={close}>
                   {t('稍后', 'Later')}
                 </button>
                 {result && (
                   <button
                     className="outline export-temporary"
-                    disabled={saving}
+                    disabled={saving || output.blocked}
                     onClick={() => void exportBeforeRestart()}
                   >
                     {savedResult ? t('再次导出', 'Export again') : t('先导出回答', 'Export answer first')}
@@ -316,9 +336,11 @@ export default function UpdatePanel(props: UpdateControls & { temporaryResult?: 
                   disabled={saving}
                   onClick={props.discardAndInstall}
                 >
-                  {savedResult
-                    ? t('确认已保存，安装并重启', 'Saved, install and restart')
-                    : t('放弃临时内容并重启', 'Discard and restart')}
+                  {props.openDraft
+                    ? t('放弃未保存内容并重启', 'Discard unsaved work and restart')
+                    : savedResult
+                      ? t('确认已保存，安装并重启', 'Saved, install and restart')
+                      : t('放弃临时内容并重启', 'Discard and restart')}
                 </button>
               </>
             ) : downloading || queued ? (

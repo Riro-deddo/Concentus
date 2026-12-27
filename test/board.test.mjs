@@ -503,6 +503,105 @@ test('a receipt following stop can settle that run only, with no late reply or c
   assert.equal(next.board.totals.calls, 2)
 })
 
+for (const task of [true, false])
+  test('first delayed bill settles only its original batch after a new approval, task=' + task, async (t) => {
+    const f = await priced(t, task ? { resolve: async () => 'task:' + owner } : {})
+    let finish, bill
+    f.clients.invoke = ({ onCost }) =>
+      new Promise((resolve) => {
+        bill = onCost
+        finish = resolve
+      })
+    await f.action('start', { calls: 1, usd: 0.01 })
+    await f.until(() => !!finish)
+    await f.request('stop')
+    f.clients.invoke = async ({ onCost }) => {
+      onCost(0.0002)
+      return '{"silent":true}'
+    }
+    await f.action('start', { calls: 1, usd: 0.01 })
+    const started = await f.request()
+    assert.equal(started.board.totals.unknown, 1)
+    assert.equal(started.board.totals.reserved, 0.002)
+    assert.equal(started.board.run.awaiting, undefined)
+    assert.equal(started.board.run.earlier, undefined)
+    bill(0.0007)
+    bill(0.0007)
+    finish('late text')
+    const { board } = await f.until((r) => !r.active && r.board.totals.unknown === 0)
+    assert.equal(board.run.spent, 0.0002)
+    assert.equal(board.totals.spent, 0.0009)
+    assert.equal(board.totals.reserved, 0)
+    assert.equal(board.totals.calls, 2)
+    assert.equal(board.messages.length, 1)
+    bill(0.008)
+    await wait(30)
+    assert.deepEqual((await f.request()).board.totals, board.totals)
+    if (!task) {
+      f.restart()
+      assert.deepEqual((await f.request()).board.totals, board.totals)
+    }
+  })
+
+test('a cleared board cannot inherit an earlier bill', async (t) => {
+  const f = await priced(t)
+  let finish, bill
+  f.clients.invoke = ({ onCost }) =>
+    new Promise((resolve) => {
+      bill = onCost
+      finish = resolve
+    })
+  await f.action('start', { calls: 1, usd: 0.01 })
+  await f.until(() => !!finish)
+  await f.request('stop')
+  await f.action('clear')
+  await f.action('members', { members: [remote] })
+  await f.action('post', { text: 'Fresh message', to: remoteKey })
+  f.clients.invoke = async () => '{"silent":true}'
+  await f.action('start', { calls: 1, usd: 0.01 })
+  bill(0.0007)
+  finish('old text')
+  await f.until((r) => !r.active)
+  const { board } = await f.request()
+  assert.equal(board.totals.unknown, 1)
+  assert.equal(board.totals.spent, 0)
+  assert.equal(board.totals.reserved, 0.002)
+})
+
+test('this batch and all batches use the same precision without touching the budget', async (t) => {
+  const f = await priced(t)
+  const costs = [0.0001, 0.0002]
+  f.clients.invoke = async ({ onCost }) => {
+    onCost(costs.shift())
+    return '{"silent":true}'
+  }
+  await f.action('start', { calls: 2, usd: 0.01 })
+  await f.until((r) => r.board.run.calls === 1 && r.board.read[remoteKey])
+  await f.action('post', { text: 'Second question', to: remoteKey })
+  const { board } = await f.until((r) => !r.active)
+  assert.equal(board.run.spent, 0.0003)
+  assert.equal(board.totals.spent, 0.0003)
+  assert.equal(board.run.usd, 0.01)
+})
+
+test('a tiny reported cost remains distinct from a missing bill in both summaries', async (t) => {
+  const f = await priced(t)
+  let count = 0
+  f.clients.invoke = async ({ onCost }) => {
+    if (!count++) onCost(1e-10)
+    return '{"silent":true}'
+  }
+  await f.action('start', { calls: 2, usd: 0.01 })
+  await f.until((r) => r.board.run.calls === 1 && r.board.read[remoteKey])
+  await f.action('post', { text: 'Second question', to: remoteKey })
+  const { board } = await f.until((r) => !r.active)
+  for (const summary of [board.run, board.totals]) {
+    assert.equal(summary.spent, 1e-10)
+    assert.equal(summary.reserved, 0.002)
+    assert.equal(summary.unknown, 1)
+  }
+})
+
 test('connection changes invalidate an open confirmation and a live grant without persisting identity', async (t) => {
   const f = await priced(t)
   let account = 'generation-one'

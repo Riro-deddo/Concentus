@@ -130,22 +130,23 @@ export function createApp(
         }
       },
     })
-  async function snapshot(force = false, manual = false, progress) {
+  async function snapshot(force = false, manual = false, progress, only) {
     if (!busy && !manual && !updates?.installing()) clients.retryLogin?.()
     const read = async () => {
       const refresh =
-        manual && library?.discoverAccounts?.() ? () => clients.refreshModels(undefined, true) : undefined
+        !only && manual && library?.discoverAccounts?.() ? () => clients.refreshModels(undefined, true) : undefined
       if (refresh && !clients.supportsScanProgress) await refresh()
       return clients.discover(
         force,
         manual && !busy,
         progress,
         clients.supportsScanProgress ? refresh : undefined,
+        only,
       )
     }
-    // A focus or background probe can already have sampled the previous
-    // account. Coalesce waiters into one fresh scan after that probe settles.
-    if (force && (forcing || probing)) await Promise.allSettled([forcing, probing])
+    // An earlier probe may predate a login or have another target. Serialize
+    // explicit checks and only let ordinary reads share an ongoing scan.
+    while (force && (forcing || probing)) await Promise.allSettled([forcing, probing])
     if (force)
       forcing ??= read().finally(() => {
         forcing = null
@@ -230,14 +231,14 @@ export function createApp(
       res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' })
       res.end(JSON.stringify(data))
     }
-    async function clientList(force, manual) {
+    async function clientList(force, manual, only) {
       const stream = headers.accept === 'application/x-ndjson'
       const send = (event) => {
         if (!res.destroyed && !res.writableEnded) res.write(JSON.stringify(event) + '\n')
       }
       if (stream) res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8' })
       try {
-        const data = state(await snapshot(force, manual, stream ? (client) => send({ client }) : undefined))
+        const data = state(await snapshot(force, manual, stream ? (client) => send({ client }) : undefined, only))
         if (!stream) return json(200, data)
         send(data)
       } catch {
@@ -286,12 +287,16 @@ export function createApp(
     }
     if (desktopKey && method === 'GET' && url === '/api/health')
       return json(200, { desktop: true, status: 'ok' })
+    if (method === 'GET' && url === '/api/status') return json(200, { status: 'ok' })
     if (library && method === 'GET' && url === '/api/publisher-icons') return json(200, library.images())
     if (library && method === 'GET' && url === '/api/catalog') return json(200, library.snapshot())
     if (method === 'GET' && url === '/api/network-activity') {
       const monitors = new Set([library?.activity, clients.activity])
       const rows = [...monitors].flatMap((monitor) => monitor?.snapshot() ?? [])
-      return json(200, { policy: library?.networkSummary?.(), rows })
+      const policy = library?.networkSummary?.()
+      if (policy && clients.eligibleAccounts)
+        policy.eligibleAccounts = policy.accounts ? clients.eligibleAccounts() : 0
+      return json(200, { policy, rows })
     }
     const networkId = /^\/api\/network\/([a-z0-9]+)$/.exec(url)?.[1]
     const network = networkId && clients.apiSettings?.(networkId)
@@ -482,6 +487,11 @@ export function createApp(
       return json(200, { ok: true })
     }
     if (url === '/api/clients/refresh') {
+      if (
+        ['codex', 'agy', 'qwencli', 'gemini', 'claude'].includes(body?.client) &&
+        Object.keys(body).length === 1
+      )
+        return clientList(true, true, body.client)
       if (typeof body?.accounts !== 'boolean' || Object.keys(body).length !== 1)
         return json(400, { error: '刷新参数无效。' })
       return clientList(true, body.accounts)

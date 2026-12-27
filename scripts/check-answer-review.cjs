@@ -30,6 +30,7 @@ async function check(browser, scenario, english) {
       invoke: async ({ provider, model, prompt, onUsage }) => {
         calls.push({ provider, model, prompt })
         onUsage?.({ inputTokens: 100, outputTokens: 20 })
+        if (scenario === 'retry' && calls.length === 2) throw Error('review failed')
         if (calls.length === 3) return title
         return calls.length === 1 && !firstValid ? invalid : valid
       },
@@ -97,6 +98,23 @@ async function check(browser, scenario, english) {
     assert.equal(calls.length, 0)
     await button(t('确认执行', 'Confirm run')).click()
     const exchange = l('.chat-latest')
+    if (scenario === 'retry') {
+      const retry = button(t('仅重试复核', 'Retry review only'))
+      await retry.waitFor()
+      await retry.click()
+      await button(t('取消', 'Cancel')).click()
+      assert.equal(calls.length, 2)
+      await retry.click()
+      await button(t('确认重试', 'Confirm retry')).click()
+      await exchange.locator('.turn-response').filter({ hasText: title }).waitFor()
+      assert.equal(calls.length, 3)
+      assert.equal(calls[2].model, models[1])
+      assert.deepEqual(calls[2], calls[1])
+      assert.ok(!calls[2].prompt.includes(invalid))
+      assert.deepEqual(errors, [])
+      console.log('PASS client-only review retry', t('zh', 'en'))
+      return
+    }
     const expected = shouldReview ? 2 : 1
     async function verifyAnswers() {
       await exchange.locator('.chat-activity .tools').waitFor()
@@ -209,6 +227,8 @@ async function main() {
   try {
     await check(browser, 'approved', false)
     await check(browser, 'approved', true)
+    await check(browser, 'retry', false)
+    await check(browser, 'retry', true)
     await check(browser, 'declined', false)
     await check(browser, 'budget', true)
     await check(browser, 'valid', false)
