@@ -115,12 +115,20 @@ function download(report: unknown) {
   link.click()
   window.setTimeout(() => URL.revokeObjectURL(link.href), 30000)
 }
-export default function HealthPanel({ clients, onRefresh, status, online, watching, desktop, failedScan }: Props) {
+export default function HealthPanel({
+  clients,
+  onRefresh,
+  status,
+  online,
+  watching,
+  desktop,
+  failedScan,
+}: Props) {
   const [storage, setStorage] = useState<StorageHealth>()
   const [checking, setChecking] = useState(false)
   const [limited, setLimited] = useState(false)
   const [error, setError] = useState('')
-  const local = failedScan ? [] : summarize(clients)
+  const local = failedScan && !failedScan.partial ? [] : summarize(clients.filter((c) => !c.scanIncomplete))
   const ready = local.filter((c) => c.status === 'ready').length
   const needsCheck = local.some(
     (c) =>
@@ -172,7 +180,7 @@ export default function HealthPanel({ clients, onRefresh, status, online, watchi
         platform: device,
         desktop: !!desktop,
         service,
-        ...(failedScan && { clientScan: 'failed' }),
+        ...(failedScan && { clientScan: failedScan.partial ? 'partial' : 'failed' }),
         watching: !!watching,
         clients: local,
         ready,
@@ -245,20 +253,22 @@ export default function HealthPanel({ clients, onRefresh, status, online, watchi
         {failedScan && (
           <p role="status" data-scan-stale="" className="error">
             {t('扫描未完成，请重新检查。', 'Scan incomplete. Recheck clients.')}
-            {failedScan.at && t('以下仅为上次记录 · ', ' Last known results only · ') + new Date(failedScan.at).toLocaleTimeString()}
           </p>
         )}
-        {failedScan?.clients.map(({ id, status }) => (
+        {failedScan?.clients.map(({ id, status, at }) => (
           <div key={id} data-client={id} data-status="unknown">
             <strong>{sources[id].name}</strong>
             <small>
-              {status === 'ready'
-                ? t('上次就绪', 'Previously ready')
-                : status === 'missing'
-                  ? t('上次未检测到', 'Previously missing')
-                  : status === 'login'
-                    ? t('上次待登录', 'Previously signed out')
-                    : t('上次已安装', 'Previously installed')}
+              {!status
+                ? t('待复查', 'Recheck needed')
+                : status === 'ready'
+                  ? t('上次就绪', 'Previously ready')
+                  : status === 'missing'
+                    ? t('上次未检测到', 'Previously missing')
+                    : status === 'login'
+                      ? t('上次待登录', 'Previously signed out')
+                      : t('上次已安装', 'Previously installed')}
+              {!!at && ' · ' + new Date(at).toLocaleTimeString()}
             </small>
           </div>
         ))}
@@ -286,14 +296,16 @@ export default function HealthPanel({ clients, onRefresh, status, online, watchi
           </div>
         ))}
         <p>
-          {failedScan ? null : !local.length
-            ? t('暂未获取客户端信息。', 'No client information yet.')
-            : needsCheck
-              ? t(
-                  '在「我的模型」中安装或登录。检测超时可直接重试。',
-                  'Install or sign in under My models. Retry a timed-out check.',
-                )
-              : t('仅统计已确认的模型。', 'Only confirmed models are counted.')}
+          {failedScan
+            ? null
+            : !local.length
+              ? t('暂未获取客户端信息。', 'No client information yet.')
+              : needsCheck
+                ? t(
+                    '在「我的模型」中安装或登录。检测超时可直接重试。',
+                    'Install or sign in under My models. Retry a timed-out check.',
+                  )
+                : t('仅统计已确认的模型。', 'Only confirmed models are counted.')}
         </p>
       </section>
       <section data-storage={storageState}>

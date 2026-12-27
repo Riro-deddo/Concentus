@@ -282,6 +282,9 @@ export function createConnections({
   const programs = new Map()
   let scanNumber = 0
   let latestScan = { number: 0, rows: [] }
+  let accountScan = 'pending'
+  let observedFullScan = false
+  let accountCheckedAt
   function differentProgram(row) {
     const prior = programs.get(row.id)
     return prior && (prior.source !== row.cliSource || prior.identity !== row.cliIdentity)
@@ -342,6 +345,12 @@ export function createConnections({
   }
   async function invokeNative(step) {
     const { provider, model = '', signal } = step
+    if (watch?.failures().includes(provider))
+      throw new ConnectionError(
+        step.language === 'en'
+          ? 'The local client check was interrupted. Refresh this client before continuing.'
+          : '本机客户端扫描未完成，请先单独刷新该客户端。',
+      )
     // The adapter checks the resolved command again immediately before use.
     const identity = programs.get(provider)?.identity
     if (identity) step = { ...step, cliIdentity: identity }
@@ -751,6 +760,10 @@ export function createConnections({
       return result ?? { settings: network.snapshot(), client: info(id) }
     },
     supportsScanProgress: true,
+    scanFailures: () => watch?.failures() ?? [],
+    scanTimes: () => watch?.checked(),
+    accountScan: () => accountScan,
+    accountCheckedAt: () => (watch ? watch.lastFull() : accountCheckedAt),
     eligibleAccounts() {
       if (closed || offline || !discoverAccounts()) return 0
       return (
@@ -764,6 +777,7 @@ export function createConnections({
       changed(id)
       programs.delete(id)
       latestScan = { number: ++scanNumber, rows: latestScan.rows.filter((row) => row.id !== id) }
+      if (id !== 'ollama' && observedFullScan) accountScan = 'partial'
       if (cliConfirmed.has(id)) cliConfirmed.set(id, new Set())
       if (id === 'qwencli') await qwenLogin?.unavailable()
       await browserLogin?.cancel(id)
@@ -824,6 +838,7 @@ export function createConnections({
           // subscription revalidation below without changing the scan source.
           rows = await (watch ? watch.read(force, progress, manual || !!only, only) : native.discover())
         } catch (error) {
+          if (number > latestScan.number && only !== 'ollama') accountScan = 'partial'
           if (only && number > latestScan.number) {
             latestScan = { number, rows: latestScan.rows.filter((row) => row.id !== only) }
             observePrograms([], only)
@@ -832,6 +847,12 @@ export function createConnections({
         }
         if (number <= latestScan.number) return
         latestScan = { number, rows }
+        // Recovery of a single early card cannot certify a whole account list.
+        if (!only) observedFullScan = true
+        if (observedFullScan) {
+          accountScan = watch?.failures().some((id) => id !== 'ollama') ? 'partial' : 'complete'
+          if (!watch && !only) accountCheckedAt = Date.now()
+        }
         observePrograms(rows, only)
       }
       await Promise.all([

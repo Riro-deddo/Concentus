@@ -1,4 +1,5 @@
 import { BudgetError } from '../shared/budget-controls.mjs'
+import { connectionPlan } from '../shared/connection-plan.mjs'
 import cloud from '../shared/cloud.json' with { type: 'json' }
 import { translator } from '../shared/language.mjs'
 import { apiError } from './api-settings.mjs'
@@ -38,7 +39,33 @@ export function createApiDispatch(clients, { steps, language, used = {}, onReser
     const fallback = provider === 'anthropic' || provider === 'bedrock' ? 8192 : Infinity
     return Math.min(requested ?? fallback, max)
   }
+  function available(provider, spent = routes.get(provider)?.calls) {
+    if (!routes.has(provider)) return Infinity
+    if (!Number.isSafeInteger(spent) || spent < 0) return 0
+    try {
+      return Math.max(0, (limits(provider).calls ?? Infinity) - spent)
+    } catch (error) {
+      const notice = apiNotice(error, language)
+      if (notice) throw new BudgetError(notice)
+      throw error
+    }
+  }
+  function requireCalls(provider, count, left) {
+    if (left >= count) return
+    const name = cloud[provider].name
+    throw new BudgetError(
+      t(
+        name + ' API 调用上限不足。需要 ' + count + ' 次，剩余 ' + left + ' 次。本次未发送任务。',
+        name + ' API call limit exceeded. Required ' + count + ', remaining ' + left + '. No calls sent.',
+      ),
+    )
+  }
   return {
+    plan(spec) {
+      const plan = connectionPlan(spec, available)
+      for (const [provider, { required, left }] of plan.routes) requireCalls(provider, required, left)
+      return plan
+    },
     // Only use this check for a fixed plan. Optional speakers and conditional
     // reviews are still admitted at dispatch, not counted as required calls.
     preflight(plan, prior = used) {
@@ -47,24 +74,8 @@ export function createApiDispatch(clients, { steps, language, used = {}, onReser
         if (routes.has(provider)) required.set(provider, (required.get(provider) ?? 0) + 1)
       }
       for (const [provider, count] of required) {
-        let cap
-        try {
-          cap = limits(provider).calls
-        } catch (error) {
-          const notice = apiNotice(error, language)
-          if (notice) throw new BudgetError(notice)
-          throw error
-        }
         const spent = Object.hasOwn(prior, provider) ? prior[provider] : 0
-        const left = Math.max(0, (cap ?? Infinity) - spent)
-        if (left >= count && Number.isSafeInteger(spent) && spent >= 0) continue
-        const name = cloud[provider].name
-        throw new BudgetError(
-          t(
-            name + ' API 调用上限不足。需要 ' + count + ' 次，剩余 ' + left + ' 次。本次未发送任务。',
-            name + ' API call limit exceeded. Required ' + count + ', remaining ' + left + '. No calls sent.',
-          ),
-        )
+        requireCalls(provider, count, available(provider, spent))
       }
     },
     outputLimit(provider, requested) {

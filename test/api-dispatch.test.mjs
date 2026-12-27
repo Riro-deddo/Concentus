@@ -133,13 +133,18 @@ test('every API enforces its own connection allowance and provider-specific outp
     },
   })
   const results = []
-  await execute(validate({ language: 'en', mode: 'parallel', prompt: 'Test.', steps }), {
-    apiDispatch: guard,
-    signal: signal(),
-    invoke: clients.invoke,
-    executionDetails: true,
-    emit: (event) => (results[event.index] = event),
-  })
+  const run = (steps) =>
+    execute(validate({ language: 'en', mode: 'parallel', prompt: 'Test.', steps }), {
+      apiDispatch: guard,
+      signal: signal(),
+      invoke: clients.invoke,
+      executionDetails: true,
+      emit: (event) => (results[event.index] = event),
+    })
+  await assert.rejects(run(steps), /Required 2, remaining 1/)
+  assert.equal(requests.length, 0)
+  assert.deepEqual(counts, {})
+  await run(steps.filter((_, index) => index % 2 === 0))
   assert.equal(requests.length, providers.length)
   for (const [index, provider] of providers.entries()) {
     const { url, body, proxy } = requests.find((step) => step.provider === provider)
@@ -148,9 +153,8 @@ test('every API enforces its own connection allowance and provider-specific outp
     const fields = { openai: 'max_output_tokens', bedrock: 'max_completion_tokens' }
     assert.equal(body[fields[provider] ?? 'max_tokens'], 256 + index)
     assert.equal(counts[provider], 1)
-    assert.equal(results[2 * index].status, 'done', provider + ': ' + results[2 * index].error)
-    assert.equal(results[2 * index + 1].attempted, false)
-    assert.match(results[2 * index + 1].error, /call limit/)
+    assert.equal(results[index].status, 'done', provider + ': ' + results[index].error)
+    assert.throws(() => guard.reserve(provider, 256), /call limit/)
   }
   for (const id of ['codex', 'claude', 'openwebui', 'pangu', 'ollama', 'gemini']) {
     assert.equal(guard.reserve(id, 1024), 1024)
@@ -175,9 +179,15 @@ test('the OpenRouter dollar reservation uses the stricter connection output ceil
 
 test('concurrent admissions reserve once per actual Claude attempt, leaving Claude Code unaffected', async () => {
   const { run, totals, requests } = fixture({ calls: 1, outputTokens: 512 })
+  for (const limits of [undefined, { calls: 3 }])
+    await assert.rejects(
+      run({ mode: 'parallel', steps: [direct, other, cli], limits }),
+      /Required 2, remaining 1/,
+    )
+  assert.equal(requests.length, 0)
   const { rows } = await run({
     mode: 'parallel',
-    steps: [direct, other, cli],
+    steps: [direct, cli],
     limits: { calls: 3 },
   })
   assert.deepEqual(totals, [1])
@@ -188,11 +198,66 @@ test('concurrent admissions reserve once per actual Claude attempt, leaving Clau
       ['claude', undefined],
     ],
   )
-  assert.equal(rows[1].status, 'error')
-  assert.match(rows[1].error, /call limit/)
-  assert.equal(rows[1].attempted, false)
-  assert.equal(rows[2].budget.calls, 2)
-  assert.equal(rows[2].budget.unpricedCalls, 2)
+  assert.equal(rows[1].budget.calls, 2)
+  assert.equal(rows[1].budget.unpricedCalls, 2)
+})
+
+test('auto reserves final review before a challenge, even without explicit task limits', async () => {
+  const input = {
+    mode: 'parallel',
+    steps: [cli, direct],
+    team: { lead: 0, reviewer: 1, auto: true, rounds: 2, live: true, independent: true, callBudget: 6 },
+  }
+  for (const limits of [undefined, { calls: 5 }]) {
+    for (const calls of [1, 2, 3]) {
+      const { run, requests, clients } = fixture({ calls, outputTokens: 300 })
+      clients.invoke = async ({ provider, prompt }) =>
+        prompt.includes('Counterexample check')
+          ? '<concentus-pass/>'
+          : provider === 'anthropic'
+            ? 'North.'
+            : 'East.'
+      const task = { ...input, limits }
+      if (calls === 1) {
+        await assert.rejects(run(task), /Required 2, remaining 1/)
+        assert.equal(requests.length, 0)
+        continue
+      }
+      await assert.rejects(run(task, calls - 1), /Required 2, remaining 1/)
+      assert.equal(requests.length, 0)
+      const { rows, preview } = await run(task)
+      if (limits) assert.equal(preview.calls, calls + 2)
+      assert.equal(requests.length, calls + 1)
+      assert.equal(requests.at(-1).provider, 'anthropic')
+      assert.equal(requests.at(-1).outputLimit, 300)
+      assert.equal(rows.at(-1).status, 'done')
+      if (calls === 2) assert.match(rows.at(-1).note, /Review reserved/)
+    }
+  }
+})
+
+test('shared live speakers cannot spend the fixed opening, drafts or review slots', async () => {
+  for (const live of [true, false]) {
+    const task = {
+      mode: 'parallel',
+      steps: [direct, other],
+      team: { lead: 0, reviewer: 1, rounds: 1, ...(live && { live, callBudget: 6 }) },
+    }
+    const { run, requests, clients } = fixture({ calls: 5 })
+    clients.invoke = async ({ model }) => (requests.length === 1 ? assigned : model + requests.length)
+    if (!live) {
+      await assert.rejects(run(task), /Required 6, remaining 5/)
+      assert.equal(requests.length, 0)
+      continue
+    }
+    const { rows } = await run(task)
+    assert.equal(requests.length, 5)
+    assert.equal(rows.at(-1).status, 'done')
+    assert.equal(
+      rows.some((row) => row.status === 'error'),
+      false,
+    )
+  }
 })
 
 test('supplemental output ceilings never raise a user limit or the direct default', async () => {

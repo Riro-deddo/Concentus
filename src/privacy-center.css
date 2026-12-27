@@ -137,6 +137,18 @@ dialog:has(.privacy-center) {
   color: var(--blue);
   font-weight: 600;
 }
+.network-permissions details {
+  overflow-wrap: anywhere;
+}
+.network-permissions details small {
+  display: block;
+  margin-top: 0.25em;
+}
+.network-permissions summary {
+  color: var(--blue);
+  cursor: pointer;
+  font-size: 0.9em;
+}
 .explain-network {
   justify-self: start;
   white-space: normal;

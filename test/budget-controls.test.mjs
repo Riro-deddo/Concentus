@@ -133,6 +133,47 @@ test('live preflight accounts for the most expensive eligible speaker and reserv
   )
 })
 
+test('a capped paid reviewer leaves only local optional turns in the worst-case reservation', () => {
+  const spec = validate({
+    ...single,
+    mode: 'parallel',
+    steps: [local, paid],
+    team: { live: true, rounds: 3, lead: 0, reviewer: 1, callBudget: 10 },
+    limits: { usd: 0.0204, outputTokens: 100 },
+  })
+  const clients = { quote, apiLimits: () => ({ calls: 2 }) }
+  const { preview } = prepareTaskBudget(spec, clients)
+  assert.deepEqual(preview, { calls: 7, reservedUsd: 0.0204, unpricedCalls: 0 })
+  assert.throws(() => prepareTaskBudget(spec, { quote, apiLimits: () => ({ calls: 3 }) }), BudgetError)
+})
+
+test('unexpected spending suppresses a paid optional check before it can displace the final review', async () => {
+  const spec = validate({
+    ...single,
+    mode: 'parallel',
+    steps: [local, paid],
+    team: { auto: true, independent: true, live: true, rounds: 2, lead: 0, reviewer: 1, callBudget: 6 },
+    limits: { usd: 0.0306, outputTokens: 100 },
+  })
+  const rows = []
+  let paidCalls = 0
+  await execute(spec, {
+    signal: signal(),
+    emit: (event) => (rows[event.index] = event),
+    quote,
+    async invoke({ provider, onCost, prompt }) {
+      if (provider === 'ollama') return 'East.'
+      assert.doesNotMatch(prompt, /Counterexample check/)
+      if (++paidCalls === 1) onCost(0.012)
+      return 'West.'
+    },
+  })
+  assert.equal(paidCalls, 2)
+  assert.equal(rows.at(-1).status, 'done')
+  assert.equal(rows.at(-1).budget.calls, 3)
+  assert.match(rows.at(-1).note, /Review reserved/)
+})
+
 test('live task limits shorten optional dialogue without consuming the reviewer or restored calls', async () => {
   const task = {
     ...single,

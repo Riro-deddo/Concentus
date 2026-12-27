@@ -99,6 +99,17 @@ export function validate(input) {
       translator(language)('附件无效或超过 12000 字符。', 'Invalid attachments or over 12,000 characters.'),
     )
   if (input.sharedMaterial) options.sharedMaterial = input.sharedMaterial
+  if (team?.independent && input.materialEnds !== undefined) {
+    const ends = input.materialEnds
+    // Only local offsets, never source names. The shared evidence parser
+    // validates each boundary against the actual attachment text.
+    options.materialEnds =
+      Array.isArray(ends) &&
+      ends.length === steps.length + 1 &&
+      ends.every((group) => Array.isArray(group) && group.every(Number.isSafeInteger))
+        ? ends
+        : []
+  }
   const clean = steps.map((step) => {
     const attachment = step?.material ? { material: step.material } : {}
     const { provider, model = '', instruction = '' } = step ?? {}
@@ -358,6 +369,10 @@ export async function execute(
 
   if (spec.team || spec.tokenLimit) {
     return workflow(spec, {
+      replyLimits: {
+        routes: guarded && spec.team?.live ? apiDispatch.plan(spec).routes : undefined,
+        allow: budget?.allowReply,
+      },
       signal,
       emit,
       schedule,

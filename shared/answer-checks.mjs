@@ -11,8 +11,7 @@ const lengthSuffix =
   /(?:^|[^\d.])([1-9]\d{0,5})\s*(?:个)?(字符|字(?!节)|单词|characters?\b|chars?\b|words?\b)\s*(以内|之内|以下|以上|or less\b|or fewer\b|max(?:imum)?\b)/i
 const partLabel =
   /每|标题|摘要|概要|引言|小结|字段|正文|首段|第[一二三四五六七八九十\d]+段|\b(?:each|per|title|field|paragraph|heading|summary|abstract|introduction)\b/i
-const lineChoice =
-  /(?:单|一|1)\s*行?\s*(?:或(?:者)?|还是|至|到|[~～-])\s*(?:两|[二三四五六七八九十\d])\s*行/
+const lineChoice = /(?:单|一|1)\s*行?\s*(?:或(?:者)?|还是|至|到|[~～-])\s*(?:两|[二三四五六七八九十\d])\s*行/
 
 function lengthLimit(clause) {
   const prefix = lengthRequest.exec(clause)
@@ -110,19 +109,39 @@ function equality(left, right) {
 
 function directCalculation(prompt) {
   if (prompt.length > 320 || /^\d{4}[-/]\d\d?[-/]\d\d?$/.test(prompt)) return
-  const expr = normalizeMath(prompt)
+  const [question, ...rest] = normalizeMath(prompt).split(/[，。！？?；;!\n]|[,.](?!\d)/)
+  const expr = question
     .replace(
       /^(?:请|帮我)?(?:计算|求值|算一下|求|what is|calculate|compute|evaluate|solve)?\s*[:：]?\s*/i,
       '',
     )
     .replace(/(?:等于多少|是多少|=)?\s*[?？。]?\s*$/, '')
-  return calculate(expr)
+  const direct = calculate(expr)
+  if (!direct?.operations) return
+  // Separate presentation instructions from the expression. A second
+  // mathematical question makes the target ambiguous, never award a point
+  // merely because an unrelated equation in the answer happens to be true.
+  for (const part of rest) {
+    const clause = part.trim()
+    if (!clause) continue
+    if (
+      !lineRequest.test(clause) &&
+      !jsonRequest.test(clause) &&
+      !jsonOnly.test(clause) &&
+      !/^(?:请|最后|只需?|仅需?){0,4}(?:写|给出?|返回|输出|回复)?(?:最终)?(?:数字|答案|结果)|^(?:不要|无需|不用)(?:解释|过程|步骤)|^(?:(?:please|just|only|return|write|output|give|show|the|final)\s+){0,7}(?:answer|result|number|no explanation)\b/i.test(
+        clause,
+      )
+    )
+      return { ambiguous: true }
+  }
+  return direct
 }
 
 function arithmetic(prompt, answer, direct) {
   if (answer.length > 32_000 || /错误|错例|举反例|纠错|incorrect|false|wrong|counterexample/i.test(prompt))
     return
   const normalized = normalizeMath(answer)
+  if (direct?.ambiguous) return
   if (direct?.operations) {
     const number = normalized
       .replace(/^(?:答案|结果|answer|result)\s*(?:为|是|is|[:：])\s*/i, '')
@@ -181,12 +200,16 @@ const negated =
 
 function instructions(prompt) {
   const keys = new Set()
+  const jsonTypes = new Set()
   const limits = []
   const direct = directCalculation(prompt)
   const text = prompt
     .replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
     .replace(/不(?:可以|能|可|得|要)(超过|少于|多于|低于)/g, '不$1')
-    .replace(/“[^“”]*”|‘[^‘’]*’|「[^「」]*」|"[^"]*"|'[^'\n]*'|\x60[^\x60\n]+\x60/g, ' ')
+    .replace(/(?:[：:]\s*)?(?:“[^“”]*”|‘[^‘’]*’|「[^「」]*」|"[^"]*"|'[^'\n]*'|\x60[^\x60\n]+\x60)/g, ' ')
+    .replace(/(最后|最终|finally\b)\s*[,，]\s*/gi, '$1 ')
+    // Keep a comma before an explicit alternative within the same clause.
+    .replace(/[，,]\s*(?=或(?:者)?|\bor\b)/gi, ' ')
   let fenced = false
   let literal = false
   // A rule on the first deliverable cannot grade a composite answer. Only
@@ -194,7 +217,8 @@ function instructions(prompt) {
   const moreOutput =
     /(?:再|然后|另起|接着|随后|另外|并且?)\s*(?:请|再)?(?:列|给|写|说明|解释|分析|附|补充|输出|返回|提供|分段)|\b(?:then|and|also|followed by)\s+(?:please\s+)?(?:list|give|add|write|explain|summari[sz]e|describe|provide|return|output|append|show|[a-z]+ bullet points?)\b/i
   let parts = false
-  lines: for (const line of text.split(/\r\n?|\n/)) {
+  let source = false
+  for (const line of text.split(/\r\n?|\n/)) {
     if (/^\s*(?:~~~|\x60\x60\x60)/.test(line)) {
       fenced = !fenced
       continue
@@ -206,11 +230,26 @@ function instructions(prompt) {
       '$1 ',
     )
     for (const part of labeled.split(/(?<=[?？])|[。；，;！!]|[,.](?!\d)/)) {
-      const clause = part.trim()
+      let clause = part.trim()
       if (literalTask.test(clause)) {
         literal = true
-        break lines
+        // After a source delimiter the pasted text may itself look like
+        // an instruction. Never re-interpret it as an output constraint.
+        source = source || /[:：]/.test(clause)
+        continue
       }
+      if (literal) {
+        if (
+          source ||
+          !/^(?:最后|最终|成品|译文|finally\b|for (?:the )?final (?:output|answer)\b)/i.test(clause)
+        )
+          continue
+        clause = clause.replace(
+          /^(?:最后|最终|成品|译文|finally\b|for (?:the )?final (?:output|answer)\b)\s*/i,
+          '',
+        )
+      }
+      if (/(?:或|任选|均可|都可以)/.test(clause)) continue
       if (ambiguous.test(clause) || negated.test(clause.replace(/\bdo not exceed\b/gi, ''))) continue
       // "Extract fields and return JSON" states the final format. "Return
       // JSON, then explain" constrains only the first part of the response.
@@ -229,8 +268,11 @@ function instructions(prompt) {
           !/json\s*(?:schema|lines|l\b|示例|文件|解析|或|files?|parsers?|examples?)|代码块|code block/i.test(
             clause,
           ))
-      )
+      ) {
         keys.add('json')
+        if (/json\s*(?:数组|arrays?\b)/i.test(clause)) jsonTypes.add('array')
+        if (/json\s*(?:对象|objects?\b)/i.test(clause)) jsonTypes.add('object')
+      }
       if (!partLabel.test(clause)) {
         if (lineRequest.test(clause) && !lineChoice.test(clause)) keys.add('line')
         const limit = lengthLimit(clause)
@@ -241,13 +283,23 @@ function instructions(prompt) {
     }
   }
   if (limits.length === 1) keys.add('length')
+  if (keys.has('line') && /第[二2]行(?:写|输出|说明|返回)|\b(?:on |in )?(?:the )?second line\b/i.test(text))
+    parts = true
+  if (keys.has('json') && /另附|附上(?:一段)?(?:解释|说明)|\bappend (?:an? )?explanation\b/i.test(text))
+    parts = true
   if (parts) {
     keys.delete('json')
     keys.delete('line')
     keys.delete('length')
   }
   if (direct?.operations) keys.add('arithmetic')
-  return { keys, limit: limits[0], direct, literal }
+  return {
+    keys,
+    limit: limits[0],
+    direct,
+    literal,
+    jsonType: jsonTypes.size === 1 ? [...jsonTypes][0] : undefined,
+  }
 }
 
 export function checkInstructions(prompt) {
@@ -265,7 +317,7 @@ export function checkAnswer(prompt, answer) {
     answer.length > 1_048_576
   )
     return { checked, failed }
-  const { keys, limit, direct, literal } = instructions(prompt.trim())
+  const { keys, limit, direct, literal, jsonType } = instructions(prompt.trim())
   const text = answer.trim()
   function record(key, ok) {
     if (ok === undefined) return
@@ -274,8 +326,17 @@ export function checkAnswer(prompt, answer) {
   }
   if (keys.has('json')) {
     try {
-      JSON.parse(text)
-      record('json', true)
+      const value = JSON.parse(text)
+      record(
+        'json',
+        jsonType === 'array'
+          ? Array.isArray(value)
+          : jsonType === 'object'
+            ? !!value && typeof value === 'object' && !Array.isArray(value)
+            : true,
+      )
+      if (direct?.operations && typeof value === 'number')
+        record('arithmetic', arithmetic(prompt, text, direct))
     } catch {
       record('json', false)
     }

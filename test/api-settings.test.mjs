@@ -725,7 +725,13 @@ test('a transport loss keeps the reserved call on later steps of the same approv
   const first = await api('/api/run', run)
   assert.match(first, /"apiCalls":\{"anthropic":1\}/)
   await api('/api/run', run, 400)
-  const second = await api('/api/run', { ...run, apiApproval: { ...run.apiApproval, part: 1 } })
-  assert.match(second, /调用上限/)
+  const second = await api('/api/run', { ...run, apiApproval: { ...run.apiApproval, part: 1 } }, 400)
+  assert.match(second.error, /调用上限.*剩余 0 次/)
+  const preview = await api('/api/budget-preview', {
+    ...run,
+    apiPrior: { anthropic: 1 },
+    limits: { calls: 1 },
+  })
+  assert.match(preview.error, /调用上限.*剩余 0 次/)
   assert.equal(calls.length, 1)
 })

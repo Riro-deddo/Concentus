@@ -95,11 +95,12 @@ ditto "$sourceApp" "$bad"
 echo 'process.exit(1)' > "$bad/Contents/Resources/app/server/desktop.mjs"
 codesign --force --sign - --timestamp=none "$bad"
 codesign --verify --deep --strict "$bad"
-hdiutil create -volname Broken -srcfolder "$stage/Broken" -fs HFS+ -format UDZO "$stage/broken.dmg"
+source "$out/../desktop/macos/fixture-image.sh"
+broken=$(create_fixture_image "$stage")
 
 for pass in corrupt rollback upgrade; do
   image="$PWD/Concentus-macOS.dmg"
-  if [[ $pass == rollback ]]; then image="$stage/broken.dmg"; fi
+  if [[ $pass == rollback ]]; then image="$broken"; fi
   "$node" --input-type=module - "$data" "$image" "$version" "$pass" "$previous" <<'NODE'
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'

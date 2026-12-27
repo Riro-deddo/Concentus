@@ -153,6 +153,11 @@ test('empty issue variants agree across drafts while substantive concerns keep a
   const draft = 'Use the east gate.\nEvidence: “' + excerpt + '”'
   for (const line of [
     '未决：暂无',
+    '**未决**：无',
+    '- 未决：无',
+    '- Open issues: None.',
+    '未决事项：暂无',
+    '1. **Open issue:** none',
     '未决 ：无。',
     '无未决问题。',
     '未决：无未决问题。',
@@ -165,9 +170,25 @@ test('empty issue variants agree across drafts while substantive concerns keep a
     assert.equal(calls.length, 3, line)
   }
   for (const line of ['未决：暂无依据证明交付', 'Open issue: None of these statements are verified.']) {
-    const { calls } = await run(input, ({ index }) => index <= 2 ? draft + '\n' + line : pass)
+    const { calls } = await run(input, ({ index }) => (index <= 2 ? draft + '\n' + line : pass))
     assert.equal(calls.length, 4, line)
   }
+})
+
+test('a file label, URL or example is not a grounded citation for early review', async () => {
+  const name = '2026年度西区货物验收计划汇总表.md'
+  const url = 'https://example.org/orders/2026'
+  const input = { ...auto(), sharedMaterial: '[' + name + ']\n' + excerpt + '\n' + url }
+  for (const line of [
+    'Evidence: “' + name + '”',
+    '依据：“' + url + '”',
+    '~~~\nEvidence: “' + excerpt + '”\n~~~',
+  ]) {
+    const { calls } = await run(input, ({ index }) => (index <= 2 ? 'East gate.\n' + line : pass))
+    assert.equal(calls.length, 4, line)
+  }
+  const { calls } = await run(input, () => 'East gate.\nEvidence: “' + excerpt + '”')
+  assert.equal(calls.length, 3)
 })
 
 test('manual budget larger than available turns also states the executable cap in both languages', async () => {

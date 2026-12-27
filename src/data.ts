@@ -269,6 +269,8 @@ export type Client = {
   probeReason?: 'unknown' | 'timeout' | 'unavailable'
   previousProbe?: 'unknown' | 'timeout' | 'unavailable'
   rechecking?: boolean
+  scanIncomplete?: boolean
+  lastChecked?: number
   modelScan?: boolean
   cliSource?: 'managed' | 'system'
   cliVersion?: string
@@ -415,6 +417,7 @@ export type Run = Spec & {
   apiTaskId?: string
   apiCalls?: Record<string, number>
   correctionChecks?: import('../shared/answer-checks.mjs').AnswerCheck[]
+  reviewInput?: 'guided' | 'original'
   selection?: {
     rank?: number
     tied?: boolean
@@ -851,6 +854,8 @@ export function decodeHistory(value: unknown) {
           typeof s.model === 'string' &&
           (s.instruction === undefined || typeof s.instruction === 'string'),
       ) &&
+      (r.reviewInput === undefined ||
+        (r.mode === 'single' && (r.reviewInput === 'guided' || r.reviewInput === 'original'))) &&
       (r.correctionChecks === undefined ||
         (Array.isArray(r.correctionChecks) &&
           r.correctionChecks.length <= 4 &&

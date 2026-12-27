@@ -18,6 +18,7 @@ import type { Catalog } from './catalog'
 import { t } from './i18n'
 import { Modal } from './ui'
 import { BudgetControls, RelayLimitPreview } from './BudgetControls'
+import { ConnectionBudget, planConnections } from './ConnectionBudget'
 import { TokenEstimate } from './TokenEstimate'
 import { MaterialSummary } from './MaterialSummary'
 import { ApiSummary, outboundFields } from './ApiSummary'
@@ -89,6 +90,7 @@ export default function RunReview({
   const leadMissing = !!review.team && !only.includes(review.steps[review.team.lead])
   const localPlan = review.team?.auto ? 1 : 0
   const calls = runRows(review).slice(localPlan)
+  const reservations = planConnections(review, clients)
   // Reserve opening, proposals and review before counting optional replies in each channel.
   const legacyEnglish = review?.language === 'en' && !englishService
   const fixed = review?.team?.live
@@ -97,6 +99,7 @@ export default function RunReview({
   const budget = Math.min(
     (review?.team?.callBudget ?? calls.length) - localPlan,
     calls.length,
+    reservations.maximum,
     budgetPlan.plan?.budget.calls ?? Infinity,
   )
   const confirmRecipients =
@@ -106,8 +109,11 @@ export default function RunReview({
       cascading(review) ||
       (review.automatic && hasInputs(review)))
   const proposedPlan = review?.automatic ? plan : undefined
+  const backupRoute = backup && reservations.routes.get(backup.provider)
+  const backupCapped = !!backupRoute && backupRoute.left <= backupRoute.required
   const approvedBackup =
     allowCorrection &&
+    !backupCapped &&
     !review?.limits &&
     backup &&
     routeAvailable(
@@ -282,6 +288,7 @@ export default function RunReview({
                 type="checkbox"
                 checked={!!approvedBackup}
                 disabled={
+                  backupCapped ||
                   !!review.limits ||
                   !routeAvailable(
                     backup,
@@ -295,12 +302,17 @@ export default function RunReview({
                 <b>{display(backup)}</b>
                 <br />
                 <small>
-                  {review.limits
-                    ? t('任务预算已启用，不追加调用。', 'Disabled while task limits are set.')
-                    : t(
-                        '仅发送原题与纠错提示，不转发首答。',
-                        'Only the question and check instructions will be sent.',
-                      )}
+                  {backupCapped
+                    ? t(
+                        '这条连接没有剩余的复核次数。',
+                        'No spare call on this connection for a second check.',
+                      )
+                    : review.limits
+                      ? t('任务预算已启用，不追加调用。', 'Disabled while task limits are set.')
+                      : t(
+                          '仅发送完整原题，长度允许时附加纠错提示，不转发首答。',
+                          'Only the question is shared, with a correction hint if it fits. The first reply stays local.',
+                        )}
                 </small>
               </span>
             </label>
@@ -380,6 +392,13 @@ export default function RunReview({
             />
           )}
           {budgetStatus}
+          <ConnectionBudget
+            spec={review}
+            plan={reservations}
+            backup={approvedBackup}
+            reservedUsd={budgetPlan.plan?.budget.reservedUsd}
+            trim={setReview}
+          />
           <RelayLimitPreview spec={review} budget={budgetPlan.plan?.budget} items={catalog?.items} />
           {review.team && (
             <div className="run-plan">
@@ -618,6 +637,7 @@ export default function RunReview({
                 editingCopy ||
                 (!review.demo && (!decision || decision.failed || !!decision.hidden.size)) ||
                 budgetPlan.blocked ||
+                reservations.blocked ||
                 (confirmRecipients && consent !== review)
               }
               onClick={() => submit(approvedBackup)}

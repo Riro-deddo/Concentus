@@ -110,7 +110,7 @@ function contribution(answer, cap, t, sequence) {
 }
 
 async function discuss(
-  { prompt, sharedMaterial, team, language, resumeTeam },
+  { prompt, sharedMaterial, team, language, resumeTeam, steps, materialEnds },
   proposals,
   cap,
   request,
@@ -132,7 +132,7 @@ async function discuss(
     // All peers see the same snapshot. Reverse direction each round so each speaker can answer their critic.
     const context = JSON.stringify({ proposals, exchanges })
     const direction = round % 2 ? 1 : -1
-    const focus = team.independent && focusDrafts(speakers, prompt, sharedMaterial)
+    const focus = team.independent && focusDrafts(speakers, { prompt, sharedMaterial, steps, materialEnds })
     const replies = await Promise.all(
       previous.map(async (speaker, i) => {
         const { id, missing } = speaker
@@ -219,7 +219,7 @@ function freshPeer(speaker, speakers) {
 }
 
 async function liveDiscussion(
-  { prompt, sharedMaterial, steps, team, language, resumeTeam },
+  { prompt, sharedMaterial, steps, team, language, resumeTeam, replyLimits, materialEnds },
   tasks,
   cap,
   propose,
@@ -237,6 +237,22 @@ async function liveDiscussion(
   let proposalsLeft = speakers.length
   let shortened = false
   let stoppedBecause = team.independent && resumeTeam?.reviewOnly ? t(...notices.reviewRestored) : ''
+  // Deduct before queueing: several speakers can share a connection while
+  // another draft is still pending. Never borrow from the final review.
+  const left = new Map()
+  for (const [provider, route] of replyLimits?.routes ?? []) left.set(provider, route.capacity)
+  let limited = false
+  function reserveReply(speaker) {
+    const provider = steps[speaker.id - 1].provider
+    const remaining = left.get(provider) ?? Infinity
+    if (!remaining || replyLimits?.allow?.(provider) === false) {
+      limited = true
+      return false
+    }
+    left.set(provider, remaining - 1)
+    policy?.reserve()
+    return true
+  }
 
   // Rebuild the public transcript by completion order, independent of
   // dispatch order. Silence costs a turn but carries no model text or vote.
@@ -402,7 +418,7 @@ async function liveDiscussion(
       drafts.every((d) => d.report === drafts[0].report)
     let target
     if (!attempts) {
-      const focus = focusDrafts(drafts, prompt, sharedMaterial)
+      const focus = focusDrafts(drafts, { prompt, sharedMaterial, steps, materialEnds })
       if (team.auto && drafts.length === speakers.length && focus.matchingCitations) {
         stoppedBecause = t(...notices.matchingCitations)
         return
@@ -469,8 +485,7 @@ async function liveDiscussion(
         if (!policy?.unanimous && !resumeTeam?.reviewOnly) {
           if (team.independent && policy?.remaining !== 0) {
             const check = directedCheck()
-            if (check) {
-              policy?.reserve()
+            if (check && reserveReply(check.speaker)) {
               launch(check.speaker, check.peer)
               if (check.probeOnly) return
             }
@@ -488,8 +503,7 @@ async function liveDiscussion(
             const first = messages[speaker.seen]
             const fresh = first && (first.id !== speaker.id || first.sequence < messages.length)
             if (!fresh && !policy?.needsConfirmation(speaker, messages.length)) continue
-            policy?.reserve()
-            launch(speaker)
+            if (reserveReply(speaker)) launch(speaker)
           }
         }
         if (!pending.size) resolve()
@@ -500,12 +514,14 @@ async function liveDiscussion(
     for (const speaker of speakers) if (!speaker.turns) launch(speaker)
     if (!pending.size) dispatch()
   })
-  const summary = policy?.summary(
-    speakers.every((s) => s.turns > team.rounds),
-    messages.length > 0,
-    !!resumeTeam,
-    stoppedBecause,
-  )
+  const limitNotice = limited ? t(...notices.reviewReserved) : ''
+  const summary =
+    policy?.summary(
+      speakers.every((s) => s.turns > team.rounds),
+      messages.length > 0,
+      !!resumeTeam,
+      limitNotice || stoppedBecause,
+    ) || limitNotice
   for (const speaker of speakers) {
     const reason = speaker.failed ? t(...notices.noContribution) : summary || t(...notices.nothingNew)
     for (let j = speaker.turns; j <= team.rounds; j++) {
@@ -520,7 +536,7 @@ async function liveDiscussion(
     team.auto &&
     drafts.length === speakers.length &&
     speakers.every((s) => s.turns === 1) &&
-    focusDrafts(drafts, prompt, sharedMaterial).differentQuotes
+    focusDrafts(drafts, { prompt, sharedMaterial, steps, materialEnds }).differentQuotes
       ? t(...notices.differentQuotes)
       : ''
   const note = [
@@ -544,17 +560,18 @@ async function liveDiscussion(
         ...(quotationNote && { check: quotationNote }),
         missing,
         interrupted,
-        ...(summary && { unanimous: policy.unanimous, stop: summary }),
+        ...(summary && { unanimous: !!policy?.unanimous, stop: summary }),
       }
     : null
   return { material, note }
 }
 
 async function collaborate(
-  { prompt, sharedMaterial, steps, team, language, demo, resumeTeam },
+  { prompt, sharedMaterial, steps, team, language, demo, resumeTeam, materialEnds },
   request,
   skip,
   emit,
+  replyLimits,
 ) {
   const t = translator(language)
   const count = steps.length
@@ -667,7 +684,13 @@ async function collaborate(
       return {}
     }
     const exchanges = rounds
-      ? await discuss({ prompt, sharedMaterial, team, language, resumeTeam }, reports, cap, request, skip)
+      ? await discuss(
+          { prompt, sharedMaterial, team, language, resumeTeam, steps, materialEnds },
+          reports,
+          cap,
+          request,
+          skip,
+        )
       : []
     const replies = exchanges.flatMap((e) => e.replies)
     const note = [
@@ -691,7 +714,7 @@ async function collaborate(
   }
   const { material, note: outcome } = team.live
     ? await liveDiscussion(
-        { prompt, sharedMaterial, steps, team, language, resumeTeam },
+        { prompt, sharedMaterial, steps, team, language, resumeTeam, replyLimits, materialEnds },
         sharedTasks,
         cap,
         propose,
@@ -949,7 +972,7 @@ async function continueTask(
 
 export async function workflow(
   spec,
-  { call, signal, emit: sendEvent, schedule = (_, run) => run(), relayLimit },
+  { call, signal, emit: sendEvent, schedule = (_, run) => run(), relayLimit, replyLimits },
 ) {
   const t = translator(spec.language)
   const { mode, steps, team, tokenLimit } = spec
@@ -1036,6 +1059,11 @@ export async function workflow(
       } else
         answer = await schedule(args.stepIndex, async () => {
           signal.throwIfAborted()
+          if (team?.live && prepare && replyLimits?.allow?.(steps[args.stepIndex].provider) === false) {
+            // A bill can arrive while an optional turn waits in the queue.
+            emit({ ...base, attempted: false, status: 'skipped', note: t(...notices.reviewReserved) })
+            return null
+          }
           if (prepare) Object.assign(args, prepare())
           if (team?.live && args.replyTo) base.replyTo = args.replyTo
           if (team?.live && args.seenThrough !== undefined) base.seenThrough = args.seenThrough
@@ -1095,6 +1123,6 @@ export async function workflow(
 
   const resume = validateResume(spec.resume, mode, tokenLimit, steps.length)
   signal.throwIfAborted()
-  if (mode === 'parallel') await collaborate(spec, request, skip, emit)
+  if (mode === 'parallel') await collaborate(spec, request, skip, emit, replyLimits)
   else await continueTask(resume ? { ...spec, resume } : spec, request, skip, relayLimit)
 }

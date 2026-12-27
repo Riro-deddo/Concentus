@@ -40,7 +40,9 @@ function failure(reason?: string) {
   }
 }
 
-export default function UpdatePanel(props: UpdateControls & { temporaryResult?: Run }) {
+export default function UpdatePanel(
+  props: UpdateControls & { temporaryResult?: Run; count: number; openPending: () => void },
+) {
   const [exported, setExported] = useState<string>()
   const [saving, setSaving] = useState(false)
   const [issue, setIssue] = useState(false)
@@ -157,6 +159,11 @@ export default function UpdatePanel(props: UpdateControls & { temporaryResult?: 
           )}
         </div>
       </div>
+      {props.count > 0 && (
+        <button type="button" className="outline open-pending" onClick={props.openPending}>
+          {t('查看待处理内容', 'Review pending work')} · {props.count}
+        </button>
+      )}
       {status.lastUpdate && !checking && !downloading && <p>{updateReceipt(status.lastUpdate)}</p>}
       {props.canDiscard && savedResult && (
         <p role="status">

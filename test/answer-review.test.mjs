@@ -202,6 +202,18 @@ test('learn only aggregated attempted results and separate successful transport 
     assert.deepEqual(learnTask(final, { ...spec, ...patch, results: [valid] }), final)
 })
 
+test('a valid format cannot earn credit for unverifiable or incorrect arithmetic', () => {
+  for (const [prompt, output, checks, passed] of [
+    ['请计算 2+2。只用一行作答。', '2+3=5', 0, 0],
+    ['请计算 2+2，输出一行 JSON。', '5', 1, 0],
+    ['请计算 2+2，输出一行 JSON。', '4', 1, 1],
+  ]) {
+    const [row] = learnTask([], { ...spec, prompt, results: [{ ...valid, output }] })
+    assert.equal(row.checks, checks)
+    assert.equal(row.passed, passed)
+  }
+})
+
 test('local history is never learned as a current instruction or retained in a profile', () => {
   const [sample] = learnTask([], {
     ...spec,

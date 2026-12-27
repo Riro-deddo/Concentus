@@ -4,12 +4,26 @@ import { cloud, type Cloud } from './data'
 import { t } from './i18n'
 
 export type NetworkSnapshot = {
+  sync?: Partial<
+    Record<
+      'accounts' | 'auto' | 'icons',
+      {
+        queued?: string
+        started?: string
+        canceled?: string
+        finished?: string
+        failed?: boolean
+      }
+    >
+  >
   policy?: {
     networkRevision: string
     saved?: Record<'auto' | 'accounts' | 'icons', boolean>
     auto: boolean
     accounts: boolean
     eligibleAccounts?: number
+    accountScan?: 'pending' | 'partial' | 'complete'
+    accountCheckedAt?: number
     icons: boolean
     offline: boolean
     localOnly: boolean
@@ -30,6 +44,7 @@ export type NetworkSnapshot = {
     inFlight: number
     started: number
     stopped: number
+    failed?: number
   }[]
 }
 
@@ -78,18 +93,30 @@ export function SyncPermissions({
                   : id === 'icons' && !policy.auto
                     ? t('仅手动同步时', 'Manual sync only')
                     : ''
-        const eligible = id === 'accounts' && !reason
-          ? policy.eligibleAccounts === undefined
-            ? t('数量待核对', 'Count unavailable')
-            : policy.eligibleAccounts === 0
-              ? t('无可同步账号', 'No eligible accounts')
-              : t(policy.eligibleAccounts + ' 个连接可同步', policy.eligibleAccounts + ' eligible')
-          : ''
+        const eligible =
+          id === 'accounts' && !reason
+            ? policy.accountScan === 'pending'
+              ? t('首次扫描中 · 数量待核对', 'First scan pending · Count unavailable')
+              : policy.accountScan === 'partial'
+                ? t('部分扫描未完成 · 数量待核对', 'Partial scan · Count unavailable')
+                : policy.eligibleAccounts === undefined
+                  ? t('数量待核对', 'Count unavailable')
+                  : policy.eligibleAccounts === 0
+                    ? t('无可同步账号', 'No eligible accounts')
+                    : t(policy.eligibleAccounts + ' 个连接可同步', policy.eligibleAccounts + ' eligible')
+            : ''
         const group = rows.filter((r) => purposes.some((p) => p === r.purpose))
+        const receipt = snapshot.sync?.[id]
+        const last = receipt?.started ?? group.find((r) => r.started > 0)?.initiator
         const active = new Set(
           group.filter((r) => r.queued || r.inFlight).map((r) => initiatorLabel(r.initiator)),
         )
         const finished = group.reduce((sum, r) => sum + r.started - r.inFlight, 0)
+        const queued = group.reduce((sum, r) => sum + r.queued, 0)
+        const canceled = group.reduce((sum, r) => sum + r.stopped, 0)
+        const failures = group.every((r) => r.failed !== undefined)
+          ? group.reduce((sum, r) => sum + (r.failed ?? 0), 0)
+          : undefined
         const pending = group.reduce((sum, r) => sum + r.queued + r.inFlight, 0)
         if (id === 'auto' && policy.syncing && policy.syncSource)
           active.add(initiatorLabel(policy.syncSource))
@@ -100,16 +127,57 @@ export function SyncPermissions({
               <span>
                 {allowed} · {reason || eligible || t('自动同步生效', 'Auto-sync on')}
               </span>
+              {id === 'accounts' && !!policy.accountCheckedAt && (
+                <small>
+                  {t('上次完整扫描 · ', 'Last full scan · ') +
+                    new Date(policy.accountCheckedAt).toLocaleTimeString()}
+                </small>
+              )}
               <small data-active={!!active.size}>
                 {active.size
                   ? (id === 'auto' && policy.stopping ? t('正在停止', 'Stopping') : t('处理中', 'Active')) +
-                    (pending ? ' ' + pending : '') + ' · ' +
+                    (pending ? ' ' + pending : '') +
+                    ' · ' +
                     [...active].join(t('、', ', '))
                   : t('空闲', 'Idle')}
                 {!!finished && ' · ' + t('已结束 ', 'Ended ') + finished}
               </small>
-              {group[0] && (
-                <small>{t('最近发起方 · ', 'Last activity · ') + initiatorLabel(group[0].initiator)}</small>
+              {last && <small>{t('最近发起方 · ', 'Last activity · ') + initiatorLabel(last)}</small>}
+              {(receipt || queued > 0 || canceled > 0 || (finished > 0 && failures !== undefined)) && (
+                <details data-sync-receipt="">
+                  <summary>{t('同步回执', 'Sync receipt')}</summary>
+                  <small>{t('本次服务运行累计', 'Totals for this service session')}</small>
+                  <small>
+                    {[
+                      queued > 0 && t('排队 ', 'Queued ') + queued,
+                      canceled > 0 && t('启动前取消 ', 'Canceled before start ') + canceled,
+                      finished > 0 &&
+                        failures !== undefined &&
+                        t('正常结束 ', 'Completed ') + (finished - failures),
+                      !!failures && t('失败 ', 'Failed ') + failures,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </small>
+                  {receipt?.queued && (
+                    <small>{t('最近入队 · ', 'Last queued · ') + initiatorLabel(receipt.queued)}</small>
+                  )}
+                  {receipt?.canceled && (
+                    <small>
+                      {t('最近启动前取消 · ', 'Last canceled before start · ') +
+                        initiatorLabel(receipt.canceled)}
+                    </small>
+                  )}
+                  {receipt?.finished && (
+                    <small>
+                      {t('最近结束 · ', 'Last finished · ') +
+                        initiatorLabel(receipt.finished) +
+                        ' · ' +
+                        (receipt.failed ? t('失败', 'Failed') : t('正常结束', 'Completed'))}
+                    </small>
+                  )}
+                  <small>{t('已发起不代表对方已收到内容。', 'Dispatch does not confirm delivery.')}</small>
+                </details>
               )}
             </dd>
           </div>
@@ -185,44 +253,47 @@ export function NetworkActivity({ snapshot }: { snapshot?: NetworkSnapshot }) {
             <small>{t('尚无活动记录', 'No activity recorded')}</small>
           ) : (
             <ul>
-              {rows.map(({ purpose, destination, path, initiator, queued, inFlight, started, stopped }) => (
-                <li key={[purpose, destination, path, initiator].join('/')}>
-                  <b>
-                    {Object.hasOwn(cloud, destination)
-                      ? cloud[destination as Cloud].name
-                      : (services[destination] ?? unknown)}{' '}
-                    · {purposes[purpose] ?? unknown}
-                  </b>
-                  <small>
-                    {initiatorLabel(initiator)} · {paths[path] ?? unknown}
-                  </small>
-                  <small>
-                    {t('已发起 ', 'Started ')}
-                    {started}
-                    {!!inFlight && (
-                      <>
-                        {' '}
-                        · {t('进行中 ', 'In progress ')}
-                        {inFlight}
-                      </>
-                    )}
-                    {!!queued && (
-                      <>
-                        {' '}
-                        · {t('排队 ', 'Queued ')}
-                        {queued}
-                      </>
-                    )}
-                    {!!stopped && (
-                      <>
-                        {' '}
-                        · {t('排队时取消 ', 'Canceled in queue ')}
-                        {stopped}
-                      </>
-                    )}
-                  </small>
-                </li>
-              ))}
+              {rows.map(
+                ({ purpose, destination, path, initiator, queued, inFlight, started, stopped, failed }) => (
+                  <li key={[purpose, destination, path, initiator].join('/')}>
+                    <b>
+                      {Object.hasOwn(cloud, destination)
+                        ? cloud[destination as Cloud].name
+                        : (services[destination] ?? unknown)}{' '}
+                      · {purposes[purpose] ?? unknown}
+                    </b>
+                    <small>
+                      {initiatorLabel(initiator)} · {paths[path] ?? unknown}
+                    </small>
+                    <small>
+                      {t('已发起 ', 'Started ')}
+                      {started}
+                      {!!failed && ' · ' + t('失败 ', 'Failed ') + failed}
+                      {!!inFlight && (
+                        <>
+                          {' '}
+                          · {t('进行中 ', 'In progress ')}
+                          {inFlight}
+                        </>
+                      )}
+                      {!!queued && (
+                        <>
+                          {' '}
+                          · {t('排队 ', 'Queued ')}
+                          {queued}
+                        </>
+                      )}
+                      {!!stopped && (
+                        <>
+                          {' '}
+                          · {t('排队时取消 ', 'Canceled in queue ')}
+                          {stopped}
+                        </>
+                      )}
+                    </small>
+                  </li>
+                ),
+              )}
             </ul>
           )}
           <small>

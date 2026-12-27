@@ -111,6 +111,75 @@ const assert = require('node:assert/strict')
       await button(page, '本地存储').click()
       await page.locator('.local-store').waitFor()
     }
+    for (const withDraft of [false, true]) {
+      const results = [
+        {
+          ...seeded,
+          id: 'qa2',
+          thread: { parentId: 'qa', question: 'Issue UTC+08:00', turns: [] },
+          prompt: 'Issue UTC+08:00',
+        },
+        seeded,
+        { ...seeded, id: 'other', time: Date.now() - 6000 },
+      ]
+      const { context, page } = await open('linked', results)
+      await page.evaluate(() => {
+        localStorage.setItem('concentus:keep-drafts:v1', 'yes')
+        for (const id of ['qa', 'qa2', 'other']) {
+          const value = { mode: 'single', prompt: 'Draft ' + id, slots: [], selected: [], demo: false }
+          localStorage.setItem(
+            'concentus:draft:v1:follow:' + id,
+            JSON.stringify({ value, expires: Date.now() + 86400000 }),
+          )
+        }
+      })
+      await load(page)
+      await settings(page)
+      const review = page.locator('.local-review')
+      await review.locator('summary').click()
+      await review.locator('.review-scope input').nth(0).check()
+      if (withDraft) await review.locator('.review-scope input').nth(2).check()
+      await button(review, '开始体检').click()
+      await review
+        .locator('.review-findings label')
+        .filter({ hasText: '时区' })
+        .first()
+        .locator('input')
+        .check()
+      await review.getByLabel(/包括整段关联/).check()
+      await button(review, '预览清理').click()
+      const targets = await review.locator('.review-targets li').allTextContents()
+      assert.ok(targets.every((label) => !label.includes('Draft ') && !label.includes('Issue UTC')))
+      const drafts = targets.filter((label) => label.includes('追问草稿'))
+      assert.equal(drafts.length, 2)
+      assert.equal(
+        new Set(drafts.map((label) => label.match(/追问草稿 #(\d+)/)?.[1]).filter(Boolean)).size,
+        2,
+      )
+      assert.equal(
+        new Set(drafts.map((label) => label.match(/来源 历史 #(\d+)/)?.[1]).filter(Boolean)).size,
+        2,
+      )
+      assert.equal(
+        drafts.every((label) => label.includes('体检范围外')),
+        !withDraft,
+      )
+      await button(review, '永久删除所选内容').click()
+      await review.getByText(/已核验本次操作/).waitFor()
+      const remaining = await page.evaluate(() =>
+        Object.keys(localStorage).filter((k) => k.startsWith('concentus:draft:v1:follow:')),
+      )
+      const kept = (await page.evaluate(stored)).map((x) => x.id)
+      assert.deepEqual(kept, ['other'])
+      assert.deepEqual(remaining, ['concentus:draft:v1:follow:other'])
+      assert.equal(calls, 0)
+      await review.locator('.cleanup-receipt summary').click()
+      assert.deepEqual(
+        await review.locator('.cleanup-receipt li').allTextContents(),
+        targets.map((label) => '已删除 · ' + label),
+      )
+      await context.close()
+    }
     {
       const before = calls
       const marker = 'synthetic-review-3310'

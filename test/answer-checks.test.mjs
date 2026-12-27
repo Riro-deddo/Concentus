@@ -5,6 +5,60 @@ import { checkAnswer, checkInstructions, checkMessage } from '../shared/answer-c
 const none = { checked: [], failed: [] }
 const fails = (prompt, text) => checkAnswer(prompt, text).failed
 
+test('an answer-only instruction preserves the arithmetic target, including a numeric JSON result', () => {
+  for (const prompt of [
+    '请计算 2+2。只写结果。',
+    'Calculate 2+2. Only the result.',
+    'What is 2+2? Just the answer.',
+  ]) {
+    assert.deepEqual(checkAnswer(prompt, '2+3=5'), none)
+    assert.deepEqual(fails(prompt, '5'), ['arithmetic'])
+    for (const answer of ['4', '2+2=4'])
+      assert.deepEqual(checkAnswer(prompt, answer), { checked: ['arithmetic'], failed: [] })
+  }
+  assert.deepEqual(fails('请计算 2+2，输出一行 JSON。', '5'), ['arithmetic'])
+  assert.deepEqual(fails('请计算 2+2。只用一行作答。', '5'), ['arithmetic'])
+  assert.deepEqual(checkAnswer('请计算 2+2，也计算 3+4。', '2+2=4'), none)
+})
+
+test('alternative formats and composite replies do not manufacture a failed check', () => {
+  for (const prompt of [
+    '输出 JSON，或者 Markdown 均可。',
+    '返回 JSON，或返回纯文本。',
+    '输出一行，或者两行都可以。',
+    'Return JSON, or Markdown.',
+    'Use one line, or two lines.',
+    '请用一行写答案，第二行写理由。',
+    '请返回合法 JSON。另附一段中文说明。',
+  ]) {
+    assert.deepEqual(checkInstructions(prompt), [], prompt)
+    assert.deepEqual(checkAnswer(prompt, 'first\nsecond'), none)
+  }
+  assert.deepEqual(fails('只返回一个 JSON 数组。', '1'), ['json'])
+  assert.deepEqual(fails('Return a JSON object.', '[]'), ['json'])
+  assert.deepEqual(fails('Return a JSON array.', '[1]'), [])
+})
+
+test('final translation instructions outside source text can request JSON', () => {
+  for (const prompt of [
+    '请将这段话译成英文，最后只返回 JSON。',
+    '将“输出一行”译为英文，最后只返回 JSON。',
+    'Translate this text. Finally return only JSON.',
+    'Translate: “return only text”. Finally, return JSON.',
+    '请翻译：“用一行写完”。最后，只返回 JSON。',
+  ]) {
+    assert.deepEqual(checkInstructions(prompt), ['json'], prompt)
+    assert.deepEqual(fails(prompt, 'hello'), ['json'])
+  }
+  for (const prompt of [
+    '翻译成英文：最后只返回 JSON。',
+    '翻译成英文：\n最后只返回 JSON。',
+    'Translate this: Only return JSON.',
+    '将“最后只返回 JSON”译为英文。',
+  ])
+    assert.deepEqual(checkInstructions(prompt), [], prompt)
+})
+
 test('partial requirements never score the entire reply or trigger correction', () => {
   for (const prompt of [
     '先返回一行摘要，再给出三个要点。',

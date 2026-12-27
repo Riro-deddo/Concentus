@@ -5,6 +5,7 @@ import { mkdtemp, writeFile, readFile, rm, realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createWorkspace } from '../server/workspace.mjs'
+import { loadReview, saveReview } from '../server/workspace-reviews.mjs'
 
 async function setup(t, mode = 'read') {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'concentus-retry-')))
@@ -17,7 +18,8 @@ async function setup(t, mode = 'read') {
   const clients = {
     discover: async () => routes.map((id) => ({ id, status: 'ready', verifiedModels: [] })),
     connectionRevision: () => gen,
-    async invoke({ prompt, provider }) {
+    async invoke({ prompt, provider, onUsage }) {
+      onUsage({ inputTokens: 100, outputTokens: 50 })
       calls.push({ prompt, provider })
       if (calls.length === 1)
         return JSON.stringify({
@@ -34,7 +36,9 @@ async function setup(t, mode = 'read') {
       return 'private-contribution ' + calls.length
     },
   }
-  const app = createWorkspace(clients)
+  const dataDir = await realpath(await mkdtemp(join(tmpdir(), 'concentus-review-data-')))
+  t.after(() => rm(dataDir, { recursive: true, force: true, maxRetries: 3 }))
+  const app = createWorkspace(clients, undefined, dataDir)
   t.after(() => app.close())
   let id
   const request = (action, data) =>
@@ -61,8 +65,52 @@ async function setup(t, mode = 'read') {
   assert.equal(next.retryReview.budget.calls, 1)
   assert.doesNotMatch(JSON.stringify(next), /private-contribution/)
   const retry = { retryReview: next.retryReview.token }
-  return { file, calls, preview, run, retry, request, change: () => gen++ }
+  return { root, app, dataDir, clients, file, calls, preview, run, retry, request, change: () => gen++ }
 }
+
+test('only the retained reviewer must still be online and permitted', async (t) => {
+  const { clients, calls, preview, run, retry } = await setup(t)
+  const discover = clients.discover
+  clients.discover = async () => (await discover()).filter((c) => c.id !== 'agy')
+  await assert.rejects(run(retry), { en: /unavailable/ })
+  assert.equal(calls.length, 6)
+  clients.discover = async () => (await discover()).filter((c) => c.id === 'agy')
+  assert.equal((await preview()).retryReview.token, retry.retryReview)
+  const answer = await run(retry)
+  assert.equal(calls.length, 7)
+  assert.deepEqual(calls[6], calls[5])
+  assert.equal(calls[6].provider, 'agy')
+  assert.equal(answer.cumulative.budget.calls, 7)
+  assert.equal(answer.reports.filter((r) => r.carried).length, 5)
+})
+
+for (const legacy of [false, true])
+  test('parked review keeps aggregate usage without model reports, legacy = ' + legacy, async (t) => {
+    const { root, app, dataDir, clients, calls, run, retry, request } = await setup(t, 'review')
+    const before = await run(retry)
+    const { ticket } = await request('park', { token: before.token })
+    app.close()
+    const restored = createWorkspace(clients, undefined, dataDir)
+    t.after(() => restored.close())
+    const send = (action, data) =>
+      restored.handle({ action, language: 'en', ...data }, AbortSignal.timeout(5000))
+    const { id, projectKey } = await send('open', { path: root })
+    const saved = await loadReview(dataDir, projectKey, ticket)
+    assert.doesNotMatch(JSON.stringify(saved), /private-contribution|reports/)
+    assert.deepEqual(Object.keys(saved.activity).sort(), ['durationMs', 'usage'])
+    if (legacy) delete saved.activity
+    const key = legacy ? await saveReview(dataDir, projectKey, saved) : ticket
+    const { result } = await send('restore', { id, ticket: key })
+    assert.deepEqual(result.reports, [])
+    assert.equal(result.budget.calls, 1)
+    assert.equal(result.cumulative.budget.calls, 7)
+    assert.equal(result.cumulative.knownTokens, 1050)
+    assert.equal(result.cumulative.unknownUsage, 0)
+    assert.equal(result.cumulative.durationMs, before.cumulative.durationMs)
+    assert.equal(result.durationMs, legacy ? null : before.durationMs)
+    assert.deepEqual(result.usage, legacy ? undefined : { inputTokens: 100, outputTokens: 50 })
+    assert.equal(calls.length, 7)
+  })
 
 for (const mode of ['read', 'review', 'auto'])
   test('workspace retries only the failed final review once in ' + mode, async (t) => {

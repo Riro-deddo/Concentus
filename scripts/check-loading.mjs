@@ -57,6 +57,7 @@ const views = [
   'ModelPicker',
   'SettingsPanel',
   'PrivacyCenter',
+  'PendingWorkPanel',
   'QuoteDialog',
 ]
 for (const view of views) {

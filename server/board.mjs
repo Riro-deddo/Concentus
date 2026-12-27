@@ -502,9 +502,21 @@ export function createBoardService({
         },
         onCharge: (_, bill) => {
           if (sent && !closed) {
-            void record(s, (_, run) => Object.assign(run, s.invoker.receipts()), 'receipt', bill).catch(
-              () => {},
+            void record(
+              s,
+              (_, run) => {
+                Object.assign(run, s.invoker.receipts())
+                // A late bill can exhaust an idle approval. Let any in-flight
+                // answer finish and settle at the normal completion point.
+                if (!s.current && run.status === 'active' && s.invoker.atLimit()) run.status = 'budget'
+              },
+              'receipt',
+              bill,
             )
+              .then((saved) => {
+                if (saved?.run.token === s.token && saved.run.status === 'budget') release(s)
+              })
+              .catch(() => {})
           }
         },
       })
@@ -517,7 +529,7 @@ export function createBoardService({
         if (reply) append(b, id, reply.to, reply.text, trigger.id)
         else run.silent = (run.silent ?? 0) + 1
         b.read[id] = trigger.id
-        if (run.usd !== undefined && run.spent + run.reserved >= run.usd) run.status = 'budget'
+        if (s.invoker.atLimit()) run.status = 'budget'
         else if (run.calls >= run.limit) run.status = 'limit'
       })
       s.cursor = index + 1

@@ -7,7 +7,7 @@ import test from 'node:test'
 import { createCatalog } from '../server/catalog.mjs'
 import { createConnections } from '../server/connections.mjs'
 import { createApp } from '../server/http.mjs'
-import { createNetworkActivity } from '../server/network-activity.mjs'
+import { createNetworkActivity, syncReceipts } from '../server/network-activity.mjs'
 import { createWebUI } from '../server/openwebui.mjs'
 import { createPangu } from '../server/pangu.mjs'
 
@@ -60,6 +60,7 @@ test('activity retains only bounded counters, never arbitrary labels, errors or 
       inFlight: 1,
       started: 1,
       stopped: 1,
+      failed: 0,
     },
   ])
   monitor.snapshot()[0].inFlight = 123
@@ -113,6 +114,20 @@ test('a stale task fails at the service even if the approval window has not refr
   assert.deepEqual((await (await request('network-activity')).json()).rows, [])
 })
 
+test('latest sync event origins merge across monitors without exposing identifiers or timestamps', async () => {
+  const a = createNetworkActivity()
+  const b = createNetworkActivity()
+  await a.run('list', 'agy', 'client', 'manual', async () => ['fixture-private'])
+  await b.run('list', 'codex', 'client', 'background', async () => new Response('', { status: 503 }))
+  a.queue('list', 'agy', 'client', 'manual').cancel()
+  const expected = {
+    accounts: { queued: 'manual', started: 'background', canceled: 'manual', finished: 'background', failed: true },
+  }
+  assert.deepEqual(syncReceipts([a, b]), expected)
+  assert.deepEqual(syncReceipts([b, a]), expected)
+  assert.deepEqual(syncReceipts([createNetworkActivity()]), {})
+})
+
 test('emergency pause cuts off backup dispatch during manual sync without releasing the task lock', async (t) => {
   const started = Promise.withResolvers(),
     release = Promise.withResolvers()
@@ -148,6 +163,7 @@ test('emergency pause cuts off backup dispatch during manual sync without releas
       inFlight: 1,
       started: 1,
       stopped: 0,
+      failed: 0,
     },
   ])
   const nested = library.action({ action: 'refresh' })
@@ -252,8 +268,25 @@ test('direct sign-in records only a purpose counter even on failure', async () =
       inFlight: 0,
       started: 1,
       stopped: 0,
+      failed: 1,
     },
   ])
+})
+
+test('receipt distinguishes dispatched, unsuccessful and canceled events without recording payloads', async () => {
+  const activity = createNetworkActivity()
+  const args = ['list', 'codex', 'client']
+  await activity.run(...args, 'manual', () => Promise.resolve('ok'))
+  await activity.run(...args, 'background', () => new Response('', { status: 503 }))
+  await assert.rejects(activity.run(...args, 'background', async () => { throw Error('fixture') }))
+  activity.queue(...args, 'manual').cancel()
+  const [latest, manual] = activity.snapshot()
+  assert.equal(latest.initiator, 'background')
+  assert.equal(latest.failed, 2)
+  assert.equal(latest.started, 2)
+  assert.equal(manual.started, 1)
+  assert.equal(manual.stopped, 1)
+  assert.doesNotMatch(JSON.stringify(activity.snapshot()), /fixture/)
 })
 
 test('forced foreground checks keep their initiator distinct from a user refresh', async (t) => {
@@ -317,7 +350,18 @@ test('card checks probe only the selected CLI and do not refresh account lists o
   assert.equal(Object.hasOwn(early.clients.find((c) => c.id === 'codex'), 'canDiscover'), false)
   const eligible = async () => (await (await request('network-activity')).json()).policy.eligibleAccounts
   assert.equal(await eligible(), 1)
+  const policy = async () => (await (await request('network-activity')).json()).policy
+  assert.equal((await policy()).accountScan, 'pending')
+  fail = true
+  assert.equal((await request('clients/refresh', { client: 'codex' })).status, 503)
+  fail = false
+  assert.equal((await request('clients/refresh', { client: 'codex' })).status, 200)
+  assert.equal((await policy()).accountScan, 'partial')
+  assert.equal((await policy()).accountCheckedAt, undefined)
   await request('clients')
+  const complete = await policy()
+  assert.equal(complete.accountScan, 'complete')
+  assert.ok(complete.accountCheckedAt > 0)
   t.mock.method(clients, 'refreshModels', async () => calls.push('all-accounts'))
   calls.length = 0
   const read = async (client) => {
@@ -338,6 +382,12 @@ test('card checks probe only the selected CLI and do not refresh account lists o
   fail = true
   assert.equal((await request('clients/refresh', { client: 'codex' })).status, 503)
   assert.equal(await eligible(), 0)
+  assert.equal((await policy()).accountScan, 'partial')
+  assert.equal((await policy()).accountCheckedAt, complete.accountCheckedAt)
+  await assert.rejects(
+    clients.invoke({ provider: 'codex', prompt: 'test', language: 'en' }),
+    /Refresh this client/,
+  )
   assert.deepEqual(calls.splice(0), [['codex', true, true]])
   fail = false
   await library.action(pause)

@@ -23,7 +23,7 @@ import {
 import { locale, t } from './i18n'
 import { Logo, Modal } from './ui'
 import { useBoardFeed } from './boardFeed'
-import { setHasBoardDraft } from './boardDraftState'
+import { useBoardDraft, writeBoardDraft, type BoardDraft as Draft } from './boardDraftState'
 import { BoardReview } from './BoardReview'
 import { BoardDialog, type BoardDialogState } from './BoardDialog'
 import {
@@ -62,10 +62,7 @@ type Props = {
 }
 const maxLength = 4000
 type Address = { to: string; reply?: Pick<Message, 'from' | 'to' | 'id' | 'at'> }
-type Draft = Address & { text: string; receipt?: { requestId: string; revision: number } }
-// Unsent board messages belong to this tab only, including the recipient and
-// reply identity. Never fall back to a public post if a member disappears.
-const drafts = new Map<string, Draft>()
+
 const quote = (m: Message) => nameOf(m.from) + ' · ' + m.text.slice(0, 160)
 
 function RunInfo({ run, totals }: { run: NonNullable<BoardState['run']>; totals?: BoardState['totals'] }) {
@@ -146,9 +143,8 @@ function ProjectBoard({ folder, choices, disabled, onUse, onDecision, draft, onB
   const [dialog, setDialog] = useState<BoardDialogState>()
   const [review, setReview] = useState(false)
   const [proposed, setProposed] = useState<Address>()
-  const [{ to, text, reply, receipt }, setDraft] = useState<Draft>(
-    () => drafts.get(folder.projectKey) ?? empty,
-  )
+  const [emptyDraft, setAddress] = useState<Draft>(empty)
+  const { to, text, reply, receipt } = useBoardDraft(folder.projectKey) ?? emptyDraft
   const {
     feed,
     query,
@@ -171,10 +167,9 @@ function ProjectBoard({ folder, choices, disabled, onUse, onDecision, draft, onB
     [lang],
   )
   function remember(next: Draft) {
-    if (next.text) drafts.set(folder.projectKey, next)
-    else drafts.delete(folder.projectKey)
-    setHasBoardDraft(drafts.size > 0)
-    setDraft(next)
+    if (!next.text) setAddress(next)
+    else if (emptyDraft.to !== empty.to || emptyDraft.reply) setAddress(empty)
+    writeBoardDraft(folder.projectKey, task?.demo ? { ...next, demo: true } : next)
   }
   // Keep the ID across navigation and retries, never across edited messages.
   // A receipt may be observed on a poll even if the original response was lost.

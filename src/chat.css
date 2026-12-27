@@ -186,13 +186,13 @@ main.page-results {
   border: none;
   font-size: inherit;
 }
-.chat-activity .execution-log {
+.chat-activity :is(.execution-log, .send-receipt) {
   margin: 0;
   min-width: 0;
   font-size: inherit;
 }
 .chat-activity .result-summary:has(details[open]),
-.chat-activity .execution-log[open] {
+.chat-activity :is(.execution-log, .send-receipt)[open] {
   flex-basis: 100%;
 }
 .chat-activity .result-summary .usage-summary:not([open]) {

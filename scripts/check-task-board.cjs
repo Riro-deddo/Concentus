@@ -2,7 +2,7 @@
 // local test doubles. No keys, model subscriptions or third-party network.
 const assert = require('node:assert/strict')
 const { once } = require('node:events')
-const { mkdtemp, rm } = require('node:fs/promises')
+const { mkdtemp, readFile, rm } = require('node:fs/promises')
 const { tmpdir } = require('node:os')
 const { join } = require('node:path')
 const { chromium } = require('playwright-core')
@@ -23,6 +23,24 @@ async function check() {
   const first = 'first independent answer'
   const second = 'second independent answer'
   const finish = Promise.withResolvers()
+  const desktopSecret = 'aa'.repeat(32)
+  const updateRequests = []
+  const ready = {
+    phase: 'ready',
+    current: '1.0.0',
+    canInstall: true,
+    received: 100,
+    release: { version: '1.0.1', size: 100, notes: '' },
+  }
+  const updates = {
+    snapshot: () => ready,
+    request: ({ action }) => {
+      updateRequests.push(action)
+      return ready
+    },
+    installing: () => false,
+    close() {},
+  }
   const app = createApp(
     {
       discover: async () => clients,
@@ -37,7 +55,7 @@ async function check() {
       },
     },
     undefined,
-    { dataDir },
+    { dataDir, desktopSecret, updates },
   )
   let browser
   try {
@@ -58,7 +76,8 @@ async function check() {
       if (['warning', 'error'].includes(m.type())) errors.push(m.text())
     })
     await page.route('**/*', (r) => {
-      if (r.request().url().startsWith(url)) return r.continue()
+      if (r.request().url().startsWith(url))
+        return r.continue({ headers: { ...r.request().headers(), 'x-concentus-desktop': desktopSecret } })
       errors.push('Unexpected external request')
       return r.abort()
     })
@@ -77,6 +96,60 @@ async function check() {
     const recipients = l('.board-send select')
     await page.goto(url)
     await l('.service .on').waitFor({ state: 'attached' })
+    const updatesReady = async () => {
+      await click('.update-notice')
+      await l('.update-panel button.primary').waitFor()
+      assert.equal(await l('.discard-temporary').count(), 0)
+      await page.keyboard.press('Escape')
+      assert.ok(updateRequests.every((action) => action === 'check'))
+    }
+    await updatesReady()
+    // Leave two empty tasks. The first board is now absent from both history
+    // and Undo, and the new board must not inherit its unposted message.
+    const note = 'BOARD_ONLY_UNSENT_MESSAGE'
+    const draftEditor = l('.board-compose textarea')
+    await open()
+    await draftEditor.fill(note)
+    await close()
+    await btn('新建任务').click()
+    await btn('撤销').waitFor()
+    await btn('新建任务').click()
+    await btn('撤销').waitFor({ state: 'detached' })
+    await open()
+    assert.equal(await draftEditor.inputValue(), '')
+    await draftEditor.fill('Second board')
+    await draftEditor.fill('')
+    await close()
+    assert.equal(await l('.history-entry').count(), 0)
+    const item = l('.pending-item').filter({ hasText: '任务留言' })
+    await click('.pending-work-link')
+    await item.waitFor()
+    assert.ok(!(await l('.pending-center').innerText()).includes(note))
+    await item.locator('.pending-heading .pending-return').click()
+    await l('.task-board .ws-board').waitFor()
+    assert.equal(await draftEditor.inputValue(), note)
+    assert.equal(await l('.board-body').count(), 0)
+    await close()
+    await click('.update-notice')
+    await l('.update-panel .discard-temporary').waitFor()
+    await click('.update-panel .open-pending')
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      item.locator('.pending-export').click(),
+    ])
+    assert.ok((await readFile(await download.path(), 'utf8')).includes(note))
+    await item.locator('.pending-discard').click()
+    await item.locator('.pending-confirm .outline').click()
+    await item.locator('.pending-discard').click()
+    await item.locator('.pending-confirm-discard').click()
+    await item.waitFor({ state: 'detached' })
+    await page.keyboard.press('Escape')
+    await l('.pending-work-link').waitFor({ state: 'detached' })
+    assert.ok(!(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).includes(note))
+    await updatesReady()
+    assert.deepEqual(questions, [])
+    assert.deepEqual(discussions, [])
+    console.log('PASS an orphaned task board draft can be resumed, exported or discarded before restart')
     for (const mode of ['单模型', '并行协作', '模型接力', '并行对比']) {
       await l('.mode-switch button').filter({ hasText: mode }).click()
       await open()

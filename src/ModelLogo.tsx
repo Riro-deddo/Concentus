@@ -3,6 +3,7 @@ import { createContext, useContext, useEffect, useState } from 'react'
 import { publisherKey, type ModelIdentity } from '../shared/publisher.mjs'
 import { api, type Provider } from './data'
 import { Logo } from './ui'
+import launcherIcons from 'virtual:launcher-icons'
 
 type Icons = (typeof import('virtual:publisher-icons'))['default']
 let loaded: Icons | undefined
@@ -60,10 +61,13 @@ export function usePublisherImages(revision?: string) {
 export function ModelLogo({ model }: Props) {
   const [failed, setFailed] = useState('')
   const key = publisherKey(model)
-  const icon = useIcons(!!key)?.get(key)
+  const providerOnly = !model.router && !model.model && !model.slug && model.provider
+  const initialIcon = launcherIcons.get(key)
+  const icons = useIcons(!!key && !providerOnly && !initialIcon)
+  const icon = initialIcon ?? icons?.get(key)
   const cached = useContext(PublisherImages).get(key)
   const src = icon?.src || cached?.src
-  if (!model.router && !model.model && !model.slug && model.provider) return <Logo id={model.provider} />
+  if (providerOnly) return <Logo id={providerOnly} />
   if (src && failed !== src) {
     return (
       <img

@@ -27,10 +27,12 @@ function validateMembers({ steps, team }) {
     fail('请选择参与模型及分工。', 'Choose the participating models and their roles.')
 }
 
-function participants({ steps }, clients) {
-  // Check the entire team against a single fresh snapshot before the first paid call.
+function participants({ steps }, clients, reviewerOnly) {
+  // The retained plan has already been bound to this exact lineup and its
+  // permissions. Only the reviewer is called again, at the original index.
   const allowed = new Map(workspaceChoices(clients).map((step) => [step.provider + '|' + step.model, step]))
-  return steps.map((requested) => {
+  return steps.map((requested, index) => {
+    if (reviewerOnly !== undefined && index !== reviewerOnly) return requested
     const { provider, model } = requested ?? {}
     if (typeof provider !== 'string' || typeof model !== 'string')
       fail('模型选择无效。', 'Invalid model selection.')
@@ -349,8 +351,8 @@ export async function runModels(
   prepared = prepareWorkspace(body, files, timings),
   { retained, beforeReview } = {},
 ) {
-  const steps = participants(body, await clients.discover())
   const { team, language, speed } = body
+  const steps = participants(body, await clients.discover(), retained ? team.reviewer : undefined)
   const { policy, route, calls, check } = prepared
   const stop = new AbortController()
   const combined = AbortSignal.any([signal, stop.signal])

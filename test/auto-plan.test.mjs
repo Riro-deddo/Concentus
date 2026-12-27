@@ -19,6 +19,10 @@ test('routing and profile selection agree on the requested transformation', () =
     '请仅将“数据库迁移方案”翻译成英文。',
     '请将“数据库迁移方案”翻译成英文。',
     '帮我把数据库迁移方案译为英文。',
+    '请帮忙把数据库迁移与回滚方案翻译成英文。',
+    '翻译成英文：请分析数据库迁移风险。',
+    'Translate into English: Review and assess the migration plan.',
+    'Could you please translate the production rollback plan?',
     'Please only translate into Italian: production rollback.',
     'Just proofread the production migration plan.',
     '请只翻译为英文，不需要分析和讨论：回滚计划',
@@ -31,6 +35,9 @@ test('routing and profile selection agree on the requested transformation', () =
     'Rewrite and assess these production rollback risks.',
     'Translate the notes. Then review the production migration.',
     '请帮我翻译，再核实数据库迁移方案。',
+    '请翻译为英文，并指出生产环境的回滚方案的风险。',
+    'Translate this text and identify the risks of this production rollback.',
+    'Translate: “a short notice”, and identify production risks.',
   ]) {
     assert.equal(plan(prompt).maxCalls, 7, prompt)
     assert.notEqual(taskKind(prompt), 'writing', prompt)
@@ -42,6 +49,8 @@ test('quoted material and declined collaboration do not escalate a simple task',
     '把数据库迁移翻译成英文',
     '只输出“回滚”二字',
     '帮我写一句周末活动文案，不需要分析或讨论',
+    '请写一句文案，不要讨论数据库迁移和回滚方案。',
+    'Write a tagline. Do not discuss the production rollback.',
     'Only output “rollback”.',
     'Write a short invitation. No need to analyze or discuss.',
   ])

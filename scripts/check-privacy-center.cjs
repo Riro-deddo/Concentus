@@ -52,6 +52,28 @@ async function permissions(browser, locale) {
     assert.equal(await panel.locator('[data-permission]').count(), 3)
     assert.match(await panel.locator('strong').innerText(), zh ? /未生效/ : /inactive/)
     assert.equal(await l('.service .on').count(), 0)
+    await library.action({ action: 'settings', auto: false, accounts: true, icons: true })
+    await clients.activity.run('list', 'codex', 'client', 'background', async () => [])
+    await clients.activity.run(
+      'list',
+      'codex',
+      'client',
+      'background',
+      async () => new Response('', { status: 503 }),
+    )
+    clients.activity.queue('list', 'codex', 'client', 'manual').cancel()
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    const accounts = panel.locator('[data-permission=accounts]')
+    await accounts.filter({ hasText: zh ? /首次扫描中/ : /First scan pending/ }).waitFor()
+    assert.doesNotMatch(await accounts.innerText(), /无可同步账号|No eligible accounts/)
+    assert.match(await accounts.innerText(), zh ? /最近发起方 · 后台/ : /Last activity · Background/)
+    await accounts.locator('[data-sync-receipt] summary').click()
+    const receipt = await accounts.locator('[data-sync-receipt]').innerText()
+    assert.match(receipt, zh ? /最近入队 · 用户操作/ : /Last queued · User action/)
+    assert.match(receipt, zh ? /最近结束 · 后台 · 失败/ : /Last finished · Background · Failed/)
+    assert.match(receipt, zh ? /启动前取消 1/ : /Canceled before start 1/)
+    assert.match(receipt, zh ? /正常结束 1/ : /Completed 1/)
+    assert.match(receipt, zh ? /失败 1/ : /Failed 1/)
     await l('.pause-all').click()
     await panel
       .locator('strong')
@@ -194,7 +216,9 @@ async function verify(browser, locale) {
     await l('.service .on').waitFor({ state: 'attached' })
     if (!zh) await page.setViewportSize({ width: 1200, height: 800 })
     await open()
-    await l('[data-permission=accounts]').filter({ hasText: zh ? /无可同步账号/ : /No eligible accounts/ }).waitFor()
+    await l('[data-permission=accounts]')
+      .filter({ hasText: zh ? /无可同步账号/ : /No eligible accounts/ })
+      .waitFor()
     const select = l('.privacy-center select')
     await select.selectOption('deepseek')
     const scanner = l('.privacy-center textarea')
@@ -297,7 +321,9 @@ async function verify(browser, locale) {
     await l('.network-pause [role=status]')
       .filter({ hasText: zh ? /已开启/ : /enabled/ })
       .waitFor()
-    await l('[data-permission=accounts]').filter({ hasText: zh ? /无可同步账号/ : /No eligible accounts/ }).waitFor()
+    await l('[data-permission=accounts]')
+      .filter({ hasText: zh ? /无可同步账号/ : /No eligible accounts/ })
+      .waitFor()
     await l('.network-pause button').click()
     await l('.network-pause [role=status]')
       .filter({ hasText: zh ? /已暂停/ : /paused/ })

@@ -455,21 +455,25 @@ async function ask(clients, session, body, signal, emit, resources, timings, com
   const auto =
     mode === 'auto' &&
     plan.changes.every(({ before, after }) => after !== null && (!before?.trim() || !!after.trim()))
+  let completed
   if (auto) {
     if ((await identity(session.root)) !== session.projectKey) expired()
     await commit(edit.changes, 'auto', signal, () => checkInputs(session.root, inputs))
-    session.undo = { ...edit, ...scope, stats, summary: plan.summary, activity: activity() }
-  } else
+    completed = activity()
+    session.undo = { ...edit, ...scope, stats, summary: plan.summary, activity: completed }
+  } else {
+    completed = activity()
     session.pending = {
       ...edit,
       inputs,
       summary: plan.summary,
       ...scope,
-      activity: activity(),
+      activity: completed,
       ...accounting,
       stats,
     }
-  return { ...plan, token, ...activity(), status: auto ? 'applied' : 'pending' }
+  }
+  return { ...plan, token, ...completed, status: auto ? 'applied' : 'pending' }
 }
 
 const lifetime = 2 * 60 * 60 * 1000
@@ -577,9 +581,9 @@ export function createWorkspace(clients, resources, dataDir, { canPark = !!dataD
       // Retrying the same save must not create another independently restorable copy.
       if (session.pending.archiveTicket) return { ticket: session.pending.archiveTicket }
       // A successful check only covers this particular in-memory review.
-      const saved = { ...session.pending }
-      // Per-model responses are only for recovery in this live session.
-      delete saved.activity
+      const { activity, ...saved } = session.pending
+      // Keep only the counters. Per-model responses never enter the archive.
+      if (activity) saved.activity = { durationMs: activity.durationMs, usage: activity.usage }
       if (saved.verification) saved.verification = { status: 'interrupted', plan: saved.verification.plan }
       const ticket = await saveReview(dataDir, session.projectKey, saved)
       session.pending.archiveTicket = ticket
@@ -648,7 +652,8 @@ export function createWorkspace(clients, resources, dataDir, { canPark = !!dataD
                 stats: edit.stats,
                 summary: edit.summary,
                 budget: edit.budget,
-                durationMs: 0,
+                cumulative: edit.cumulative,
+                durationMs: null,
                 reports: [],
                 ...edit.activity,
               },
@@ -706,10 +711,11 @@ export function createWorkspace(clients, resources, dataDir, { canPark = !!dataD
           token: proposal.token,
           stats: proposal.stats,
           budget: proposal.budget,
+          cumulative: proposal.cumulative,
           verification: verificationSummary(proposal),
           verificationPlan: proposal.verification?.plan,
           reports: [],
-          durationMs: 0,
+          durationMs: null,
           ...proposal.activity,
         },
       }
@@ -765,8 +771,8 @@ export function createWorkspace(clients, resources, dataDir, { canPark = !!dataD
           if (session.pending.inputs.length) await checkInputs(root, session.pending.inputs)
           await checkVerification(session, body, identity)
         })
-        const { stats, summary, context, limits, paths, activity, budget } = session.pending
-        session.undo = { token, changes, stats, summary, context, limits, paths, activity, budget }
+        const { stats, summary, context, limits, paths, activity, budget, cumulative } = session.pending
+        session.undo = { token, changes, stats, summary, context, limits, paths, activity, budget, cumulative }
       }
       session.pending = undefined
       return { ok: true }

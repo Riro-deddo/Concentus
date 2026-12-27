@@ -2,7 +2,7 @@ import type { Client } from './data'
 
 const ids = ['codex', 'agy', 'claude', 'qwencli', 'gemini', 'ollama'] as const
 type Reason = 'manual' | 'return' | 'normal' | 'change'
-type Outcome = 'running' | 'applied' | 'stale' | 'failed'
+type Outcome = 'running' | 'applied' | 'partial' | 'stale' | 'failed'
 type Issue = 'unavailable' | 'unknown' | 'timeout'
 type Result = {
   id: (typeof ids)[number]
@@ -13,16 +13,50 @@ type Result = {
   retryCause?: Issue
 }
 type Scan = { id: number; reason: Reason; outcome: Outcome; elapsedMs: number; clients: Result[] }
-export type LastScan = { at?: number; clients: Pick<Result, 'id' | 'status'>[] }
-export function lastScan(rows: Client[]): LastScan {
+export type LastScan = {
+  clients: { id: Result['id']; status?: Result['status']; at?: number }[]
+  partial?: boolean
+}
+// Only the ID survives a failed check. A stale account list or login status
+// must never become an executable route, even when a progress event arrived.
+export function incompleteClients(list: Client[], failed: unknown, times?: Record<string, number>): Client[] {
+  const rows = [...list]
+  for (const id of ids) {
+    const index = rows.findIndex((row) => row.id === id)
+    const lastChecked = times?.[id] ?? rows[index]?.lastChecked
+    if (Array.isArray(failed) && failed.includes(id)) {
+      rows[index < 0 ? rows.length : index] = {
+        id,
+        name: id,
+        status: 'missing',
+        models: [],
+        detail: '',
+        scanIncomplete: true,
+        lastChecked,
+      }
+    } else if (index >= 0 && lastChecked) rows[index] = { ...rows[index], lastChecked }
+  }
+  return rows
+}
+export function lastScan(rows: Client[], previous: LastScan): LastScan {
   return {
-    at: Date.now(),
     clients: ids.flatMap((id) => {
-      const status = rows.find((c) => c.id === id)?.status
+      const row = rows.find((c) => c.id === id)
+      if (row?.scanIncomplete)
+        return [previous.clients.find((c) => c.id === id) ?? { id, at: row.lastChecked }]
+      const status = row?.status
       return status === 'ready' || status === 'login' || status === 'installed' || status === 'missing'
-        ? [{ id, status }]
+        ? [{ id, status, at: row?.lastChecked ?? Date.now() }]
         : []
     }),
+  }
+}
+export function partialScan(previous: LastScan, failed: Client['id'][]): LastScan {
+  return {
+    partial: true,
+    clients: ids
+      .filter((id) => failed.includes(id))
+      .map((id) => previous.clients.find((item) => item.id === id) ?? { id }),
   }
 }
 const history: Scan[] = []
@@ -55,7 +89,7 @@ export function startScan(id: number, reason: Reason) {
       status,
       attempts: live ? (row.probeAttempts === 2 ? 2 : 1) : 0,
       elapsedMs: live ? duration(row.probeMs ?? performance.now() - start) : 0,
-      issue: issue(row.probeReason),
+      issue: row.scanIncomplete ? 'unavailable' : issue(row.probeReason),
       retryCause: live ? issue(row.previousProbe) : undefined,
     }
     const i = trace.clients.findIndex((c) => c.id === id)

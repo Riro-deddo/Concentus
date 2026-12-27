@@ -7,6 +7,119 @@ const { join } = require('node:path')
 const { tmpdir } = require('node:os')
 const { chromium } = require('playwright-core')
 
+async function pendingAnswer(browser, url, desktopSecret, follow) {
+  const page = await browser.newPage({
+    locale: follow ? 'en-US' : 'zh-CN',
+    reducedMotion: 'reduce',
+    serviceWorkers: 'block',
+    viewport: { width: 1366, height: 820 },
+  })
+  const errors = []
+  const t = (zh, en) => (follow ? en : zh)
+  const l = (selector) => page.locator(selector)
+  const click = (name) => page.getByRole('button', { name, exact: true }).first().click()
+  const answer = l('.pending-item').filter({ hasText: t('临时回答', 'Temporary answer') })
+  const draft = l('.pending-item').filter({ hasText: t('临时追问', 'Temporary follow-up') })
+  const reply = l('.follow-up textarea')
+  const send = async (text) => {
+    await l('.composer textarea').fill(text)
+    await l('.send-task').click()
+    await l('dialog[open] .confirm-actions button.primary').click()
+    await l('.chat-latest .chat-activity .tools').waitFor()
+    await reply.waitFor()
+  }
+  const ordinary = async () => {
+    await l('.history-entry > button:first-child').first().click()
+    await l('.chat-latest .user-message').filter({ hasText: 'Regular history marker' }).waitFor()
+    await l('.chat-latest .turn-response').filter({ hasText: 'Regular answer only' }).waitFor()
+    assert.equal(await l('.history-entry').count(), 1)
+  }
+  const pending = async () => {
+    await l('.update-notice').click()
+    await l('.update-panel .discard-temporary').waitFor()
+    await l('.update-panel .open-pending').click()
+    await answer.waitFor()
+  }
+  page.setDefaultTimeout(10000)
+  page.on('pageerror', (error) => errors.push(error.message))
+  await page.route('**/*', (route) =>
+    route.request().url().startsWith(url)
+      ? route.continue({ headers: { ...route.request().headers(), 'x-concentus-desktop': desktopSecret } })
+      : route.abort(),
+  )
+  try {
+    await page.goto(url)
+    await l('.service .on').waitFor({ state: 'attached' })
+    await click(t('单模型', 'Single'))
+    await send('Regular history marker')
+    await click(t('新建任务', 'New task'))
+    // Clear the optional Undo slot so only the temporary turn can block the restart.
+    if (await l('.pending-work-link').count()) await click(t('新建任务', 'New task'))
+    await l('button.temporary-toggle').click()
+    await send('Private temporary question')
+    const note = follow ? 'Private follow-up marker' : ''
+    if (follow) await reply.fill(note)
+    await ordinary()
+    await l('.pending-work-link').click()
+    await answer.waitFor()
+    assert.equal(await draft.count(), follow ? 1 : 0)
+    assert.doesNotMatch(await l('.pending-center').innerText(), /Private |Temporary result only/)
+    await (follow ? draft : answer).locator('.pending-heading .pending-return').click()
+    await l('.chat-latest .user-message').filter({ hasText: 'Private temporary question' }).waitFor()
+    await l('.chat-latest .turn-response').filter({ hasText: 'Temporary result only' }).waitFor()
+    assert.equal(await reply.inputValue(), note)
+    await ordinary()
+    await pending()
+    if (follow) {
+      const [file] = await Promise.all([
+        page.waitForEvent('download'),
+        draft.locator('.pending-export').click(),
+      ])
+      const text = await readFile(await file.path(), 'utf8')
+      assert.ok(text.includes(note))
+      assert.doesNotMatch(text, /Private temporary question|Temporary result only/)
+      await draft.locator('.pending-discard').click()
+      await draft.locator('.pending-confirm-discard').click()
+      await draft.waitFor({ state: 'detached' })
+      await answer.locator('.pending-return').click()
+      await l('.chat-latest .user-message').filter({ hasText: 'Private temporary question' }).waitFor()
+      assert.equal(await reply.inputValue(), '')
+      await ordinary()
+      await pending()
+    }
+    const [file] = await Promise.all([
+      page.waitForEvent('download'),
+      answer.locator('.pending-export').click(),
+    ])
+    const text = await readFile(await file.path(), 'utf8')
+    assert.match(text, /Temporary result only/)
+    assert.doesNotMatch(text, /Private |Regular history marker/)
+    await answer.locator('.pending-discard').click()
+    await answer.locator('.pending-confirm .outline').click()
+    await answer.locator('.pending-discard').click()
+    await answer.locator('.pending-confirm-discard').click()
+    await answer.waitFor({ state: 'detached' })
+    await page.keyboard.press('Escape')
+    await l('.pending-work-link').waitFor({ state: 'detached' })
+    await l('.update-notice').click()
+    await l('.update-panel button.primary').waitFor()
+    assert.equal(await l('.update-panel .discard-temporary').count(), 0)
+    assert.equal(await l('.update-panel .export-temporary').count(), 0)
+    assert.doesNotMatch(
+      await page.evaluate(() => JSON.stringify([localStorage, sessionStorage])),
+      /Private temporary question|Private follow-up marker|Temporary result only/,
+    )
+    await page.reload()
+    await l('.service .on').waitFor({ state: 'attached' })
+    await ordinary()
+    assert.equal(await l('.pending-work-link').count(), 0)
+    assert.deepEqual(errors, [])
+    console.log('PASS temporary answer navigation, export, discard and restart guard, follow-up =', follow)
+  } finally {
+    await page.close()
+  }
+}
+
 async function check() {
   const { createApp } = await import('../server/http.mjs')
   const dataDir = await mkdtemp(join(tmpdir(), 'Concentus update UI '))
@@ -21,6 +134,7 @@ async function check() {
   }
   const ready = { ...offer, phase: 'ready', received: offer.release.size }
   let state = offer
+  let readyOnCheck = false
   const requests = []
   const updates = {
     installing: () => false,
@@ -31,7 +145,7 @@ async function check() {
       if (body.action === 'discard')
         return (state = { ...state, phase: 'available', clearing: true, error: undefined })
       if (body.action === 'download') return (state = { ...offer, phase: 'downloading' })
-      if (body.action === 'check') return (state = { ...ready, phase: 'checking' })
+      if (body.action === 'check') return (state = readyOnCheck ? ready : { ...ready, phase: 'checking' })
       if (body.action === 'install') return (state = { ...ready, phase: 'installing' })
       return state
     },
@@ -46,10 +160,10 @@ async function check() {
   const app = createApp(
     {
       discover: async () => [{ id: 'codex', status: 'ready', models: [], verifiedModels: [], detail: '' }],
-      invoke: async () => {
+      invoke: async ({ prompt }) => {
         began()
         await waiting
-        return 'Temporary result only'
+        return prompt === 'Regular history marker' ? 'Regular answer only' : 'Temporary result only'
       },
     },
     undefined,
@@ -385,6 +499,12 @@ async function check() {
     console.log(
       'PASS temporary draft and reply pause restart until explicit approval, export remains user-initiated',
     )
+    await fresh.close()
+    state = ready
+    readyOnCheck = true
+    requests.length = 0
+    for (const follow of [true, false]) await pendingAnswer(browser, url, desktopSecret, follow)
+    assert.ok(requests.every(({ action }) => action === 'check'))
     assert.deepEqual(errors, [])
     console.log(
       'PASS desktop UI cleanup, skip confirmation, offline progress, reconnection and restart consent',

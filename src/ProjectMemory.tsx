@@ -22,6 +22,7 @@ export type TaskStats = Omit<ProjectProgress, 'time' | 'status' | 'restoredAt'>
 export function useProjectMemory(projectKey: string | undefined, recipients: readonly unknown[]) {
   const [record, setRecord] = useState<ProjectRecord>({ notes: '' })
   const [draft, setDraft] = useState<Draft>()
+  const [folded, fold] = useState(false)
   const [issue, setIssue] = useState<'read' | 'save' | 'stale' | 'private'>()
   const [checking, setChecking] = useState(false)
   const sequence = useRef(0)
@@ -142,6 +143,8 @@ export function useProjectMemory(projectKey: string | undefined, recipients: rea
   }
 
   function open(summary?: string) {
+    fold(false)
+    if (draft && draft.notes !== draft.previous) return
     if (issue === 'stale') setIssue(undefined)
     const previous = record.notes
     edit({ previous, notes: summary ? summaryDraft(previous, summary) : previous, excerpt: !!summary })
@@ -151,6 +154,8 @@ export function useProjectMemory(projectKey: string | undefined, recipients: rea
     record,
     draft,
     edit,
+    folded,
+    fold,
     issue,
     shared,
     share: (checked: boolean) => approve(checked ? recipients : undefined),
@@ -285,7 +290,7 @@ export function ProjectMemory({ memory, locked, pending, count, reuse }: Props) 
         </div>
       )}
       {!draft && warning}
-      {draft && (
+      {draft && !memory.folded && (
         <Modal title={title} close={close}>
           <div className="ws-memory-editor">
             {clearing ? (
@@ -402,8 +407,17 @@ export function ProjectMemory({ memory, locked, pending, count, reuse }: Props) 
                       {t('清除记忆', 'Clear memory')}
                     </button>
                   )}
+                  {draft.notes !== draft.previous && (
+                    <button
+                      className="outline ws-memory-fold"
+                      disabled={memory.checking}
+                      onClick={() => memory.fold(true)}
+                    >
+                      {t('稍后继续', 'Continue later')}
+                    </button>
+                  )}
                   <button className="outline ws-memory-cancel" onClick={close}>
-                    {t('取消', 'Cancel')}
+                    {draft.notes !== draft.previous ? t('放弃修改', 'Discard changes') : t('取消', 'Cancel')}
                   </button>
                   <button
                     className="primary ws-memory-save"

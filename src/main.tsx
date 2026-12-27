@@ -1,6 +1,7 @@
 import { routingContext } from './modelProfiles'
 import { useExportScope } from './ExportScope'
-import { useHasBoardDraft } from './boardDraftState'
+import { useBoardDrafts, readBoardDraft, writeBoardDraft } from './boardDraftState'
+import type { WorkspaceWork, WorkItem } from './pendingWork'
 import { autoPlan, pickLead } from '../shared/auto-plan.mjs'
 import { language, systemText, t, useLanguage, languageReady } from './i18n'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -8,7 +9,9 @@ import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import {
   fetchClients,
+  incompleteClients,
   lastScan,
+  partialScan,
   ScanFailed,
   startScan,
   UnsupportedRefresh,
@@ -119,6 +122,7 @@ const BudgetReport = onDemand(() => import('./BudgetControls').then((m) => m.Bud
 const RelayLimitPreview = onDemand(() => import('./BudgetControls').then((m) => m.RelayLimitPreview))
 const Materials = onDemand(() => import('./Materials').then((m) => m.default))
 const TaskBoard = onDemand(() => import('./TaskBoard').then((m) => m.default))
+const PendingWork = onDemand(() => import('./PendingWorkPanel').then((m) => m.default))
 const Connections = onDemand(() => import('./Connections').then((m) => m.Connections))
 const Workspace = onDemand(() => import('./Workspace').then((m) => m.default))
 const Guide = onDemand(() => import('./Guide').then((m) => m.Guide))
@@ -212,9 +216,12 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   const [visitedWorkspace, setVisitedWorkspace] = useState(reviewOpen)
   const [workspaceBusy, setWorkspaceBusy] = useState(false)
   const [workspacePending, setWorkspacePending] = useState(false)
-  const [workspaceDraft, setWorkspaceDraft] = useState(false)
+  const [workspaceDraft, setWorkspaceDraft] = useState<WorkspaceWork>()
   const [pendingFollowUp, setPendingFollowUp] = useState(false)
-  const boardDraftOpen = useHasBoardDraft()
+  const boardKeys = useBoardDrafts()
+  const [pendingOpen, setPendingOpen] = useState(false)
+  const [previousBoard, setPreviousBoard] = useState<string>()
+  const [temporaryRuns, setTemporaryRuns] = useState<Run[]>([])
   const [entry, setEntry] = useState<{ id: string; prompt: string; pick: boolean; decision?: boolean }>()
   const [projectFiles, setProjectFiles] = useState<{
     files: File[]
@@ -286,7 +293,10 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   const [, syncDraftState] = useState(0)
   useEffect(() => {
     const cleared = () => {
-      followDrafts.current.clear()
+      // Changing the storage preference must never discard private, memory-only work.
+      for (const id of followDrafts.current.keys())
+        if (!transient.current.has(id)) followDrafts.current.delete(id)
+      syncDraftState((n) => n + 1)
       savedRevision.current = revisionDraft.current
     }
     window.addEventListener('concentus:drafts-cleared', cleared)
@@ -568,11 +578,20 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
           target,
         )
         if (ticket !== scan.current) return trace.finish('stale')
-        for (const row of data.clients) if (!target || row.id === target) trace.record(row)
-        trace.finish('applied')
+        const scanned = incompleteClients(data.clients, data.failedClients, data.scanTimes)
+        for (const row of scanned) if (!target || row.id === target) trace.record(row)
+        const failed = scanned.filter((row) => row.scanIncomplete)
+        trace.finish(failed.length ? 'partial' : 'applied')
         canForceRefresh.current = !!data.revision
-        lastSuccessful.current = lastScan(data.clients)
-        setFailedScan(undefined)
+        lastSuccessful.current = lastScan(scanned, lastSuccessful.current)
+        setFailedScan(
+          failed.length
+            ? partialScan(
+                lastSuccessful.current,
+                failed.map((row) => row.id),
+              )
+            : undefined,
+        )
         revision.current = data.revision
         setDesktop(data.desktop === true)
         setDesktopUpdates(data.desktop === true && data.desktopUpdates === true)
@@ -599,12 +618,17 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         setSupportsBlind(data.blindReview === true)
         setAdaptive(data.adaptiveDiscussion === true)
         setEnglishService(data.languages?.includes('en') === true)
-        const list = [...data.clients, ...webClients]
+        const list = [...scanned, ...webClients]
         setClients(list)
         if (catalogTicket === catalogRead.current) setCatalog(data.catalog)
         setLogin(data.canLogin)
         setOnline(true)
-        if (manual && !force)
+        if (manual && failed.length)
+          notify(
+            t('部分扫描未完成，可单独重试 · ', 'Partial scan. Retry individually · ') +
+              failed.map((c) => sources[c.id].name).join(', '),
+          )
+        else if (manual && !force)
           notify(
             t(
               '仅重新读取列表，服务尚未确认支持强制刷新。',
@@ -668,6 +692,17 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         // Previous rows are diagnostic hints only, never valid execution routes.
         setPrivacyRevision('')
         setOnline(reachable)
+        if (target && reachable) {
+          const previous = lastSuccessful.current
+          setFailedScan((old) =>
+            partialScan(previous, [target, ...(old?.partial ? old.clients.map((row) => row.id) : [])]),
+          )
+          setClients((old) => incompleteClients(old, [target]))
+          notify(
+            sources[target].name + t(' 未能刷新，请单独重试。', ' could not be checked. Retry this client.'),
+          )
+          return
+        }
         setFailedScan(lastSuccessful.current)
         setWatching(false)
         revision.current = undefined
@@ -877,8 +912,11 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
   }
   function draftFromRun(run: Run): Draft {
     const slots =
-      run.autoPool?.map((s) => ({ ...slot(s.provider, s.model), policy: s.policy, budget: s.budget })) ??
-      run.steps.map((s) => slot(s.provider, s.model, s.instruction))
+      (run.automatic ? run.autoPool : undefined)?.map((s) => ({
+        ...slot(s.provider, s.model),
+        policy: s.policy,
+        budget: s.budget,
+      })) ?? run.steps.map((s) => slot(s.provider, s.model, s.instruction))
     const selected = slots.map((s) => s.id)
     return {
       prompt: question(run),
@@ -1119,13 +1157,29 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       }
     }
     // Candidate routes stay local. The request above contains only approved participants.
-    const pool = source
-      ? source.autoPool
-      : spec.automatic && reviewed.current
-        ? autoPool(reviewed.current.draft)
-        : undefined
+    const pool = spec.automatic
+      ? source
+        ? source.autoPool
+        : reviewed.current && autoPool(reviewed.current.draft)
+      : undefined
+    // A standalone review retry has one recipient. Keep its correction request
+    // on the wire and the original question in the conversation and history.
+    const reviewRetry =
+      source?.automatic &&
+      source.mode === 'single' &&
+      source.steps.length === 2 &&
+      !spec.automatic &&
+      spec.mode === 'single' &&
+      spec.steps.length === 1 &&
+      spec.steps[0].provider === source.steps[1].provider &&
+      spec.steps[0].model === source.steps[1].model
     let task: Run = {
       ...base,
+      ...(reviewRetry && {
+        prompt: source.prompt,
+        correctionChecks: source.correctionChecks,
+        reviewInput: spec.prompt === source.prompt ? 'original' : 'guided',
+      }),
       ...(pool && { autoPool: pool }),
       ...(source && { prior: continuationTotals(source) }),
       ...(thread && { thread: followId ? { ...thread, parentId: followId } : thread }),
@@ -1362,6 +1416,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         task = {
           ...task,
           correctionChecks: execution.checkAnswer(spec.prompt, first.output ?? '').failed,
+          reviewInput: correction.prompt === spec.prompt ? 'original' : 'guided',
           steps: [...task.steps, ...correction.steps],
           results: [first, { status: 'waiting' }],
         }
@@ -1405,6 +1460,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       setReplies({})
       await writing
       task = ephemeral ? taskSnapshot(task) : await protect(taskSnapshot(task))
+      execution.recordDispatch(task)
       const recorded = await checkpoint(task)
       controller.current = null
       if (recorded && !ephemeral) setHistory(recorded)
@@ -1426,6 +1482,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
         }
       }
       if (ephemeral) {
+        setTemporaryRuns((old) => [...old, task])
         if (followId) followDrafts.current.delete(followId)
         else if (submitted === revisionDraft.current) {
           unsent.current = false
@@ -1927,7 +1984,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
     checkedSpec?.tokenLimit && checkedSpec.limits?.outputTokens
       ? { ...checkedSpec, tokenLimit: Math.min(checkedSpec.tokenLimit, checkedSpec.limits.outputTokens) }
       : checkedSpec
-  const budgetPlan = useBudgetPlan(budgetSupported ? cappedSpec : null)
+  const budgetPlan = useBudgetPlan(budgetSupported ? cappedSpec : null, retry?.source.apiCalls)
   const offlineRoutes =
     retry && checkedSpec && !checkedSpec.demo
       ? budgetSteps(checkedSpec).filter(
@@ -2156,8 +2213,194 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       ),
     )
   }
+  const items: WorkItem[] = []
+  const disabled = !!(active || workspaceBusy || boardBusy)
+  const ordinaryFollow = [...followDrafts.current].filter(
+    ([id, d]) => !transient.current.has(id) && hasContent(d),
+  )
+  const liveTemporary = temporaryRuns.find((x) => current?.id === x.id) ?? temporaryRuns.at(-1)
+  const composing = !!(temporary || unsent.current) && hasContent(draft)
+  const queuedUndo = undo && hasContent(undo.draft)
+  const activeInput = Object.values(draftReplies).some((text) => text.trim())
+  const previousRun = activeInput && active
+  function go(page: View) {
+    nav(page)
+  }
+  if (composing)
+    items.push({
+      key: 'compose',
+      label: temporary ? t('临时输入', 'Temporary input') : t('新建任务草稿', 'Task draft'),
+      open: () => go('compose'),
+      text: () => draft.prompt,
+      disabled,
+      discard: () => {
+        patch({
+          prompt: '',
+          materials: undefined,
+          turns: undefined,
+          answerSelection: undefined,
+          shareAnswers: undefined,
+          slots: draft.slots.map((s) => ({ ...s, instruction: '' })),
+        })
+        if (!temporary) releaseDraft('compose')
+      },
+    })
+  if (undo && queuedUndo && !composing)
+    items.push({
+      key: 'undo',
+      label: t('可撤销的草稿', 'Previous draft'),
+      text: () => undo.draft.prompt,
+      disabled,
+      open: undoTask,
+      discard: () => {
+        setUndo(undefined)
+        setMessage('')
+      },
+    })
+  if (unsaved)
+    items.push({
+      key: 'unsaved:' + unsaved.id,
+      label: t('未保存的回答', 'Unsaved result'),
+      run: unsaved,
+      disabled,
+      open: () => void openRun(unsaved),
+      discard: () => askDiscardAnswer(true),
+    })
+  if (previousRun)
+    items.push({ key: 'manual', label: t('待回填回复', 'Manual reply'), open: () => go('results') })
+  for (const run of temporaryRuns) {
+    items.push({
+      key: 'temporary:' + run.id,
+      label: t('临时回答', 'Temporary answer'),
+      run,
+      disabled,
+      open: () => void openRun(run),
+      discard: () => {
+        forgetFollowUp(run.id)
+        runRooms.current.delete(run.id)
+        transient.current.delete(run.id)
+        setTemporaryRuns((list) => list.filter((r) => r.id !== run.id))
+        if (current?.id === run.id) {
+          setCurrent(null)
+          if (view === 'results') go('compose')
+        }
+      },
+    })
+  }
+  const followItems = ordinaryFollow.slice()
+  for (const [id, entry] of followDrafts.current)
+    if (transient.current.has(id) && hasContent(entry)) followItems.push([id, entry])
+  if (pendingFollowUp && current && !followItems.some(([id]) => id === current.id)) {
+    const pending = followUpDraft(current)
+    if (pending.prompt || pending.materials?.length) followItems.push([current.id, pending])
+  }
+  for (const [id, entry] of followItems) {
+    const run = temporaryRuns.find((r) => r.id === id) ?? history.find((r) => r.id === id)
+    if (!run) continue
+    items.push({
+      key: 'follow:' + id,
+      label: transient.current.has(id)
+        ? t('临时追问', 'Temporary follow-up')
+        : t('追问草稿', 'Follow-up draft'),
+      open: () => void openRun(run),
+      disabled,
+      text: () => followDrafts.current.get(id)?.prompt ?? entry.prompt,
+      discard: () => {
+        forgetFollowUp(id, !transient.current.has(id))
+        if (current?.id === id) setFollowRefresh((v) => v + 1)
+        syncDraftState((n) => n + 1)
+      },
+    })
+  }
+  if (workspacePending)
+    items.push({
+      key: 'proposal',
+      label: t('工作区待审方案', 'Workspace review'),
+      open: () => go('workspace'),
+    })
+  if (workspaceDraft)
+    for (const type of ['task', 'memory'] as const) {
+      if (!workspaceDraft[type]) continue
+      items.push({
+        key: 'workspace:' + type,
+        label:
+          type === 'task'
+            ? t('工作区输入与文件选择', 'Workspace input and files')
+            : t('项目记忆草稿', 'Project notes'),
+        open: () => {
+          go('workspace')
+          workspaceDraft.open(type)
+        },
+        disabled,
+        text: () => workspaceDraft.text(type),
+        discard: workspacePending ? undefined : () => workspaceDraft.remove(type),
+      })
+    }
+  for (const key of boardKeys) {
+    const task = key.startsWith('task:')
+    const roomKey = task ? key.slice(5) : undefined
+    const attached = !task && key === workspaceDraft?.key
+    items.push({
+      key: 'board:' + key,
+      label: task ? t('任务留言', 'Task board draft') : t('项目留言', 'Project board draft'),
+      disabled,
+      text: () => readBoardDraft(key)?.text,
+      edit:
+        !attached && !task
+          ? (text) => {
+              const old = readBoardDraft(key)
+              if (old) writeBoardDraft(key, { ...old, text, receipt: undefined })
+            }
+          : undefined,
+      open: roomKey
+        ? () => {
+            if (room.current === roomKey && !temporary) {
+              go('compose')
+              setBoardOpen(roomKey)
+            } else if (current && runRooms.current.get(current.id) === roomKey) {
+              go('results')
+              setBoardOpen(roomKey)
+            } else setPreviousBoard(roomKey)
+          }
+        : attached
+          ? () => {
+              go('workspace')
+              workspaceDraft?.open('board')
+            }
+          : undefined,
+      discard: () => writeBoardDraft(key),
+    })
+  }
+  function undoTask() {
+    if (!undo) return
+    setTemporary(undo.temporary)
+    if (undo.temporary) releaseDraft('compose')
+    replaceDraft(undo.draft, undo.flowId, undo.source, undo.roomId)
+    setUndo(undefined)
+    setMessage('')
+  }
   const content = (
     <BrowserQuotes desktop={desktop} notify={notify}>
+      {pendingOpen && <PendingWork items={items} close={() => setPendingOpen(false)} />}
+      {previousBoard && (
+        <TaskBoard
+          taskId={previousBoard}
+          mode="single"
+          demo={readBoardDraft('task:' + previousBoard)?.demo}
+          suggested={[]}
+          clients={clients}
+          quoteUnavailable={t(
+            '已返回原留言板。未关联当前任务。',
+            'Original board reopened without linking the current task.',
+          )}
+          draft=""
+          busy={!!active || workspaceBusy || workspacePending}
+          onBusy={setBoardBusy}
+          onUse={() => {}}
+          close={() => setPreviousBoard(undefined)}
+        />
+      )}
+
       {boardOpen && (view === 'compose' || quoting) && (
         <TaskBoard
           key={boardOpen}
@@ -2648,19 +2891,7 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       {message && (
         <div role="status" className="toast">
           {message}
-          {undo && (
-            <button
-              onClick={() => {
-                setTemporary(undo.temporary)
-                if (undo.temporary) releaseDraft('compose')
-                replaceDraft(undo.draft, undo.flowId, undo.source, undo.roomId)
-                setUndo(undefined)
-                setMessage('')
-              }}
-            >
-              {t('撤销', 'Undo')}
-            </button>
-          )}
+          {undo && <button onClick={undoTask}>{t('撤销', 'Undo')}</button>}
         </div>
       )}
     </BrowserQuotes>
@@ -2694,24 +2925,27 @@ function App({ historyUnavailable }: { historyUnavailable: boolean }) {
       }}
       loginPending={loginPending}
       unsaved={!!unsaved}
-      temporaryResult={result && transient.current.has(result.id) ? result : undefined}
+      pendingCount={items.length}
+      openPending={() => setPendingOpen(true)}
+      temporaryResult={liveTemporary}
       openDraft={
         !!(
-          workspaceDraft ||
-          boardDraftOpen ||
+          workspaceDraft?.task ||
+          workspaceDraft?.memory ||
+          boardKeys.length ||
           (pendingFollowUp && !transientView) ||
-          (unsent.current && !temporary && hasContent(draft)) ||
-          (undo && !undo.temporary && hasContent(undo.draft)) ||
-          Object.values(draftReplies).some((text) => text.trim()) ||
-          [...followDrafts.current].some(([id, d]) => !transient.current.has(id) && hasContent(d))
+          (composing && !temporary) ||
+          (undo && !undo.temporary && queuedUndo) ||
+          activeInput ||
+          ordinaryFollow.length
         )
       }
       temporaryDraft={
         !!(
-          (temporary && hasContent(draft)) ||
+          (composing && temporary) ||
           (pendingFollowUp && transientView) ||
-          (undo?.temporary && hasContent(undo.draft)) ||
-          [...followDrafts.current].some(([id, draft]) => transient.current.has(id) && hasContent(draft))
+          (undo?.temporary && queuedUndo) ||
+          [...followDrafts.current].some(([id, d]) => transient.current.has(id) && hasContent(d))
         )
       }
       manageStorage={() => setStorageOpen(true)}

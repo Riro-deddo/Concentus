@@ -51,8 +51,8 @@ export function FollowUpContext({
           <span>
             {separate
               ? t(
-                  '只发回原模型。确认时可查看每份节选。',
-                  'Returned only to the original model. Review excerpts before sending.',
+                  '只发回原模型。恢复草稿后需重新选择是否共享。确认时可查看节选。',
+                  'Sent back to the author only. Choose sharing again after restoring a draft. Review excerpts before sending.',
                 )
               : t('所选回答及引文将发给全部接收模型', 'Selected answers and quotes go to all recipients')}
           </span>

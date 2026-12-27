@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { dispatchScope } from './dispatchScope'
 import { display, isCloud, type Client, type Spec, type Step, sources } from './data'
 import { t } from './i18n'
 import { PrivacyPreview, type PrivacyField } from './PrivacyPreview'
@@ -116,17 +117,7 @@ export function ApiSummary(props: Props) {
             const fallback = i >= spec.steps.length && !!spec.automatic
             const slot = spec.steps.indexOf(step)
             const number = slot < 0 ? i + 1 : slot + 1
-            const size = spec.thread?.isolated
-              ? (spec.thread.attachmentLengths?.[slot] ?? 0)
-              : (step.material?.length ?? 0)
-            const directed = !!size
-            const own = spec.thread?.isolated && (step.material?.length ?? 0) > size
-            const answers = own
-              ? spec.thread?.turns
-                  .at(-1)
-                  ?.answerOptions?.filter((a) => a.provider === step.provider && a.model === step.model)
-                  .map((a) => a.id)
-              : spec.thread?.sharedAnswers
+            const { own, directed, answers } = dispatchScope(spec, step, slot)
             return (
               <div key={i}>
                 <b>

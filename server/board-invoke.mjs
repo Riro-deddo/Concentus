@@ -122,10 +122,14 @@ export function createBoardInvoker({ members, language, calls, usd, clients }) {
     return { spent, reserved: reserved / 1e9, unknown }
   }
 
+  // Admission and completion must use the same units, including unknown bills.
+  function exposure() {
+    let used = 0
+    for (const entry of charges) used += entry.billed === undefined ? entry.reserved : nano(entry.billed)
+    return used
+  }
   function checkFunds(extra = 0) {
-    let exposure = extra
-    for (const entry of charges) exposure += entry.billed === undefined ? entry.reserved : nano(entry.billed)
-    if (exposure > cap)
+    if (exposure() + extra > cap)
       throw new BudgetError(
         t('剩余预算不足以预留下次调用费用。', 'Insufficient budget to reserve the next call.'),
       )
@@ -205,6 +209,7 @@ export function createBoardInvoker({ members, language, calls, usd, clients }) {
   // is saving. Withdrawing that reservation must retain those receipts.
   return {
     invoke,
+    atLimit: () => cap !== Infinity && exposure() >= cap,
     receipts: () => totals(true),
     projected: () => totals(),
     unsettled: () =>

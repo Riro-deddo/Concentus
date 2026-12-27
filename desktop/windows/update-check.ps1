@@ -206,10 +206,17 @@ function Test-ConcentusUpdates {
 
 function Test-ConcentusPreviousUpdate {
     param([string]$Scratch, [string]$Portable, [string]$Package, [string]$Version, [string]$Archive)
-    $from = '0.33.11'
-    $digest = '726f0417755758a1e347e983ed3a18eb045cde362477417f58f11eb78a3565c0'
+    $target = @{Scratch=$Scratch; Portable=$Portable; Package=$Package; Version=$Version}
+    if (!$Archive) {
+        Test-ConcentusPinnedUpdate @target -From '0.33.11' -Digest '726f0417755758a1e347e983ed3a18eb045cde362477417f58f11eb78a3565c0'
+    }
+    Test-ConcentusPinnedUpdate @target -From '0.33.12' -Digest '559ee5533f4d92a9114ed967f275619cbe112432f2479cd497fbe37a226c1960' -Archive $Archive
+}
+
+function Test-ConcentusPinnedUpdate {
+    param([string]$Scratch, [string]$Portable, [string]$Package, [string]$Version, [string]$From, [string]$Digest, [string]$Archive)
     if ([version]$Version -le [version]$from) { throw "Expected a newer release than $from." }
-    $work = (New-Item -ItemType Directory -Path "$Scratch\previous").FullName
+    $work = (New-Item -ItemType Directory -Path "$Scratch\previous-$from").FullName
     if (!$Archive) {
         $Archive = "$work\previous.zip"
         $url = "https://github.com/Riro-deddo/Concentus/releases/download/v$from/Concentus-Windows-x64.zip"

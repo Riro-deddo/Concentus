@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useId, useMemo, useRef, useState, type Reac
 import {
   Download,
   Bookmark,
+  Inbox,
   BookmarkPlus,
   FolderOpen,
   LayoutGrid,
@@ -100,6 +101,8 @@ type ShellProps = {
   temporaryResult?: Run
   temporaryDraft: boolean
   openDraft: boolean
+  pendingCount: number
+  openPending: () => void
   loginPending: boolean
   manageStorage: () => void
   workspaceBusy: boolean
@@ -466,6 +469,13 @@ export function Shell(p: ShellProps) {
             </nav>
           )}
         </div>
+        {p.pendingCount > 0 && (
+          <button type="button" className="pending-work-link" onClick={p.openPending} aria-haspopup="dialog">
+            <Inbox />
+            <span>{t('待处理内容', 'Pending work')}</span>
+            <b>{p.pendingCount}</b>
+          </button>
+        )}
         {updates.notice && (
           <button className="update-notice" onClick={() => updates.show()} aria-haspopup="dialog">
             <Download /> <span>{updates.notice}</span> <ChevronRight />
@@ -526,7 +536,15 @@ export function Shell(p: ShellProps) {
       )}
       {p.desktopUpdates && updates.open && updates.status && (
         <Modal title={t('软件更新', 'Software update')} close={updates.close}>
-          <UpdatePanel {...updates} temporaryResult={p.temporaryResult} />
+          <UpdatePanel
+            {...updates}
+            temporaryResult={p.temporaryResult}
+            count={p.pendingCount}
+            openPending={() => {
+              updates.close()
+              p.openPending()
+            }}
+          />
         </Modal>
       )}
       <div className="body" inert={drawer}>

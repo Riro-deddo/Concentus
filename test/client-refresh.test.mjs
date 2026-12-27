@@ -119,6 +119,9 @@ test('a broken CLI is isolated and a slow model list cannot block the signed-in 
     const last = JSON.parse(all.trim().split('\n').at(-1))
     assert.equal(last.clients.find((c) => c.id === 'agy').verifiedModels[0], 'verified')
     assert.equal(last.clients.find((c) => c.id === 'codex').probeReason, 'unavailable')
+    assert.deepEqual(last.failedClients, ['codex'])
+    assert.ok(last.scanTimes.agy > 0)
+    assert.equal(last.scanTimes.codex, undefined)
   } finally {
     done.resolve()
     server.emit('shutdown')

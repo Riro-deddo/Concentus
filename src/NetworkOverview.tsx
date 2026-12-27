@@ -123,13 +123,17 @@ export function NetworkOverview({ clients, catalog, changeCatalog }: NetworkProp
               ? t('暂停状态待核对', 'Pause status unknown')
               : policy.offline
                 ? t('离线模式', 'Offline mode')
-                : !policy.auto && policy.accounts && policy.eligibleAccounts === 0
-                  ? t('已开启账号同步 · 无可同步账号', 'Account sync enabled · No eligible accounts')
-                  : policy.auto || policy.accounts
-                    ? t('已开启自动同步', 'Automatic sync enabled')
-                    : allowed
-                      ? t('自动同步未生效', 'Automatic sync inactive')
-                      : t('自动同步已暂停', 'Automatic sync paused')}
+                : !policy.auto &&
+                    policy.accounts &&
+                    (policy.accountScan === 'pending' || policy.accountScan === 'partial')
+                  ? t('已开启账号同步 · 数量待核对', 'Account sync enabled · Count pending')
+                  : !policy.auto && policy.accounts && policy.eligibleAccounts === 0
+                    ? t('已开启账号同步 · 无可同步账号', 'Account sync enabled · No eligible accounts')
+                    : policy.auto || policy.accounts
+                      ? t('已开启自动同步', 'Automatic sync enabled')
+                      : allowed
+                        ? t('自动同步未生效', 'Automatic sync inactive')
+                        : t('自动同步已暂停', 'Automatic sync paused')}
           </strong>
           {snapshot && <SyncPermissions snapshot={snapshot} localIcons={localIcons} />}
           {policy?.policyBlocked && (
@@ -178,8 +182,8 @@ export function NetworkOverview({ clients, catalog, changeCatalog }: NetworkProp
           </small>
           <small>
             {t(
-              '按可自动查询列表的连接计数。处理中含排队，已结束含失败，仅统计本次服务保留的记录。',
-              'Eligibility counts connections that allow automatic listing. Active includes queued work. Ended includes failures. Counts cover retained activity this session.',
+              '按允许自动查询列表的连接计数。处理中的操作含排队，已结束含失败。发起方按实际启动排序。只统计本次服务保留的操作，正常结束不代表对方已收到内容。',
+              'Counts reflect connections eligible for automatic listing. Active includes queued work. Ended includes failures. Last activity uses dispatch order. Local completion does not confirm delivery. Only retained session events are counted.',
             )}
           </small>
           {issue && (

@@ -18,6 +18,7 @@ const { setTimeout: delay } = require('node:timers/promises')
   let signed = false,
     mode = 'initial',
     batches = 0,
+    localChecks = 0,
     probes = 0
   const releaseModels = Promise.withResolvers()
   const targets = []
@@ -26,6 +27,7 @@ const { setTimeout: delay } = require('node:timers/promises')
       async probeClients(_models, report, force, _allow, _activity, manual, only) {
         if (only) targets.push([only, manual])
         batches++
+        if (mode === 'interrupted') throw Error('Simulated client interruption')
         return scanClients(
           only ? [only] : ['agy', 'codex'],
           async (id, early) => {
@@ -47,7 +49,10 @@ const { setTimeout: delay } = require('node:timers/promises')
           force,
         )
       },
-      probeOllama: async () => row('ollama', 'missing'),
+      probeOllama: async () => {
+        localChecks++
+        return row('ollama', 'ready', { models: ['local'], verifiedModels: ['local'] })
+      },
     },
   })
   const server = createApp(clients)
@@ -103,6 +108,53 @@ const { setTimeout: delay } = require('node:timers/promises')
     await trigger('focus', true)
     assert.equal((await settled()).status, 'ready')
     assert.equal(probes, 1)
+    const refreshCard = async (id, outcome) => {
+      const start = await page.evaluate(() => window.concentusScanTrace().at(-1).id)
+      await page.locator('article[aria-label="' + id + '"] .refresh-client').click()
+      await page.waitForFunction(
+        ({ start, outcome }) => {
+          const last = window.concentusScanTrace().at(-1)
+          return last.id > start && last.outcome === outcome
+        },
+        { start, outcome },
+      )
+    }
+    const localBefore = localChecks
+    const incomplete = page.locator('article[data-scan-incomplete]')
+    mode = 'interrupted'
+    await refreshCard('Antigravity', 'failed')
+    assert.equal(await incomplete.count(), 1)
+    assert.equal(await page.locator('article[aria-label=Codex] .status.login').count(), 1)
+    assert.equal(await page.locator('article[aria-label=Ollama] .status.ready').count(), 1)
+    assert.equal(await incomplete.locator('button').count(), 1)
+    assert.match(await incomplete.innerText(), /Last success/)
+    mode = 'ok'
+    await refreshCard('Antigravity', 'applied')
+    await status('ready')
+    assert.equal(localChecks, localBefore)
+    const before = batches
+    await refreshCard('Ollama', 'applied')
+    assert.equal(localChecks, localBefore + 1)
+    assert.equal(batches, before)
+    await trigger('interrupted')
+    await page
+      .locator('.toast')
+      .filter({ hasText: /Partial scan/ })
+      .waitFor()
+    assert.equal(await incomplete.count(), 2)
+    assert.equal(await page.evaluate(() => window.concentusScanTrace().at(-1).outcome), 'partial')
+    mode = 'ok'
+    await refreshCard('Antigravity', 'partial')
+    assert.equal(await incomplete.count(), 1)
+    await refreshCard('Codex', 'applied')
+    assert.equal(await incomplete.count(), 0)
+    assert.deepEqual(targets.splice(0), [
+      ['agy', true],
+      ['agy', true],
+      ['agy', true],
+      ['codex', true],
+    ])
+    assert.equal(localChecks, localBefore + 2)
     await trigger('unsupported')
     await status('installed')
     assert.equal((await settled()).issue, 'unknown')
@@ -127,7 +179,10 @@ const { setTimeout: delay } = require('node:timers/promises')
       return r.fulfill({ status: 400, json: { error: 'Unsupported' } })
     })
     await card.getByRole('button', { name: 'Refresh status' }).click()
-    await page.locator('.toast').filter({ hasText: /Update the service/ }).waitFor()
+    await page
+      .locator('.toast')
+      .filter({ hasText: /Update the service/ })
+      .waitFor()
     assert.deepEqual(oldService, [{ client: 'agy' }])
     assert.equal(await page.locator('.service .on').count(), 1)
     assert.equal(await page.locator('article[aria-label=Codex]').count(), 1)

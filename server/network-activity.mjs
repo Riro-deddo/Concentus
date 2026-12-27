@@ -33,10 +33,37 @@ const destinations = new Set([
 ])
 const paths = new Set(['current', 'proxy', 'independent', 'device', 'client'])
 const initiators = new Set(['background', 'manual', 'update'])
+const syncGroup = new Map([
+  ['catalog', 'auto'],
+  ['ratings', 'auto'],
+  ['backup', 'auto'],
+  ['icons', 'icons'],
+  ['list', 'accounts'],
+])
+const receipts = new WeakMap()
+let order = 0
+
+// Merge catalog and account monitors by event order, not the order in which
+// HTTP reads them. Never expose the internal order, IDs, times or payloads.
+export function syncReceipts(monitors) {
+  const result = {}
+  const latest = new Map()
+  for (const monitor of monitors) {
+    for (const [key, item] of receipts.get(monitor) ?? []) {
+      if ((latest.get(key) ?? 0) >= item.order) continue
+      latest.set(key, item.order)
+      const category = (result[item.group] ??= {})
+      category[item.phase] = item.initiator
+      if (item.phase === 'finished') category.failed = item.failed
+    }
+  }
+  return result
+}
 
 // Keep recent activity in a bounded map. No per-request identifiers are exposed.
 export function createNetworkActivity() {
   const rows = new Map()
+  const events = new Map()
   function queue(purpose, destination, path, initiator) {
     const valid =
       purposes.has(purpose) && destinations.has(destination) && paths.has(path) && initiators.has(initiator)
@@ -49,11 +76,25 @@ export function createNetworkActivity() {
         if (!idle) return
         rows.delete(idle[0])
       }
-      row = { purpose, destination, path, initiator, queued: 0, inFlight: 0, started: 0, stopped: 0 }
+      row = {
+        purpose,
+        destination,
+        path,
+        initiator,
+        queued: 0,
+        inFlight: 0,
+        started: 0,
+        stopped: 0,
+        failed: 0,
+      }
+      rows.set(key, row)
     }
-    rows.delete(key)
-    rows.set(key, row)
+    const group = syncGroup.get(purpose)
+    function note(phase, failed) {
+      if (group) events.set(group + '/' + phase, { order: ++order, group, initiator, phase, failed })
+    }
     row.queued++
+    note('queued')
     let done = false
     return {
       cancel() {
@@ -61,6 +102,7 @@ export function createNetworkActivity() {
         done = true
         row.queued--
         row.stopped++
+        note('canceled')
       },
       async run(operation) {
         if (done) throw Error('Network operation already settled')
@@ -68,9 +110,19 @@ export function createNetworkActivity() {
         row.queued--
         row.inFlight++
         row.started++
+        note('started')
+        // Order by actual dispatch. Re-queuing and canceling a previously
+        // active row must not overwrite the latest sender.
+        rows.delete(key)
+        rows.set(key, row)
+        let failed = true
         try {
-          return await operation()
+          const result = await operation()
+          failed = result instanceof Response && !result.ok
+          return result
         } finally {
+          if (failed) row.failed++
+          note('finished', failed)
           row.inFlight--
         }
       },
@@ -80,5 +132,7 @@ export function createNetworkActivity() {
     const entry = queue(purpose, destination, path, initiator)
     return entry ? entry.run(operation) : operation()
   }
-  return { queue, run, snapshot: () => [...rows.values()].reverse().map((row) => ({ ...row })) }
+  const monitor = { queue, run, snapshot: () => [...rows.values()].reverse().map((row) => ({ ...row })) }
+  receipts.set(monitor, events)
+  return monitor
 }

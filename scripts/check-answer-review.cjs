@@ -1,7 +1,7 @@
 // Browser regression for optional Auto review. Only the two local fixtures below can answer.
 const assert = require('node:assert/strict')
 const { once } = require('node:events')
-const { mkdtemp, rm } = require('node:fs/promises')
+const { mkdtemp, readFile, rm } = require('node:fs/promises')
 const { tmpdir } = require('node:os')
 const { join } = require('node:path')
 const { chromium } = require('playwright-core')
@@ -16,7 +16,10 @@ async function check(browser, scenario, english) {
   const { createApp } = await import('../server/http.mjs')
   const dataDir = await mkdtemp(join(tmpdir(), 'Concentus review QA '))
   const t = (zh, en) => (english ? en : zh)
-  const prompt = t('请返回合法 JSON，字段为 status。', 'Return valid JSON with a status field.')
+  const prompt =
+    scenario === 'long'
+      ? '请返回合法 JSON，字段为 status。内容为“'.padEnd(11998, '甲') + '”'
+      : t('请返回合法 JSON，字段为 status。', 'Return valid JSON with a status field.')
   const follow = t('再写一个简短标题。', 'Write a short title.')
   const title = t('准备就绪', 'Ready for launch')
   const calls = [],
@@ -31,7 +34,7 @@ async function check(browser, scenario, english) {
         calls.push({ provider, model, prompt })
         onUsage?.({ inputTokens: 100, outputTokens: 20 })
         if (scenario === 'retry' && calls.length === 2) throw Error('review failed')
-        if (calls.length === 3) return title
+        if (calls.length === (scenario === 'retry' ? 4 : 3)) return title
         return calls.length === 1 && !firstValid ? invalid : valid
       },
     },
@@ -98,6 +101,16 @@ async function check(browser, scenario, english) {
     assert.equal(calls.length, 0)
     await button(t('确认执行', 'Confirm run')).click()
     const exchange = l('.chat-latest')
+    if (scenario === 'long') {
+      await exchange.locator('.turn-response').filter({ hasText: valid }).waitFor()
+      assert.equal(calls.length, 2)
+      assert.equal(calls[0].prompt, prompt)
+      assert.equal(calls[1].prompt, prompt)
+      assert.match(await exchange.innerText(), /完整原题，未附加纠错提示/)
+      assert.deepEqual(errors, [])
+      console.log('PASS review with a near-limit question, no hint or truncation')
+      return
+    }
     if (scenario === 'retry') {
       const retry = button(t('仅重试复核', 'Retry review only'))
       await retry.waitFor()
@@ -106,11 +119,49 @@ async function check(browser, scenario, english) {
       assert.equal(calls.length, 2)
       await retry.click()
       await button(t('确认重试', 'Confirm retry')).click()
-      await exchange.locator('.turn-response').filter({ hasText: title }).waitFor()
+      await exchange.locator('.turn-response').filter({ hasText: valid }).waitFor()
       assert.equal(calls.length, 3)
       assert.equal(calls[2].model, models[1])
       assert.deepEqual(calls[2], calls[1])
       assert.ok(!calls[2].prompt.includes(invalid))
+      assert.ok(calls[2].prompt.startsWith(prompt + '\n\n'))
+      assert.equal(await exchange.locator('.user-message').textContent(), prompt)
+      if (!english) {
+        assert.equal(await page.evaluate(() => window.concentusFlushHistory()), true)
+        await page.reload()
+        await l('.service .on').waitFor({ state: 'attached' })
+        await l('.history-entry > button:first-child').first().click()
+        await exchange.locator('.turn-response').filter({ hasText: valid }).waitFor()
+        assert.equal(await exchange.locator('.user-message').textContent(), prompt)
+      }
+      for (const scope of ['full', 'answer']) {
+        await exchange.locator('.tools .export-scope').selectOption(scope)
+        const [file] = await Promise.all([
+          page.waitForEvent('download'),
+          exchange.locator('.tools .export-scope + button').click(),
+        ])
+        const report = await readFile(await file.path(), 'utf8')
+        assert.equal(report.includes(prompt), scope === 'full')
+        assert.equal(report.includes(t('系统纠错提示', 'system correction hint')), scope === 'full')
+        assert.ok(report.includes(valid))
+        assert.ok(!report.includes(invalid) && !report.includes(calls[2].prompt))
+      }
+      await l('.follow-up textarea').fill(follow)
+      await l('.follow-up .send-task').click()
+      const recipients = l('dialog .recipient-summary')
+      await recipients.locator('summary').click()
+      await recipients.locator(':scope > div').first().waitFor()
+      assert.equal(await recipients.locator(':scope > div').count(), 1)
+      assert.ok((await recipients.innerText()).includes(models[1]))
+      assert.ok(!(await recipients.innerText()).includes(models[0]))
+      await button(t('确认执行', 'Confirm run')).click()
+      await exchange.locator('.turn-response').filter({ hasText: title }).waitFor()
+      assert.equal(calls.length, 4)
+      assert.equal(calls[3].model, models[1])
+      assert.deepEqual(JSON.parse(calls[3].prompt.split('\n').at(-1)), {
+        history: [{ question: prompt, answer: valid }],
+      })
+      assert.ok(!requests.some((data) => /"reviewInput"|"autoPool"|"correctionChecks"/.test(data)))
       assert.deepEqual(errors, [])
       console.log('PASS client-only review retry', t('zh', 'en'))
       return
@@ -229,6 +280,7 @@ async function main() {
     await check(browser, 'approved', true)
     await check(browser, 'retry', false)
     await check(browser, 'retry', true)
+    await check(browser, 'long', false)
     await check(browser, 'declined', false)
     await check(browser, 'budget', true)
     await check(browser, 'valid', false)

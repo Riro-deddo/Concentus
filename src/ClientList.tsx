@@ -11,6 +11,7 @@ import { confirmedModels } from '../shared/policy.mjs'
 
 type Props = {
   clients: Client[]
+  loading?: boolean
   canLogin: boolean
   refresh: (reason?: 'return' | 'manual', client?: Provider) => Promise<void>
   use: (id: Provider) => void
@@ -720,7 +721,34 @@ function QwenLogin({
   )
 }
 
-export function ClientList({ clients, canLogin, use: select, notify, refresh }: Props) {
+function RefreshClient({
+  client,
+  refresh,
+  disabled,
+}: Pick<Props, 'refresh'> & { client: Client; disabled: boolean }) {
+  const [active, setActive] = useState(false)
+  return (
+    <button
+      type="button"
+      className="text refresh-client"
+      disabled={disabled || active}
+      title={t('仅刷新此客户端', 'Refresh only this client')}
+      onClick={async () => {
+        setActive(true)
+        try {
+          await refresh('manual', client.id)
+        } finally {
+          setActive(false)
+        }
+      }}
+    >
+      <RefreshCw className={active ? 'spin' : ''} />
+      {active ? t('刷新中', 'Refreshing') : t('单独刷新', 'Refresh only this client')}
+    </button>
+  )
+}
+
+export function ClientList({ clients, canLogin, use: select, notify, refresh, loading }: Props) {
   const [pending, setPending] = useState<{ id: Provider; action: ClientAction }>()
   const [failed, setFailed] = useState<Partial<Record<Provider, ClientAction | 'busy'>>>({})
   const [notices, setNotices] = useState<Partial<Record<Provider, LoginState>>>({})
@@ -792,6 +820,27 @@ export function ClientList({ clients, canLogin, use: select, notify, refresh }: 
         const { id, status, setupAction, setupStatus } = client
         const source = sources[id]
         if (!('installUrl' in source)) return null
+        const retryOnly = (
+          <RefreshClient client={client} refresh={refresh} disabled={!!pending || busy || !!loading} />
+        )
+        if (client.scanIncomplete)
+          return (
+            <article key={id} aria-label={source.name} data-scan-incomplete="">
+              <Logo id={id} />
+              <div className="name">
+                <h3>{source.name}</h3>
+              </div>
+              <div className="client-hint error" role="status">
+                {t('扫描未完成，重新确认后可选用。', 'Scan incomplete. Recheck before using this client.')}
+                {!!client.lastChecked && (
+                  <small>
+                    {t('上次成功 · ', 'Last success · ') + new Date(client.lastChecked).toLocaleTimeString()}
+                  </small>
+                )}
+              </div>
+              <div className="connect-actions">{retryOnly}</div>
+            </article>
+          )
         const local = id === 'ollama'
         const missing = status === 'missing' || desktopOnly(client)
         const ready = status === 'ready'
@@ -838,7 +887,12 @@ export function ClientList({ clients, canLogin, use: select, notify, refresh }: 
         if (id === 'qwencli' && client.qwenLogin && !missing && !installing && !setupAction)
           return (
             <QwenLogin
-              management={management}
+              management={
+                <>
+                  {management}
+                  {ready && !authorizing && retryOnly}
+                </>
+              }
               key={id}
               client={client}
               refresh={refresh}
@@ -925,6 +979,7 @@ export function ClientList({ clients, canLogin, use: select, notify, refresh }: 
                       </ClientDiagnostics>
                     )}
                   {!needsRepair(client) && management}
+                  {(usable || local) && !authorizing && retryOnly}
                 </>
               )}
             </div>

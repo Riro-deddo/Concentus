@@ -60,7 +60,7 @@ function trigger(run: Run, i: number) {
         'The previous output was cut off. Continue from the last text.',
       )
   }
-  if (run.mode === 'single' && run.automatic && i === 1) {
+  if (run.mode === 'single' && (run.automatic ? i === 1 : run.reviewInput && i === 0)) {
     const labels = {
       json: t('JSON 格式', 'JSON syntax'),
       line: t('单行输出', 'single line'),
@@ -70,10 +70,17 @@ function trigger(run: Run, i: number) {
     const checks = run.correctionChecks?.map((k) => labels[k]).join(' / ')
     return (
       (checks ? t('首答未通过', 'First answer failed') + ' · ' + checks + ' · ' : '') +
-      t(
-        '独立复核，仅发送原题和纠错提示。',
-        'Independent review with only the question and correction request.',
-      )
+      (run.reviewInput === 'original'
+        ? t(
+            '独立复核。原题接近长度上限，仅使用完整原题，未附加纠错提示。',
+            'Independent review. The question was near the length limit, so only the full question was used, without a correction hint.',
+          )
+        : run.reviewInput === 'guided'
+          ? t(
+              '独立复核，仅发送原题和系统纠错提示。',
+              'Independent review with only the question and a system correction hint.',
+            )
+          : t('独立复核。', 'Independent review.'))
     )
   }
   if (team) {
@@ -297,7 +304,12 @@ export async function exportRun(run: Run, scope: Scope = 'full') {
   return saveMarkdown(run, md)
 }
 
-async function saveMarkdown(run: Run, md: string) {
+export async function exportDraftText(value: string) {
+  if (!value.trim()) throw Error('Empty draft')
+  return saveMarkdown({ time: Date.now() }, [taskMarker, value].join('\n\n'))
+}
+
+async function saveMarkdown(run: Pick<Run, 'time'>, md: string) {
   const { checkExport } = await import('./retainedPrivacy')
   await checkExport([md])
   const a = document.createElement('a')

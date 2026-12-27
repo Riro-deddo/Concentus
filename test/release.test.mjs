@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { planRelease, releaseFiles, stage, checkAssets, publish } from '../scripts/release.mjs'
+import { planRelease, releaseFiles, stage, checkAssets, publish, notes } from '../scripts/release.mjs'
 
 const version = '1.2.3'
 const lock = { version, packages: { '': { version } } }
@@ -17,6 +17,28 @@ const env = {
   GITHUB_REPOSITORY: 'owner/repo',
 }
 const plan = planRelease(env, version, lock)
+
+test('GitHub and desktop release notes keep Chinese and English in two complete sections', () => {
+  const { version: current } = JSON.parse(readFileSync('package.json', 'utf8'))
+  const source = readFileSync('docs/releases/v' + current + '.md', 'utf8')
+    .replaceAll('\r', '')
+    .trim()
+  const parts = source.split(/^## /m).filter(Boolean)
+  assert.equal(parts.length, 2)
+  assert.ok(parts.every((part) => part.length <= 4000))
+  assert.match(parts[0], /[\u4e00-\u9fff]/)
+  assert.doesNotMatch(parts[1], /[\u4e00-\u9fff]/)
+  const body = notes(plan, env.GITHUB_REPOSITORY, env.GITHUB_SHA, source)
+  const [zh, en] = body.split(/^## English$/m)
+  assert.match(zh, /Windows 安装版/)
+  assert.doesNotMatch(zh, /Windows installer/)
+  assert.match(zh, /未签名/)
+  assert.match(en, /Windows installer/)
+  assert.match(en, /unsigned/)
+  assert.doesNotMatch(en, /[\u4e00-\u9fff]/)
+  for (const file of releaseFiles(version)) assert.ok(zh.includes(file) && en.includes(file))
+  assert.ok(body.endsWith('<!-- concentus-release ' + env.GITHUB_SHA + ' -->\n'))
+})
 
 test('release policy defaults to certificate-free builds and validates both mode flags', () => {
   assert.deepEqual(plan, { version, windows: 'unsigned', macos: 'adhoc' })

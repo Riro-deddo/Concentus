@@ -172,6 +172,19 @@ async function check(browser, locale, width, proxy, scenario) {
             document.querySelector('.follow-up textarea')?.value === '',
         )
         await flush()
+        const receipt = l('.send-receipt')
+        await receipt.locator('summary').click()
+        const items = await receipt.locator('li').allInnerTexts()
+        assert.equal(items.length, 2)
+        for (const row of items) {
+          assert.match(row, /已发起调用|Call attempted/)
+          assert.doesNotMatch(row, /Alpha excerpt|Beta excerpt/)
+          if (shared) assert.match(row, /#1, #2/)
+          else {
+            assert.match(row, row.includes('deepseek-chat') ? /#1/ : /#2/)
+            assert.doesNotMatch(row, row.includes('deepseek-chat') ? /#2/ : /#1/)
+          }
+        }
       }
       await more('separate', false)
       await more('third', false)
@@ -207,6 +220,11 @@ async function check(browser, locale, width, proxy, scenario) {
       await flush()
       assert.equal(sent.length, 9)
       assert.equal(JSON.parse(sent.at(-1).body).model, 'deepseek-chat')
+      await l('.send-receipt summary').click()
+      const only = await l('.send-receipt li').allInnerTexts()
+      assert.equal(only.length, 1)
+      assert.match(only[0], /deepseek-chat[\s\S]*#1/)
+      assert.doesNotMatch(only[0], /#2|moonshot|excerpt/)
       assert.doesNotMatch(sent.at(-1).body, /Beta excerpt/)
     } else if (scenario === 'undo') {
       const toggle = l('button.temporary-toggle')

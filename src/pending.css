@@ -1,0 +1,61 @@
+.pending-center > p,
+.pending-item small {
+  color: var(--muted);
+  line-height: 1.55;
+}
+.pending-center ul {
+  padding: 0;
+  margin: 1rem 0 0;
+  list-style: none;
+}
+.pending-item {
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+.pending-item textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 100px;
+  resize: vertical;
+}
+.pending-heading,
+.pending-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.pending-heading {
+  justify-content: space-between;
+}
+.pending-heading strong {
+  font-size: 14px;
+}
+.pending-actions {
+  margin-top: 8px;
+}
+.pending-item .pending-actions button,
+.pending-heading button {
+  font-size: 13px;
+  min-height: 34px;
+}
+.pending-item .pending-discard {
+  margin-inline-start: auto;
+}
+.pending-item .pending-actions select {
+  min-width: 0;
+  max-width: 100%;
+}
+.pending-heading button,
+.pending-actions button {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+}
+.pending-item svg {
+  width: 16px;
+  height: 16px;
+}
+.pending-confirm p {
+  margin: 8px 0;
+}

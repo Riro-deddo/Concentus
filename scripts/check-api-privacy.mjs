@@ -119,8 +119,41 @@ try {
   ]) {
     assert.match(render({ prompt }), /任务正文.*本机路径/)
   }
+  const { ConnectionBudget, planConnections } = await vite.ssrLoadModule('/src/ConnectionBudget.tsx')
+  function reservations(maxCalls) {
+    const task = {
+      ...spec,
+      mode: 'parallel',
+      steps: [local, api],
+      team: {
+        lead: 0,
+        reviewer: 1,
+        auto: true,
+        independent: true,
+        live: true,
+        rounds: 2,
+        callBudget: 6,
+      },
+    }
+    const plan = planConnections(task, [
+      { id: 'deepseek', apiStatus: { maxCalls, maxOutput: 256, host: secret } },
+    ])
+    assert.equal(plan.blocked, maxCalls < 2)
+    const html = renderToStaticMarkup(createElement(ConnectionBudget, { spec: task, plan }))
+    assert.doesNotMatch(html, /secret-marker|192\.168\.0\.1/)
+    return html
+  }
+  assert.match(reservations(1), /role="alert".*不足/)
+  assert.match(
+    reservations(2),
+    /DeepSeek.*剩余 2 次.*必需 2.*含终审 1 次.*可选 ≤ 0.*256 Token.*仅保留必需步骤/,
+  )
   const lang = await vite.ssrLoadModule('\0test-language')
   lang.english()
+  assert.match(
+    reservations(2),
+    /DeepSeek.*2 left.*2 required.*incl. final review.*Optional ≤ 0.*Keep required steps only/,
+  )
   assert.match(render({ thread: {}, prompt: secret }), /Task and conversation.*Local path/)
   assert.match(
     render({}, [api], [{ label: 'Resume context', text: 'secret-marker 192.168.0.1' }]),

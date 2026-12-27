@@ -7,7 +7,7 @@ import {
   validateRoutes,
 } from '../shared/budget-controls.mjs'
 import { translator } from '../shared/language.mjs'
-import { teamRemaining } from '../shared/team-checkpoint.mjs'
+import { connectionPlan } from '../shared/connection-plan.mjs'
 import { createApiDispatch } from './api-dispatch.mjs'
 
 export { BudgetError }
@@ -136,18 +136,28 @@ export function createTaskBudget(spec) {
       )
   }
 
-  function preflight(plan, optional = [], slots = 0) {
+  function preflight(plan, optional = [], slots = 0, routes) {
     const row = (call) => price(steps[call.index], true)
     const required = plan.map(row)
     // Live speakers are chosen dynamically. Any remaining speaker could
     // take a turn, so budget for the most expensive permitted subset.
-    if (slots > 0)
+    if (slots > 0) {
+      const left = new Map()
+      for (const [id, route] of routes ?? []) left.set(id, route.capacity)
       required.push(
         ...optional
-          .map(row)
+          .filter(({ index }) => left.get(steps[index].provider) !== 0)
+          .map((call) => ({ ...row(call), provider: steps[call.index].provider }))
           .sort((a, b) => (a.reserve > b.reserve ? -1 : a.reserve < b.reserve ? 1 : 0))
+          .filter(({ provider }) => {
+            const remaining = left.get(provider) ?? Infinity
+            if (!remaining) return false
+            left.set(provider, remaining - 1)
+            return true
+          })
           .slice(0, slots),
       )
+    }
     const amount = required.reduce((sum, entry) => sum + entry.reserve, reserved)
     check(calls + required.length, amount)
     return {
@@ -257,20 +267,27 @@ export function createTaskBudget(spec) {
     }
   }
 
-  return { preflight, invoke: run, summary, fingerprint }
+  // An unexpected provider overcharge can invalidate even a fully priced
+  // plan. Suspend optional paid replies first. The final review must still
+  // pass the hard budget check against all reservations and known overages.
+  function allowReply(provider) {
+    return provider !== 'openrouter' || !overage
+  }
+  return { preflight, invoke: run, summary, fingerprint, allowReply }
 }
 
 export function prepareTaskBudget(spec, clients, apiDispatch) {
+  const { steps, team, resume } = spec
+  if (!spec.demo && !apiDispatch && clients.apiLimits)
+    apiDispatch = createApiDispatch(clients, { language: spec.language, steps })
+  const plan = !spec.demo && apiDispatch?.plan?.(spec)
   if (spec.limits === undefined) return
-  const { steps, team, resumeTeam, resume } = spec
   const budget = createTaskBudget({
     ...spec,
     invoke: clients.invoke,
     quote: clients.quote,
     connectionRevision: clients.connectionRevision,
-    apiDispatch:
-      apiDispatch ??
-      (clients.apiLimits ? createApiDispatch(clients, { language: spec.language, steps }) : undefined),
+    apiDispatch,
   })
   function approval(preview) {
     const stamp = createHash('sha256')
@@ -282,20 +299,7 @@ export function prepareTaskBudget(spec, clients, apiDispatch) {
     const preview = budget.preflight(steps.map((_, index) => ({ index })).slice(resume?.length ?? 0))
     return approval(preview)
   }
-  const restored = resumeTeam ?? { rows: [] }
-  const remaining = teamRemaining(spec, restored)
-  const required = resumeTeam || team.auto ? [] : [{ index: team.lead }]
-  const optional = []
-  for (const row of remaining.slice(0, -1)) {
-    const list = row <= steps.length ? required : optional
-    list.push({ index: (row - 1) % steps.length })
-  }
-  required.push({ index: team.reviewer })
-  const occupied = restored.rows.length + (restored.quiet?.length ?? 0) + (!resumeTeam && team.auto ? 1 : 0)
-  const preview = budget.preflight(
-    required,
-    optional,
-    (team.callBudget ?? Infinity) - occupied - required.length,
-  )
+  const { required, optional, slots, routes } = plan || connectionPlan(spec)
+  const preview = budget.preflight(required, optional, slots, routes)
   return approval(preview)
 }

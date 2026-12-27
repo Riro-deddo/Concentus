@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { t, locale } from './i18n'
 import type { Run } from './data'
-import { draftCounts, draftKind, composeKey, type DraftKind } from './cleanupDrafts'
+import { draftCounts, draftKind, draftParent, composeKey, type DraftKind } from './cleanupDrafts'
 import { awaitingCleanup, awaitingLegacyHistory, sameHistory } from './historyStore'
 import {
   areas,
@@ -35,6 +35,7 @@ export function LocalPrivacyReview({ runs, changed, disabled, protectedId }: Pro
   const [plan, setPlan] = useState<Removal>()
   const [message, notify] = useState('')
   const [receiptNote, setReceiptNote] = useState('')
+  const [receiptItems, setReceiptItems] = useState<string[]>([])
   const [busy, wait] = useState(false)
   const [progress, showProgress] = useState<{ index: number; bytes: number }>()
   const [keepRemainder, confirmKeep] = useState(false)
@@ -51,6 +52,7 @@ export function LocalPrivacyReview({ runs, changed, disabled, protectedId }: Pro
   const locked = busy || disabled
   const reset = () => {
     setReceiptNote('')
+    setReceiptItems([])
     showProgress(undefined)
     reveal(undefined)
     confirmKeep(false)
@@ -178,6 +180,19 @@ export function LocalPrivacyReview({ runs, changed, disabled, protectedId }: Pro
       reset()
       refresh((t) => t + 1)
       error(!!failed)
+      setReceiptItems([
+        ...targets.map(
+          (label) =>
+            (failed ? t('请求删除 · ', 'Removal requested · ') : t('已删除 · ', 'Removed · ')) + label,
+        ),
+        ...(kept
+          ? [
+              (failed
+                ? t('请求保留并解绑 · ', 'Detach requested · ')
+                : t('保留并解绑 · ', 'Kept and detached · ')) + kept,
+            ]
+          : []),
+      ])
       setReceiptNote(
         [
           failed
@@ -276,21 +291,40 @@ export function LocalPrivacyReview({ runs, changed, disabled, protectedId }: Pro
   // Only transient labels from this review. Linked entries outside the scope
   // must be visible too, without revealing their prompt, path or storage key.
   const targets: string[] = []
+  let kept = ''
   if (plan && !stale) {
     const linkedLabel = t('关联 · ', 'Linked · ')
-    const remaining = new Set(plan.ids)
-    const extra = new Set([...plan.drafts].filter(([, raw]) => raw !== null).map(([key]) => key))
-    if (plan.detach) extra.delete(composeKey)
+    const outside = linkedLabel + t('体检范围外 · ', 'Outside selection · ')
+    const byId = new Map<string, string>()
+    const byKey = new Map<string, string>()
+    let next = plan.review.report.length
     plan.review.report.forEach((item, i) => {
-      if ((item.runId && remaining.delete(item.runId)) || (item.draftKey && extra.delete(item.draftKey)))
+      if (item.runId) byId.set(item.runId, labels[item.area] + ' #' + (i + 1))
+      if (item.draftKey) byKey.set(item.draftKey, labelAt(item, i))
+    })
+    const remaining = new Set(plan.ids)
+    plan.review.report.forEach((item, i) => {
+      if (item.runId && remaining.delete(item.runId))
         targets.push((picked.has(i) ? '' : linkedLabel) + labelAt(item, i))
     })
-    for (const row of plan.review.rows)
-      if (remaining.has(row.id))
-        targets.push(linkedLabel + t('体检范围外 · ', 'Outside selection · ') + stamp(row.time))
-    for (const key of extra) {
+    for (const row of plan.review.rows) {
+      if (!remaining.has(row.id)) continue
+      const ref = (row.interrupted && !row.resumedBy ? labels.checkpoint : labels.history) + ' #' + ++next
+      byId.set(row.id, ref)
+      targets.push(outside + ref + ' · ' + stamp(row.time))
+    }
+    for (const [key, raw] of plan.drafts) {
+      if (raw === null) continue
       const kind = draftKind(key)
-      targets.push(linkedLabel + (kind ? draftLabels[kind] : labels.draft))
+      const source = byId.get(draftParent(key, raw) ?? '')
+      const found = byKey.get(key)
+      const name = found
+        ? ([...picked].some((index) => plan.review.report[index]?.draftKey === key) ? '' : linkedLabel) +
+          found
+        : outside + (kind ? draftLabels[kind] : labels.draft) + ' #' + ++next
+      const label = name + (source ? t(' · 来源 ', ' · From ') + source : '')
+      if (key === composeKey && plan.detach) kept = label
+      else targets.push(label)
     }
   }
   const count = review?.report.filter((r) => r.risks.length).length ?? 0
@@ -458,6 +492,18 @@ export function LocalPrivacyReview({ runs, changed, disabled, protectedId }: Pro
             {receiptNote}
           </p>
         )}
+        {!!receiptItems.length && (
+          <details className="cleanup-receipt">
+            <summary>
+              {t('清理回执', 'Cleanup receipt')} · {receiptItems.length}
+            </summary>
+            <ol className="review-targets" tabIndex={0} aria-label={t('本次清理明细', 'Cleanup details')}>
+              {receiptItems.map((label, i) => (
+                <li key={i}>{label}</li>
+              ))}
+            </ol>
+          </details>
+        )}
         {review && !stale && !plan && (
           <>
             <p className="review-count" role="status" aria-atomic="true">
@@ -571,6 +617,12 @@ export function LocalPrivacyReview({ runs, changed, disabled, protectedId }: Pro
               {runs.length - plan.ids.size}
             </p>
             {byType && <p>{byType}</p>}
+            {kept && (
+              <p className="review-kept">
+                {t('保留并解绑 · ', 'Keep and detach · ')}
+                {kept}
+              </p>
+            )}
             {targets.length > 0 && (
               <ol className="review-targets" tabIndex={0} aria-label={t('将删除的条目', 'Items to delete')}>
                 {targets.map((label, i) => (

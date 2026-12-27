@@ -5,11 +5,13 @@ import { execute, validate } from './engine.mjs'
 import { prepareTaskBudget } from './task-budget.mjs'
 import { maxTeamBytes } from '../shared/team-checkpoint.mjs'
 import { createConnections } from './connections.mjs'
+import { syncReceipts } from './network-activity.mjs'
 import { ConnectionError } from './errors.mjs'
 import { loginTarget } from './login-terminal.mjs'
 import { createWorkspace } from './workspace.mjs'
 import { createBoardService } from './board.mjs'
 import { apiAttempts } from './api-attempts.mjs'
+import { createApiDispatch } from './api-dispatch.mjs'
 import { apiError } from './api-settings.mjs'
 
 const types = {
@@ -160,10 +162,11 @@ export function createApp(
     const list = setup ? rows.map(setup.decorate) : rows
     // A slower scan alone doesn't change the available accounts or models.
     const stable = list.map(({ probeMs, probeAttempts, previousProbe, ...row }) => row)
+    const failedClients = clients.scanFailures?.() ?? []
     const revision = createHash('sha256')
-      .update(JSON.stringify([stable, library?.networkRevision?.(), clients.privacyRevision?.()]))
+      .update(JSON.stringify([stable, failedClients, library?.networkRevision?.(), clients.privacyRevision?.()]))
       .digest('hex')
-    return { clients: list, revision }
+    return { clients: list, revision, scanTimes: clients.scanTimes?.(), ...(failedClients.length && { failedClients }) }
   }
   // A draft must not silently follow a new connection or a restarted service.
   // This proof only travels with a confirmed request, never with saved history.
@@ -294,9 +297,14 @@ export function createApp(
       const monitors = new Set([library?.activity, clients.activity])
       const rows = [...monitors].flatMap((monitor) => monitor?.snapshot() ?? [])
       const policy = library?.networkSummary?.()
-      if (policy && clients.eligibleAccounts)
+      if (policy && clients.eligibleAccounts) {
         policy.eligibleAccounts = policy.accounts ? clients.eligibleAccounts() : 0
-      return json(200, { policy, rows })
+        if (clients.accountScan && policy.accounts) {
+          policy.accountScan = clients.accountScan()
+          policy.accountCheckedAt = clients.accountCheckedAt?.()
+        }
+      }
+      return json(200, { policy, rows, sync: syncReceipts(monitors) })
     }
     const networkId = /^\/api\/network\/([a-z0-9]+)$/.exec(url)?.[1]
     const network = networkId && clients.apiSettings?.(networkId)
@@ -386,14 +394,24 @@ export function createApp(
           checkMaterials()
         }
         if (url !== '/api/budget-preview') attempt = prepareAttempt(spec, body.apiApproval)
+        else if (clients.apiLimits && body.apiPrior) {
+          // Preview only. The run still uses the larger of persisted and
+          // service-side counters and must match the approved budget stamp.
+          const used = {}
+          for (const { provider } of spec.steps) {
+            const count = body.apiPrior[provider]
+            if (Number.isSafeInteger(count) && count > 0) used[provider] = count
+          }
+          attempt = { dispatch: createApiDispatch(clients, { ...spec, used }) }
+        }
         if (budgetPaths.includes(url) !== !!spec.limits)
           throw Error(
             spec.language === 'en'
               ? 'Use the dedicated task budget endpoint.'
               : '请通过任务预算专用接口运行。',
           )
+        budget = prepareTaskBudget(spec, clients, attempt?.dispatch)
         if (spec.limits) {
-          budget = prepareTaskBudget(spec, clients, attempt?.dispatch)
           if (url === '/api/budget-preview') return json(200, { budget: budget.preview, stamp: budget.stamp })
           // Legacy call-count-only clients have no price or per-step quote.
           // Never allow an unstamped monetary approval to silently change.
@@ -488,7 +506,7 @@ export function createApp(
     }
     if (url === '/api/clients/refresh') {
       if (
-        ['codex', 'agy', 'qwencli', 'gemini', 'claude'].includes(body?.client) &&
+        ['codex', 'agy', 'qwencli', 'gemini', 'claude', 'ollama'].includes(body?.client) &&
         Object.keys(body).length === 1
       )
         return clientList(true, true, body.client)

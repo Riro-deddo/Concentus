@@ -130,8 +130,8 @@ trap - EXIT
 unset CONCENTUS_PREVIEW_CHECK_PORT
 [[ -z $(find 'Project A' 'Project B' -mindepth 1 -print) ]]
 echo "Three native launches and shutdown checks passed on $(uname -m)."
-# Keep the older migration case and also exercise the immediately preceding
-# release. Pin both images before any mount. No test fixture goes into the DMG.
+# Keep the older migration cases and also exercise the immediately preceding
+# release. Pin all images before any mount. No test fixture goes into the DMG.
 previous_release() {
   local tag=$1 digest=$2 image="previous-$1.dmg"
   curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 --max-time 100 --retry-max-time 130 \
@@ -140,8 +140,9 @@ previous_release() {
 }
 previous_release 0.31.1 159b50b689706437eb736d97cf7329f96d6b125f9ba467f33d7ce80e778ab32a
 previous_release 0.33.11 10436bd7b6cf86ee3cd2efa4b58932db466789fa0ae08eaf7f21bb8c8e0cd279
+previous_release 0.33.12 98cad85590bb3ef7b19e4fb2118a0ed6f96f7be1092a5e9a620096928816fc1d
 round=0
-for previous in 0.0.1 0.0.1 0.31.1 0.33.11; do
+for previous in 0.0.1 0.0.1 0.31.1 0.33.11 0.33.12; do
   round=$((round + 1))
   python3 - "$out/../desktop/macos/test-update.sh" "$stage" "$version" "$saved" "$round" "$previous" <<'PY'
 import os, signal, subprocess, sys

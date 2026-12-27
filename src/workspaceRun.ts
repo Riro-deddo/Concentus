@@ -29,7 +29,7 @@ export type WorkspaceResult = {
   verification?: VerificationSummary
   verificationPlan?: VerificationPlan
   budget?: BudgetSummary
-  durationMs: number
+  durationMs: number | null
   summary: string
   changes: { path: string; before: string | null; after: string | null }[]
   status: 'answered' | 'pending' | 'applied'
@@ -110,7 +110,8 @@ export async function runWorkspace(
       for (const line of lines) {
         const event = JSON.parse(line)
         if (event.error) throw Error(event.error)
-        if (event.result) return { ...event.result, durationMs: performance.now() - start }
+        if (event.result)
+          return { ...event.result, durationMs: event.result.durationMs ?? performance.now() - start }
         if (event.progress?.budget) onBudget(event.progress.budget)
         else if (event.progress) onProgress(event.progress)
       }

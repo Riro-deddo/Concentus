@@ -4,6 +4,14 @@
 
 This guide covers the main branch. Check the [release notes](https://github.com/Riro-deddo/Concentus/releases/latest) to see what ships in your download.
 
+## Finding the v0.33.13 controls
+
+1. Check required calls and the final review allowance before optional discussion. After trimming a plan, review recipients, calls and costs again. A reserve applies to this plan and cannot lock funds at the provider.
+2. Open **Pending work** in the sidebar or update panel. The list shows only types and numbers by default. Resume an item or export draft text. Project notes can wait until later. Temporary answers and unsent board messages disappear when the window closes.
+3. Expand **Send receipt** on a new result to check answer numbers and attempted recipients. Select and confirm sharing again when you restore a comparison draft. Receipts do not create another copy of a conversation.
+4. Under **Settings → Local storage**, check each linked draft against its source history number. Expand **Cleanup receipt** after confirming and match the numbers with the preview. Numbers belong to this operation only.
+5. Check scan progress, partial results and sync counts in the privacy center. Cancelling a queued request before it starts leaves the last actual initiator unchanged.
+
 ## macOS desktop app
 
 **[Download the universal Mac app (DMG)](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-macOS.dmg)** for Apple silicon and Intel Macs running macOS 14 or later. Node.js is included. You can launch the app without a terminal.

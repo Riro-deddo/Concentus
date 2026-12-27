@@ -8,6 +8,7 @@ import { learnTask } from '../shared/answer-review.mjs'
 export { checkAnswer } from '../shared/answer-checks.mjs'
 export { correctionRequest } from '../shared/answer-review.mjs'
 export { runMixed } from '../shared/web-tasks.mjs'
+export { recordDispatch } from './dispatchScope'
 
 // Never send the connection inventory. A provider receives only the payload
 // constructed by the adapter. These IDs stay between the UI and local service.

@@ -128,6 +128,44 @@ test('a targeted refresh waits for the poll and keeps other permissions and thei
   assert.equal(probeClients.mock.callCount(), 4)
 })
 
+test('failure markers survive cached reads, can be repaired individually, and Ollama never probes CLI', async () => {
+  let fail = false
+  let time = 100
+  const probes = []
+  const watch = createModelWatch({
+    now: () => time,
+    probeClients: async (_force, _report, _manual, only) => {
+      probes.push(only ?? 'clients')
+      if (fail) throw Error('local scan unavailable')
+      const rows = [cli('ready'), { ...cli('ready'), id: 'agy' }]
+      return only ? rows.filter((row) => row.id === only) : rows
+    },
+    probeOllama: async () => {
+      probes.push('ollama')
+      return ollama('qwen')
+    },
+  })
+  await watch.read()
+  assert.equal(watch.lastFull(), 100)
+  time = 200
+  await watch.read(true, undefined, true, 'ollama')
+  assert.deepEqual(watch.checked(), { codex: 100, agy: 100, ollama: 200 })
+  assert.deepEqual(probes.splice(0), ['clients', 'ollama', 'ollama'])
+  fail = true
+  assert.deepEqual(await watch.read(true), [ollama('qwen')])
+  assert.deepEqual(await watch.read(), [ollama('qwen')])
+  assert.deepEqual(watch.failures().sort(), ['agy', 'codex'])
+  fail = false
+  time = 300
+  await watch.read(true, undefined, true, 'agy')
+  assert.equal(watch.lastFull(), 100)
+  assert.deepEqual(watch.checked(), { codex: 100, agy: 300, ollama: 200 })
+  assert.deepEqual(watch.failures(), ['codex'])
+  await watch.read(true, undefined, true, 'codex')
+  assert.deepEqual(watch.failures(), [])
+  assert.deepEqual(probes, ['clients', 'ollama', 'agy', 'codex'])
+})
+
 test('shutdown discards pending results and does not start new probes', async (t) => {
   const wait = Promise.withResolvers()
   const probeClients = t.mock.fn(() => wait.promise)

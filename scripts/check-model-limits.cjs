@@ -579,11 +579,153 @@ async function checkLargeRecovery(browser) {
   }
 }
 
+// Use the production dialog, server admission and scheduler. All provider
+// traffic is captured in memory, never sent to an account or remote API.
+async function checkReservations(browser, locale) {
+  const { createApp } = await import('../server/http.mjs')
+  const zh = locale === 'zh-CN'
+  for (const maxCalls of [1, 3]) {
+    const requests = []
+    const errors = []
+    const steps = [local, router]
+    const settings = {
+      revision: 'reservation-test',
+      enabled: false,
+      paused: false,
+      autoRefresh: false,
+      retryAt: 0,
+      maxCalls,
+      maxOutput: 300,
+    }
+    const app = createApp({
+      discover: async () => [client(local), { ...client(router), apiStatus: settings }],
+      quote: (model) => ({ model, context: 10000, inputPrice: 1, outputPrice: 2, outputLimit: 2048 }),
+      apiSettings: () => ({ settings }),
+      apiLimits: () => ({ calls: maxCalls, outputTokens: 300 }),
+      connectionRevision: () => settings.revision,
+      async invoke({ provider, model, outputLimit, maxPrice }) {
+        requests.push({ provider, model, outputLimit, maxPrice })
+        if (requests.length === 1)
+          return JSON.stringify({
+            tasks: [
+              { id: 1, task: 'A' },
+              { id: 2, task: 'B' },
+            ],
+          })
+        return requests.length === 4 ? 'Reviewed' : 'Plan ' + provider
+      },
+    })
+    const page = await browser.newPage({ locale, serviceWorkers: 'block', reducedMotion: 'reduce' })
+    page.setDefaultTimeout(12000)
+    page.on('pageerror', (error) => errors.push(error.message))
+    try {
+      app.listen(0, '127.0.0.1')
+      await once(app, 'listening')
+      const base = 'http://127.0.0.1:' + app.address().port + '/'
+      await page.route('**/*', (route) => {
+        if (route.request().url().startsWith(base)) return route.continue()
+        errors.push('Unexpected external request')
+        return route.abort()
+      })
+      const preset = {
+        id: 'reserve',
+        name: 'Preserve review',
+        mode: 'parallel',
+        demo: false,
+        steps,
+        prompt: 'Compare two plans',
+        lead: 0,
+        reviewer: 1,
+        live: true,
+        rounds: 1,
+        callBudget: 6,
+        updatedAt: Date.now(),
+      }
+      await page.addInitScript(
+        (flow) => localStorage.setItem('concentus:flows:v1', JSON.stringify([flow])),
+        preset,
+      )
+      await page.goto(base)
+      await page.locator('.service .on').waitFor({ state: 'attached' })
+      await page.getByTitle(preset.name, { exact: true }).click()
+      await page.locator('button.send-task').click()
+      const dialog = page.locator('dialog[open]')
+      const plan = dialog.locator('.connection-budget')
+      const confirm = dialog.locator('.confirm-actions .primary')
+      const detail = plan.locator('div').filter({ hasText: 'OpenRouter' })
+      assert.match(await detail.innerText(), zh ? /必需 2.*含终审 1 次/ : /2 required.*incl. final review/)
+      assert.match(await detail.innerText(), new RegExp(zh ? '剩余 ' + maxCalls + ' 次' : maxCalls + ' left'))
+      await dialog.locator('.budget-control summary').click()
+      await page.getByLabel(zh ? '每次输出 Token' : 'Output tokens per call', { exact: true }).fill('512')
+      const usd = page.getByLabel(zh ? '任务总额 (USD)' : 'Task total (USD)', { exact: true })
+      await usd.fill('0.04')
+      if (maxCalls === 1) {
+        await plan.getByRole('alert').waitFor()
+        await dialog
+          .locator('.error')
+          .filter({ hasText: zh ? /需要 2 次，剩余 1 次/ : /Required 2, remaining 1/ })
+          .waitFor()
+        assert.equal(await confirm.isDisabled(), true)
+        assert.equal(requests.length, 0)
+        assert.deepEqual(errors, [])
+        continue
+      }
+      await detail.filter({ hasText: '$0.0318' }).waitFor()
+      assert.match(await plan.innerText(), zh ? /必需 4 次 · 可选最多 2 次/ : /4 required · up to 2 optional/)
+      await usd.fill('0.022')
+      await dialog.locator('.error').filter({ hasText: '$0.0318' }).waitFor()
+      assert.equal(await confirm.isDisabled(), true)
+      assert.equal(requests.length, 0)
+      await plan.getByRole('button', { name: zh ? '仅保留必需步骤' : 'Keep required steps only' }).click()
+      await detail.filter({ hasText: '$0.0212' }).waitFor()
+      assert.match(await plan.innerText(), zh ? /必需 4 次 · 可选最多 0 次/ : /4 required · up to 0 optional/)
+      assert.equal(requests.length, 0)
+      await confirm.click()
+      await page.locator('.follow-up').waitFor()
+      const run = await page.evaluate(() => JSON.parse(localStorage.getItem('concentus:history:v1'))[0])
+      assert.equal(run.team.reviewer, 1)
+      assert.equal(run.team.callBudget, 4)
+      assert.equal(run.limits.usd, 0.022)
+      assert.equal(run.budget.calls, 4)
+      assert.equal(run.budget.reservedUsd, 0.0212)
+      assert.equal(run.results.at(-1).output, 'Reviewed')
+      assert.deepEqual(
+        run.steps.map(({ provider, model }) => ({ provider, model })),
+        steps,
+      )
+      assert.equal(requests.length, 4)
+      assert.equal(requests[0].provider, 'ollama')
+      assert.equal(requests.at(-1).provider, 'openrouter')
+      for (const step of steps) {
+        const actual = requests.filter((r) => r.provider === step.provider)
+        assert.equal(actual.length, 2)
+        for (const call of actual) {
+          assert.equal(call.model, step.model)
+          assert.equal(call.outputLimit, step === local ? 512 : 300)
+          if (step === router) assert.deepEqual(call.maxPrice, { prompt: 1, completion: 2, request: 0 })
+        }
+      }
+      assert.deepEqual(errors, [])
+      console.log(
+        'PASS',
+        locale,
+        'connection preflight, budget trimming, exact recipients, final review and spending',
+      )
+    } finally {
+      await page.close()
+      app.emit('shutdown')
+      app.closeAllConnections()
+      app.close()
+    }
+  }
+}
+
 async function main() {
   const browser = await chromium.launch({ channel: 'chrome' })
   try {
     await checkLargeRecovery(browser)
     for (const locale of ['zh-CN', 'en-US']) {
+      await checkReservations(browser, locale)
       await checkAdmission(browser, locale)
       await run(browser, locale)
     }

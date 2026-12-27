@@ -1,6 +1,8 @@
 import { contentKey } from './discussion-stop.mjs'
 export { noNewPoints } from './discussion-stop.mjs'
 import { originalTask } from './relay.mjs'
+import { annotations, emptyIssue, materialsFor } from './annotations.mjs'
+export { emptyIssue }
 
 export function publicationRules(t) {
   return t(
@@ -52,14 +54,6 @@ export function finalCheck(t) {
 
 // These signals only prioritize a check or withhold an unqualified vote.
 // No text heuristic can establish either truth or agreement.
-export function emptyIssue(line) {
-  // Only discard an entire empty declaration. “暂无依据…” and “None of
-  // the sources…” remain concerns, even when preceded by the same label.
-  return /^(?:未决\s*[:：]\s*(?:暂时?|目前)?(?:无|没有)(?:未决(?:问题|事项)?)?|(?:暂时?|目前)?(?:无|没有)未决(?:问题|事项)|(?:open issues?\s*[:：]\s*)?(?:i have |there are )?no (?:open|unresolved) (?:issues?|questions?)|open issues?\s*[:：]\s*(?:none|n\/a))\s*[。.!！]?$/iu.test(
-    line.trim(),
-  )
-}
-
 export function hasConcern(report) {
   const text = report
     .split('\n')
@@ -70,12 +64,11 @@ export function hasConcern(report) {
   )
 }
 
-function citesInput(text, prompt, sharedMaterial) {
-  // Bound work on a reply containing thousands of tiny quotation marks.
-  const quotes = /["“「]([^"“”「」\r\n]{12,180})["”」]/gu
+function citesInput(draft, inputs) {
   let checked = 0
-  for (const [, quote] of text.matchAll(quotes)) {
-    if (quote.trim().length >= 12 && (prompt.includes(quote) || sharedMaterial?.includes(quote))) return true
+  for (const entry of annotations(draft.report)) {
+    if (entry.type !== 'source') continue
+    if (inputs.match(entry.text, draft.id - 1)) return true
     if (++checked === 8) break
   }
   return false
@@ -89,11 +82,16 @@ function body(report) {
     .split('\n')
     .slice(1)
     .map((line) => line.trim())
-    .filter((line) => line && !emptyIssue(line) && !/^(?:(?:依据|evidence)[:：] *)?["“「][^"“”「」]{12,180}["”」]$/iu.test(line))
+    .filter(
+      (line) =>
+        line &&
+        !emptyIssue(line) &&
+        !/^(?:(?:依据|evidence)[:：] *)?["“「][^"“”「」]{12,180}["”」]$/iu.test(line),
+    )
     .join('\n')
 }
 
-export function focusDrafts(drafts, prompt, sharedMaterial) {
+export function focusDrafts(drafts, { prompt, sharedMaterial, steps, materialEnds }) {
   const concern = drafts.find((m) => hasConcern(m.report))
   if (concern) return { target: concern.id }
   const claims = drafts.map(({ report }) => contentKey(report.trim().split('\n', 1)[0].trim()))
@@ -103,7 +101,14 @@ export function focusDrafts(drafts, prompt, sharedMaterial) {
     const minority = Math.min(...counts.values())
     return { target: drafts[claims.findIndex((key) => counts.get(key) === minority)].id }
   }
-  const unsupported = drafts.find((m) => m.shortened || !citesInput(m.report, prompt, sharedMaterial))
+  // Use the evidence panel's parser for both source annotations and exact
+  // body matches. A prompt-only task can cite a supplied passage directly.
+  const inputs = materialsFor(
+    sharedMaterial || steps.some((s) => s.material)
+      ? { steps, sharedMaterial, materialEnds }
+      : { steps, sharedMaterial: prompt },
+  )
+  const unsupported = drafts.find((m) => m.shortened || !citesInput(m, inputs))
   if (unsupported) return { target: unsupported.id }
   const first = body(drafts[0].report)
   const different = drafts.find((m) => body(m.report) !== first)

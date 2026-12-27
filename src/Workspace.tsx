@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { WorkspaceWork } from './pendingWork'
 import { usePrivacyRevision } from './privacySession'
 import {
   ArrowUp,
@@ -72,7 +73,7 @@ type Props = {
   connect: () => void
   onBusy?: (busy: boolean) => void
   onPending?: (pending: boolean) => void
-  onDraft?: (dirty: boolean) => void
+  onDraft?: (work?: WorkspaceWork) => void
 }
 type Folder = {
   exports?: WorkspaceExport[]
@@ -131,6 +132,7 @@ type Confirmation = {
   label: string
   details: string[]
   privacyKey?: string
+  reviewOnly?: boolean
   accept: () => void
 }
 
@@ -275,12 +277,7 @@ export default function Workspace({
   const models = useWorkspaceModels(clients)
   const { steps, team, ready } = models
   const memory = useProjectMemory(folder?.projectKey, steps)
-  const hasDraft = !!prompt.trim() || selected.length > 0 || memory.draft?.notes !== memory.draft?.previous
-  useLayoutEffect(() => {
-    if (hasDraft) draftChanged()
-    onDraft?.(hasDraft)
-    return () => onDraft?.(false)
-  }, [hasDraft, onDraft])
+
   const overLimit = memory.shared && memory.record.notes.length + prompt.length > 12000
   const editor = useRef<HTMLTextAreaElement>(null)
   useQuoteTarget(editor, {
@@ -324,6 +321,42 @@ export default function Workspace({
   const pending = result?.status === 'pending'
   const expired = pending && expiry === 'expired'
   const locked = !!operation || busy || !!restoring || !!unavailable?.receiptId
+  const taskDraft = !!prompt.trim() || selected.length > 0
+  const noteDraft = memory.draft?.notes !== memory.draft?.previous
+  const draftActions = useRef<WorkspaceWork | null>(null)
+  useLayoutEffect(() => {
+    draftActions.current = {
+      task: taskDraft,
+      memory: noteDraft,
+      key: folder?.projectKey,
+      open(type) {
+        setBoardOpen(type === 'board')
+        if (type === 'memory') memory.fold(false)
+        if (type === 'task') requestAnimationFrame(() => editor.current?.focus())
+      },
+      remove(type) {
+        if (locked || pending || memory.checking) return
+        if (type === 'memory') memory.edit(undefined)
+        else {
+          changePrompt('')
+          setSelected([])
+        }
+      },
+      text: (type) => (type === 'task' ? prompt : memory.draft?.notes),
+    }
+  })
+  useLayoutEffect(() => {
+    if (taskDraft || noteDraft) draftChanged()
+    onDraft?.({
+      key: folder?.projectKey,
+      task: taskDraft,
+      memory: noteDraft,
+      open: (type) => draftActions.current?.open(type),
+      remove: (type) => draftActions.current?.remove(type),
+      text: (type) => draftActions.current?.text(type),
+    })
+    return () => onDraft?.()
+  }, [onDraft, folder?.projectKey, taskDraft, noteDraft])
   // A file reader may finish after further typing, a review, or a project
   // switch. Never append to the previous render's text or to another folder.
   const latest = useRef({ prompt, id: folder?.id, limit: 12000, editable: false })
@@ -410,8 +443,16 @@ export default function Workspace({
   const allocation = normalizeContext(context, selected, steps)
   const sharedPaths = selected.filter((path) => !allocation.excluded?.includes(path))
   const task = { prompt, paths: selected, mode, speed, steps, team, context: allocation, limits }
+  const reviewerReady = !!team && !!steps[team.reviewer] && !models.missing.includes(steps[team.reviewer])
+  const confirmReady = confirm?.reviewOnly ? reviewerReady : ready
   const preflight = useWorkspacePlan(
-    previewSupported && folder && ready && !locked && !pending && !overLimit && !!prompt.trim()
+    previewSupported &&
+      folder &&
+      (ready || reviewerReady) &&
+      !locked &&
+      !pending &&
+      !overLimit &&
+      !!prompt.trim()
       ? {
           ...task,
           id: folder.id,
@@ -899,6 +940,10 @@ export default function Workspace({
   }
   function open(pick: boolean, reopen = false, incoming = carry) {
     if (pending && !expired) return
+    if (noteDraft)
+      return setError(
+        t('请先处理未保存的项目记忆。', 'Resolve unsaved project notes before switching folders.'),
+      )
     void perform('open', async () => {
       const root = reopen
         ? folder?.root
@@ -1010,7 +1055,7 @@ export default function Workspace({
     })
   }
   function run(onlyReview = false) {
-    if (!folder || pending || !ready || overLimit || blocked) return
+    if (!folder || pending || !(onlyReview ? reviewerReady : ready) || overLimit || blocked) return
     const retry = onlyReview ? approved.retryReview : undefined
     if (onlyReview && (!retry || !team)) return
     const start = () =>
@@ -1083,6 +1128,7 @@ export default function Workspace({
           ...(memory.shared ? [t('本次共享项目记忆', 'Shared project memory'), memory.record.notes] : []),
         ],
         privacyKey,
+        reviewOnly: true,
         label:
           mode === 'auto'
             ? t('允许写入并重试 1 次', 'Allow writes and retry once')
@@ -1845,7 +1891,7 @@ export default function Workspace({
                   </small>
                   <button
                     className="outline"
-                    disabled={locked || pending || !ready || blocked}
+                    disabled={locked || pending || !reviewerReady || blocked}
                     onClick={() => run(true)}
                   >
                     {t('仅重试终审 · 1 次', 'Retry final review · 1 call')}
@@ -1971,11 +2017,16 @@ export default function Workspace({
                           : t('执行结果', 'Result')}
                   </h3>
                   <small>
-                    {result.cumulative ? t('本次重试 ', 'This retry ') : t('总耗时 ', 'Total ')}
-                    {(result.durationMs / 1000).toFixed(1)} s
-                    {result.usage?.inputTokens != null &&
-                      result.usage.outputTokens != null &&
-                      ' · ' + (result.usage.inputTokens + result.usage.outputTokens) + ' Tokens'}
+                    {result.durationMs == null
+                      ? result.cumulative
+                        ? t('本次重试耗时未知', 'Retry duration unknown')
+                        : t('总耗时未知', 'Total duration unknown')
+                      : (result.cumulative ? t('本次重试 ', 'This retry ') : t('总耗时 ', 'Total ')) +
+                        (result.durationMs / 1000).toFixed(1) +
+                        ' s'}
+                    {result.usage?.inputTokens != null && result.usage.outputTokens != null
+                      ? ' · ' + (result.usage.inputTokens + result.usage.outputTokens) + ' Tokens'
+                      : t(' · Token 用量未知', ' · Token usage unknown')}
                   </small>
                 </div>
                 <ModelReports reports={result.reports} />
@@ -2220,7 +2271,7 @@ export default function Workspace({
           <Modal title={confirm.title} close={() => setConfirm(undefined)}>
             <p>{confirm.message}</p>
             <pre className="ws-code">{confirm.details.join('\n')}</pre>
-            {confirm.privacyKey && ready && (blocked || confirm.privacyKey !== privacyKey) && (
+            {confirm.privacyKey && confirmReady && (blocked || confirm.privacyKey !== privacyKey) && (
               <p role="alert" className="error">
                 {t(
                   '检查结果或连接已变化，请取消后重新核对。',
@@ -2228,7 +2279,7 @@ export default function Workspace({
                 )}
               </p>
             )}
-            {confirm.privacyKey && !ready && (
+            {confirm.privacyKey && !confirmReady && (
               <p className="error" role="alert">
                 {t(
                   '有模型已不可用，请返回重新选择。',
@@ -2249,7 +2300,7 @@ export default function Workspace({
                 disabled={
                   locked ||
                   (confirm.privacyKey !== undefined &&
-                    (!ready || blocked || confirm.privacyKey !== privacyKey))
+                    (!confirmReady || blocked || confirm.privacyKey !== privacyKey))
                 }
               >
                 {confirm.label}

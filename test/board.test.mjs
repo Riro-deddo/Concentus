@@ -568,6 +568,43 @@ test('a cleared board cannot inherit an earlier bill', async (t) => {
   assert.equal(board.totals.reserved, 0.002)
 })
 
+for (const costs of [[0.0001, 0.0003], [0.0002, 0.0002]]) {
+  test('exact board cap stops immediately after ' + costs.join(' + '), async (t) => {
+    const f = await priced(t)
+    const price = costs[0] === 0.0001 ? 0.15 : 0.1
+    f.clients.quote = (model) => ({ ...quote(model), inputPrice: price, outputPrice: price })
+    let calls = 0
+    f.clients.invoke = async ({ onCost }) => {
+      onCost(costs[calls++])
+      return '{"silent":true}'
+    }
+    await f.action('start', { calls: 5, usd: 0.0004 })
+    await f.until((r) => r.board.run.silent === 1)
+    await f.action('post', { text: 'Second question', to: remoteKey })
+    const { active, board } = await f.until((r) => r.board.run.silent === 2)
+    assert.equal(board.run.status, 'budget')
+    assert.equal(board.run.spent, 0.0004)
+    assert.equal(active, false)
+    assert.equal(calls, 2)
+  })
+}
+
+test('late receipt exhausts a waiting approval without another post', async (t) => {
+  const f = await priced(t)
+  let bill
+  f.clients.invoke = async ({ onCost }) => {
+    bill = onCost
+    return '{"silent":true}'
+  }
+  await f.action('start', { calls: 5, usd: 0.004 })
+  await f.until((r) => r.board.run.silent === 1 && r.board.run.unknown === 1)
+  bill(0.004)
+  const { board } = await f.until((r) => !r.active)
+  assert.equal(board.run.status, 'budget')
+  assert.equal(board.run.unknown, 0)
+  assert.equal(board.run.calls, 1)
+})
+
 test('this batch and all batches use the same precision without touching the budget', async (t) => {
   const f = await priced(t)
   const costs = [0.0001, 0.0002]

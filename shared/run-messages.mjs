@@ -77,6 +77,10 @@ export const notices = {
     '首答引文不同，未单独交叉核查，交由终审核实。',
     'Opening quotations differ. No separate cross-check was made. Verify them in the final review.',
   ],
+  reviewReserved: [
+    '已为终审保留额度，跳过预算不足的可选核查。未核实的分歧仍需审阅。',
+    'Review reserved. Optional checks beyond the remaining budget were skipped. Unverified differences still need review.',
+  ],
   matchingCitations: [
     '首行结论相同且各有可定位的引文，直接交由检验。这不代表事实已核实。',
     'Opening conclusions match and each has a traceable quotation. Proceeding to review. This does not establish accuracy.',

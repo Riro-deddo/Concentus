@@ -241,7 +241,9 @@ aside {
     animation-delay: 320ms;
   }
   @keyframes chorus {
-    0%, 56%, 100% {
+    0%,
+    56%,
+    100% {
       transform: translateY(0);
     }
     18% {
@@ -490,6 +492,24 @@ header b {
 }
 .flow-more svg {
   color: inherit;
+}
+.pending-work-link {
+  margin-bottom: 0.45em;
+  color: var(--ink);
+}
+.pending-work-link b {
+  margin-left: auto;
+  padding: 0.1em 0.58em;
+  border-radius: 1em;
+  font-weight: 550;
+  font-size: 0.84em;
+  color: var(--blue);
+  background: var(--select);
+}
+.pending-work-link span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .update-notice {
   color: var(--blue);

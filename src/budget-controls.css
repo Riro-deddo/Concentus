@@ -74,6 +74,29 @@
 .budget-warning {
   color: var(--red, #bf482a);
 }
+.connection-budget > div,
+.connection-budget > footer {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 3px 10px;
+}
+.connection-budget > div + div,
+.connection-budget > footer {
+  border-top: 1px solid var(--line);
+  margin-top: 8px;
+  padding-top: 8px;
+}
+.connection-budget > div small {
+  width: 100%;
+  font-size: 0.8rem;
+  text-align: end;
+}
+.connection-budget > footer .outline {
+  padding: 5px 10px;
+  font-size: inherit;
+}
 .budget-report {
   display: flex;
   gap: 4px 14px;

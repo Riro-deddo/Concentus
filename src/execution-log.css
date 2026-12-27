@@ -1,4 +1,4 @@
-.conversation .execution-log {
+.conversation :is(.execution-log, .send-receipt) {
   color: var(--sub);
   background: none;
   margin: 0 0 0.8rem;
@@ -8,7 +8,7 @@
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
-.execution-log summary {
+:is(.execution-log, .send-receipt) summary {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -17,41 +17,41 @@
   list-style: none;
   cursor: pointer;
 }
-.execution-log summary::-webkit-details-marker {
+:is(.execution-log, .send-receipt) summary::-webkit-details-marker {
   display: none;
 }
-.execution-log summary svg {
+:is(.execution-log, .send-receipt) summary svg {
   width: 1.1em;
   height: 1.1em;
 }
-.execution-log[open] summary svg {
+:is(.execution-log, .send-receipt)[open] summary svg {
   transform: rotate(90deg);
 }
-.execution-log[open] summary,
-.execution-log summary:hover {
+:is(.execution-log, .send-receipt)[open] summary,
+:is(.execution-log, .send-receipt) summary:hover {
   color: var(--blue);
 }
-.execution-log summary span,
-.execution-log p {
+:is(.execution-log, .send-receipt) summary span,
+:is(.execution-log, .send-receipt) p {
   color: var(--muted);
 }
-.execution-log ol,
-.execution-log p {
+:is(.execution-log, .send-receipt) ol,
+:is(.execution-log, .send-receipt) p {
   margin: 0.6rem 0;
   padding: 0;
 }
-.execution-log ol {
+:is(.execution-log, .send-receipt) ol {
   list-style: none;
   border: 1px solid var(--line);
   border-radius: var(--radius);
 }
-.execution-log li {
+:is(.execution-log, .send-receipt) li {
   padding: 0.6rem 0.85rem;
 }
-.execution-log li + li {
+:is(.execution-log, .send-receipt) li + li {
   border-top: 1px solid var(--line);
 }
-.execution-log .execution-totals {
+:is(.execution-log, .send-receipt) .execution-totals {
   display: grid;
   gap: 0.15rem;
   margin: 0.2rem 0 0.4rem;

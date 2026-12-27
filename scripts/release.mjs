@@ -89,33 +89,48 @@ export function checkAssets(actual, expected) {
   requireThat(seen.size === expected.size, 'Incomplete GitHub release')
 }
 
-function notes({ version, windows, macos }, repo, sha, extra) {
+export function notes({ version, windows, macos }, repo, sha, extra) {
   const url = 'https://github.com/' + repo + '/releases/download/v' + version + '/'
-  const labels = [
-    'macOS 通用版 / Universal',
-    'Windows 安装版 / Installer',
-    'Windows 免安装版 / Portable',
-    '浏览器版 / Browser',
-    'SHA-256',
-  ]
-  const links = [...releaseFiles(version), manifest].map(
-    (file, i) => '[' + labels[i] + '](' + url + file + ')',
+  const files = [...releaseFiles(version), manifest]
+  const links = (labels) => files.map((file, i) => '[' + labels[i] + '](' + url + file + ')').join(' · ')
+  const sections = extra.trim().split(/(?=^## )/m)
+  requireThat(
+    !extra.trim() || sections.length === 2,
+    'Release notes need a Chinese section followed by English',
   )
+  const zh = sections[0]?.trim() || '## 中文'
+  const en = sections[1]?.trim() || '## English'
+  // Keep each heading and its copy intact. Desktop consumes the same two
+  // sections, while GitHub also includes the actual build and download details.
   return (
     [
-      links.join(' · '),
-      extra.trim(),
-      windows === 'unsigned'
-        ? 'Windows x64 客户端未签名。Windows x64 builds are unsigned.'
-        : 'Windows x64 客户端已通过签名验证。Windows x64 builds have verified Authenticode signatures.',
+      '[English](#english)',
+      zh,
+      links(['macOS 通用版', 'Windows 安装版', 'Windows 免安装版', '浏览器版', 'SHA-256 校验值']),
+      windows === 'unsigned' ? 'Windows x64 客户端未签名。' : 'Windows x64 客户端已通过签名验证。',
       macos === 'adhoc'
-        ? 'macOS 14+ 通用版仅做临时签名，未经 Apple 公证。The universal Mac app is ad hoc signed and has not been notarized by Apple.'
-        : 'macOS 14+ 通用版已签名并通过 Apple 公证。The universal Mac app is Developer ID signed and notarized.',
-      '浏览器版需要 Node.js 22.12 或更高版本。The browser edition requires Node.js 22.12 or later.',
+        ? 'macOS 14+ 通用版仅做临时签名，未经 Apple 公证。'
+        : 'macOS 14+ 通用版已签名并通过 Apple 公证。',
+      '浏览器版需要 Node.js 22.12 或更高版本。',
+      '---',
+      ...(en.startsWith('## English\n') || en === '## English' ? [] : ['<a id="english"></a>']),
+      en,
+      links([
+        'Universal Mac',
+        'Windows installer',
+        'Windows portable ZIP',
+        'Browser edition',
+        'SHA-256 checksums',
+      ]),
+      windows === 'unsigned'
+        ? 'Windows x64 builds are unsigned.'
+        : 'Windows x64 builds have verified Authenticode signatures.',
+      macos === 'adhoc'
+        ? 'The universal app for macOS 14+ is ad hoc signed and has not been notarized by Apple.'
+        : 'The universal app for macOS 14+ is Developer ID signed and notarized.',
+      'The browser edition requires Node.js 22.12 or later.',
       '<!-- concentus-release ' + sha + ' -->',
-    ]
-      .filter(Boolean)
-      .join('\n\n') + '\n'
+    ].join('\n\n') + '\n'
   )
 }
 

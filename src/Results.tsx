@@ -1,4 +1,5 @@
 import { checkAnswer } from '../shared/answer-checks.mjs'
+import { hasDispatch, dispatchScope } from './dispatchScope'
 import { ChatStream, type SendOrigin } from './ChatStream'
 import { MaterialSummary } from './MaterialSummary'
 import { locale, systemText, t, useLanguage } from './i18n'
@@ -47,6 +48,63 @@ import './web.css'
 import './chat.css'
 
 const AnswerDiff = onDemand(() => import('./AnswerDiff').then((m) => m.AnswerDiff))
+
+function SendReceipt({ run, rows }: { run: Run; rows: Step[] }) {
+  if (!hasDispatch(run)) return null
+  const recipients = rows.flatMap((step, i) => {
+    const result = run.results[i]
+    if (!result || result.carried || (!i && run.team?.auto)) return []
+    const manual = isWeb(step.provider)
+    const attempted =
+      !manual &&
+      (result.attempted === true ||
+        (result.attempted !== false && ['done', 'handoff'].includes(result.status)))
+    if (!attempted && result.status === 'skipped') return []
+    const { answers, directed, own } = dispatchScope(run, step, run.steps.indexOf(step))
+    const status = manual
+      ? t('网页手动操作', 'Manual web step')
+      : attempted
+        ? t('已发起调用', 'Call attempted')
+        : result.attempted === false
+          ? t('未调用', 'Not called')
+          : t('调用状态未知', 'Attempt unconfirmed')
+    return [
+      <li key={i}>
+        <strong>{display(step)}</strong>
+        <div>
+          {[
+            status,
+            attempted && answers?.length
+              ? t('引用回答 ', 'Answers ') + answers.map((id) => '#' + id).join(', ')
+              : '',
+            attempted && own && t('仅本模型上文', 'Own history only'),
+            attempted && run.thread && !run.thread.isolated && t('对话上文', 'Previous turns'),
+            attempted && run.sharedMaterial && t('共享资料', 'Shared material'),
+            attempted && directed && t('定向资料', 'Directed material'),
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+        </div>
+      </li>,
+    ]
+  })
+  if (!recipients.length) return null
+  return (
+    <details className="send-receipt">
+      <summary>
+        <ChevronRight aria-hidden />
+        <strong>{t('发送回执', 'Send receipt')}</strong>
+      </summary>
+      <p>
+        {t(
+          '仅显示本轮的调用尝试和直接引用范围，无法确认对方是否收妥。讨论与接力中可能转述其他回答。',
+          'Shows this round’s attempts and direct references. Delivery is unconfirmed. Discussion and relay steps may quote peers.',
+        )}
+      </p>
+      <ol>{recipients}</ol>
+    </details>
+  )
+}
 
 function ExecutionLog({ run, rows }: { run: Run; rows: Step[] }) {
   const [open, setOpen] = useState(false)
@@ -388,7 +446,7 @@ function Turn({ run, index, step, active, replies }: TurnProps) {
           {t('等待结果…', 'Waiting for a reply…')}
         </p>
       )}
-      {run.automatic && run.mode === 'single' && index === 1 && (
+      {run.mode === 'single' && (run.automatic ? index === 1 : run.reviewInput && index === 0) && (
         <p className="turn-note">
           {item.attempted || item.status === 'done'
             ? t(
@@ -396,6 +454,11 @@ function Turn({ run, index, step, active, replies }: TurnProps) {
                 'Local checks flagged the first answer. An independent review was requested.',
               )
             : t('首答未通过本地校验。', 'Local checks flagged the first answer.')}
+          {run.reviewInput === 'original' &&
+            t(
+              ' 原题接近长度上限，复核仅使用完整原题，未附加纠错提示。',
+              ' The question is near the length limit. Review uses the full question without a correction hint.',
+            )}
         </p>
       )}
       {item.error && <p className="error">{systemText(item.error)}</p>}
@@ -914,6 +977,7 @@ export function Results({
               {!active && <UsageSummary run={run} />}
             </div>
             {!run.demo && <ExecutionLog key={'log-' + run.id} run={run} rows={rows} />}
+            {!active && !run.demo && <SendReceipt key={'receipt-' + run.id} run={run} rows={rows} />}
           </footer>
           {open && (
             <AnswerDiff key={'diff-' + run.id} answers={answers} close={() => setDiffRun(undefined)} />

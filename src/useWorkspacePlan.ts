@@ -34,7 +34,7 @@ export function useWorkspacePlan(input?: object) {
   return result
 }
 
-export function useBudgetPlan(spec?: Spec | null) {
+export function useBudgetPlan(spec?: Spec | null, apiPrior?: Record<string, number>) {
   let invalid = false
   if (spec?.limits) {
     try {
@@ -47,7 +47,7 @@ export function useBudgetPlan(spec?: Spec | null) {
   const { thread, ...body } = spec ?? {}
   const preview = usePlan<{ budget: BudgetSummary; stamp: string }>(
     'budget-preview',
-    !invalid && spec?.limits ? body : undefined,
+    !invalid && spec?.limits ? { ...body, apiPrior } : undefined,
   )
   return { ...preview, blocked: !!spec?.limits && (!preview.plan || preview.verifying) }
 }

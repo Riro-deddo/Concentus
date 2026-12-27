@@ -101,6 +101,11 @@ export function ResumeTask(props: Props) {
                 '展开「发送预览」核对复核文字。首答不会转发。之前的请求可能已计费。',
                 'Open Send preview to check the review text. Your first answer stays local. Earlier calls may have incurred charges.',
               )}
+              {correction.prompt === source.prompt &&
+                t(
+                  ' 原题接近长度上限，只发送完整原题，不附加纠错提示。',
+                  ' The question is near the length limit. Only the full original question will be sent, without a correction hint.',
+                )}
             </p>
             {warning}
             <ApiSummary

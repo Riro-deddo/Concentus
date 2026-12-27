@@ -58,6 +58,10 @@ function publisherIcons() {
   return [...entries]
 }
 
+// The common local clients need just four publishers on first paint.
+// Keep the full catalog on demand even when a model is already selected.
+const launcherBrands = new Set(['openai', 'anthropic', 'google', 'qwen'])
+
 export default defineConfig({
   // Embed only URLs in the lookup tables. The browser fetches a logo when it is rendered.
   build: { assetsInlineLimit: 0 },
@@ -96,16 +100,18 @@ export default defineConfig({
     {
       name: 'publisher-icons',
       resolveId(id) {
-        if (id === 'virtual:publisher-icons') return '\0' + id
+        if (id === 'virtual:publisher-icons' || id === 'virtual:launcher-icons') return '\0' + id
       },
       load(id) {
-        if (id !== '\0virtual:publisher-icons') return
-        const icons = publisherIcons()
-        this.emitFile({
-          type: 'asset',
-          fileName: 'publishers.json',
-          source: JSON.stringify(icons.map(([key]) => key)),
-        })
+        const launcher = id === '\0virtual:launcher-icons'
+        if (!launcher && id !== '\0virtual:publisher-icons') return
+        const icons = publisherIcons().filter(([key]) => !launcher || launcherBrands.has(key))
+        if (!launcher)
+          this.emitFile({
+            type: 'asset',
+            fileName: 'publishers.json',
+            source: JSON.stringify(icons.map(([key]) => key)),
+          })
         const imports = icons.map(([, icon], i) => 'import u' + i + ' from ' + JSON.stringify(icon.path))
         const rows = icons.map(
           ([key, { name, mono }], i) =>

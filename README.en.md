@@ -1,12 +1,16 @@
-# <img src="public/mark.svg" width="36" height="36" align="middle" alt=""> Concentus · 和声
+# <img src="public/mark.svg" width="36" height="36" align="middle" alt=""> Concentus
 
 **One local workspace for multiple AI models.** Compare independent answers, let a team discuss a proposal, or hand unfinished work to the next model.
 
-Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://github.com/RS0077) · [简体中文](README.md) · [User guide](docs/guide.en.md) · [Release notes](https://github.com/Riro-deddo/Concentus/releases/latest)
+Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://github.com/RS0077) · [简体中文](README.md#中文) · [User guide](docs/guide.en.md) · [Release notes](https://github.com/Riro-deddo/Concentus/releases/latest)
 
-> **v0.33.12 · Recipients, cleanup details and sync scope**<br>
-> Choose one model for a follow-up, check which records will be removed and see how many accounts can sync. Workspace checks each connection’s budget before the first call.<br>
-> [Release notes](docs/releases/v0.33.12.md) · [v0.33.11](docs/releases/v0.33.11.md) · [Evaluation](docs/quality.md)
+**v0.33.13 · Reserve the final review and return to unfinished work**
+
+- **Check the budget first.** Models on one connection share its allowance. If the first answer and final review need two calls and only one remains, the run stops before sending. Optional discussion cannot spend the review reserve.
+- **Return to pending work.** Open **Pending work** in the sidebar or update panel to resume follow-ups, revisit the original board, find a temporary answer or finish workspace and project notes. Temporary content stays in this window. Export anything you need before restarting.
+- **Check what happened.** Send receipts show attempted recipients and quoted answer numbers. Cleanup receipts keep the preview numbers and link drafts to their source. Sync counts distinguish queued, cancelled, completed and failed operations. An attempt does not confirm delivery.
+
+[Release notes](docs/releases/v0.33.13.md#english) · [Previous release](docs/releases/v0.33.12.md) · [Evaluation](docs/quality.md)
 
 ![Concentus task editor with model selection, lead and reviewer roles, discussion options and a call budget](docs/workbench-en.png)
 
