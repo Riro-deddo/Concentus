@@ -2,6 +2,10 @@
 
 **One local workspace for multiple AI models.** Compare independent answers, let a team discuss a proposal, or hand unfinished work to the next model.
 
+**[Open Concentus on the web · No install](https://riro-deddo.github.io/Concentus/)**
+
+Use DeepSeek, Doubao or Kimi individually, compare answers, run a team discussion or pass on unfinished work. Sign in and send each prompt on the official site, then paste the reply back. Tasks stay in this tab. Export to Markdown before reloading. Download the full app for local clients, APIs and project workspaces.
+
 Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://github.com/RS0077) · [Simplified Chinese](README.md#chinese) · [User guide](docs/guide.en.md) · [Release notes](https://github.com/Riro-deddo/Concentus/releases/latest)
 
 **v0.33.16 · Task desk**
@@ -20,7 +24,8 @@ Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://gi
 | --- | --- | --- |
 | Windows 10 / 11 x64 | [Installer](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-Setup-x64.exe) · [Portable ZIP](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-Windows-x64.zip) | Launch from Start, or extract the entire ZIP and open `Concentus.exe` |
 | macOS 14+ | [Universal DMG](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-macOS.dmg) | Drag the app to Applications. The same download runs on Apple silicon and Intel |
-| Browser | [Versioned ZIP](https://github.com/Riro-deddo/Concentus/releases/latest) | Install Node.js 22.12+, extract the archive and run `node server/index.mjs --open` |
+| Hosted web app | [Open now](https://riro-deddo.github.io/Concentus/) | Send and paste replies manually. No Node.js installation needed. |
+| Local browser app | [Versioned ZIP](https://github.com/Riro-deddo/Concentus/releases/latest) | Install Node.js 22.12+, extract the archive and run `node server/index.mjs --open` |
 
 Desktop apps include Node.js. Windows binaries are unsigned. The Mac app has an ad hoc signature and has not been notarized. Check the [SHA-256 file](https://github.com/Riro-deddo/Concentus/releases/latest/download/SHA256SUMS.txt) for your release. Version 0.23.0 and later support in-app updates from Settings.
 

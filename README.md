@@ -6,6 +6,10 @@
 
 **在本机连接多个 AI 模型，比较回答、分工讨论，或让下一个模型接着写。**
 
+**[打开和声网页版 · 免安装](https://riro-deddo.github.io/Concentus/)**
+
+在浏览器里选择 DeepSeek、豆包或 Kimi，单独提问、并排对比、交叉讨论或按序接力。请在各家官网自行登录、发送并回填回答。任务仅保留在当前页面，刷新前可导出 Markdown。使用本机客户端、API 或项目工作区，请下载完整版。
+
 共同开发者 [Riro-deddo](https://github.com/Riro-deddo) & [RS0077](https://github.com/RS0077) · [下载](#download) · [使用手册](docs/guide.md) · [所有版本](https://github.com/Riro-deddo/Concentus/releases)
 
 **v0.33.16 · 多任务工作台**
@@ -26,7 +30,8 @@
 | --- | --- | --- |
 | Windows 10 / 11 x64 | [安装版](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-Setup-x64.exe) · [免安装版](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-Windows-x64.zip) | 从开始菜单启动，或完整解压 ZIP 后运行 `Concentus.exe`。 |
 | macOS 14+ | [通用版](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-macOS.dmg) | 将应用拖入「应用程序」。Apple 芯片和 Intel 共用一个安装包。 |
-| 浏览器 | [版本压缩包](https://github.com/Riro-deddo/Concentus/releases/latest) | 安装 Node.js 22.12+，解压后运行下方命令。 |
+| 免安装网页版 | [直接打开](https://riro-deddo.github.io/Concentus/) | 在官网手动发送和回填，无需安装 Node.js。 |
+| 本机浏览器版 | [版本压缩包](https://github.com/Riro-deddo/Concentus/releases/latest) | 安装 Node.js 22.12+，解压后运行下方命令。 |
 
 ```sh
 node server/index.mjs --open
@@ -195,6 +200,10 @@ Copyright © 2026 [Riro-deddo](https://github.com/Riro-deddo)
 
 **One local workspace for multiple AI models.** Compare independent answers, let a team discuss a proposal, or hand unfinished work to the next model.
 
+**[Open Concentus on the web · No install](https://riro-deddo.github.io/Concentus/)**
+
+Use DeepSeek, Doubao or Kimi individually, compare answers, run a team discussion or pass on unfinished work. Sign in and send each prompt on the official site, then paste the reply back. Tasks stay in this tab. Export to Markdown before reloading. Download the full app for local clients, APIs and project workspaces.
+
 Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://github.com/RS0077) · [Chinese](#chinese) · [User guide](docs/guide.en.md) · [Release notes](https://github.com/Riro-deddo/Concentus/releases/latest)
 
 **v0.33.16 · Task desk**
@@ -213,7 +222,8 @@ Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://gi
 | --- | --- | --- |
 | Windows 10 / 11 x64 | [Installer](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-Setup-x64.exe) · [Portable ZIP](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-Windows-x64.zip) | Launch from Start, or extract the entire ZIP and open `Concentus.exe` |
 | macOS 14+ | [Universal DMG](https://github.com/Riro-deddo/Concentus/releases/latest/download/Concentus-macOS.dmg) | Drag the app to Applications. The same download runs on Apple silicon and Intel |
-| Browser | [Versioned ZIP](https://github.com/Riro-deddo/Concentus/releases/latest) | Install Node.js 22.12+, extract the archive and run `node server/index.mjs --open` |
+| Hosted web app | [Open now](https://riro-deddo.github.io/Concentus/) | Send and paste replies manually. No Node.js installation needed. |
+| Local browser app | [Versioned ZIP](https://github.com/Riro-deddo/Concentus/releases/latest) | Install Node.js 22.12+, extract the archive and run `node server/index.mjs --open` |
 
 Desktop apps include Node.js. Windows binaries are unsigned. The Mac app has an ad hoc signature and has not been notarized. Check the [SHA-256 file](https://github.com/Riro-deddo/Concentus/releases/latest/download/SHA256SUMS.txt) for your release. Version 0.23.0 and later support in-app updates from Settings.
 
