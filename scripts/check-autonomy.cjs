@@ -131,6 +131,21 @@ async function check(english, traceMarker = '') {
     await l('dialog .auto-plan').waitFor()
     assert.match(await l('dialog .auto-plan').textContent(), /3–5/)
     assert.match(await l('dialog .run-plan').textContent(), english ? /Independent drafts/ : /独立首答/)
+    // The first run used one recipient. Auto now proposes sharing that answer
+    // with a second model. Require consent even without an attached file.
+    const consent = l('dialog .material-consent input')
+    assert.equal(await consent.isChecked(), false)
+    assert.ok(await confirm.isDisabled())
+    await click('dialog .recipient-summary summary')
+    await l('dialog .recipient-delta').first().waitFor()
+    const recipients = await l('dialog .recipient-summary > div').allInnerTexts()
+    assert.equal(recipients.length, 2)
+    const additions = recipients.filter((s) => /新增接收者|New recipient/.test(s))
+    assert.equal(additions.length, 1)
+    assert.match(additions[0], calls[0].provider === 'codex' ? /Antigravity/ : /Codex/)
+    for (const row of recipients) assert.match(row, english ? /Turn 1/ : /第 1 轮/)
+    await consent.check()
+    await l('dialog .confirm-actions button.primary:enabled').waitFor()
     await click('dialog .budget-control summary')
     const input = page.getByLabel(english ? 'Max calls' : '最多调用次数', { exact: true })
     await input.fill('2')
@@ -142,7 +157,11 @@ async function check(english, traceMarker = '') {
     await l('dialog .auto-plan')
       .filter({ hasText: english ? /3 calls/ : /3 次调用/ })
       .waitFor()
+    // A revised plan needs a fresh confirmation. No request runs in preview.
+    assert.equal(await consent.isChecked(), false)
+    assert.ok(await confirm.isDisabled())
     assert.equal(calls.length, 1)
+    await consent.check()
     await confirm.click()
     if (traceMarker) {
       await page
