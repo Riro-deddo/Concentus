@@ -149,10 +149,14 @@ export function createNetworkActivity() {
         minute: Math.floor(Date.now() / 60000) * 60000,
       })
   }
-  // One receipt per completed refresh, regardless of page count and
-  // completion order. Joined or throttled requests add no new outcomes.
+  // A refresh may fan out here or the caller may refresh accounts in
+  // parallel. Publish once all overlapping refreshes settle. Joined or
+  // throttled requests add no new outcomes, and pages are never counted.
+  let activeBatch
   function accountBatch() {
-    const counts = { applied: 0, invalid: 0, unavailable: 0 }
+    const batch = (activeBatch ??= { pending: 0, counts: { applied: 0, invalid: 0, unavailable: 0 } })
+    const { counts } = batch
+    batch.pending++
     let complete = false
     return {
       accountResult(outcome) {
@@ -163,6 +167,8 @@ export function createNetworkActivity() {
       finish() {
         if (complete) return
         complete = true
+        if (--batch.pending) return
+        activeBatch = undefined
         if (Object.values(counts).some(Boolean))
           events.set('accounts/batch', { order: ++order, group: 'accounts', phase: 'batch', counts })
       },

@@ -457,30 +457,33 @@ export function createConnections({
       throw new ConnectionError('此来源不支持查询模型列表。')
     const ids = provider ? [provider] : automaticLists()
     const batch = activity?.accountBatch?.()
-    await Promise.all(
-      ids.map((id) => {
-        const session = sessions.get(id)
-        if (session && !networks.get(id).status().reason)
-          return refreshAccount(
-            id,
-            session,
-            (url, init) => {
-              if (!provider && !discoverAccounts()) throw apiError('stale')
-              return networkRequest(
-                id,
-                url,
-                init,
-                session,
-                undefined,
-                provider || force ? 'manual' : 'background',
-              )
-            },
-            force,
-            batch ?? activity,
-          )
-      }),
-    )
-    batch?.finish()
+    try {
+      await Promise.all(
+        ids.map((id) => {
+          const session = sessions.get(id)
+          if (session && !networks.get(id).status().reason)
+            return refreshAccount(
+              id,
+              session,
+              (url, init) => {
+                if (!provider && !discoverAccounts()) throw apiError('stale')
+                return networkRequest(
+                  id,
+                  url,
+                  init,
+                  session,
+                  undefined,
+                  provider || force ? 'manual' : 'background',
+                )
+              },
+              force,
+              batch ?? activity,
+            )
+        }),
+      )
+    } finally {
+      batch?.finish()
+    }
     return ids.map(info)
   }
   function forget(provider) {

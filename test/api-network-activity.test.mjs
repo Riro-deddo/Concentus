@@ -710,3 +710,23 @@ test('batch receipts count each list once, independent of completion order, with
   next.finish()
   assert.deepEqual(receipt(), { applied: 0, invalid: 0, unavailable: 1 })
 })
+
+test('two overlapping account refreshes publish one aggregate only after both finish', () => {
+  const monitor = createNetworkActivity()
+  for (const order of [
+    ['applied', 'invalid'],
+    ['invalid', 'applied'],
+  ]) {
+    const receipt = () => syncReceipts([monitor]).accounts?.batch
+    const before = receipt()
+    const first = monitor.accountBatch()
+    const second = monitor.accountBatch()
+    first.accountResult(order[0])
+    first.finish()
+    first.finish()
+    assert.deepEqual(receipt(), before)
+    second.accountResult(order[1])
+    second.finish()
+    assert.deepEqual(receipt(), { applied: 1, invalid: 1, unavailable: 0 })
+  }
+})
