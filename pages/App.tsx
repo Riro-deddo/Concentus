@@ -307,5 +307,12 @@ function App() {
     </div>
   )
 }
-void consumeOpenRouterLogin(navigator.language.startsWith('zh') ? 'zh' : 'en').catch(() => {})
-createRoot(document.getElementById('root')!).render(<App />)
+
+// Let the callback return to the original tab before mounting any workbench UI.
+async function mount() {
+  const handled = await consumeOpenRouterLogin(navigator.language.startsWith('zh') ? 'zh' : 'en').catch(
+    () => false,
+  )
+  if (!handled) createRoot(document.getElementById('root')!).render(<App />)
+}
+void mount()

@@ -329,7 +329,7 @@ test('OpenRouter authorization uses an isolated popup, fresh state, in-memory S2
     assert(!settings.toString().includes(code_verifier))
     return Response.json({ key })
   })
-  await consumeOpenRouterLogin()
+  assert.equal(await consumeOpenRouterLogin(), undefined)
   assert.equal(fetch.mock.callCount(), 0)
   const controller = new AbortController()
   const pending = beginOpenRouterLogin('en', controller.signal)
@@ -354,7 +354,7 @@ test('OpenRouter authorization uses an isolated popup, fresh state, in-memory S2
   assert.equal(host.location.href, original)
   assert.equal(fetch.mock.callCount(), 0)
   host.location.href = original + '?code=' + fakeCode + '&state=' + state
-  await consumeOpenRouterLogin('en')
+  assert.equal(await consumeOpenRouterLogin('en'), true)
   assert.equal(host.location.href, original)
   assert(closed)
   const client = await pending

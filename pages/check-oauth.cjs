@@ -83,8 +83,11 @@ async function check(browser, home, locale) {
   await context.route('**/*', async (route) => {
     const req = route.request()
     const url = new URL(req.url())
-    const headers = await req.allHeaders()
     try {
+      // A successful callback closes immediately. Read same-origin request
+      // headers synchronously so even a late favicon cannot race popup teardown.
+      // For the provider, also inspect the full cookie and authorization headers.
+      const headers = url.href.startsWith(home) ? req.headers() : await req.allHeaders()
       assert(!url.href.includes(key))
       assert(!headers.referer?.includes(code))
       assert(!(req.postData() || '').includes(draft))
@@ -240,6 +243,7 @@ async function check(browser, home, locale) {
     console.error(locale, issues, calls)
     throw error
   } finally {
+    await context.unrouteAll({ behavior: 'wait' })
     await context.close()
   }
 }

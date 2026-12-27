@@ -40,5 +40,5 @@ export function createConnection(options: {
 }): Connection
 export function validateBaseURL(url: string, lang?: Lang): string
 export function beginOpenRouterLogin(lang?: Lang, signal?: AbortSignal): Promise<Connection>
-export function consumeOpenRouterLogin(lang?: Lang): Promise<void>
+export function consumeOpenRouterLogin(lang?: Lang): Promise<true | undefined>
 export function containsConnectionKey(text: string): boolean

@@ -545,6 +545,7 @@ export async function consumeOpenRouterLogin(lang) {
       channel.close()
     }
     window.close()
+    return true
   } catch {
     throw authFailure(t)
   }
