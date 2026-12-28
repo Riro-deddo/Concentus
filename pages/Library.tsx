@@ -16,12 +16,13 @@ import './library.css'
 type Props = {
   words: Words
   draft: SavedSetup
+  hasPending?: boolean
   current?: Job
   jobs: Job[]
   apply: (value: SavedSetup) => boolean
 }
 
-export function Library({ words, draft, current, jobs, apply }: Props) {
+export function Library({ words, draft, hasPending, current, jobs, apply }: Props) {
   const { t } = words
   const dialog = useRef<HTMLDialogElement>(null)
   const vault = useRef<LocalLibrary | null>(null)
@@ -184,9 +185,13 @@ export function Library({ words, draft, current, jobs, apply }: Props) {
   function reuse(entry: Entry) {
     if (
       entry.kind === 'history' &&
-      draft.prompt &&
-      draft.prompt !== entry.setup.prompt &&
-      !confirm(t('替换现有草稿？', 'Replace your current draft?'))
+      (hasPending || (draft.prompt && draft.prompt !== entry.setup.prompt)) &&
+      !confirm(
+        t(
+          '用历史记录替换未发送的草稿、留言和追问？',
+          'Replace unsent drafts, notes and follow-ups with this saved task?',
+        ),
+      )
     )
       return
     if (!apply({ ...entry.setup, ids: [...entry.setup.ids] })) {

@@ -1,5 +1,16 @@
 import { useEffect, useMemo, useState, useRef } from 'react'
-import { X, Plus, Check, Cable, RefreshCw, Unplug, Search, ArrowUpRight, Globe2 } from 'lucide-react'
+import {
+  X,
+  Plus,
+  ArrowUp,
+  ArrowDown,
+  Cable,
+  RefreshCw,
+  Unplug,
+  Search,
+  ArrowUpRight,
+  Globe2,
+} from 'lucide-react'
 import {
   beginOpenRouterLogin,
   createConnection,
@@ -9,6 +20,7 @@ import {
 } from './api.mjs'
 import type { Lang } from './engine.mjs'
 import { external, type Words } from './model'
+import './directory.css'
 
 export type Route = { id: string; conn: Connection; model: Model }
 type Source = { conn: Connection; prefix: string; manual: boolean; time: number }
@@ -105,6 +117,34 @@ export function useDirectory() {
   return { sources, routes, busy, error, showError, load, cancel, remove, sync }
 }
 export type Directory = ReturnType<typeof useDirectory>
+
+const pageSize = 50
+export const selectionLimit = 64
+// Keep labels local. In particular, the same host can expose more than one gateway.
+function indexDirectory(routes: Directory['routes'], sources: Source[]) {
+  const endpoints = new Map<Connection, string>()
+  const urls = sources.map(({ conn }) => new URL(conn.baseURL))
+  sources.forEach(({ conn }, index) => {
+    const { host, pathname } = urls[index]
+    endpoints.set(conn, urls.some((url, i) => index !== i && url.host === host) ? host + pathname : host)
+  })
+  const rows = new Map<string, Route & { provider: string; keywords: string }>()
+  const providers = new Map<string, string>()
+  for (const route of routes.values()) {
+    const { model, conn } = route
+    // OpenRouter and many custom gateways use 'provider/model'. Bare IDs have no known provider.
+    const namespace = model.id.split('/', 2)
+    const provider = (namespace.length === 2 && namespace[0]) || '/'
+    const key = provider.toLowerCase()
+    const label = model.name.split(':', 1)[0]
+    if (!providers.has(key) || label.toLowerCase() === key)
+      providers.set(key, label.toLowerCase() === key ? label : provider)
+    const keywords = [model.name, model.id, conn.label, endpoints.get(conn)].join(' ').toLowerCase()
+    rows.set(route.id, { ...route, provider: key, keywords })
+  }
+  return { endpoints, rows, providers: [...providers].sort(([a], [b]) => a.localeCompare(b)) }
+}
+
 export function Picker({
   words,
   lang,
@@ -128,7 +168,10 @@ export function Picker({
   const [form, setForm] = useState(!dir.sources.length)
   const [kind, choose] = useState<'openrouter' | 'gateway'>('openrouter')
   const [query, search] = useState('')
-  const [count, more] = useState(50)
+  const [connection, filterConnection] = useState('')
+  const [provider, filterProvider] = useState('')
+  const [selectedOnly, showSelected] = useState(false)
+  const [count, more] = useState(pageSize)
   const [ids, select] = useState(() => chosen.filter((id) => id.startsWith('api:')))
   const dialog = useRef<HTMLDialogElement>(null)
   const formRef = useRef<HTMLFormElement>(null)
@@ -165,17 +208,69 @@ export function Picker({
     )
     if (ok) {
       setForm(false)
-      search('')
+      resetFilters()
     }
   }
-  const found = [...dir.routes.values()].filter(({ model, conn }) =>
-    (model.name + ' ' + model.id + ' ' + conn.label).toLowerCase().includes(query.trim().toLowerCase()),
+  function resetFilters() {
+    search('')
+    filterConnection('')
+    filterProvider('')
+    showSelected(false)
+    more(pageSize)
+  }
+  function move(index: number, offset: number) {
+    const next = ids.slice()
+    const target = index + offset
+    if (target < 0 || target >= next.length) return
+    next.splice(target, 0, ...next.splice(index, 1))
+    select(next)
+  }
+  const { rows, providers, endpoints } = useMemo(
+    () => indexDirectory(dir.routes, dir.sources),
+    [dir.routes, dir.sources],
   )
-  const picked = ids.filter((id) => dir.routes.has(id))
+  const allowedProvider = providers.some(([key]) => provider === key) ? provider : ''
+  const matches = useMemo(() => {
+    const terms = query.trim().toLowerCase().split(/\s+/)
+    return [...rows.values()].filter(
+      (row) =>
+        (!connection || row.conn.id === connection) &&
+        (!allowedProvider || row.provider === allowedProvider) &&
+        terms.every((word) => row.keywords.includes(word)),
+    )
+  }, [rows, connection, allowedProvider, query])
+  const unavailable = ids.filter((id) => !rows.has(id))
+  const found = selectedOnly ? ids.flatMap((id) => rows.get(id) ?? []) : matches.slice(0, count)
+  const manualSlots = chosen.some((id) => id.startsWith('api:'))
+    ? chosen.filter((id) => !id.startsWith('api:')).length
+    : 0
+  const capacity = selectionLimit - manualSlots
+  const full = !single && ids.length >= capacity
+  const searchLabel = t('搜索厂商或模型', 'Search models or providers')
   return (
-    <dialog className="picker" ref={dialog} onCancel={cancel} aria-labelledby="picker-heading">
+    <dialog
+      className={form ? 'picker' : 'picker directory-picker'}
+      data-compact={!form && rows.size <= 4 ? '' : undefined}
+      ref={dialog}
+      onCancel={cancel}
+      aria-labelledby="picker-heading"
+    >
       <div className="job-bar">
-        <h2 id="picker-heading">{t('连接模型', 'Connect models')}</h2>
+        <h2 id="picker-heading">{form ? t('连接模型', 'Connect models') : t('选择模型', 'Choose models')}</h2>
+        {!form && (
+          <button
+            className="add-source"
+            aria-label={t('添加连接', 'Add connection')}
+            onClick={() => {
+              setForm(true)
+              choose('gateway')
+            }}
+            disabled={dir.busy}
+          >
+            <Plus />
+            {t('连接', 'Add')}
+          </button>
+        )}
         <button aria-label={t('关闭', 'Close')} className="icon" onClick={cancel}>
           <X />
         </button>
@@ -319,112 +414,224 @@ export function Picker({
         </form>
       ) : (
         <>
-          {dir.sources.map((source) => (
-            <div key={source.prefix} className="endpoint">
-              <div>
-                <b>{new URL(source.conn.baseURL).host}</b>
-                <small>
-                  {source.conn.models.length} {t('个模型', 'models')} ·{' '}
-                  {source.manual
-                    ? t('手动指定', 'Entered manually')
-                    : new Date(source.time).toLocaleTimeString(lang)}
-                </small>
-              </div>
-              {!source.manual && (
+          <div className="endpoints">
+            {dir.sources.map((source) => (
+              <div key={source.prefix} className="endpoint">
+                <div>
+                  <b>{endpoints.get(source.conn)}</b>
+                  <small>
+                    {source.conn.models.length} {t('个模型', 'models')} ·{' '}
+                    {source.manual
+                      ? t('手动指定', 'Entered manually')
+                      : new Date(source.time).toLocaleTimeString(lang)}
+                  </small>
+                </div>
+                {!source.manual && (
+                  <button
+                    className="icon sync"
+                    disabled={dir.busy}
+                    onClick={() => void dir.sync(source)}
+                    title={t('刷新模型', 'Refresh models')}
+                  >
+                    <RefreshCw />
+                  </button>
+                )}
                 <button
-                  className="icon sync"
-                  disabled={dir.busy}
-                  onClick={() => void dir.sync(source)}
-                  title={t('刷新模型', 'Refresh models')}
+                  className="icon disconnect"
+                  disabled={dir.busy || locked(source.prefix)}
+                  title={
+                    locked(source.prefix)
+                      ? t('请先停止使用此连接的任务', 'Stop tasks using this connection first')
+                      : t('断开', 'Disconnect')
+                  }
+                  onClick={() => {
+                    dir.remove(source)
+                    select(ids.filter((id) => !id.startsWith(source.prefix)))
+                    if (connection === source.conn.id) filterConnection('')
+                    if (dir.sources.length === 1) setForm(true)
+                  }}
                 >
-                  <RefreshCw />
+                  <Unplug />
                 </button>
-              )}
-              <button
-                className="icon disconnect"
-                disabled={dir.busy || locked(source.prefix)}
-                title={
-                  locked(source.prefix)
-                    ? t('请先停止使用此连接的任务', 'Stop tasks using this connection first')
-                    : t('断开', 'Disconnect')
-                }
-                onClick={() => {
-                  dir.remove(source)
-                  select(ids.filter((id) => !id.startsWith(source.prefix)))
-                  if (dir.sources.length === 1) setForm(true)
-                }}
-              >
-                <Unplug />
-              </button>
-            </div>
-          ))}
+              </div>
+            ))}
+          </div>
           <div className="filterbar">
-            <label>
-              <Search />
-              <input
-                type="search"
-                value={query}
-                onChange={(e) => {
-                  search(e.target.value)
-                  more(50)
-                }}
-                placeholder={t('搜索厂商或模型', 'Search models or providers')}
-              />
-            </label>
+            {selectedOnly ? (
+              <button className="all-models" onClick={() => showSelected(false)}>
+                {t('返回模型列表', 'Back to models')}
+              </button>
+            ) : (
+              <label>
+                <Search />
+                <input
+                  type="search"
+                  value={query}
+                  aria-label={searchLabel}
+                  autoComplete="off"
+                  spellCheck={false}
+                  onChange={(e) => {
+                    search(e.target.value)
+                    more(pageSize)
+                  }}
+                  placeholder={t('搜索模型', 'Search models')}
+                />
+              </label>
+            )}
             <button
-              className="light add-source"
-              onClick={() => {
-                setForm(true)
-                choose('gateway')
-              }}
-              disabled={dir.busy}
+              className="selected-only"
+              aria-pressed={selectedOnly}
+              aria-label={t('只看已选模型', 'Show selected models only') + ' (' + ids.length + ')'}
+              onClick={() => showSelected(!selectedOnly)}
             >
-              <Plus />
-              {t('连接', 'Add')}
+              {t('已选', 'Selected')} {ids.length}
             </button>
           </div>
-          <div className="choices">
-            {found.slice(0, count).map(({ model, id, conn }) => (
-              <button
-                key={id}
-                data-model={model.id}
-                aria-pressed={ids.includes(id)}
-                onClick={() =>
-                  select(ids.includes(id) ? ids.filter((x) => x !== id) : single ? [id] : [...ids, id])
-                }
+          <div className="catalog-filters">
+            {!selectedOnly && dir.sources.length > 1 && (
+              <select
+                className="source-filter"
+                aria-label={t('连接', 'Connection')}
+                value={connection}
+                onChange={(e) => {
+                  filterConnection(e.target.value)
+                  more(pageSize)
+                }}
               >
-                <span>
-                  {model.name}
-                  <small>
-                    {new URL(conn.baseURL).host} · {model.id}
-                  </small>
-                </span>
-                {model.inputPrice !== undefined && model.outputPrice !== undefined && (
-                  <small>
-                    ${model.inputPrice} / ${model.outputPrice}
-                  </small>
-                )}
-                <b>{ids.includes(id) && <Check />}</b>
-              </button>
-            ))}
-            {found.length > count && (
-              <button onClick={() => more(count + 50)}>{t('显示更多', 'Show more')}</button>
+                <option value="">{t('全部连接', 'All connections')}</option>
+                {dir.sources.map(({ conn }) => (
+                  <option key={conn.id} value={conn.id}>
+                    {endpoints.get(conn)}
+                  </option>
+                ))}
+              </select>
             )}
-            {!found.length && <p>{t('没有匹配的模型', 'No models found')}</p>}
+            {!selectedOnly && providers.length > 1 && (
+              <select
+                className="provider-filter"
+                aria-label={t('厂商', 'Provider')}
+                value={allowedProvider}
+                onChange={(e) => {
+                  filterProvider(e.target.value)
+                  more(pageSize)
+                }}
+              >
+                <option value="">{t('全部厂商', 'All providers')}</option>
+                {providers.map(([key, label]) => (
+                  <option key={key} value={key}>
+                    {key === '/' ? t('未标注厂商', 'Unspecified') : label}
+                  </option>
+                ))}
+              </select>
+            )}
+            <span aria-live="polite">
+              {selectedOnly
+                ? ids.length > 1 && t('调整参与顺序', 'Change order')
+                : t(matches.length + ' 个', matches.length + (matches.length === 1 ? ' result' : ' results'))}
+            </span>
+          </div>
+          {unavailable.length > 0 && (
+            <p className="missing-models warning" role="alert">
+              {t('部分模型已不可用', 'Unavailable models')} · {unavailable.map(words.name).join(', ')}
+              <button onClick={() => select(ids.filter((id) => rows.has(id)))}>
+                {t('移除不可用项', 'Remove unavailable')}
+              </button>
+            </p>
+          )}
+          <div
+            className="choices"
+            key={selectedOnly ? 'selected' : JSON.stringify([connection, allowedProvider, query])}
+          >
+            {found.map(({ model, id, conn }) => {
+              const index = ids.indexOf(id)
+              const up = t('上移 ', 'Move up ') + model.name
+              const down = t('下移 ', 'Move down ') + model.name
+              return (
+                <div className="model-choice" key={id}>
+                  <button
+                    data-model={model.id}
+                    aria-pressed={index >= 0}
+                    disabled={full && index < 0}
+                    onClick={() =>
+                      select(index >= 0 ? ids.filter((x) => x !== id) : single ? [id] : [...ids, id])
+                    }
+                  >
+                    <b>{index >= 0 && index + 1}</b>
+                    <span>
+                      {model.name}
+                      <small>
+                        {endpoints.get(conn)}
+                        {model.name !== model.id && ' · ' + model.id}
+                      </small>
+                    </span>
+                    {!selectedOnly && model.inputPrice !== undefined && model.outputPrice !== undefined && (
+                      <small>
+                        ${model.inputPrice} / ${model.outputPrice}
+                      </small>
+                    )}
+                  </button>
+                  {selectedOnly && ids.length > 1 && (
+                    <>
+                      <button
+                        type="button"
+                        className="icon move-up"
+                        disabled={index === 0}
+                        title={up}
+                        aria-label={up}
+                        onClick={() => move(index, -1)}
+                      >
+                        <ArrowUp />
+                      </button>
+                      <button
+                        type="button"
+                        className="icon move-down"
+                        disabled={index === ids.length - 1}
+                        title={down}
+                        aria-label={down}
+                        onClick={() => move(index, 1)}
+                      >
+                        <ArrowDown />
+                      </button>
+                    </>
+                  )}
+                </div>
+              )
+            })}
+            {!selectedOnly && matches.length > count && (
+              <button className="more-models" onClick={() => more(count + pageSize)}>
+                {t('显示更多', 'Show more')}
+              </button>
+            )}
+            {!found.length && (
+              <div className="empty-models">
+                <p>
+                  {selectedOnly
+                    ? t('还没有选中可用模型', 'No available models selected')
+                    : t('没有匹配的模型', 'No models found')}
+                </p>
+                <button onClick={() => (selectedOnly ? showSelected(false) : resetFilters())}>
+                  {selectedOnly ? t('选择模型', 'Choose models') : t('清空筛选', 'Clear filters')}
+                </button>
+              </div>
+            )}
           </div>
           <div className="pick-actions">
             <small>
-              {t('价格为每百万输入 / 输出 token 的美元价', 'USD per million input / output tokens')}
+              {full
+                ? t('最多选择 ' + capacity + ' 个 API 模型', 'Up to ' + capacity + ' API models')
+                : selectedOnly
+                  ? t('点击模型可移除', 'Click a model to remove it')
+                  : t('价格为每百万输入 / 输出 token 的美元价', 'USD per million input / output tokens')}
             </small>
             <button
               className="primary apply-models"
-              disabled={picked.length === 0 || picked.length > 64 || dir.busy}
+              disabled={ids.length === 0 || ids.length > capacity || unavailable.length > 0 || dir.busy}
               onClick={() => {
-                apply(picked)
+                apply(ids)
                 cancel()
               }}
             >
-              {t('选用', 'Use')} ({picked.length})
+              {t('选用', 'Use')} ({ids.length})
             </button>
           </div>
         </>

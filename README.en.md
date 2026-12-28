@@ -6,6 +6,8 @@
 
 Open **Models & APIs** and connect OpenRouter or a [personal gateway](gateway/README.md#personal-gateway) to run models from multiple providers automatically. You can also use DeepSeek, Doubao or Kimi manually. Sign in on each website, send the prompt and paste the reply back.
 
+On the web, filter models by provider or connection and reorder your selection. Follow up on one reply with an editable quote. New tasks keep the previous model setup and budget in this tab.
+
 Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://github.com/RS0077) · [Simplified Chinese](README.md#chinese) · [User guide](docs/guide.en.md) · [Release notes](https://github.com/Riro-deddo/Concentus/releases/latest)
 
 **v0.33.17 · Web APIs and multi-model collaboration**

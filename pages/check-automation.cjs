@@ -77,7 +77,17 @@ async function check(browser, root, locale) {
   }
   const newTask = async (mode, count = 2) => {
     await l('#new-task').click()
-    await selectModels(count)
+    assert.equal(await l('#prompt').inputValue(), '')
+    assert.equal(await l('.initial-note').inputValue(), '')
+    if (mode === 'auto') {
+      assert.equal(await l('.roles .lead').inputValue(), '1')
+      assert.equal(await l('.roles .reviewer').inputValue(), '0')
+      assert.equal(await l('[name=maxTokens]').inputValue(), '6144')
+      assert.equal(await l('[data-site][aria-pressed=true]').count(), 2)
+    } else {
+      await l('.reset-setup').click()
+      await selectModels(count)
+    }
     await l('[data-mode=' + mode + ']').click()
   }
   const finish = async (count) => {
@@ -264,6 +274,7 @@ async function check(browser, root, locale) {
 
     // A manual task stopped before any API calls should not show a billing warning.
     await l('#new-task').click()
+    await l('.reset-setup').click()
     await l('[data-mode=single]').click()
     await l('#prompt').fill('Cancel before sending')
     await l('#start:enabled').click()
@@ -271,6 +282,63 @@ async function check(browser, root, locale) {
     await l('.job-bar .stop').click()
     assert.equal(await notice.innerText(), locale === 'zh-CN' ? '任务已停止。' : 'Task stopped.')
     assert.equal(calls.length, 9)
+    // Reorder API choices while preserving the lead and review assignments.
+    await l('#new-task').click()
+    await l('[data-mode=team]').click()
+    await selectModels()
+    await l('.roles .lead').selectOption('1')
+    await l('.roles .reviewer').selectOption('0')
+    await l('.pick-model').click()
+    await l('.filterbar input').fill('second model')
+    assert.equal(await l('[data-model]').count(), 1)
+    await l('.selected-only').click()
+    assert.equal(await l('[data-model]').count(), 2)
+    await l('.move-up').last().click()
+    await l('.apply-models').click()
+    assert.equal(await l('.roles .lead').inputValue(), '0')
+    assert.equal(await l('.roles .reviewer').inputValue(), '1')
+    await l('#prompt').fill('Unrelated new draft')
+    await l('.limits summary').click()
+    await l('.initial-note').fill('Private draft note')
+    await l('.session-find').click()
+    await l('.session-search input').fill('neighborhood')
+    assert.equal(await l('.entry').count(), 1)
+    await l('.entry button').first().click()
+    await l('.output .follow-answer').click()
+    assert.equal(await l('#prompt').inputValue(), '')
+    assert.equal(await l('[data-mode=single]').getAttribute('aria-pressed'), 'true')
+    assert.equal(await l('[data-site][aria-pressed=true]').count(), 1)
+    const recipient = await l('[data-site][aria-pressed=true]').getAttribute('data-site')
+    assert(recipient.endsWith(':' + models[0]))
+    await l('.quote summary').click()
+    const quote = l('.quote textarea')
+    assert.equal(await quote.inputValue(), verdict)
+    await l('#prompt').fill('Shorten the selected answer.')
+    await quote.fill(token)
+    assert(await l('#start').isDisabled())
+    await quote.fill('x'.repeat(12000))
+    assert(await l('#start').isDisabled())
+    await quote.fill('Two reading activities')
+    assert(await quote.isVisible())
+    await l('#start:enabled').click()
+    assert.equal(calls.length, 9)
+    const preview = await l('.approval pre').textContent()
+    assert(preview.includes('Two reading activities'))
+    assert(!preview.includes('draft') && !preview.includes(verdict))
+    await l('.approval .light').click()
+    assert.equal(calls.length, 9)
+    phase = 'simple'
+    await approve(1)
+    await finish(1)
+    assert.equal(calls.length, 10)
+    assert.equal(calls[9].model, models[0])
+    assert.equal(calls[9].prompt, preview)
+    assert.equal(await l('.entry').count(), 6)
+    await l('#new-task').click()
+    assert.equal(await l('#prompt').inputValue(), 'Unrelated new draft')
+    assert.equal(await l('.initial-note').inputValue(), 'Private draft note')
+    assert.equal(await l('.roles .lead').inputValue(), '0')
+    assert.equal(await l('.quote').count(), 0)
     assert.equal(catalog, 1)
     assert(
       !(await page.evaluate(
@@ -284,7 +352,7 @@ async function check(browser, root, locale) {
     assert.deepEqual(issues, [])
     console.log(
       locale,
-      'automation passed: roles, budget, isolated answers, discussion, board, usage, routing, consent, cancellation',
+      'automation passed: roles, budget, isolated answers, discussion, board, usage, routing, consent, cancellation, selection order, search, quoted follow-ups and draft restore',
     )
   } catch (error) {
     console.error(locale, phase, calls.length, issues, await l('[role=alert]').allTextContents())

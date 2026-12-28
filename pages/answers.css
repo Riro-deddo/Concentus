@@ -1,0 +1,147 @@
+.conversation {
+  container-type: inline-size;
+}
+.conversation .answer-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.answer-source {
+  display: block;
+  margin-top: 4px;
+}
+.conversation .step pre {
+  max-height: none;
+  overflow: visible;
+  line-height: 1.75;
+  unicode-bidi: plaintext;
+}
+.answer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 15px 0 -7px -9px;
+  color: var(--sub);
+  font-size: 0.86rem;
+}
+.answer-actions button,
+.answer-tools button {
+  min-height: 36px;
+  padding: 0 9px;
+  gap: 6px;
+}
+.answer-actions button:hover,
+.answer-tools button:hover {
+  background: var(--pale);
+}
+.answer-actions .follow-answer {
+  color: var(--blue);
+}
+.copy-feedback {
+  color: var(--sub);
+  font-size: 0.85rem;
+  margin-top: 10px;
+}
+.conversation .reply-stage .cards,
+.conversation .comparison .cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 325px), 1fr));
+  margin-top: 6px;
+}
+.conversation .reply-stage h2 {
+  margin: 22px 0 10px;
+  font-size: 0.92rem;
+  color: var(--sub);
+  font-weight: 600;
+}
+.conversation .output {
+  border-color: var(--selected);
+  background: var(--pale);
+}
+.conversation .output h3 {
+  color: var(--blue);
+}
+.answer-tools {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  color: var(--sub);
+  font-size: 0.87rem;
+  gap: 10px;
+  margin-top: 12px;
+  background: var(--paper);
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-block: 4px;
+}
+.answer-tools .layout-toggle {
+  flex: none;
+  border: 1px solid var(--line);
+}
+.answer-tools .finished {
+  margin: 0 auto 0 0;
+  flex: none;
+}
+.comparison .step {
+  scroll-margin-top: 60px;
+}
+.comparison .step:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+.answer-jump {
+  display: none;
+  flex: 1;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  gap: 6px;
+  padding: 2px 0;
+}
+.answer-jump button {
+  flex: none;
+  max-width: 80%;
+  background: var(--pale);
+  color: var(--blue);
+}
+.answer-jump button:focus-visible {
+  outline-offset: -3px;
+}
+.answer-jump:has(> :nth-child(2):last-child) button {
+  max-width: calc(50% - 3px);
+}
+.answer-jump span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.stacked .answer-jump {
+  display: flex;
+}
+.conversation .stacked .cards {
+  grid-template-columns: minmax(0, 1fr);
+}
+@container (max-width: 670px) {
+  .comparison .answer-jump {
+    display: flex;
+  }
+  .answer-tools .layout-toggle {
+    display: none;
+  }
+  .answer-actions button,
+  .answer-tools button {
+    min-height: 42px;
+  }
+  .conversation .comparison .cards,
+  .conversation .reply-stage .cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container (max-width: 390px) {
+  .answer-tools .finished span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}

@@ -6,7 +6,6 @@ import {
   Languages,
   PanelLeft,
   SquarePen,
-  Trash2,
   X,
   Cable,
   ArrowUpRight,
@@ -15,13 +14,16 @@ import {
 import { Picker, useDirectory } from './Directory'
 import { consumeOpenRouterLogin } from './api.mjs'
 import { Library } from './Library'
-import { blank, Composer } from './Composer'
+import { Composer } from './Composer'
+import { blank, applyModels, nextDraft, type Draft, type Quote } from './draft'
+import { SessionList } from './SessionList'
 import { Conversation } from './Conversation'
 import { labels, apiId, useTasks, external, repo, type Job } from './model'
 import type { Lang } from './engine.mjs'
 import mark from '../src/mark-small.svg'
 import './style.css'
 import './automation.css'
+import './compose.css'
 
 function App() {
   const [lang, language] = useState<Lang>(() =>
@@ -33,14 +35,19 @@ function App() {
   const directory = useDirectory()
   const [picking, pick] = useState(false)
   const routes = directory.routes
-  const [opening, note] = useState('')
-  const [draft, set] = useState(blank)
+  const [base, setBase] = useState(blank)
+  const [baseNote, setBaseNote] = useState('')
+  const [reply, setReply] = useState<{ draft: Draft; opening: string; quote: Quote }>()
+  const draft = reply?.draft ?? base
+  const opening = reply?.opening ?? baseNote
+  const set = (next: Draft) => (reply ? setReply({ ...reply, draft: next }) : setBase(next))
+  const note = (text: string) => (reply ? setReply({ ...reply, opening: text }) : setBaseNote(text))
   const [menu, show] = useState(() => !matchMedia('(max-width: 830px)').matches)
   const help = useRef<HTMLDialogElement>(null)
   const sidebar = useRef<HTMLElement>(null)
   const opener = useRef<HTMLButtonElement>(null)
   const current = desk.current
-  const protect = !!(draft.prompt || opening || desk.jobs.length)
+  const protect = !!(base.prompt || baseNote || reply || desk.jobs.length)
   useEffect(() => {
     document.documentElement.lang = t('zh-CN', 'en')
     document.title = t('Concentus · 和声网页版', 'Concentus · Web')
@@ -81,6 +88,18 @@ function App() {
     if (narrow) show(false)
     if (!id) requestAnimationFrame(() => document.getElementById('prompt')?.focus())
   }
+  function follow(job: Job, text: string, label: string, id?: string) {
+    if (reply && !confirm(t('替换尚未发送的追问？', 'Replace the unsent follow-up?'))) return
+    const recipient =
+      id ?? (job.plan.mode === 'team' ? job.plan.ids[job.plan.reviewer] : job.turns.at(-1)?.id)
+    if (!recipient) return
+    setReply({
+      draft: { ...nextDraft(job), mode: 'single', ids: [recipient], lead: undefined, reviewer: undefined },
+      opening: '',
+      quote: { text, label },
+    })
+    open()
+  }
   function remove(job: Job) {
     if (
       !confirm(
@@ -111,13 +130,7 @@ function App() {
             desk.jobs.some((j) => j.status === 'active' && j.plan.ids.some((id) => id.startsWith(prefix)))
           }
           apply={(ids) => {
-            set({
-              ...draft,
-              ids,
-              lead: undefined,
-              reviewer: undefined,
-              mode: draft.mode === 'single' ? 'single' : ids.length === 1 ? 'auto' : draft.mode,
-            })
+            set(applyModels(draft, ids))
             open()
           }}
         />
@@ -147,46 +160,24 @@ function App() {
         <Library
           words={words}
           draft={draft}
+          hasPending={!!(reply || baseNote)}
           current={current}
           jobs={desk.jobs}
           apply={(saved) => {
             if (saved.ids.some((id) => apiId(id) && !routes.has(id))) return false
-            set({ ...saved, prompt: saved.prompt ?? draft.prompt })
+            if (saved.prompt !== undefined && reply) {
+              setReply(undefined)
+              setBase({ ...saved, prompt: saved.prompt })
+              setBaseNote('')
+            } else {
+              set({ ...saved, prompt: saved.prompt ?? draft.prompt })
+              if (saved.prompt !== undefined) note('')
+            }
             open()
             return true
           }}
         />
-        <section className="history">
-          <h2>{t('本页任务', 'This session')}</h2>
-          {!desk.jobs.length && <p>{t('开始后可在这里切换任务。', 'Started tasks will appear here.')}</p>}
-          {desk.jobs.map((j) => (
-            <div className="entry" key={j.id} aria-current={current === j ? 'page' : undefined}>
-              <button onClick={() => open(j.id)}>
-                <b>{j.prompt.trim().slice(0, 65)}</b>
-                <small>
-                  {words.mode[j.mode]} ·{' '}
-                  {j.status === 'active'
-                    ? j.turns.some((turn) => turn.submit)
-                      ? t('待回填', 'Needs input')
-                      : t('运行中', 'Running')
-                    : j.status === 'done'
-                      ? t('已完成', 'Done')
-                      : j.status === 'stopped'
-                        ? t('已停止', 'Stopped')
-                        : t('失败', 'Failed')}
-                </small>
-              </button>
-              <button
-                className="icon danger"
-                title={t('删除任务', 'Delete task')}
-                aria-label={t('删除任务', 'Delete task') + ' ' + j.id}
-                onClick={() => remove(j)}
-              >
-                <Trash2 />
-              </button>
-            </div>
-          ))}
-        </section>
+        <SessionList jobs={desk.jobs} current={current} words={words} open={open} remove={remove} />
         <div className="bottom">
           <a href={repo} {...external}>
             <BookOpen />
@@ -211,7 +202,7 @@ function App() {
           >
             <PanelLeft />
           </button>
-          <strong>{t('网页工作台', 'Web workspace')}</strong>
+          <strong>{menu && !narrow ? t('网页版', 'Web') : t('Concentus 网页版', 'Concentus Web')}</strong>
           <button className="help" onClick={() => help.current?.showModal()} aria-label={guide}>
             <CircleHelp />
             <span>{guide}</span>
@@ -239,10 +230,12 @@ function App() {
               words={words}
               edit={desk.edit}
               post={desk.post}
+              useReply={(text, label, id) => follow(current, text, label, id)}
               remove={() => remove(current)}
             />
           ) : (
             <Composer
+              key={reply ? 'follow' : 'new'}
               draft={draft}
               lang={lang}
               routes={routes}
@@ -251,17 +244,35 @@ function App() {
               note={note}
               words={words}
               set={set}
-              begin={() => {
-                desk.begin({ ...draft, lang }, routes, opening)
-                note('')
-                set(blank())
+              quote={reply?.quote}
+              changeQuote={(text) => {
+                if (reply) setReply({ ...reply, quote: { ...reply.quote, text } })
+              }}
+              cancelReply={() => {
+                if (
+                  (draft.prompt || opening) &&
+                  !confirm(
+                    t('放弃这条追问并返回原草稿？', 'Discard this follow-up and return to your draft?'),
+                  )
+                )
+                  return
+                setReply(undefined)
+                open()
+              }}
+              begin={(prompt) => {
+                desk.begin({ ...draft, prompt, lang }, routes, opening)
+                if (reply) setReply(undefined)
+                else {
+                  setBaseNote('')
+                  setBase(nextDraft(draft))
+                }
               }}
             />
           )}
           <footer>
             {t(
-              '默认仅保留在本页。可在「组合与历史」保存。',
-              'This tab only by default. Save in Presets & history.',
+              '任务仅保留在本页，可在「组合与历史」保存。',
+              'Tasks stay in this tab unless saved to Presets & history.',
             )}
           </footer>
         </div>
@@ -276,14 +287,14 @@ function App() {
         <ol>
           <li>
             {t(
-              '点「连接模型」登录 OpenRouter 或接入网关，选中模型后直接发任务。也可单独选择官网。添加文本会将文件内容放进输入框，发送前请核对。',
+              '点「连接 API」登录 OpenRouter 或接入网关，选中模型后直接发任务。也可单独选择官网。添加文本会将文件内容放进输入框，发送前请核对。',
               'Connect OpenRouter or a gateway and select models to run automatically. You can also choose websites. Attached text appears in the prompt. Review it before sharing.',
             )}
           </li>
           <li>
             {t(
-              'API 模型自动执行。选择官网时，请复制任务到对应网站的新对话并手动贴回回答。',
-              'API models run automatically. For website steps, send the prompt in a new chat and paste the answer here.',
+              '新任务沿用本页上一次的模型组合和预算，点「恢复默认组合」可重置。API 模型自动执行。选择官网时，请复制任务到对应网站的新对话并手动贴回回答。',
+              'New tasks keep the last setup and limits in this tab. Choose Reset setup to restore defaults. API models run automatically. For website steps, send the prompt in a new chat and paste the answer here.',
             )}
           </li>
           <li>

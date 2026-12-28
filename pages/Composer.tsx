@@ -1,6 +1,8 @@
 import { useRef, useState } from 'react'
 import {
   ArrowUp,
+  Quote as QuoteIcon,
+  RotateCcw,
   ChevronLeft,
   Columns2,
   MessagesSquare,
@@ -15,21 +17,21 @@ import {
   MessageSquare,
   X,
 } from 'lucide-react'
+import { blank, fullPrompt, participants, type Draft, type Quote } from './draft'
 import { HarmonyWave } from '../src/HarmonyWave'
-import type { Route } from './Directory'
-import { planTask, budgetError, sites, type Spec, type Mode, type Plan, type Lang } from './engine.mjs'
+import { selectionLimit, type Route } from './Directory'
+import { planTask, budgetError, sites, type Mode, type Plan, type Lang } from './engine.mjs'
 import { apiId, icons, problem, type Words } from './model'
 
 const modes = { auto: WandSparkles, single: Star, compare: Columns2, team: MessagesSquare, relay: Network }
-export type Draft = Omit<Spec, 'lang'>
-export function blank(): Draft {
-  return { mode: 'compare', ids: ['deepseekWeb', 'moonshotWeb'], prompt: '', limit: 4096 }
-}
 export function Composer({
   words,
   draft,
   set,
   begin,
+  quote,
+  changeQuote,
+  cancelReply,
   lang,
   connect,
   routes,
@@ -39,7 +41,10 @@ export function Composer({
   words: Words
   draft: Draft
   set: (next: Draft) => void
-  begin: () => void
+  begin: (prompt: string) => void
+  quote?: Quote
+  changeQuote: (text: string) => void
+  cancelReply: () => void
   lang: Lang
   routes: Map<string, Route>
   connect: () => void
@@ -48,26 +53,42 @@ export function Composer({
 }) {
   const { mode, ids, prompt } = draft
   const { t, name } = words
+  const message = fullPrompt(prompt, quote, words)
+  const defaults = blank()
+  const customized =
+    mode !== defaults.mode ||
+    draft.limit !== defaults.limit ||
+    draft.maxCalls !== undefined ||
+    draft.maxTokens !== undefined ||
+    ids.length !== defaults.ids.length ||
+    ids.some((id, i) => id !== defaults.ids[i])
   const file = useRef<HTMLInputElement>(null)
   const [loading, load] = useState(false)
   const [fileError, notify] = useState('')
+  const autoExpand = useRef(!!quote && quote.text.length > 10000)
   const warning =
-    prompt.length > 12000
+    message.length > 12000
       ? {
           block: true,
           message: t('请将任务缩短到 12,000 字以内。', 'Shorten the task to 12,000 characters.'),
         }
-      : problem(prompt, words)
+      : problem(message, words)
   const approve = useRef<HTMLDialogElement>(null)
   let plan: Plan | undefined
   let error = ''
   try {
-    const spec = { ...draft, lang }
+    const spec = { ...draft, prompt: message, lang }
     plan = planTask(spec)
     error = budgetError(spec, plan)
   } catch {
     error = t('请检查模式和参与模型。', 'Check the mode and participants.')
   }
+  if (!ids.length || (mode !== 'single' && mode !== 'auto' && ids.length < 2))
+    error = ids.length
+      ? t('再选一个模型即可开始。', 'Select one more model to start.')
+      : t('请选择模型。', 'Select a model to start.')
+  if (quote && !quote.text.trim())
+    error = t('请在引用中保留需要追问的内容。', 'Keep the excerpt you want to ask about.')
   if (ids.some((id) => apiId(id) && !routes.has(id)))
     error = t('模型不可用，请重新连接或移除。', 'Reconnect or remove unavailable models.')
   if (opening.length > 12000 || problem(opening, words).block)
@@ -80,9 +101,10 @@ export function Composer({
   function start() {
     if (!enabled) return
     if (plan?.apiCalls) approve.current?.showModal()
-    else begin()
+    else begin(message)
   }
   function choose(next: Mode) {
+    if (next === mode) return
     let list = ids
     if (next === 'single') list = ids.slice(0, 1)
     else if (mode === 'single' && next !== 'auto' && ids.length === 1 && !apiId(ids[0]))
@@ -90,8 +112,7 @@ export function Composer({
     set({ ...draft, mode: next, ids: list, lead: undefined, reviewer: undefined })
   }
   function change(list: string[]) {
-    const move = (value?: number) => (value === undefined ? undefined : Math.max(0, list.indexOf(ids[value])))
-    set({ ...draft, ids: list, lead: move(draft.lead), reviewer: move(draft.reviewer) })
+    set(participants(draft, list))
   }
   function toggle(id: string) {
     change(
@@ -111,7 +132,7 @@ export function Composer({
       if (item.size > 48000 || !/\.(md|txt|csv|json)$/i.test(item.name)) throw Error()
       const text = new TextDecoder('utf-8', { fatal: true }).decode(await item.arrayBuffer())
       const next = prompt + (prompt ? '\n\n' : '') + text
-      if (!text.trim() || text.includes('\0') || next.length > 12000) throw Error()
+      if (!text.trim() || text.includes('\0') || fullPrompt(next, quote, words).length > 12000) throw Error()
       set({ ...draft, prompt: next })
     } catch {
       notify(
@@ -125,6 +146,8 @@ export function Composer({
     }
   }
   const automated = ids.length > 0 && ids.every(apiId)
+  const mixed = !automated && ids.some(apiId)
+  const automatic = (plan?.apiCalls ?? 0) > 0
   const hints = {
     auto: t('根据任务难度选择模型。', 'Choose models for the task.'),
 
@@ -155,7 +178,7 @@ export function Composer({
         ),
   }
   const action = {
-    auto: t('自动运行', 'Run automatically'),
+    auto: automatic ? t('自动运行', 'Run automatically') : t('开始任务', 'Start task'),
     single: t('开始任务', 'Start task'),
     compare: t('开始对比', 'Compare answers'),
     team: t('开始讨论', 'Start discussion'),
@@ -163,10 +186,20 @@ export function Composer({
   }
   return (
     <section className="compose">
-      <div className="intro">
-        <HarmonyWave />
-        <h1>{t('今天想完成什么？', 'What would you like to do today?')}</h1>
-      </div>
+      {quote ? (
+        <div className="follow-heading">
+          <h1>{t('继续追问', 'Follow up')}</h1>
+          <button className="cancel-follow" onClick={cancelReply}>
+            <X />
+            {t('返回原草稿', 'Back to draft')}
+          </button>
+        </div>
+      ) : (
+        <div className="intro">
+          <HarmonyWave />
+          <h1>{t('今天想完成什么？', 'What would you like to do today?')}</h1>
+        </div>
+      )}
       <div className="modes" role="group" aria-label={t('执行模式', 'Run mode')}>
         {(Object.keys(modes) as Mode[]).map((key) => {
           const Icon = modes[key]
@@ -184,6 +217,28 @@ export function Composer({
           )
         })}
       </div>
+      {quote && (
+        <details className="quote" open={autoExpand.current || undefined}>
+          <summary>
+            <QuoteIcon />
+            <b>
+              {t('引用', 'From')} · {quote.label}
+            </b>
+            <span>{quote.text.slice(0, 150)}</span>
+            <small>{t('编辑引用', 'Edit quote')}</small>
+          </summary>
+          <textarea
+            aria-label={t('引用的回答', 'Quoted reply')}
+            spellCheck={false}
+            autoComplete="off"
+            value={quote.text}
+            onChange={(e) => changeQuote(e.target.value)}
+          />
+          <small>
+            {t('仅将这段引用与新问题一起发送。', 'Only this excerpt will accompany your new question.')}
+          </small>
+        </details>
+      )}
       <div className="box">
         <textarea
           aria-label={t('输入任务', 'Task')}
@@ -192,7 +247,11 @@ export function Composer({
           spellCheck={false}
           autoComplete="off"
           readOnly={loading}
-          placeholder={t('输入任务，或添加文本文件…', 'Enter a task or attach a text file…')}
+          placeholder={
+            quote
+              ? t('想继续问什么？', 'What would you like to ask about this reply?')
+              : t('输入任务，或添加文本文件…', 'Enter a task or attach a text file…')
+          }
           onChange={(e) => {
             notify('')
             set({ ...draft, prompt: e.target.value })
@@ -225,9 +284,9 @@ export function Composer({
             <Paperclip />
             <span>{t('添加文本', 'Attach text')}</span>
           </button>
-          <small>{prompt.length} / 12000</small>
+          <small>{message.length} / 12000</small>
           <button id="start" className="primary" disabled={!enabled} onClick={start}>
-            {action[mode]}
+            {quote ? t('发送追问', 'Ask') : action[mode]}
             <ArrowUp />
           </button>
         </div>
@@ -240,7 +299,7 @@ export function Composer({
       <div className="models" role="group" aria-label={t('参与模型', 'Models')}>
         <button className="light pick-model" disabled={loading} onClick={connect}>
           <Cable />
-          {t('连接模型', 'Connect API')}
+          {routes.size ? t('选择模型', 'Select models') : t('连接 API', 'Connect API')}
         </button>
         {[...ids, ...sites.map((s) => s.id).filter((id) => !ids.includes(id))].map((id) => {
           const n = ids.indexOf(id)
@@ -252,7 +311,7 @@ export function Composer({
             <div className="site" key={id}>
               <button
                 data-site={id}
-                disabled={loading}
+                disabled={loading || (n < 0 && ids.length >= selectionLimit)}
                 aria-pressed={n >= 0}
                 onClick={() => toggle(id)}
                 title={
@@ -283,7 +342,7 @@ export function Composer({
           )
         })}
       </div>
-      <p className="hint">
+      <p className={error ? 'hint invalid' : 'hint'} aria-live="polite">
         {error ||
           (mode === 'auto' && plan
             ? t('自动选择', 'Selected') +
@@ -291,7 +350,12 @@ export function Composer({
               words.mode[plan.mode] +
               ' · ' +
               plan.ids.map(name).join(' + ')
-            : hints[mode])}
+            : mixed
+              ? t(
+                  'API 自动执行，官网步骤需手动回填。',
+                  'API steps run automatically. Website steps need a pasted reply.',
+                )
+              : hints[mode])}
       </p>
       {mode === 'team' && ids.length > 1 && (
         <div className="roles">
@@ -367,6 +431,8 @@ export function Composer({
         </div>
         <textarea
           className="initial-note"
+          spellCheck={false}
+          autoComplete="off"
           value={opening}
           placeholder={t(
             '共享留言（可选），所有参与者都会收到',
@@ -381,6 +447,12 @@ export function Composer({
           )}
         </small>
       </details>
+      {customized && (
+        <button className="reset-setup" disabled={loading} onClick={() => set({ ...blank(), prompt })}>
+          <RotateCcw />
+          {t('恢复默认组合', 'Reset setup')}
+        </button>
+      )}
       <dialog className="approval" ref={approve}>
         <div className="job-bar">
           <h2>{t('确认任务', 'Review task')}</h2>
@@ -418,7 +490,7 @@ export function Composer({
             <details>
               <summary>{t('查看发送内容', 'Review input')}</summary>
               <pre>
-                {prompt}
+                {message}
                 {opening ? '\n\n' + opening : ''}
               </pre>
             </details>
@@ -433,7 +505,7 @@ export function Composer({
             disabled={!enabled}
             onClick={() => {
               approve.current?.close()
-              begin()
+              begin(message)
             }}
           >
             {t('确认并运行', 'Confirm and run')}

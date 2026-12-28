@@ -1,0 +1,102 @@
+.history.session-list {
+  padding-top: 13px;
+  overscroll-behavior: contain;
+}
+.session-tools,
+.history .session-tools h2,
+.session-filters {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.session-tools {
+  padding: 0 4px 6px 13px;
+  min-height: 38px;
+  justify-content: space-between;
+}
+.history .session-tools h2 {
+  padding: 0;
+  flex-wrap: wrap;
+}
+.session-count,
+.session-filters span {
+  font-size: 0.75rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.session-find {
+  color: var(--sub);
+  width: 34px;
+  height: 34px;
+  flex: none;
+  font-size: 0.9rem;
+}
+.session-search {
+  padding: 0 4px 8px;
+}
+.session-search input {
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  font-size: 0.86rem;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.session-search input:focus {
+  outline: 2px solid var(--blue);
+  outline-offset: -1px;
+}
+.session-filters {
+  flex-wrap: wrap;
+  padding: 0 4px 8px;
+}
+.session-filters button,
+.session-reset {
+  gap: 5px;
+  color: var(--sub);
+  font-size: 0.78rem;
+  min-height: 32px;
+  padding-inline: 8px;
+}
+.session-filters button {
+  background: var(--paper);
+  flex: 1 0 auto;
+}
+.session-filters button[aria-pressed='true'],
+.session-filters button:enabled:hover,
+.session-find:hover {
+  background: var(--selected);
+  color: var(--blue);
+}
+.session-filters button[aria-pressed='true'] {
+  font-weight: 650;
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+.session-reset {
+  margin: 0 4px 6px;
+  color: var(--blue);
+}
+.session-list button:focus-visible {
+  outline-offset: -2px;
+}
+@media (max-height: 600px) {
+  aside:has(.session-list) {
+    overflow-y: auto;
+  }
+  .history.session-list {
+    min-height: 280px;
+    overscroll-behavior: auto;
+  }
+}
+@media (max-width: 830px) {
+  .session-search input {
+    font-size: 1rem;
+  }
+  .session-filters button,
+  .session-find,
+  .session-reset {
+    min-height: 38px;
+  }
+}

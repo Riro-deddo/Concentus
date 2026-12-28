@@ -1,0 +1,201 @@
+.picker.directory-picker[open] {
+  display: flex;
+  flex-direction: column;
+  width: min(94%, 610px);
+  height: min(90dvh, 710px);
+  line-height: 1.45;
+}
+.picker.directory-picker[data-compact][open] {
+  height: auto;
+}
+.directory-picker .add-source {
+  gap: 4px;
+  color: var(--blue);
+  font-size: 0.87rem;
+  min-height: 36px;
+}
+.directory-picker .endpoints {
+  max-height: 145px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  flex: none;
+}
+.directory-picker .endpoint {
+  gap: 6px;
+  padding: 7px 0;
+}
+.directory-picker .endpoint small {
+  color: var(--sub);
+}
+.directory-picker .filterbar {
+  margin: 14px 0 8px;
+}
+.directory-picker .filterbar input {
+  margin: 0;
+  padding-left: 35px;
+}
+.directory-picker .filterbar button {
+  min-height: 40px;
+}
+.directory-picker .all-models {
+  color: var(--blue);
+  margin-right: auto;
+  font-size: 0.9rem;
+}
+.directory-picker .catalog-filters {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  font-size: 0.86rem;
+  color: var(--sub);
+  margin-bottom: 8px;
+}
+.catalog-filters select {
+  min-width: 0;
+  max-width: 30%;
+  flex: 1;
+  padding: 0 6px;
+  min-height: 36px;
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  text-overflow: ellipsis;
+}
+.catalog-filters span {
+  flex: 1;
+}
+.filterbar .selected-only {
+  font-size: 0.87rem;
+  border-radius: 9px;
+  padding: 0 10px;
+  white-space: nowrap;
+  color: var(--blue);
+  background: var(--pale);
+  margin-left: auto;
+}
+.filterbar .selected-only[aria-pressed='true'] {
+  background: var(--selected);
+  font-weight: 600;
+}
+.directory-picker .warning {
+  max-height: 16dvh;
+  flex: none;
+  overflow: auto;
+}
+.missing-models button {
+  color: var(--blue);
+  padding: 0 8px;
+}
+.directory-picker .choices {
+  flex: 1;
+  min-height: 108px;
+  max-height: none;
+  scrollbar-gutter: stable;
+  padding: 5px;
+  margin-inline: -5px;
+}
+.directory-picker[data-compact] .choices {
+  flex: auto;
+  min-height: 64px;
+}
+.directory-picker .model-choice {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 3px;
+}
+.model-choice [data-model] {
+  min-width: 0;
+  flex: 1;
+}
+.model-choice [data-model] small {
+  color: var(--sub);
+  font-weight: 450;
+  font-variant-numeric: tabular-nums;
+  margin-top: 3px;
+}
+.model-choice [data-model] > small {
+  max-width: 38%;
+  text-align: right;
+}
+.directory-picker .model-choice .icon {
+  width: 36px;
+  padding: 0;
+  justify-content: center;
+  font-size: 1rem;
+}
+.directory-picker .model-choice .icon:disabled {
+  opacity: 0.3;
+}
+.directory-picker .empty-models {
+  text-align: center;
+  padding: 12px 0;
+}
+.directory-picker .empty-models button,
+.directory-picker .more-models {
+  justify-content: center;
+  color: var(--blue);
+}
+.directory-picker .pick-actions {
+  border-top: 1px solid var(--line);
+  margin-top: 8px;
+  padding-top: 14px;
+  color: var(--sub);
+}
+.directory-picker .apply-models {
+  white-space: nowrap;
+}
+@media (max-width: 510px) {
+  .picker.directory-picker[open] {
+    width: calc(100% - 16px);
+    max-width: calc(100% - 16px);
+    padding: 14px;
+    height: min(94dvh, 750px);
+    max-height: 94dvh;
+  }
+  .directory-picker .catalog-filters {
+    gap: 6px;
+  }
+  .directory-picker .job-bar {
+    gap: 10px;
+  }
+  .directory-picker .job-bar h2 {
+    font-size: 1.16rem;
+  }
+  .catalog-filters select {
+    max-width: none;
+    font-size: 16px;
+  }
+  .catalog-filters select + select + span {
+    display: none;
+  }
+  .filterbar .selected-only {
+    padding: 0 7px;
+  }
+  .directory-picker .choices {
+    scrollbar-gutter: auto;
+  }
+  .directory-picker .model-choice [data-model] {
+    gap: 8px;
+    padding-inline: 5px;
+  }
+  .directory-picker .pick-actions {
+    padding-top: 10px;
+  }
+  .directory-picker .pick-actions small {
+    font-size: 0.74rem;
+  }
+}
+@media (max-height: 610px) {
+  .picker.directory-picker[open] {
+    max-height: 96dvh;
+    height: 96dvh;
+    padding-block: 10px;
+  }
+  .directory-picker .endpoints {
+    max-height: 60px;
+  }
+  .directory-picker .filterbar {
+    margin-top: 6px;
+  }
+}

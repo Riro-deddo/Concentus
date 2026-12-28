@@ -10,6 +10,8 @@
 
 打开「模型与 API」，授权 OpenRouter 或接入[个人网关](gateway/README.md)，就能让多家模型自动协作。也可以选 DeepSeek、豆包或 Kimi，在官网登录、发送并贴回回答。
 
+网页版可按厂商和连接筛选模型、调整顺序，或引用某条回答继续追问。新任务沿用本页上次的模型组合和预算。
+
 共同开发者 [Riro-deddo](https://github.com/Riro-deddo) & [RS0077](https://github.com/RS0077) · [下载](#download) · [使用手册](docs/guide.md) · [所有版本](https://github.com/Riro-deddo/Concentus/releases)
 
 **v0.33.17 · 网页版 API 接入与多模型协作**
@@ -207,6 +209,8 @@ Copyright © 2026 [Riro-deddo](https://github.com/Riro-deddo)
 **[Open Concentus on the web · No install](https://riro-deddo.github.io/Concentus/)**
 
 Open **Models & APIs** and connect OpenRouter or a [personal gateway](gateway/README.md#personal-gateway) to run models from multiple providers automatically. You can also use DeepSeek, Doubao or Kimi manually. Sign in on each website, send the prompt and paste the reply back.
+
+On the web, filter models by provider or connection and reorder your selection. Follow up on one reply with an editable quote. New tasks keep the previous model setup and budget in this tab.
 
 Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://github.com/RS0077) · [Chinese](#chinese) · [User guide](docs/guide.en.md) · [Release notes](https://github.com/Riro-deddo/Concentus/releases/latest)
 

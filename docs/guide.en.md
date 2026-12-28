@@ -16,6 +16,13 @@ This guide covers the main branch. Check the [release notes](https://github.com/
 - **Custom gateway**. Use a trusted HTTPS [personal gateway](../gateway/README.md#personal-gateway) that permits cross-origin requests from the app. Enter its base URL including the version path and a gateway token. Keep long-lived provider keys on the server. Enter comma-separated model IDs or leave the field blank to load the directory. Manual IDs do not verify access.
 - **Website steps**. Start a new chat on DeepSeek, Doubao or Kimi, send the prompt and paste the reply back. You can mix these steps with API models. Each website step needs your input. Enter passwords only on the provider’s own site.
 
+### Choose models and follow up
+
+- Filter by provider or connection, or search with several keywords separated by spaces. Open **Selected** to change the relay order. Reordering keeps explicitly assigned leads and reviewers.
+- New tasks in this tab reuse the last mode, models and budget. They start without the previous question or notes. **Reset setup** returns to defaults while keeping your draft text.
+- Switch between side-by-side and stacked comparisons on a computer, or tap a model name on a phone to jump to its answer. Choose **Follow up**, edit the quote and enter a new question. Only the author of that answer is selected by default. Check the recipients if you change models. Return to your original draft when done.
+- Search **This session** by task title or model name, or filter for running tasks and tasks that need input.
+
 ### Run and save a task
 
 1. Pick a mode. **Auto** chooses a single answer or a team from your selection based on task complexity. **Relay** can pass unfinished work along at the output limit or on a handoff marker. It cannot read remaining website quotas.

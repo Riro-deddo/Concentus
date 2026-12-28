@@ -8,7 +8,7 @@
 
 1. 在你控制的、支持 ES 模块和 Web Streams 的 Workers 环境中创建一个服务。以 `worker.mjs` 为入口，支持 `fetch(request, env)` 即可，无需安装依赖。为网关启用 HTTPS。
 2. 在服务端设置下表中的环境变量。把两项机密值设为平台的加密机密，避免把值写进源代码、网页、URL、截图或构建配置。
-3. 在服务商处限制总金额和调用频率。发布自己的网关后，在 Concentus 网页版选择「连接模型」，用个人网关地址（如 `https://gateway.example.com/v1`）和 `GATEWAY_TOKEN` 连接。不要把厂商 API Key 填到网页中。
+3. 在服务商处限制总金额和调用频率。发布自己的网关后，在 Concentus 网页版选择「模型与 API」，用个人网关地址（如 `https://gateway.example.com/v1`）和 `GATEWAY_TOKEN` 连接。不要把厂商 API Key 填到网页中。
 4. 先刷新模型列表，核对手工配置的模型 ID。这一步不会请求上游，也不能证明账号拥有调用权限。再发送一条无敏感信息的短任务验证流式输出。模型调用可能产生费用。
 
 | 变量 | 配置 |
@@ -42,7 +42,7 @@ Deploy [worker.mjs](worker.mjs) separately to keep a provider API key on your se
 
 1. Create a service you control in a Workers-compatible environment with ES modules and Web Streams. Use `worker.mjs` as the `fetch(request, env)` entry point. No dependencies are required. Enable HTTPS.
 2. Set the environment variables below. Store both secrets in the host's secret manager. Keep values out of source files, web pages, URLs, screenshots and build settings.
-3. Set spending and rate limits with your provider. After deploying the gateway, open **Connect models** in Concentus on the web. Use your gateway URL, such as `https://gateway.example.com/v1`, and `GATEWAY_TOKEN`. Keep the provider API key off the web page.
+3. Set spending and rate limits with your provider. After deploying the gateway, open **Models & APIs** in Concentus on the web. Use your gateway URL, such as `https://gateway.example.com/v1`, and `GATEWAY_TOKEN`. Keep the provider API key off the web page.
 4. Refresh the model list to check your configured IDs. This reads the local allowlist, so it cannot verify provider access. Send a short, non-sensitive task to check streaming. Calls may incur charges.
 
 | Variable | Setting |

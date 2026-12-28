@@ -3,8 +3,11 @@ import {
   ArrowUpRight,
   Check,
   ChevronRight,
+  Columns2,
   Copy,
   Download,
+  MessageCirclePlus,
+  Rows2,
   Trash2,
   MessageSquare,
   Square,
@@ -22,9 +25,94 @@ import {
   type Turn,
   type Words,
 } from './model'
+import './answers.css'
 
 type Edit = (job: Job, index: number, text: string, submit?: boolean, forward?: boolean) => void
-function Response({ job, turn, edit, words }: { job: Job; turn: Turn; edit: Edit; words: Words }) {
+type UseReply = (answer: string, label: string, id?: string) => void
+
+function Answer({
+  text,
+  label,
+  id,
+  words: { t },
+  follow,
+}: {
+  text: string
+  label: string
+  id?: string
+  words: Words
+  follow: UseReply
+}) {
+  const body = useRef<HTMLPreElement>(null)
+  const [feedback, show] = useState<'copied' | 'selected' | 'manual'>()
+  useEffect(() => {
+    if (!feedback) return
+    const timeout = window.setTimeout(() => show(undefined), feedback === 'copied' ? 2400 : 7500)
+    return () => clearTimeout(timeout)
+  }, [feedback])
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text)
+      show('copied')
+    } catch {
+      const element = body.current
+      if (!element) return
+      const selection = window.getSelection()
+      if (selection) {
+        const range = document.createRange()
+        range.selectNodeContents(element)
+        selection.removeAllRanges()
+        selection.addRange(range)
+      }
+      show(selection?.isCollapsed === false ? 'selected' : 'manual')
+    }
+  }
+  return (
+    <>
+      <pre ref={body}>{text}</pre>
+      <div className="answer-actions">
+        <button
+          className="copy-answer"
+          onClick={copy}
+          aria-label={t('复制回复', 'Copy reply') + ' · ' + label}
+        >
+          {feedback === 'copied' ? <Check /> : <Copy />}
+          <span role="status">{feedback === 'copied' ? t('已复制', 'Copied') : t('复制', 'Copy')}</span>
+        </button>
+        <button
+          className="follow-answer"
+          onClick={() => follow(text, label, id)}
+          aria-label={t('追问', 'Follow up') + ' · ' + label}
+        >
+          <MessageCirclePlus />
+          {t('追问', 'Follow up')}
+        </button>
+      </div>
+      {feedback && feedback !== 'copied' && (
+        <p role="status" className="copy-feedback">
+          {feedback === 'selected'
+            ? t('已选中回复，请手动复制。', 'Reply selected. Copy the selection manually.')
+            : t('请手动选择并复制回复。', 'Select the reply and copy it manually.')}
+        </p>
+      )}
+    </>
+  )
+}
+
+function Response({
+  job,
+  turn,
+  edit,
+  words,
+  follow,
+}: {
+  job: Job
+  turn: Turn
+  edit: Edit
+  words: Words
+  follow: UseReply
+}) {
   const { t, name } = words
   const [forward, allow] = useState(false)
   const site = sites.find((s) => s.id === turn.id)!
@@ -33,11 +121,12 @@ function Response({ job, turn, edit, words }: { job: Job; turn: Turn; edit: Edit
   const [notice, setNotice] = useState('')
   const [copied, setCopied] = useState(false)
   const pending = turn.submit && job.status === 'active'
-  const submitted = !!turn.reply && !turn.submit && !turn.stream
+  const submitted = !!turn.reply && !turn.submit && !turn.stream && !turn.failed
   const label = stageLabel(job, turn, words)
-  const taskWarning = problem(turn.prompt, words)
-  const warning = turn.reply.length > 64000 ? { block: true, message: '' } : problem(turn.reply, words)
-  const repeated = !!turn.reply.trim() && turn.reply.trim() === turn.prompt.trim()
+  const taskWarning = problem(pending ? turn.prompt : '', words)
+  const warning =
+    turn.reply.length > 64000 ? { block: true, message: '' } : problem(pending ? turn.reply : '', words)
+  const repeated = pending && !!turn.reply.trim() && turn.reply.trim() === turn.prompt.trim()
   async function copy() {
     if (!pending || taskWarning.block) return
     try {
@@ -55,18 +144,21 @@ function Response({ job, turn, edit, words }: { job: Job; turn: Turn; edit: Edit
   const title = (
     <>
       {apiId(turn.id) ? <Zap /> : <img src={icons[turn.id]} alt="" />}
-      {name(turn.id)} <small>{label}</small>
+      <span className="answer-name">{name(turn.id)}</span>
+      {turn.stage === 'relay' && <small>{label}</small>}
     </>
   )
   return (
-    <article data-step={turn.index} data-provider={turn.id} className="step">
+    <article data-step={turn.index} data-provider={turn.id} className="step" tabIndex={-1}>
       <h3>
         {title}
         {submitted && <Check aria-label={t('已提交', 'Submitted')} />}
       </h3>
-      {apiId(turn.id) ? (
+      {apiId(turn.id) && <small className="answer-source">{job.destinations[turn.id]}</small>}
+      {submitted ? (
+        <Answer text={turn.reply} label={name(turn.id)} id={turn.id} words={words} follow={follow} />
+      ) : apiId(turn.id) ? (
         <>
-          <small>{job.destinations[turn.id]}</small>
           {turn.stream && (
             <p className="live" role="status">
               {t('正在生成…', 'Generating…')}
@@ -162,6 +254,18 @@ function Response({ job, turn, edit, words }: { job: Job; turn: Turn; edit: Edit
   )
 }
 
+// Preserve execution order even when models finish their independent answers out of order.
+function phases(job: Job, turns: Turn[], words: Words) {
+  const groups: { title: string; turns: Turn[] }[] = []
+  for (const turn of turns) {
+    const title = turn.stage === 'relay' ? words.mode.relay : stageLabel(job, turn, words)
+    const last = groups.at(-1)
+    if (last?.title === title) last.turns.push(turn)
+    else groups.push({ title, turns: [turn] })
+  }
+  return groups
+}
+
 type Post = (job: Job, text: string, target: string, drop?: number) => void
 function Board({ job, words, post }: { job: Job; words: Words; post: Post }) {
   const { t, name } = words
@@ -242,27 +346,38 @@ export function Conversation({
   edit,
   remove,
   post,
+  useReply: follow,
 }: {
   job: Job
   words: Words
   edit: Edit
   remove: () => void
   post: Post
+  useReply: UseReply
 }) {
   const { t, name, mode } = words
+  const [stacked, stack] = useState(false)
+  const compare = job.plan.mode === 'compare' && job.turns.length > 1
   const pending = job.turns.filter((turn) => turn.submit)
   const archive = job.plan.mode === 'relay' || job.plan.mode === 'team'
   const previous = job.turns.filter((turn) => !turn.submit && !turn.stream)
-  const card = (turn: Turn) => <Response key={turn.index} {...{ job, words, edit, turn }} />
+  const card = (turn: Turn) => <Response key={turn.index} {...{ job, words, edit, turn, follow }} />
   const content = useRef<HTMLDivElement>(null)
+  const history = useRef<HTMLDetailsElement>(null)
   const live = job.turns.filter((turn) => turn.submit || turn.stream)
   const stage = live[0]?.stage
   const count = job.turns.length
+  const finished = job.status === 'done' && (
+    <h2 className="finished" role="status">
+      <Check />
+      <span>{t('已完成', 'Completed')}</span>
+    </h2>
+  )
   useEffect(() => {
-    if (count && archive) content.current?.scrollIntoView({ block: 'nearest' })
+    if (count && archive && !history.current?.open) content.current?.scrollIntoView({ block: 'nearest' })
   }, [count, archive])
   const instructions =
-    job.mode === 'team'
+    job.plan.mode === 'team'
       ? t(
           '每一步请在官网新开对话。保留完整格式，含 JSON 和标记。后续任务可能会引用之前的回复。',
           'Start a new chat at each step. Keep all JSON and markers. Later prompts may quote earlier replies.',
@@ -321,7 +436,7 @@ export function Conversation({
       )}
       <Board {...{ job, words, post }} />
       {job.status === 'active' && pending.length > 0 && <p className="hint">{instructions}</p>}
-      {pending.length > 1 && (
+      {!compare && pending.length > 1 && (
         <nav className="jump">
           {pending.map((turn) => (
             <button
@@ -338,15 +453,21 @@ export function Conversation({
         </nav>
       )}
       {archive && previous.length > 0 && (
-        <details className="previous">
+        <details className="previous" ref={history}>
           <summary>
             <ChevronRight />
-            {t('已提交的回复', 'Submitted replies')} · {previous.length}
+            {job.plan.mode === 'team' ? t('讨论过程', 'Discussion') : t('接力过程', 'Handoffs')} ·{' '}
+            {previous.length}
           </summary>
-          <div className="cards">{previous.map(card)}</div>
+          {phases(job, previous, words).map(({ title, turns }) => (
+            <section className="reply-stage" key={turns[0].index}>
+              <h2>{title}</h2>
+              <div className="cards">{turns.map(card)}</div>
+            </section>
+          ))}
         </details>
       )}
-      <div ref={content}>
+      <div ref={content} className={compare ? (stacked ? 'comparison stacked' : 'comparison') : undefined}>
         {job.status === 'stopped' && (
           <p role="status" className="warning">
             {job.usage?.calls ? job.error : t('任务已停止。', 'Task stopped.')}
@@ -357,18 +478,42 @@ export function Conversation({
             {job.error}
           </p>
         )}
-        {job.status === 'done' && (
-          <h2 className="finished" role="status">
-            <Check />
-            {t('已完成', 'Completed')}
-          </h2>
-        )}
+        {!compare && finished}
         {stage && job.plan.mode === 'team' && <h2 className="phase">{stageLabel(job, live[0], words)}</h2>}
+        {compare && (
+          <div className="answer-tools">
+            {finished}
+            <nav className="answer-jump" aria-label={t('跳到模型回复', 'Jump to reply')}>
+              {job.turns.map((turn) => (
+                <button
+                  key={turn.index}
+                  title={name(turn.id)}
+                  onClick={() => {
+                    const step = content.current?.querySelector<HTMLElement>(
+                      '[data-step="' + turn.index + '"]',
+                    )
+                    if (!step) return
+                    const field = step.querySelector<HTMLTextAreaElement>('textarea.reply')
+                    ;(field ?? step).focus({ preventScroll: true })
+                    step.scrollIntoView({ block: 'start' })
+                  }}
+                >
+                  {apiId(turn.id) ? <Zap /> : <img src={icons[turn.id]} alt="" />}
+                  <span>{name(turn.id)}</span>
+                </button>
+              ))}
+            </nav>
+            <button className="layout-toggle" onClick={() => stack(!stacked)}>
+              {stacked ? <Columns2 /> : <Rows2 />}
+              {stacked ? t('并排查看', 'Side by side') : t('上下查看', 'Stack replies')}
+            </button>
+          </div>
+        )}
         <div className="cards">{(archive ? live : job.turns).map(card)}</div>
         {archive && job.final && (
           <article className="step output">
             <h3>{t('最终结果', 'Final result')}</h3>
-            <pre>{job.final}</pre>
+            <Answer text={job.final} label={t('最终结果', 'Final result')} words={words} follow={follow} />
           </article>
         )}
       </div>

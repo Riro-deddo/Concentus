@@ -15,27 +15,44 @@ concurrency:
 jobs:
   released:
     if: >-
-      github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.head_sha == github.sha))
+      (github.event_name == 'workflow_dispatch' &&
+        (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/qa/web-'))) ||
+      (github.ref == 'refs/heads/main' && github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_sha == github.sha)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Confirm that main is the current public desktop release
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Require a published desktop baseline and only web changes since that release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
-          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" = "$GITHUB_SHA"
+          base=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git merge-base --is-ancestor "$base" HEAD
+          if [ "$GITHUB_EVENT_NAME" = workflow_run ]; then
+            test "$base" = "$GITHUB_SHA"
+          else
+            # Manual web updates cannot ship changes to desktop or shared runtime code.
+            git diff --exit-code --no-renames --name-only "$base" HEAD -- . \
+              ':(exclude)pages/**' ':(exclude)test/pages-*.test.mjs' \
+              ':(exclude)README.md' ':(exclude)README.en.md' \
+              ':(exclude)gateway/README.md' ':(exclude)docs/guide.md' ':(exclude)docs/guide.en.md' \
+              ':(exclude).github/workflows/pages.yml' ':(exclude).github/workflows/check-pages.yml'
+          fi
 
   build:
     needs: released
     uses: ./.github/workflows/check-pages.yml
     with:
-      deploy: true
+      deploy: ${{ github.ref == 'refs/heads/main' }}
 
   deploy:
+    if: github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 12
