@@ -189,9 +189,8 @@ async function check(browser, home, locale) {
     assert.equal(page.url(), home)
     assert.deepEqual(calls, [])
     await page.fill('#prompt', draft)
-    await page.locator('.connect-nav').click()
     const popup = context.waitForEvent('page', { timeout: 8000 })
-    await page.locator('dialog.picker .oauth').click()
+    await page.locator('.quick-login').click()
     const child = await popup
     const choice = page.locator('.choices [data-model="sample/one"]')
     await choice.waitFor()
@@ -207,6 +206,7 @@ async function check(browser, home, locale) {
     await choice.click()
     await page.locator('.choices [data-model="sample/two"]').click()
     await page.locator('.apply-models').click()
+    await page.locator('[data-mode=compare]').click()
     await page.locator('#prompt').fill(task)
     await page.locator('#start').click()
     await page.locator('dialog.approval .confirm-run').waitFor()

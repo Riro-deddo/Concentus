@@ -4,9 +4,9 @@
 
 **[Open Concentus on the web · No install](https://riro-deddo.github.io/Concentus/)**
 
-Open **Models & APIs** and connect OpenRouter or a [personal gateway](gateway/README.md#personal-gateway) to run models from multiple providers automatically. You can also use DeepSeek, Doubao or Kimi manually. Sign in on each website, send the prompt and paste the reply back.
+Start in **Auto**. Sign in to OpenRouter, choose models and confirm once per task. Concentus sends prompts and collects replies automatically. Reloading the page requires fresh OpenRouter authorization.
 
-On the web, filter models by provider or connection and reorder your selection. Follow up on one reply with an editable quote. New tasks keep the previous model setup and budget in this tab.
+For DeepSeek, Doubao or Kimi, open **Connect models** and use the [personal gateway](gateway/README.md#personal-gateway) guide to connect their separately billed APIs. You can also use a compatible gateway or choose the manual website option to paste replies yourself.
 
 Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://github.com/RS0077) · [Simplified Chinese](README.md#chinese) · [User guide](docs/guide.en.md) · [Release notes](https://github.com/Riro-deddo/Concentus/releases/latest)
 
@@ -14,7 +14,7 @@ Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://gi
 
 - **Have models review each other.** Choose two models in **Compare** for independent answers. Switch to **Team** for a round of peer review followed by a synthesis from the reviewer. **Auto** and **Relay** are available too.
 - **Review the plan before sending.** Check recipients, attachment text, shared notes and the maximum call count. You can cap total API output. Input may also be billed. Team and Relay can share earlier replies or excerpts with later participants.
-- **Choose what to keep.** Connection keys stay in page memory and you reconnect after reloading. A separate passphrase lets you save encrypted presets and history in this browser. Services you contact directly can see your source IP. Use the desktop app for proxy controls, privacy checks, local clients and project workspaces.
+- **Choose what to keep.** On your own device you can [remember an eligible gateway for 30 days](docs/guide.en.md#pages). Reloading reconnects without sending a task. Disconnect to forget it. A separate passphrase protects saved presets and history. Use the desktop app for proxy controls, privacy checks, local clients and project workspaces.
 
 [Release notes](docs/releases/v0.33.17.md#english) · [Previous release](docs/releases/v0.33.16.md#english) · [Evaluation](docs/quality.md)
 

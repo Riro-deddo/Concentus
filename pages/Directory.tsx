@@ -11,112 +11,63 @@ import {
   ArrowUpRight,
   Globe2,
 } from 'lucide-react'
-import {
-  beginOpenRouterLogin,
-  createConnection,
-  validateBaseURL,
-  type Connection,
-  type Model,
-} from './api.mjs'
+import { beginOpenRouterLogin, createConnection, validateBaseURL, type Connection } from './api.mjs'
 import type { Lang } from './engine.mjs'
 import { external, type Words } from './model'
 import './directory.css'
 
-export type Route = { id: string; conn: Connection; model: Model }
-type Source = { conn: Connection; prefix: string; manual: boolean; time: number }
-export function useDirectory() {
-  const [sources, set] = useState<Source[]>([])
-  const [busy, busySet] = useState(false)
-  const [error, showError] = useState('')
-  const request = useRef<AbortController | undefined>(undefined)
-  const alive = useRef(new Set<Connection>())
-  const routes = useMemo(() => {
-    const routes = new Map<string, Route>()
-    for (const { prefix, conn } of sources)
-      for (const model of conn.models) {
-        const id = prefix + model.id
-        routes.set(id, { id, conn, model })
-      }
-    return routes
-  }, [sources])
-  function cancel() {
-    request.current?.abort()
-    request.current = undefined
-    busySet(false)
+import type { Directory, Route, Source } from './connections'
+export type { Route } from './connections'
+import { ProviderGuide } from './ProviderGuide'
+import { canRemember } from './remember.mjs'
+
+function Notice({ dir, words }: { dir: Directory; words: Words }) {
+  const { t } = words
+  if (!dir.notice) return null
+  const message = {
+    offline: t('部分网关暂时连不上，已保留设置。', 'Some gateways are offline. Your settings are safe.'),
+    expired: t('授权已失效，请重新连接。', 'Authorization expired. Please reconnect.'),
+    storage: t(
+      '已连接，但此浏览器无法记住网关。',
+      'Connected for this page. This browser could not save the gateway.',
+    ),
+    setup: t(
+      '无法读写上次的模型组合，请手动选择。',
+      'Could not save or restore the model selection. Choose models manually.',
+    ),
+    unreadable: t(
+      '无法读取已记住的网关，可重新连接或清除记录。',
+      'Could not read remembered gateways. Reconnect or forget them.',
+    ),
+    erase: t(
+      '未能清除记录，请清除此网站的浏览器数据。',
+      'Could not forget the gateway. Clear site data in your browser.',
+    ),
   }
-  async function load(
-    factory: (signal: AbortSignal) => Promise<Connection> | Connection,
-    manual = false,
-    replace?: Source,
-  ) {
-    if (request.current) return
-    const run = new AbortController()
-    request.current = run
-    busySet(true)
-    showError('')
-    let conn: Connection | undefined
-    try {
-      conn = await factory(run.signal)
-      if (!replace && sources.some((s) => s.conn.baseURL === conn!.baseURL)) throw Error('duplicate')
-      run.signal.throwIfAborted()
-      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(conn.baseURL))
-      const prefix =
-        'api:' +
-        Array.from(new Uint8Array(digest, 0, 8), (n) => n.toString(16).padStart(2, '0')).join('') +
-        ':'
-      await conn.refresh(run.signal)
-      run.signal.throwIfAborted()
-      const source = { conn, prefix, manual, time: Date.now() }
-      alive.current.add(conn)
-      set((prev) =>
-        replace ? prev.map((old) => (old.conn === replace.conn ? source : old)) : [...prev, source],
-      )
-      return true
-    } catch (e) {
-      if (!replace) conn?.dispose()
-      // Delay failed background refreshes too, keeping the last successful directory.
-      else if (!run.signal.aborted)
-        set((prev) => prev.map((old) => (old.conn === replace.conn ? { ...old, time: Date.now() } : old)))
-      if (!run.signal.aborted) showError(e instanceof Error ? e.message : 'failed')
-      return false
-    } finally {
-      if (request.current === run) cancel()
-    }
-  }
-  function remove(source: Source) {
-    source.conn.dispose()
-    alive.current.delete(source.conn)
-    set((prev) => prev.filter((s) => s !== source))
-    showError('')
-  }
-  function sync(source: Source) {
-    return load(() => source.conn, false, source)
-  }
-  useEffect(() => {
-    const stale = () => {
-      if (document.hidden || request.current) return
-      const oldest = sources
-        .filter((s) => !s.manual && Date.now() - s.time >= 30 * 60 * 1000)
-        .sort((a, b) => a.time - b.time)[0]
-      if (oldest) void sync(oldest)
-    }
-    const interval = setInterval(stale, 60 * 1000)
-    document.addEventListener('visibilitychange', stale)
-    return () => {
-      clearInterval(interval)
-      document.removeEventListener('visibilitychange', stale)
-    }
-  }, [sources])
-  useEffect(
-    () => () => {
-      request.current?.abort()
-      for (const c of alive.current) c.dispose()
-    },
-    [],
+  const retry = dir.notice === 'offline' || dir.notice === 'unreadable'
+  return (
+    <div className="conn-notice" role="status">
+      {message[dir.notice]}
+      {retry && (
+        <>
+          <button className="retry-saved" disabled={dir.busy} onClick={() => void dir.reconnect()}>
+            {t('重新连接', 'Retry')}
+          </button>
+          <button
+            disabled={dir.busy}
+            onClick={() => {
+              if (confirm(t('清除此设备上记住的所有网关？', 'Forget all gateways on this device?')))
+                void dir.reset()
+            }}
+          >
+            {t('清除记录', 'Forget all')}
+          </button>
+        </>
+      )}
+      {!retry && <button onClick={() => dir.warn(undefined)}>{t('知道了', 'Dismiss')}</button>}
+    </div>
   )
-  return { sources, routes, busy, error, showError, load, cancel, remove, sync }
 }
-export type Directory = ReturnType<typeof useDirectory>
 
 const pageSize = 50
 export const selectionLimit = 64
@@ -146,6 +97,8 @@ function indexDirectory(routes: Directory['routes'], sources: Source[]) {
 }
 
 export function Picker({
+  entry,
+  detached,
   words,
   lang,
   dir,
@@ -155,6 +108,8 @@ export function Picker({
   apply,
   locked,
 }: {
+  entry: 'popup' | 'domestic' | 'default'
+  detached: (prefix: string) => void
   words: Words
   lang: Lang
   dir: Directory
@@ -166,19 +121,30 @@ export function Picker({
 }) {
   const { t } = words
   const [form, setForm] = useState(!dir.sources.length)
-  const [kind, choose] = useState<'openrouter' | 'gateway'>('openrouter')
+  const [kind, choose] = useState<'openrouter' | 'domestic' | 'gateway'>(
+    entry === 'domestic' ? 'domestic' : 'openrouter',
+  )
   const [query, search] = useState('')
   const [connection, filterConnection] = useState('')
   const [provider, filterProvider] = useState('')
   const [selectedOnly, showSelected] = useState(false)
   const [count, more] = useState(pageSize)
   const [ids, select] = useState(() => chosen.filter((id) => id.startsWith('api:')))
+  useEffect(() => {
+    select(chosen.filter((id) => id.startsWith('api:')))
+  }, [chosen])
   const dialog = useRef<HTMLDialogElement>(null)
   const formRef = useRef<HTMLFormElement>(null)
   useEffect(() => {
     dialog.current?.showModal()
     return () => dialog.current?.close()
   }, [])
+  const wasEmpty = useRef(!dir.sources.length)
+  useEffect(() => {
+    if (dir.sources.length && wasEmpty.current) setForm(false)
+    if (!dir.sources.length) setForm(true)
+    wasEmpty.current = !dir.sources.length
+  }, [dir.sources.length])
   const cancel = () => {
     dir.cancel()
     dir.showError('')
@@ -186,7 +152,20 @@ export function Picker({
   }
   async function connect(login = false) {
     const fields = new FormData(formRef.current!)
-    formRef.current!.reset()
+    const persist = !login && kind !== 'openrouter' && fields.has('remember')
+    const key = String(fields.get('key') || '').trim()
+    const url = String(fields.get('url') ?? '').trim()
+    if (persist && (String(fields.get('manual') ?? '').trim() || !canRemember(url, key))) {
+      dir.showError(
+        t(
+          '记住网关需要 HTTPS 地址、32–256 位专用访问码（字母、数字、_ 或 -）和自动读取目录。也可取消勾选，仅在本页使用。',
+          'Use HTTPS, a dedicated 32–256 character token (letters, digits, _ or -) and automatic model discovery. Or uncheck Remember for this session.',
+        ),
+      )
+      return
+    }
+    const secret = formRef.current!.querySelector<HTMLInputElement>('[name=key]')
+    if (secret) secret.value = ''
     const models = String(fields.get('manual') ?? '')
       .split(/[,，\n]/)
       .map((x) => x.trim())
@@ -196,15 +175,15 @@ export function Picker({
         login
           ? beginOpenRouterLogin(lang, signal)
           : createConnection({
-              kind,
+              kind: kind === 'openrouter' ? 'openrouter' : 'gateway',
               lang,
-              key: String(fields.get('key') || '').trim(),
-              ...(kind === 'gateway' && {
-                baseURL: validateBaseURL(String(fields.get('url') ?? '').trim(), lang),
+              key,
+              ...(kind !== 'openrouter' && {
+                baseURL: validateBaseURL(url, lang),
                 models: models.length ? models : undefined,
               }),
             }),
-      !login && kind === 'gateway' && models.length > 0,
+      persist,
     )
     if (ok) {
       setForm(false)
@@ -239,6 +218,17 @@ export function Picker({
         terms.every((word) => row.keywords.includes(word)),
     )
   }, [rows, connection, allowedProvider, query])
+  const suggested = useMemo(() => {
+    const seen = new Set<string>()
+    return matches
+      .filter((row) => {
+        const key = row.provider === '/' ? row.conn.id : row.provider
+        if (seen.has(key)) return false
+        seen.add(key)
+        return true
+      })
+      .slice(0, 3)
+  }, [matches])
   const unavailable = ids.filter((id) => !rows.has(id))
   const found = selectedOnly ? ids.flatMap((id) => rows.get(id) ?? []) : matches.slice(0, count)
   const manualSlots = chosen.some((id) => id.startsWith('api:'))
@@ -275,6 +265,12 @@ export function Picker({
           <X />
         </button>
       </div>
+      <Notice dir={dir} words={words} />
+      {entry === 'popup' && dir.busy && (
+        <p role="status">
+          {t('请在 OpenRouter 窗口完成授权…', 'Finish authorization in the OpenRouter window…')}
+        </p>
+      )}
       {dir.error && (
         <p role="alert" className="warning">
           {dir.error === 'duplicate'
@@ -284,7 +280,9 @@ export function Picker({
       )}
       {form ? (
         <form
+          key={kind}
           ref={formRef}
+          autoComplete="off"
           onSubmit={(e) => {
             e.preventDefault()
             void connect()
@@ -303,6 +301,18 @@ export function Picker({
               OpenRouter
             </button>
             <button
+              data-domestic
+              type="button"
+              disabled={dir.busy}
+              aria-pressed={kind === 'domestic'}
+              onClick={() => {
+                choose('domestic')
+                dir.showError('')
+              }}
+            >
+              {t('国内模型', 'China APIs')}
+            </button>
+            <button
               data-gateway
               type="button"
               disabled={dir.busy}
@@ -312,7 +322,7 @@ export function Picker({
               }}
               aria-pressed={kind === 'gateway'}
             >
-              {t('兼容接口', 'Custom gateway')}
+              {t('兼容网关', 'Gateway')}
             </button>
           </div>
           {kind === 'openrouter' ? (
@@ -336,6 +346,7 @@ export function Picker({
             </>
           ) : (
             <>
+              {kind === 'domestic' && <ProviderGuide words={words} lang={lang} />}
               <label>
                 {t('接口地址（含 /v1）', 'Base URL including /v1')}
                 <input
@@ -348,12 +359,14 @@ export function Picker({
                   disabled={dir.busy}
                 />
               </label>
-              <p>
-                {t(
-                  '仅连接你信任且允许浏览器访问的 OpenAI 兼容网关。使用网关访问码，厂商长期密钥留在服务端。',
-                  'Only use trusted OpenAI-compatible gateways with browser access. Enter a gateway token. Keep permanent provider keys on the server.',
-                )}
-              </p>
+              {kind === 'gateway' && (
+                <p>
+                  {t(
+                    '仅连接你信任且允许浏览器访问的 OpenAI 兼容网关。使用网关访问码，厂商长期密钥留在服务端。',
+                    'Only use trusted OpenAI-compatible gateways with browser access. Enter a gateway token. Keep permanent provider keys on the server.',
+                  )}
+                </p>
+              )}
             </>
           )}
           <label>
@@ -383,9 +396,27 @@ export function Picker({
               />
             </label>
           )}
-          <p>
-            {t('连接仅在本页有效，刷新后需重新连接。', 'Connections last until this tab reloads or closes.')}
-          </p>
+          {kind === 'openrouter' ? (
+            <p>
+              {t(
+                '授权仅在本页有效，刷新后需重新登录。',
+                'Authorization lasts until this page reloads or closes.',
+              )}
+            </p>
+          ) : (
+            <label className="remember-line">
+              <input type="checkbox" name="remember" disabled={dir.busy} />
+              <span>
+                {t('记住此网关 30 天', 'Remember this gateway for 30 days')}
+                <small>
+                  {t(
+                    '仅限可信设备。加密保存专用访问码，重连后恢复模型组合和预算。断开即忘记。',
+                    'Trusted devices only. Encrypt the gateway token and restore models and limits on reconnect. Disconnect to forget.',
+                  )}
+                </small>
+              </span>
+            </label>
+          )}
           <div className="pick-actions">
             {dir.sources.length > 0 && (
               <button
@@ -400,7 +431,9 @@ export function Picker({
                 {t('返回', 'Back')}
               </button>
             )}
-            {dir.busy ? (
+            {dir.recovering ? (
+              <span role="status">{t('正在重连…', 'Reconnecting…')}</span>
+            ) : dir.busy ? (
               <button type="button" className="light" onClick={dir.cancel}>
                 {t('取消连接', 'Cancel connection')}
               </button>
@@ -420,6 +453,7 @@ export function Picker({
                 <div>
                   <b>{endpoints.get(source.conn)}</b>
                   <small>
+                    {source.saved && <span className="saved-label">{t('已记住 · ', 'Remembered · ')}</span>}
                     {source.conn.models.length} {t('个模型', 'models')} ·{' '}
                     {source.manual
                       ? t('手动指定', 'Entered manually')
@@ -442,10 +476,13 @@ export function Picker({
                   title={
                     locked(source.prefix)
                       ? t('请先停止使用此连接的任务', 'Stop tasks using this connection first')
-                      : t('断开', 'Disconnect')
+                      : source.saved
+                        ? t('断开并忘记', 'Disconnect and forget')
+                        : t('断开', 'Disconnect')
                   }
                   onClick={() => {
                     dir.remove(source)
+                    detached(source.prefix)
                     select(ids.filter((id) => !id.startsWith(source.prefix)))
                     if (connection === source.conn.id) filterConnection('')
                     if (dir.sources.length === 1) setForm(true)
@@ -456,6 +493,21 @@ export function Picker({
               </div>
             ))}
           </div>
+          {!single &&
+            !ids.length &&
+            !selectedOnly &&
+            suggested.length >= 2 &&
+            capacity >= suggested.length && (
+              <button
+                type="button"
+                className="suggest-models"
+                onClick={() => select(suggested.map((row) => row.id))}
+              >
+                <Plus />
+                {t('跨厂商组合', 'Pick across providers')}
+                <span>{suggested.map((row) => row.model.name).join(' + ')}</span>
+              </button>
+            )}
           <div className="filterbar">
             {selectedOnly ? (
               <button className="all-models" onClick={() => showSelected(false)}>

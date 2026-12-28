@@ -41,7 +41,7 @@ jobs:
             git diff --exit-code --no-renames --name-only "$base" HEAD -- . \
               ':(exclude)pages/**' ':(exclude)test/pages-*.test.mjs' \
               ':(exclude)README.md' ':(exclude)README.en.md' \
-              ':(exclude)gateway/README.md' ':(exclude)docs/guide.md' ':(exclude)docs/guide.en.md' \
+              ':(exclude)gateway/README.md' ':(exclude)gateway/worker.mjs' ':(exclude)docs/guide.md' ':(exclude)docs/guide.en.md' \
               ':(exclude).github/workflows/pages.yml' ':(exclude).github/workflows/check-pages.yml'
           fi
 

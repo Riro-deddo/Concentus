@@ -8,13 +8,16 @@ This guide covers the main branch. Check the [release notes](https://github.com/
 
 ## Hosted web app (v0.33.17)
 
-[Open the web app](https://riro-deddo.github.io/Concentus/) and select **Models & APIs**. Try two models with “What three costs are easiest to overlook in this proposal?” Choose **Compare** for independent answers or **Team** for peer review and a final synthesis.
+[Open the web app](https://riro-deddo.github.io/Concentus/) in its default **Auto** mode. Sign in to OpenRouter or connect a gateway, choose models and confirm once per task. Concentus sends prompts and collects replies automatically. Choose **Compare** for independent answers or **Team** for peer review and a final synthesis.
 
 ### Connect a service
 
-- **OpenRouter**. Allow the popup, check the spending limit on OpenRouter and approve access. Keep the original tab open. You can also enter a dedicated spending-limited key. Search or refresh your account’s model directory. Providers determine access and billing.
-- **Custom gateway**. Use a trusted HTTPS [personal gateway](../gateway/README.md#personal-gateway) that permits cross-origin requests from the app. Enter its base URL including the version path and a gateway token. Keep long-lived provider keys on the server. Enter comma-separated model IDs or leave the field blank to load the directory. Manual IDs do not verify access.
-- **Website steps**. Start a new chat on DeepSeek, Doubao or Kimi, send the prompt and paste the reply back. You can mix these steps with API models. Each website step needs your input. Enter passwords only on the provider’s own site.
+- **OpenRouter**. Allow the popup, check the spending limit on OpenRouter and approve access. Keep the original tab open. You can also enter a dedicated spending-limited key. Reloading the page requires fresh authorization or key entry.
+- **DeepSeek, Doubao and Kimi**. Open **Connect models** and follow the provider guide to set up separately billed API access. Configure provider keys and model IDs on your [personal gateway](../gateway/README.md#personal-gateway). One gateway can serve all three. Enter only its URL and a separate gateway token in the app.
+- **Compatible gateway**. Use a trusted HTTPS gateway that permits cross-origin requests from the app. Include the version path, such as `/v1`. Leave model IDs blank for automatic discovery or enter comma-separated IDs. Neither method verifies access.
+- **Manual website steps**. If you only have a chat account, start a new chat on each provider’s site, send the prompt and paste the reply back. When mixing sites and API models, only website steps require pasting. Enter passwords only on the provider’s own site.
+
+**Remember this gateway for 30 days**　Opt in on your own device only. Use HTTPS, automatic model discovery and a separate gateway token of 32 to 256 characters (A–Z, a–z, digits, `_` and `-`). The browser stores the connection locally in encrypted form and tries to reconnect on reload. It restores the selection, mode and budget only when all selected models come from remembered gateways and match exactly. Tasks still require confirmation. Disconnect to forget the gateway.
 
 ### Choose models and follow up
 
@@ -29,7 +32,7 @@ This guide covers the main branch. Check the [release notes](https://github.com/
 2. Set call and total output limits in **Budget & notes**. All participants see the shared note. Text attachments go into the prompt. Select **Review input**, check recipients and endpoints, then **Confirm and run**. Team and Relay can share previous replies or excerpts with later participants. Input may also be billed. Website budgets are advisory.
 3. Switch or stop tasks under **This session**. Stopping cannot recall sent content or reverse charges. By default tasks last for this page session. Before reloading, export plain-text Markdown or open **Presets & history** to create an encrypted local library with a separate passphrase of at least 12 characters. Auto-save only lasts until the library locks. Lost passphrases cannot be recovered.
 
-**Privacy boundaries.** GitHub Pages hosts the app. The OpenRouter callback includes a one-time code that the page clears from the address bar. Connection keys stay in page memory. Reconnect after reloading. Services contacted directly can see your IP and the page origin. Keep secrets out of tasks and attachments. Use the desktop app for proxy controls, privacy checks, local clients and project workspaces. The following sections cover the desktop and local browser apps.
+**Privacy boundaries.** GitHub Pages hosts the app. The OpenRouter callback includes a one-time code that the page clears from the address bar. Connections stay in page memory by default. Other people using the same browser profile may be able to use a remembered gateway. Services contacted directly can see your IP and the page origin. Keep secrets out of tasks and attachments. Use the desktop app for proxy controls, privacy checks, local clients and project workspaces. The following sections cover the desktop and local browser apps.
 
 ## Running multiple tasks (v0.33.16)
 

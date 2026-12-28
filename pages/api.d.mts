@@ -24,6 +24,7 @@ export type Connection = Readonly<{
   id: string
   label: string
   kind: 'openrouter' | 'gateway'
+  manual: boolean
   baseURL: string
   models: readonly Model[]
   refresh(signal?: AbortSignal): Promise<readonly Model[]>
@@ -42,3 +43,4 @@ export function validateBaseURL(url: string, lang?: Lang): string
 export function beginOpenRouterLogin(lang?: Lang, signal?: AbortSignal): Promise<Connection>
 export function consumeOpenRouterLogin(lang?: Lang): Promise<true | undefined>
 export function containsConnectionKey(text: string): boolean
+export function isUnauthorized(error: unknown): boolean

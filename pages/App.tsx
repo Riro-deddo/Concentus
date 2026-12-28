@@ -11,11 +11,13 @@ import {
   ArrowUpRight,
   BookOpen,
 } from 'lucide-react'
-import { Picker, useDirectory } from './Directory'
-import { consumeOpenRouterLogin } from './api.mjs'
+import { Picker } from './Directory'
+import { useDirectory } from './connections'
+import { saveSetup } from './setup'
+import { consumeOpenRouterLogin, beginOpenRouterLogin } from './api.mjs'
 import { Library } from './Library'
 import { Composer } from './Composer'
-import { blank, applyModels, nextDraft, type Draft, type Quote } from './draft'
+import { blank, applyModels, participants, nextDraft, type Draft, type Quote } from './draft'
 import { SessionList } from './SessionList'
 import { Conversation } from './Conversation'
 import { labels, apiId, useTasks, external, repo, type Job } from './model'
@@ -31,16 +33,50 @@ function App() {
   )
   const words = labels(lang)
   const { t } = words
-  const desk = useTasks()
-  const directory = useDirectory()
+  const [base, setBase] = useState(blank)
+  const [entry, setEntry] = useState<'popup' | 'domestic' | 'default'>('default')
+  const directory = useDirectory(lang, (restored) => {
+    setBase((prev) =>
+      prev.ids.length ||
+      prev.mode !== 'auto' ||
+      prev.maxCalls !== undefined ||
+      prev.maxTokens !== undefined ||
+      prev.limit !== 4096
+        ? prev
+        : { ...restored, prompt: prev.prompt },
+    )
+  })
+  const desk = useTasks(directory.rejected)
   const [picking, pick] = useState(false)
   const routes = directory.routes
-  const [base, setBase] = useState(blank)
+  function login() {
+    setEntry('popup')
+    pick(true)
+    void directory.load((signal) => beginOpenRouterLogin(lang, signal))
+  }
   const [baseNote, setBaseNote] = useState('')
   const [reply, setReply] = useState<{ draft: Draft; opening: string; quote: Quote }>()
   const draft = reply?.draft ?? base
   const opening = reply?.opening ?? baseNote
-  const set = (next: Draft) => (reply ? setReply({ ...reply, draft: next }) : setBase(next))
+  function set(next: Draft) {
+    if (reply) {
+      setReply({ ...reply, draft: next })
+      return
+    }
+    setBase(next)
+    if (
+      directory.sources.some((s) => s.saved) &&
+      (next.ids !== base.ids ||
+        next.mode !== base.mode ||
+        next.limit !== base.limit ||
+        next.maxTokens !== base.maxTokens ||
+        next.maxCalls !== base.maxCalls ||
+        next.lead !== base.lead ||
+        next.reviewer !== base.reviewer)
+    ) {
+      void saveSetup(next, directory.sources).catch(() => directory.warn('setup'))
+    }
+  }
   const note = (text: string) => (reply ? setReply({ ...reply, opening: text }) : setBaseNote(text))
   const [menu, show] = useState(() => !matchMedia('(max-width: 830px)').matches)
   const help = useRef<HTMLDialogElement>(null)
@@ -125,7 +161,19 @@ function App() {
           chosen={draft.ids}
           single={draft.mode === 'single'}
           dir={directory}
-          close={() => pick(false)}
+          entry={entry}
+          detached={(prefix) => {
+            const without = (d: Draft) => {
+              const ids = d.ids.filter((id) => !id.startsWith(prefix))
+              return ids.length === d.ids.length ? d : participants(d, ids)
+            }
+            setBase(without)
+            setReply((prev) => (prev ? { ...prev, draft: without(prev.draft) } : undefined))
+          }}
+          close={() => {
+            setEntry('default')
+            pick(false)
+          }}
           locked={(prefix) =>
             desk.jobs.some((j) => j.status === 'active' && j.plan.ids.some((id) => id.startsWith(prefix)))
           }
@@ -152,7 +200,7 @@ function App() {
           <SquarePen />
           {newTask}
         </button>
-        <button className="connect-nav" onClick={() => pick(true)}>
+        <button className="connect-nav" disabled={directory.recovering} onClick={() => pick(true)}>
           <Cable />
           {t('模型与 API', 'Models & APIs')}
           {routes.size > 0 && <small>{routes.size}</small>}
@@ -239,7 +287,13 @@ function App() {
               draft={draft}
               lang={lang}
               routes={routes}
-              connect={() => pick(true)}
+              connect={() => {
+                setEntry('domestic')
+                pick(true)
+              }}
+              login={login}
+              reconnecting={directory.recovering}
+              connectionAlert={!!directory.notice}
               opening={opening}
               note={note}
               words={words}
@@ -287,7 +341,7 @@ function App() {
         <ol>
           <li>
             {t(
-              '点「连接 API」登录 OpenRouter 或接入网关，选中模型后直接发任务。也可单独选择官网。添加文本会将文件内容放进输入框，发送前请核对。',
+              '登录 OpenRouter 或点「连接模型」接入网关，选择模型后确认一次即可自动协作。也可点「手动使用官网」。添加文本会将文件内容放进输入框，发送前请核对。',
               'Connect OpenRouter or a gateway and select models to run automatically. You can also choose websites. Attached text appears in the prompt. Review it before sharing.',
             )}
           </li>
@@ -306,8 +360,8 @@ function App() {
         </ol>
         <p>
           {t(
-            '任务按你的选择发给相应服务，可能计费。连接仅在当前页面有效。停止任务无法撤回已发送内容。',
-            'Selected services receive the task and may charge for requests. Connections last for this page. Stopping cannot recall requests.',
+            '任务按你的选择发给相应服务，可能计费。OpenRouter 授权仅本页有效。可信设备可记住个人网关 30 天，断开即忘记。停止任务无法撤回已发送内容。',
+            'Selected services receive the task and may charge for requests. OpenRouter lasts for this page. Trusted devices can remember gateways for 30 days. Disconnect to forget. Stopping cannot recall requests.',
           )}
         </p>
         <a className="light" href={repo + '/releases/latest'} {...external}>

@@ -11,7 +11,7 @@ import {
   type Usage,
   type Plan,
 } from './engine.mjs'
-import { containsConnectionKey } from './api.mjs'
+import { containsConnectionKey, type Connection } from './api.mjs'
 import type { Route } from './Directory'
 import deepseek from '@lobehub/icons-static-svg/icons/deepseek-color.svg'
 import doubao from '@lobehub/icons-static-svg/icons/doubao-color.svg'
@@ -64,7 +64,7 @@ export type Job = Spec & {
 }
 const boards = new WeakMap<AbortController, Note[]>()
 let nextId = 0
-export function useTasks() {
+export function useTasks(onRejected: (conn: Connection, error: unknown) => void) {
   const [jobs, setJobs] = useState<Job[]>([])
   const [selected, choose] = useState<number>()
   const current = jobs.find((job) => job.id === selected)
@@ -142,20 +142,25 @@ export function useTasks() {
         add({ ...step, reply: '', stream: true })
         let preview = ''
         let last = 0
-        const result = await conn.chat({
-          ...options,
-          model: model.id,
-          prompt: step.prompt,
-          onDelta: (delta) => {
-            if (options.signal.aborted) return
-            preview = (preview + delta).slice(-2500)
-            const now = performance.now()
-            if (now - last > 90 && !containsConnectionKey(preview) && inspect(preview) !== 'secret') {
-              updateTurn(id, step.index, { reply: preview })
-              last = now
-            }
-          },
-        })
+        const result = await conn
+          .chat({
+            ...options,
+            model: model.id,
+            prompt: step.prompt,
+            onDelta: (delta) => {
+              if (options.signal.aborted) return
+              preview = (preview + delta).slice(-2500)
+              const now = performance.now()
+              if (now - last > 90 && !containsConnectionKey(preview) && inspect(preview) !== 'secret') {
+                updateTurn(id, step.index, { reply: preview })
+                last = now
+              }
+            },
+          })
+          .catch((error: unknown) => {
+            onRejected(conn, error)
+            throw error
+          })
         options.signal.throwIfAborted()
         if (
           (!result.text && !result.limited) ||

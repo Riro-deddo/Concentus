@@ -33,6 +33,7 @@ jobs:
           node pages/check-library.cjs dist/pages
           node pages/check-oauth.cjs dist/pages
           node pages/check-automation.cjs dist/pages
+          node pages/check-connections.cjs dist/pages
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         if: inputs.deploy
         with:

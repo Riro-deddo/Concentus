@@ -1,16 +1,24 @@
 import { translator } from '../shared/language.mjs'
 import { sensitiveText } from '../shared/privacy-review.mjs'
+import { cipher, recordId, records, scope } from './device.mjs'
 
 const router = 'https://openrouter.ai/api/v1'
 const MiB = 1024 * 1024
-// Keep only living connections here. Never put credentials in React state,
+// Keep only living connections here. Never put raw credentials in React state,
 // model records, URL parameters, errors, browser storage, or exported settings.
 const active = new Map()
+const verified = new WeakMap()
 export function containsConnectionKey(text) {
   for (const value of active.values()) if (text.includes(value)) return true
   return false
 }
 class PublicError extends Error {}
+class Unauthorized extends PublicError {}
+// Only a provider's 401 indicates rejected credentials. A single forbidden
+// model (403), exhausted credit or a network failure must not erase consent.
+export function isUnauthorized(error) {
+  return error instanceof Unauthorized
+}
 const malformed = (t) =>
   new PublicError(
     t('服务返回了无效或不完整的内容。', 'The service returned an invalid or incomplete response.'),
@@ -71,8 +79,63 @@ export function validateBaseURL(value, lang) {
   return url.href.replace(/\/+$/, '')
 }
 
+// Only dedicated gateway credentials are eligible. OpenRouter's browser PKCE
+// keys, known vendor key formats and plain HTTP connections stay transient.
+export function canRemember(baseURL, key) {
+  if (
+    typeof key !== 'string' ||
+    !/^[A-Za-z0-9_-]{32,256}$/.test(key) ||
+    /^(?:sk-|AIza|gh[pousr]_|github_pat_|hf_)/i.test(key)
+  )
+    return false
+  try {
+    const url = new URL(validateBaseURL(baseURL))
+    return (
+      url.protocol === 'https:' &&
+      !url.href.includes(key) &&
+      !/(^|\.)(deepseek\.com|moonshot\.(cn|ai)|kimi\.com|doubao\.com|volces\.com|volcengine\.com)\.?$/i.test(
+        url.hostname,
+      )
+    )
+  } catch {
+    return false
+  }
+}
+
+// Only the original live, immutable connection can access its credential.
+// Neither a copied id nor a user-provided encryption key or callback suffices.
+export async function persistConnection(connection) {
+  const signal = verified.get(connection)
+  if (!signal || signal.aborted) throw Error('unavailable')
+  const { id, baseURL, label } = connection
+  const token = active.get(id)
+  if (!canRemember(baseURL, token)) throw Error('unsupported')
+  const name = scope()
+  const record = {
+    id: await recordId(name, baseURL),
+    savedAt: Date.now(),
+    iv: crypto.getRandomValues(new Uint8Array(12)),
+    deviceKey: await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, [
+      'encrypt',
+      'decrypt',
+    ]),
+  }
+  const bytes = new TextEncoder().encode(JSON.stringify({ baseURL, label, token }))
+  try {
+    record.data = await crypto.subtle.encrypt(cipher(name, record), record.deviceKey, bytes)
+  } finally {
+    bytes.fill(0)
+  }
+  if (name !== scope() || !verified.has(connection)) throw Error('unavailable')
+  await records(name, 'create', (store) => store.put(record), signal)
+}
+
 function httpError(status, t) {
-  if (status === 401 || status === 403)
+  if (status === 401)
+    return new Unauthorized(
+      t('授权无效或已过期，请重新连接。', 'Authorization is invalid or expired. Please reconnect.'),
+    )
+  if (status === 403)
     return new PublicError(
       t('未获授权，请检查连接和模型权限。', 'Access denied. Check your connection and model permissions.'),
     )
@@ -341,10 +404,19 @@ export function createConnection({ kind, key, lang, baseURL, label, models }) {
     ensure(lifetime, t)
     return lifetime
   }
+  async function authorized(url, options) {
+    try {
+      return await request(url, options)
+    } catch (error) {
+      if (isUnauthorized(error)) verified.delete(connection)
+      throw error
+    }
+  }
   let revision = 0
-  return Object.freeze({
+  const connection = Object.freeze({
     id,
     kind,
+    manual,
     label: display,
     baseURL: root,
     get models() {
@@ -358,13 +430,16 @@ export function createConnection({ kind, key, lang, baseURL, label, models }) {
       if (manual) return catalog
       const ticket = ++revision
       // Apply account routing, privacy and access rules before exposing candidates.
-      const result = await request(root + (openrouter ? '/models/user' : '/models'), {
+      const result = await authorized(root + (openrouter ? '/models/user' : '/models'), {
         key,
         signal: lifetime,
         t,
       })
       ensure(lifetime, t)
-      if (ticket === revision) catalog = modelsFrom(result?.data, t)
+      if (ticket === revision) {
+        catalog = modelsFrom(result?.data, t)
+        if (!openrouter) verified.set(connection, controller.signal)
+      }
       return catalog
     },
     async chat({ model, prompt, maxTokens, signal, onDelta }) {
@@ -394,7 +469,7 @@ export function createConnection({ kind, key, lang, baseURL, label, models }) {
         stream: true,
       }
       if (!openrouter) body.stream_options = { include_usage: true }
-      const answer = await request(root + '/chat/completions', {
+      const answer = await authorized(root + '/chat/completions', {
         key,
         body,
         signal: lifetime,
@@ -406,11 +481,13 @@ export function createConnection({ kind, key, lang, baseURL, label, models }) {
     },
     dispose() {
       controller.abort()
+      verified.delete(connection)
       active.delete(id)
       key = ''
       catalog = Object.freeze([])
     },
   })
+  return connection
 }
 
 // OpenRouter's OAuth PKCE flow, https://openrouter.ai/docs/guides/overview/auth/oauth.

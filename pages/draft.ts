@@ -5,7 +5,7 @@ export type Draft = Omit<Spec, 'lang'>
 export type Quote = { text: string; label: string }
 
 export function blank(): Draft {
-  return { mode: 'compare', ids: ['deepseekWeb', 'moonshotWeb'], prompt: '', limit: 4096 }
+  return { mode: 'auto', ids: [], prompt: '', limit: 4096 }
 }
 
 // Pick allowed configuration fields explicitly. A Job also holds prior turns,

@@ -199,3 +199,86 @@
     margin-top: 6px;
   }
 }
+.picker form .remember-line {
+  display: flex;
+  gap: 10px;
+  cursor: pointer;
+  align-items: flex-start;
+  color: var(--ink);
+}
+.picker .remember-line input {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  margin: 3px 0;
+  accent-color: var(--blue);
+  cursor: pointer;
+}
+.picker .remember-line small {
+  color: var(--sub);
+  font-weight: 400;
+  margin-top: 3px;
+  line-height: 1.5;
+}
+.picker .conn-notice {
+  padding: 8px 10px;
+  background: var(--pale);
+  color: var(--sub);
+  border-radius: 9px;
+  font-size: 0.86rem;
+  line-height: 1.6;
+}
+.conn-notice button {
+  padding: 0 5px;
+  color: var(--blue);
+  min-height: 32px;
+}
+.picker .saved-label {
+  color: var(--blue);
+}
+.picker .suggest-models {
+  display: flex;
+  flex: none;
+  justify-content: flex-start;
+  min-width: 0;
+  white-space: nowrap;
+  gap: 6px;
+  margin-top: 10px;
+  padding: 0 10px;
+  min-height: 40px;
+  border-radius: 10px;
+  font-size: 0.86rem;
+  background: var(--pale);
+  color: var(--blue);
+}
+.suggest-models span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--sub);
+  font-size: 0.78rem;
+}
+.suggest-models svg {
+  width: 16px;
+  flex: none;
+}
+@media (max-width: 540px) {
+  .picker .switches {
+    gap: 2px;
+  }
+  .picker .switches button {
+    font-size: 0.8rem;
+    min-width: 0;
+    padding: 4px 1px;
+    min-height: 40px;
+  }
+  .picker .switches button:first-child {
+    flex: 1.19;
+  }
+  .picker .switches button[data-domestic] {
+    white-space: nowrap;
+  }
+  .picker .suggest-models {
+    min-height: 36px;
+  }
+}

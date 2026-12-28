@@ -8,9 +8,9 @@
 
 **[打开和声网页版 · 免安装](https://riro-deddo.github.io/Concentus/)**
 
-打开「模型与 API」，授权 OpenRouter 或接入[个人网关](gateway/README.md)，就能让多家模型自动协作。也可以选 DeepSeek、豆包或 Kimi，在官网登录、发送并贴回回答。
+首页默认「自动」。登录 OpenRouter、选好模型，每个任务确认一次，和声就会自动发送并收集回答。授权仅在当前页面有效，刷新后需重新授权。
 
-网页版可按厂商和连接筛选模型、调整顺序，或引用某条回答继续追问。新任务沿用本页上次的模型组合和预算。
+想让 DeepSeek、豆包或 Kimi 自动协作？打开「连接模型 → 国内模型」，按指引把单独计费的官方 API 接到[个人网关](gateway/README.md)。也可接入兼容网关，或选「手动使用官网」自行发送和回填。
 
 共同开发者 [Riro-deddo](https://github.com/Riro-deddo) & [RS0077](https://github.com/RS0077) · [下载](#download) · [使用手册](docs/guide.md) · [所有版本](https://github.com/Riro-deddo/Concentus/releases)
 
@@ -18,7 +18,7 @@
 
 - **让模型互相审阅。** 选两个模型做「并行对比」，看它们各自的答案。切到「协作讨论」，模型会先独立作答，再交叉审阅，最后由检验模型汇总。也可选「自动」或「模型接力」。
 - **发送前看清内容和预算。** 核对接收方、附件文本、共享留言和最多调用次数。可以限制 API 总输出，输入也可能计费。讨论和接力会把先前的回答或节选交给后续模型。
-- **自己决定保留什么。** 连接密钥仅存于当前页面内存，刷新后需重新连接。可用独立口令在浏览器里加密保存组合与历史。浏览器直连时，接收服务能看到来源 IP。需要自定义代理、隐私检查、本机客户端或项目工作区，请使用桌面版。
+- **自己决定保留什么。** 在自己的设备上可选择[记住符合条件的网关 30 天](docs/guide.md#pages)。刷新会重连，发送任务仍需确认，断开即忘记。组合与历史可用独立口令加密保存。需要自定义代理、隐私检查、本机客户端或项目工作区，请使用桌面版。
 
 [本版更新说明](docs/releases/v0.33.17.md) · [上一版](docs/releases/v0.33.16.md) · [质量评测](docs/quality.md)
 
@@ -208,9 +208,9 @@ Copyright © 2026 [Riro-deddo](https://github.com/Riro-deddo)
 
 **[Open Concentus on the web · No install](https://riro-deddo.github.io/Concentus/)**
 
-Open **Models & APIs** and connect OpenRouter or a [personal gateway](gateway/README.md#personal-gateway) to run models from multiple providers automatically. You can also use DeepSeek, Doubao or Kimi manually. Sign in on each website, send the prompt and paste the reply back.
+Start in **Auto**. Sign in to OpenRouter, choose models and confirm once per task. Concentus sends prompts and collects replies automatically. Reloading the page requires fresh OpenRouter authorization.
 
-On the web, filter models by provider or connection and reorder your selection. Follow up on one reply with an editable quote. New tasks keep the previous model setup and budget in this tab.
+For DeepSeek, Doubao or Kimi, open **Connect models** and use the [personal gateway](gateway/README.md#personal-gateway) guide to connect their separately billed APIs. You can also use a compatible gateway or choose the manual website option to paste replies yourself.
 
 Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://github.com/RS0077) · [Chinese](#chinese) · [User guide](docs/guide.en.md) · [Release notes](https://github.com/Riro-deddo/Concentus/releases/latest)
 
@@ -218,7 +218,7 @@ Developed by [Riro-deddo](https://github.com/Riro-deddo) and [RS0077](https://gi
 
 - **Have models review each other.** Choose two models in **Compare** for independent answers. Switch to **Team** for a round of peer review followed by a synthesis from the reviewer. **Auto** and **Relay** are available too.
 - **Review the plan before sending.** Check recipients, attachment text, shared notes and the maximum call count. You can cap total API output. Input may also be billed. Team and Relay can share earlier replies or excerpts with later participants.
-- **Choose what to keep.** Connection keys stay in page memory and you reconnect after reloading. A separate passphrase lets you save encrypted presets and history in this browser. Services you contact directly can see your source IP. Use the desktop app for proxy controls, privacy checks, local clients and project workspaces.
+- **Choose what to keep.** On your own device you can [remember an eligible gateway for 30 days](docs/guide.en.md#pages). Reloading reconnects without sending a task. Disconnect to forget it. A separate passphrase protects saved presets and history. Use the desktop app for proxy controls, privacy checks, local clients and project workspaces.
 
 [Release notes](docs/releases/v0.33.17.md#english) · [Previous release](docs/releases/v0.33.16.md#english) · [Evaluation](docs/quality.md)
 

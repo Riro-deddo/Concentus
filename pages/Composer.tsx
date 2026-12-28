@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   ArrowUp,
   Quote as QuoteIcon,
@@ -34,6 +34,9 @@ export function Composer({
   cancelReply,
   lang,
   connect,
+  login,
+  reconnecting,
+  connectionAlert,
   routes,
   opening,
   note,
@@ -48,6 +51,9 @@ export function Composer({
   lang: Lang
   routes: Map<string, Route>
   connect: () => void
+  login: () => void
+  reconnecting: boolean
+  connectionAlert: boolean
   opening: string
   note: (text: string) => void
 }) {
@@ -65,6 +71,25 @@ export function Composer({
   const file = useRef<HTMLInputElement>(null)
   const [loading, load] = useState(false)
   const [fileError, notify] = useState('')
+  const [showSites, expandSites] = useState(false)
+  useEffect(() => {
+    if (ids.length && ids.every(apiId)) expandSites(false)
+  }, [ids])
+  const manual = showSites || ids.some((id) => !apiId(id))
+  function toggleManual() {
+    expandSites(!manual)
+    if (manual) {
+      const next = participants(draft, ids.filter(apiId))
+      if (next.ids.length < 2 && next.mode !== 'single') next.mode = 'auto'
+      set(next)
+    } else if (!ids.length) {
+      set({
+        ...draft,
+        mode: mode === 'auto' ? 'compare' : mode,
+        ids: mode === 'single' ? ['deepseekWeb'] : ['deepseekWeb', 'moonshotWeb'],
+      })
+    }
+  }
   const autoExpand = useRef(!!quote && quote.text.length > 10000)
   const warning =
     message.length > 12000
@@ -145,7 +170,7 @@ export function Composer({
       load(false)
     }
   }
-  const automated = ids.length > 0 && ids.every(apiId)
+  const automated = ids.every(apiId)
   const mixed = !automated && ids.some(apiId)
   const automatic = (plan?.apiCalls ?? 0) > 0
   const hints = {
@@ -285,10 +310,16 @@ export function Composer({
             <span>{t('添加文本', 'Attach text')}</span>
           </button>
           <small>{message.length} / 12000</small>
-          <button id="start" className="primary" disabled={!enabled} onClick={start}>
-            {quote ? t('发送追问', 'Ask') : action[mode]}
-            <ArrowUp />
-          </button>
+          {!ids.length && !routes.size && !manual ? (
+            <button className="primary quick-login" onClick={login} disabled={reconnecting || loading}>
+              {reconnecting ? t('正在重连…', 'Reconnecting…') : t('登录 OpenRouter', 'Connect OpenRouter')}
+            </button>
+          ) : (
+            <button id="start" className="primary" disabled={!enabled} onClick={start}>
+              {quote ? t('发送追问', 'Ask') : action[mode]}
+              <ArrowUp />
+            </button>
+          )}
         </div>
       </div>
       {(fileError || warning.message) && (
@@ -297,11 +328,20 @@ export function Composer({
         </p>
       )}
       <div className="models" role="group" aria-label={t('参与模型', 'Models')}>
-        <button className="light pick-model" disabled={loading} onClick={connect}>
+        <button className="light pick-model" disabled={loading || reconnecting} onClick={connect}>
           <Cable />
-          {routes.size ? t('选择模型', 'Select models') : t('连接 API', 'Connect API')}
+          {routes.size ? t('选择模型', 'Select models') : t('连接模型', 'Connect models')}
         </button>
-        {[...ids, ...sites.map((s) => s.id).filter((id) => !ids.includes(id))].map((id) => {
+        <button
+          type="button"
+          className="manual-toggle"
+          aria-pressed={manual}
+          disabled={loading}
+          onClick={toggleManual}
+        >
+          {t('手动使用官网', 'Use websites manually')}
+        </button>
+        {[...ids, ...(manual ? sites.map((s) => s.id).filter((id) => !ids.includes(id)) : [])].map((id) => {
           const n = ids.indexOf(id)
           const ordered = mode === 'relay' || mode === 'auto' || mode === 'team'
           const move = t('将' + name(id) + '前移一位', 'Move ' + name(id) + ' earlier')
@@ -342,20 +382,32 @@ export function Composer({
           )
         })}
       </div>
-      <p className={error ? 'hint invalid' : 'hint'} aria-live="polite">
-        {error ||
-          (mode === 'auto' && plan
-            ? t('自动选择', 'Selected') +
-              ' · ' +
-              words.mode[plan.mode] +
-              ' · ' +
-              plan.ids.map(name).join(' + ')
-            : mixed
-              ? t(
-                  'API 自动执行，官网步骤需手动回填。',
-                  'API steps run automatically. Website steps need a pasted reply.',
-                )
-              : hints[mode])}
+      {connectionAlert && (
+        <button className="connection-alert" onClick={connect}>
+          {t('部分连接需要处理，查看详情', 'A connection needs attention. View details')}
+        </button>
+      )}
+      <p className={error && ids.length ? 'hint invalid' : 'hint'} aria-live="polite">
+        {!ids.length && !manual
+          ? routes.size
+            ? t('选择模型后即可自动协作。', 'Choose models to start collaborating.')
+            : t(
+                '登录后选择模型即可自动协作。接入 DeepSeek、豆包或 Kimi，请点「连接模型」。',
+                'Sign in and select models to collaborate. For DeepSeek, Doubao or Kimi, choose Connect models.',
+              )
+          : error ||
+            (mode === 'auto' && plan
+              ? t('自动选择', 'Selected') +
+                ' · ' +
+                words.mode[plan.mode] +
+                ' · ' +
+                plan.ids.map(name).join(' + ')
+              : mixed
+                ? t(
+                    'API 自动执行，官网步骤需手动回填。',
+                    'API steps run automatically. Website steps need a pasted reply.',
+                  )
+                : hints[mode])}
       </p>
       {mode === 'team' && ids.length > 1 && (
         <div className="roles">
@@ -448,7 +500,14 @@ export function Composer({
         </small>
       </details>
       {customized && (
-        <button className="reset-setup" disabled={loading} onClick={() => set({ ...blank(), prompt })}>
+        <button
+          className="reset-setup"
+          disabled={loading}
+          onClick={() => {
+            expandSites(false)
+            set({ ...blank(), prompt })
+          }}
+        >
           <RotateCcw />
           {t('恢复默认组合', 'Reset setup')}
         </button>

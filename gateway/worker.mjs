@@ -4,6 +4,11 @@ const paths = new Map([
   ['/v1/models', 'GET'],
   ['/v1/chat/completions', 'POST'],
 ])
+const providers = [
+  { name: 'deepseek', base: 'https://api.deepseek.com', budget: 'max_tokens' },
+  { name: 'doubao', base: 'https://ark.cn-beijing.volces.com/api/v3', budget: 'max_completion_tokens' },
+  { name: 'kimi', base: 'https://api.moonshot.cn/v1', budget: 'max_completion_tokens' },
+]
 class Rejected extends Error {
   constructor(status) {
     super()
@@ -18,38 +23,66 @@ function limit(value, fallback, max) {
   requireThat(/^[1-9]\d*$/.test(value) && Number(value) <= max, 503)
   return Number(value)
 }
+function serverURL(value) {
+  requireThat(
+    typeof value === 'string' && /^https:\/\/[a-z0-9.-]+(?::\d+)?(?:\/[a-z0-9_./-]*)?$/i.test(value),
+    503,
+  )
+  try {
+    return new URL(value)
+  } catch {
+    throw new Rejected(503)
+  }
+}
 function configuration(env) {
-  const { ALLOWED_ORIGIN: origin, UPSTREAM_BASE_URL: base, UPSTREAM_API_KEY: key, GATEWAY_TOKEN: token } = env
-  const validRoot = (value) =>
-    typeof value === 'string' && /^https:\/\/[a-z0-9.-]+(?::\d+)?(?:\/[a-z0-9_./-]*)?$/i.test(value)
-  requireThat(validRoot(origin) && new URL(origin).origin === origin && validRoot(base), 503)
-  const upstream = new URL(base.replace(/\/+$/, '') + '/chat/completions')
-  requireThat(
-    typeof key === 'string' &&
-      /^[!-~]{8,4096}$/.test(key) &&
-      typeof token === 'string' &&
-      /^[A-Za-z0-9_-]{32,256}$/.test(token) &&
-      !key.includes(token) &&
-      !token.includes(key),
-    503,
-  )
-  const secrets = [key, token]
-  const models = env.MODELS?.split(',').map((id) => id.trim())
-  requireThat(
-    models?.length &&
-      models.length <= 32 &&
-      new Set(models).size === models.length &&
-      models.every((id) => /^[a-z0-9][a-z0-9._:/-]{0,255}$/i.test(id)) &&
-      !secrets.some((part) => [origin, base, ...models].some((value) => value.includes(part))),
-    503,
-  )
+  const { ALLOWED_ORIGIN: origin, GATEWAY_TOKEN: token } = env
+  requireThat(serverURL(origin).origin === origin, 503)
+  requireThat(typeof token === 'string' && /^[A-Za-z0-9_-]{32,256}$/.test(token), 503)
+
+  // Bind an exact public ID to one destination and key before accepting any requests.
+  // Never derive destinations or strip prefixes based on browser-supplied strings.
+  const routes = new Map()
+  const secrets = [token]
+  const publicValues = [origin]
+  function add({ name, base, budget }, key, list) {
+    const url = serverURL(base).href.replace(/\/+$/, '') + '/chat/completions'
+    requireThat(
+      typeof key === 'string' &&
+        /^[!-~]{8,4096}$/.test(key) &&
+        !secrets.some((secret) => key.includes(secret) || secret.includes(key)),
+      503,
+    )
+    secrets.push(key)
+    publicValues.push(base)
+    requireThat(typeof list === 'string', 503)
+    const models = list.split(',').map((id) => id.trim())
+    requireThat(models.length <= 32, 503)
+    const mixed = !name && routes.size > 0
+    for (const model of models) {
+      const id = name ? name + '/' + model : model
+      requireThat(/^[a-z0-9][a-z0-9._:/-]{0,255}$/i.test(model) && id.length <= 256 && !routes.has(id), 503)
+      if (name) requireThat(!model.includes('/'), 503)
+      if (mixed) requireThat(!providers.some((p) => model.toLowerCase().startsWith(p.name + '/')), 503)
+      publicValues.push(id)
+      routes.set(id, { url, key, model, budget })
+    }
+  }
+  for (const provider of providers) {
+    const prefix = provider.name.toUpperCase()
+    const key = env[prefix + '_API_KEY']
+    const models = env[prefix + '_MODELS']
+    if (key != null || models != null) add(provider, key, models)
+  }
+  const { UPSTREAM_BASE_URL: base, UPSTREAM_API_KEY: key, MODELS: models } = env
+  if (base != null || key != null || models != null) {
+    add({ base, budget: 'max_tokens' }, key, models)
+  }
+  requireThat(routes.size && !secrets.some((part) => publicValues.some((value) => value.includes(part))), 503)
   return {
     origin,
-    upstream,
-    key,
+    routes,
     token,
     secrets,
-    models,
     input: limit(env.MAX_INPUT_BYTES, 131072, 1048576),
     output: limit(env.MAX_OUTPUT_TOKENS, 4096, 32768),
   }
@@ -91,8 +124,9 @@ async function message(request, config) {
   const data = JSON.parse(raw)
   requireThat(fields(data, ['model', 'messages', 'max_tokens', 'stream', 'stream_options']))
   const { model, messages, max_tokens: cap, stream, stream_options: options } = data
+  const route = config.routes.get(model)
   requireThat(
-    config.models.includes(model) &&
+    route &&
       Number.isSafeInteger(cap) &&
       cap >= 1 &&
       cap <= config.output &&
@@ -109,13 +143,14 @@ async function message(request, config) {
       !content.includes('\0') &&
       !config.secrets.some((s) => content.includes(s)),
   )
-  return JSON.stringify({
-    model,
+  const body = JSON.stringify({
+    model: route.model,
     messages: [{ role: 'user', content }],
-    max_tokens: cap,
+    [route.budget]: cap,
     stream: true,
     stream_options: { include_usage: true },
   })
+  return { route, body }
 }
 
 async function* events(response) {
@@ -202,7 +237,7 @@ async function* normalized(response, config, cleanup) {
   }
 }
 
-async function complete(request, config, body, headers) {
+async function complete(request, config, { route, body }, headers) {
   const controller = new AbortController()
   const stop = () => controller.abort()
   request.signal?.addEventListener('abort', stop, { once: true })
@@ -214,11 +249,11 @@ async function complete(request, config, body, headers) {
   }
   try {
     requireThat(!request.signal?.aborted, 400)
-    const response = await fetch(config.upstream.href, {
+    const response = await fetch(route.url, {
       method: 'POST',
       body,
       headers: {
-        Authorization: 'Bearer ' + config.key,
+        Authorization: 'Bearer ' + route.key,
         'Content-Type': 'application/json',
         Accept: 'text/event-stream',
       },
@@ -287,10 +322,10 @@ export default {
       requireThat(request.headers.get('Authorization') === 'Bearer ' + config.token, 401)
       if (method === 'GET') {
         requireThat(!request.body)
-        return Response.json({ data: config.models.map((id) => ({ id })) }, { headers })
+        return Response.json({ data: Array.from(config.routes.keys(), (id) => ({ id })) }, { headers })
       }
-      const body = await message(request, config)
-      return await complete(request, config, body, headers)
+      const job = await message(request, config)
+      return await complete(request, config, job, headers)
     } catch (error) {
       return Response.json(
         { error: { message: 'Gateway request rejected' } },

@@ -54,6 +54,186 @@ const event = (content, reason = null) =>
   }) +
   '\r\n\r\n'
 const done = 'data: [DONE]\n\n'
+const multi = {
+  ALLOWED_ORIGIN: env.ALLOWED_ORIGIN,
+  GATEWAY_TOKEN: env.GATEWAY_TOKEN,
+  DEEPSEEK_API_KEY: 'fixture-server-key-ds',
+  DEEPSEEK_MODELS: 'deepseek-flash, shared',
+  DOUBAO_API_KEY: 'fixture-server-key-ark',
+  DOUBAO_MODELS: 'ep-123456, shared',
+  KIMI_API_KEY: 'fixture-server-key-kimi',
+  KIMI_MODELS: 'kimi-k3.1-pro, shared',
+}
+const catalog = [
+  'deepseek/deepseek-flash',
+  'deepseek/shared',
+  'doubao/ep-123456',
+  'doubao/shared',
+  'kimi/kimi-k3.1-pro',
+  'kimi/shared',
+]
+
+test('one Pages connection routes concurrent requests to three providers and normalizes both usage formats', async (t) => {
+  const targets = [
+    ['https://api.deepseek.com/chat/completions', multi.DEEPSEEK_API_KEY, 'max_tokens'],
+    [
+      'https://ark.cn-beijing.volces.com/api/v3/chat/completions',
+      multi.DOUBAO_API_KEY,
+      'max_completion_tokens',
+    ],
+    ['https://api.moonshot.cn/v1/chat/completions', multi.KIMI_API_KEY, 'max_completion_tokens'],
+  ]
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (String(url).startsWith(root + '/')) {
+      const request = new Request(url, init)
+      request.headers.set('Origin', multi.ALLOWED_ORIGIN)
+      return worker.fetch(request, multi)
+    }
+    requests.push({ url, init })
+    const i = targets.findIndex(([endpoint]) => endpoint === url)
+    const usage = { prompt_tokens: 20 + i, completion_tokens: 5 + i, total_tokens: 25 + 2 * i }
+    const data = (row) => 'data: ' + JSON.stringify(row) + '\n\n'
+    return stream(
+      ': keep-alive\n\n' +
+        data({ choices: [{ delta: { role: 'assistant', content: '' } }] }) +
+        data({ choices: [{ delta: { reasoning_content: 'private' } }] }) +
+        event('answer ' + i) +
+        data({ choices: [{ delta: {}, finish_reason: 'stop' }], ...(i === 0 && { usage }) }) +
+        (i === 0 ? '' : data({ choices: [], usage })) +
+        done,
+    )
+  })
+  const client = createConnection({ kind: 'gateway', baseURL: root, key: multi.GATEWAY_TOKEN, lang: 'en' })
+  t.after(() => client.dispose())
+  assert.deepEqual(
+    (await client.refresh()).map((m) => m.id),
+    catalog,
+  )
+  assert.equal(requests.length, 0)
+  const jobs = ['deepseek/shared', 'doubao/shared', 'kimi/shared']
+  const answers = await Promise.all(
+    jobs.map((model, i) => client.chat({ ...chat, model, prompt: prompt + i })),
+  )
+  assert.equal(requests.length, targets.length)
+  for (const [i, [url, key, budget]] of targets.entries()) {
+    assert.equal(answers[i].text, 'answer ' + i)
+    assert.equal(answers[i].inputTokens, 20 + i)
+    assert.equal(answers[i].outputTokens, 5 + i)
+    const { init } = requests.find((r) => r.url === url)
+    assert.equal(init.redirect, 'error')
+    assert.deepEqual(init.headers, {
+      Authorization: 'Bearer ' + key,
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+    })
+    assert.deepEqual(JSON.parse(init.body), {
+      model: 'shared',
+      messages: [{ role: 'user', content: prompt + i }],
+      [budget]: 512,
+      stream: true,
+      stream_options: { include_usage: true },
+    })
+  }
+})
+
+test('legacy names and optional provider groups can coexist without guessing where to send a task', async (t) => {
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    requests.push([url, init.headers.Authorization, JSON.parse(init.body).model])
+    return stream(event('ok', 'stop') + done)
+  })
+  const config = { DOUBAO_API_KEY: multi.DOUBAO_API_KEY, DOUBAO_MODELS: 'ep-123456' }
+  const list = await send({ path: '/models', method: 'GET', config })
+  assert.deepEqual(await list.json(), {
+    data: ['doubao/ep-123456', 'demo/model', 'another'].map((id) => ({ id })),
+  })
+  for (const model of ['demo/model', 'doubao/ep-123456']) {
+    const result = await send({ config, json: { ...body, model } })
+    assert.match(await result.text(), /\[DONE\]/)
+  }
+  assert.deepEqual(requests, [
+    [env.UPSTREAM_BASE_URL + '/chat/completions', 'Bearer ' + env.UPSTREAM_API_KEY, 'demo/model'],
+    [
+      'https://ark.cn-beijing.volces.com/api/v3/chat/completions',
+      'Bearer ' + multi.DOUBAO_API_KEY,
+      'ep-123456',
+    ],
+  ])
+})
+
+test('partial groups, ambiguous IDs, shared secrets and invalid model names fail before listing or forwarding', async (t) => {
+  const mock = t.mock.method(globalThis, 'fetch', () => {
+    throw Error('unexpected')
+  })
+  for (const config of [
+    { UPSTREAM_BASE_URL: undefined, UPSTREAM_API_KEY: undefined, MODELS: undefined },
+    { ...multi, UPSTREAM_BASE_URL: undefined },
+    { ...multi, KIMI_MODELS: undefined },
+    { ...multi, DOUBAO_API_KEY: undefined },
+    { ...multi, DEEPSEEK_API_KEY: '' },
+    { ...multi, KIMI_MODELS: 'bad,' },
+    { ...multi, DOUBAO_MODELS: 'ep-1, ep-1' },
+    { ...multi, DEEPSEEK_MODELS: 'deepseek/model' },
+    { ...multi, KIMI_MODELS: 'a'.repeat(252) },
+    { ...multi, DOUBAO_MODELS: Array.from({ length: 33 }, (_, i) => 'ep-' + i).join(',') },
+    { ...multi, MODELS: 'kimi/shared' },
+    { ...multi, MODELS: 'DeepSeek/other' },
+    { ...multi, KIMI_API_KEY: multi.DOUBAO_API_KEY },
+    { ...multi, KIMI_API_KEY: env.GATEWAY_TOKEN },
+    { ...multi, DEEPSEEK_MODELS: multi.KIMI_API_KEY },
+    { ...multi, UPSTREAM_BASE_URL: 'https://other.invalid/' + multi.DOUBAO_API_KEY },
+  ]) {
+    const list = await send({ config, path: '/models', method: 'GET' })
+    assert.equal(list.status, 503)
+    assert.deepEqual(await list.json(), { error: { message: 'Gateway request rejected' } })
+    assert.equal((await send({ config })).status, 503)
+  }
+  for (const model of [
+    'shared',
+    'deepseek/ep-123456',
+    'Doubao/shared',
+    'kimi/missing',
+    'kimi/shared/extra',
+  ]) {
+    assert.equal((await send({ config: multi, json: { ...body, model } })).status, 400)
+  }
+  for (const content of [multi.DEEPSEEK_API_KEY, multi.DOUBAO_API_KEY, multi.KIMI_API_KEY]) {
+    const json = { ...body, model: 'kimi/shared', messages: [{ role: 'user', content }] }
+    assert.equal((await send({ config: multi, json })).status, 400)
+  }
+  assert.equal(mock.mock.callCount(), 0)
+})
+
+test('provider failures never switch destinations or relay credentials from another configured group', async (t) => {
+  const key = multi.KIMI_API_KEY
+  const calls = []
+  const replies = [
+    new Response(key, { status: 429 }),
+    new Response(key, { status: 401 }),
+    new Response(key, { status: 302, headers: { Location: env.UPSTREAM_BASE_URL } }),
+    null,
+    stream(event(key.slice(0, 7)) + event(key.slice(7), 'stop') + done),
+  ]
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push([url, init.headers.Authorization])
+    const reply = replies.shift()
+    if (!reply) throw Error(key)
+    return reply
+  })
+  for (const status of [429, 502, 502, 502, 200]) {
+    const result = await send({ config: multi, json: { ...body, model: 'deepseek/shared' } })
+    assert.equal(result.status, status)
+    const text = await result.text()
+    assert.match(text, /"error"/)
+    assert.doesNotMatch(text, /fixture|\[DONE\]/)
+    assert.equal(result.headers.get('Location'), null)
+  }
+  assert.deepEqual(
+    calls,
+    Array(5).fill(['https://api.deepseek.com/chat/completions', 'Bearer ' + multi.DEEPSEEK_API_KEY]),
+  )
+})
 
 test('Pages refresh and streaming chat use only the approved upstream and a separate server credential', async (t) => {
   const requests = []

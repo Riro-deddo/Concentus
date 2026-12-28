@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import {
   createConnection,
   validateBaseURL,
+  isUnauthorized,
   containsConnectionKey,
   beginOpenRouterLogin,
   consumeOpenRouterLogin,
@@ -63,6 +64,7 @@ test('OpenRouter refresh accepts only text candidates and measured list prices, 
     return Response.json({ data: [row, modelWithSecret, ...reject] })
   })
   assert(containsConnectionKey('the key ' + key))
+  assert.equal(client.manual, false)
   assert.equal(fetch.mock.callCount(), 0)
   assert.deepEqual(await client.refresh(), [
     { id: row.id, name: row.name, context: 8192, inputPrice: 2, outputPrice: 8 },
@@ -127,12 +129,30 @@ test('personal gateways require a clean HTTPS or loopback root, a dedicated toke
     b.dispose()
   })
   assert.notEqual(a.id, b.id)
+  assert.equal(a.manual, true)
+  assert.deepEqual(JSON.parse(JSON.stringify(a)), { id: a.id, kind: a.kind })
   assert.deepEqual(await a.refresh(), [{ id: 'local/one', name: 'local/one' }])
   a.dispose()
   assert(containsConnectionKey(alternate))
   b.dispose()
   assert(!containsConnectionKey(alternate))
   assert.equal(fetch.mock.callCount(), 0)
+})
+
+test('only an actual HTTP 401 marks an authorization invalid, with no raw service output', async (t) => {
+  const client = router()
+  t.after(() => client.dispose())
+  let status
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ message: key }, { status }))
+  for (status of [401, 402, 403, 429, 502]) {
+    await assert.rejects(client.refresh(), (error) => {
+      assert(!String(error).includes(key))
+      assert.equal(isUnauthorized(error), status === 401)
+      return true
+    })
+  }
+  assert.equal(isUnauthorized(new Error('HTTP 401')), false)
+  assert.equal(isUnauthorized({ status: 401 }), false)
 })
 
 test('OpenRouter chat sends a single explicit prompt and streams only answer text across arbitrary UTF-8 boundaries', async (t) => {

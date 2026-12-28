@@ -84,6 +84,7 @@ async function check(browser, root, locale) {
       return route.abort()
     })
     await page.goto(home)
+    await l('.manual-toggle').click()
     await l('#prompt').fill('Keep my draft')
     await l('[data-mode=compare]').click()
     await open()

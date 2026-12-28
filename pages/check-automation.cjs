@@ -230,6 +230,7 @@ async function check(browser, root, locale) {
 
     phase = 'relay'
     await newTask('relay', 1)
+    await l('.manual-toggle').click()
     await l('[data-site=deepseekWeb]').click()
     await l('[data-earlier=deepseekWeb]').click()
     await l('#prompt').fill('Draft an invitation')
@@ -275,6 +276,7 @@ async function check(browser, root, locale) {
     // A manual task stopped before any API calls should not show a billing warning.
     await l('#new-task').click()
     await l('.reset-setup').click()
+    await l('.manual-toggle').click()
     await l('[data-mode=single]').click()
     await l('#prompt').fill('Cancel before sending')
     await l('#start:enabled').click()
